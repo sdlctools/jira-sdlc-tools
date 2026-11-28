@@ -233,6 +233,13 @@ setup and the full story.
   that one command, so your own `gh` session is never read or changed, and
   projects with different PATs can run side by side.
 
+- **Optional: the jira-sdlc web app, driven with `jsw.sh`.** Where a project is
+  managed by the web app, a coding assistant's session drives it with the bundled
+  `jsw.sh` (POSIX): it runs the executor and the reviewer, waits on their asks and
+  ends, reads their reports and costs, answers their question cards and works the
+  backlog, through the app's API with an agent session's token (`jsw login --code`).
+  The skills don't need it. Its command surface is in the shared reference's §14.
+
 - **[GitHub-for-Jira](https://github.com/github/github-for-jira)**
   connected between your Jira project and GitHub repo — automatic
   branch-to-issue linking depends on it.
@@ -344,6 +351,7 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue
         │       │   └── jira-sdlc-tools.local.env.example  # placeholder local.env jst-install copies into place
         │       └── scripts/
+        │           ├── posix/jsw.sh                   # the web app's command: runs, waits, asks, backlog (§14)
         │           ├── create_parent_and_subtasks.sh  # seed a parent + sub-tasks from a manifest (jira.sh wrapper)
         │           └── list_subtasks.sh               # list a parent's sub-tasks (jira.sh wrapper)
         ├── docs/

@@ -43,7 +43,8 @@ the project root's **`.jst/` folder** — the only location read
 [10. Issue field lists](#10-issue-field-lists) ·
 [11. Comments & markers](#11-comments--markers) ·
 [12. Git branch convention](#12-git-branch-convention) ·
-[13. PR-base resolver](#13-pr-base-resolver)
+[13. PR-base resolver](#13-pr-base-resolver) ·
+[14. The `jsw.sh` command — the web app's API](#14-the-jswsh-command--the-web-apps-api)
 
 ______________________________________________________________________
 
@@ -718,3 +719,55 @@ production fix quietly retargeted at staging neither reaches production nor
 gets versioned (`hotfix/*` is what CI patch-bumps — SDLC.md §5). Sub-tasks are
 exempt: a sub-task's base is its parent's branch, which carries the parent's
 prefix rather than a long-lived branch name.
+
+## 14. The `jsw.sh` command — the web app's API
+
+Where a project is managed by the jira-sdlc web app, a coding assistant's session
+drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `instance.sh`): run the
+executor and the reviewer, wait on their asks and ends, read their reports and
+costs, answer their question cards, work the backlog, follow the app's events.
+It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
+exit codes. It calls the app's REST API only (never its database, a run's stream
+file or Dagster), and no skill calls it.
+
+- **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
+  command. Every call first reads `GET status/version/` and stops (exit `7`) when
+  the app's API or events version isn't the one this `jsw` speaks.
+- **Identity**: `jsw login --code <start code>` trades a start code (the app's
+  Settings → Agents) for the agent session's bearer token, kept `0600` in
+  `${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.json` (a `0700` folder);
+  `JSW_TOKEN` overrides it. The token is never printed. What the session may do is
+  its scopes', and the app refuses the rest with its reason.
+
+```
+jsw [--url URL] <command>
+
+  login --code CODE · logout · whoami · version
+  status [--project SLUG]                    GET active/
+  issue KEY                                  GET issues/KEY/work/
+  run executor|reviewer KEY [--note FILE] [--revise|--fresh] [--profile NAME]
+                                             POST projects/<slug>/instances/<id>/runs/, or …/runs/<run>/revise/
+  run show RUN · runs cost RUN…              GET runs/RUN/ (and prices/ for the window's K)
+  wait RUN… [--until ask|end|change] [--timeout D] [--after N]
+                                             the long-poll, GET events/?wait=
+  ask answer ASK (--option LABEL… | --recommended)
+                                             POST projects/<slug>/runs/<run>/asks/ASK/answer/ (questions only)
+  backlog list|add|show|triage, backlog request list|show|make|edit|discard|plan   --project SLUG (or JSW_PROJECT)
+  events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N] [--follow]
+  merge KEY                                  POST issues/KEY/merge/ (merge by policy)
+```
+
+- **A run with a previous session.** `run` without `--revise` or `--fresh`, when the
+  issue's latest run of that kind ended with a session, is refused (exit `5`) with
+  the choice on stdout: whether its cache is still warm, what resuming it would cost
+  and what a fresh run would. `--revise` needs a `--note`.
+- **`wait`** wakes on any change of the runs named (a run's status, a new ask, an
+  ask's answer), never because an ask is already pending; `--until ask` on a new
+  ask or a run's end, `--until end` on a run's end, which an ended run gives at once.
+  Its answer's `after` is the next wait's `--after`, so nothing between two waits is
+  missed. A timeout is exit `0` with `"woke": "timeout"`.
+- **`ask answer`** answers a question card only: a permission card is the user's,
+  refused before it is sent.
+- Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
+  `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
+  Tests: `jsw.test.sh`, against a stub server.
