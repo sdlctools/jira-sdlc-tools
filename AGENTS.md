@@ -261,7 +261,8 @@ bash scripts/check-ensure-local-env.sh [--ports]
 # project's own .jst/, a named profile, the machine default), that a partial
 # set, an owner mismatch or an open (0644) profile is refused with no fallback,
 # that a worktree gets no token with a profile, and the migration (dry run
-# writes nothing; --apply changes only a matching project). Scratch
+# writes nothing; --apply changes only a matching project), and gh's
+# pr merge refusal without JSW_LANDING (JSW-44). Scratch
 # XDG_CONFIG_HOME, dummy values, a fake gh. Run it after touching
 # _jst_config, gh, jira, ensure_local_env, statuscheck's env_* / credentials
 # rows, or jst-credentials.sh. --ports adds the win/ ports (needs pwsh).

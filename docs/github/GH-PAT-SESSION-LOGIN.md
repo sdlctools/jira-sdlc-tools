@@ -77,12 +77,13 @@ It takes any `gh` arguments and passes them, `gh`'s output and its exit code
 through unchanged. It finds `.jst/jira-sdlc-tools.local.env` from the project
 root, so it works the same from a linked worktree and from inside a member
 submodule, and reads the one `GITHUB_PAT_TOKEN` line from it (the file is
-parsed, never sourced: it also holds the Jira role tokens). It adds two errors
-of its own, both on stderr prefixed `jst-gh:`:
+parsed, never sourced: it also holds the Jira role tokens). It adds three errors
+of its own, all on stderr prefixed `jst-gh:`:
 
 | exit | meaning |
 | -- | -- |
 | `4` | `GITHUB_PAT_TOKEN` is unset — `gh`'s own "authentication required" code. **Never** a fallback to the stored `gh` session: that is whoever logged `gh` in last, possibly for another project. |
+| `5` | `pr merge` without `JSW_LANDING` set (JSW-44): merges go through the web app (`jsw merge`), whose landing queue sets `JSW_LANDING=<landing id>` for its own merge only, after checking the reviewer's approval, CI and the project's merge setting. This guards against mistakes, not a hostile caller: anyone can set the variable. |
 | `127` | `gh` itself isn't installed |
 
 The skills call it for every `gh` command they make, and `repos.sh` (which opens
