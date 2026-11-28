@@ -13,6 +13,8 @@
 #   7. a worktree gets no token when the project uses a profile;
 #   8. the migration's dry run changes nothing, and --apply changes only the
 #      project whose credentials equal a profile's.
+#   9. gh.sh refuses `pr merge` unless the web app's landing queue runs it
+#      (JSW_LANDING set, JSW-44), and lets every other command through.
 # Plus, on every output: no value of any dummy credential is ever printed.
 #
 # Scratch everything: projects in $TMPDIR, XDG_CONFIG_HOME pointing at a
@@ -86,6 +88,7 @@ case "${GH_TOKEN:-}" in
   *) who=other ;;
 esac
 [ "$*" = "api user --jq .login" ] && { echo "$who"; exit 0; }
+case "$*" in "pr merge "*|"pr -R "*" merge "*) echo "fake gh: merged as $who"; exit 0 ;; esac
 echo "fake gh: not faked: $*" >&2; exit 1
 EOF
 chmod +x "$LAB/bin/gh"
@@ -239,6 +242,26 @@ is "  …and so does its worktree" "$(ghwho "$LAB/roots/match-wts/w1")" acme-pro
 out=$(keep "$(bash "$P/jst-credentials.sh" migrate --roots "$LAB/roots" 2>&1)")
 has "  a second run sees it as done" "$out" "already names profile acme"
 
+# --- 9. pr merge only from the landing queue ------------------------------------------
+echo "9. gh.sh refuses pr merge unless the landing queue runs it (JSW_LANDING)"
+# ghrun <dir> <gh arguments…> — gh.sh's stderr+stdout, then its exit code, with JSW_LANDING as the caller has it.
+ghrun() { local d=$1; shift; ( cd "$LAB/$d" && bash "$P/gh.sh" "$@" 2>&1; echo "rc=$?" ); }
+out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr merge 7 -R acme/app --merge)")
+has "  a run calling gh.sh pr merge itself is refused" "$out" "jst-gh: gh pr merge refused: merges go through the app (jsw merge)"
+has "  …exit 5" "$out" "rc=5"
+case "$out" in *"fake gh"*) no "  …gh never runs (it did: $out)" ;; *) ok "  …gh never runs" ;; esac
+out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr -R acme/app merge 7)")
+has "  the repo flag before merge is refused too" "$out" "rc=5"
+out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/plain" pr merge 7)")
+has "  refused before the credentials are read" "$out" "rc=5"
+out=$(keep "$(JSW_LANDING=12 ghrun own pr merge 7 -R acme/app --merge)")
+has "  with JSW_LANDING (the landing queue's merge) gh runs, with the project's PAT" "$out" "fake gh: merged as own"
+has "  …exit 0" "$out" "rc=0"
+out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr view merge)")
+has "  a branch named merge isn't a merge" "$out" "fake gh: not faked: pr view merge"
+out=$(keep "$(JSW_LANDING= ghrun own pr merge 7)")
+has "  an empty JSW_LANDING is none" "$out" "rc=5"
+
 # --- no value is ever printed ------------------------------------------------------------
 echo "no output above holds a credential value"
 if grep -qE 'dummy-(own|acme|dflt|other)-(JIRA|GITHUB)_[A-Z_]*TOKEN' "$ALL_OUT"; then
@@ -258,6 +281,18 @@ if [ -n "$PORTS" ]; then
       b=$( (cd "$LAB/$d" && STATUSCHECK_FORCE_OS=linux pwsh -NoProfile -File "$W/statuscheck.ps1" --role executor 2>/dev/null) | grep -E '^\| (env_local|env_local_ignored|credentials) \|')
       is "  statuscheck rows: $d" "$b" "$a"
     done
+    for args in "pr merge 7 -R acme/app --merge" "pr -R acme/app merge 7" "pr view merge"; do
+      # shellcheck disable=SC2086  # each case is several gh arguments
+      a=$( (cd "$LAB/own" && env -u JSW_LANDING bash "$P/gh.sh" $args 2>&1; echo "rc=$?") )
+      # shellcheck disable=SC2086
+      b=$( (cd "$LAB/own" && env -u JSW_LANDING pwsh -NoProfile -File "$W/gh.ps1" $args 2>&1; echo "rc=$?") )
+      is "  gh: $args, no JSW_LANDING" "$b" "$a"
+    done
+    a=$( (cd "$LAB/own" && JSW_LANDING=12 bash "$P/gh.sh" pr merge 7 2>&1; echo "rc=$?") )
+    b=$( (cd "$LAB/own" && JSW_LANDING=12 pwsh -NoProfile -File "$W/gh.ps1" pr merge 7 2>&1; echo "rc=$?") )
+    is "  gh: pr merge with JSW_LANDING" "$b" "$a"
+    a=$( (cd "$LAB/own" && env -u JSW_LANDING pwsh -NoProfile -Command ". '$W/gh.ps1'; Invoke-JstGh pr merge 7 2>&1; \"rc=\$LASTEXITCODE\"" 2>&1) )
+    has "  Invoke-JstGh refuses pr merge too" "$a" "rc=5"
     # ensure_local_env.ps1's profile branch: a worktree of a profile project.
     printf 'WORKTREES_DIR=%s\nJST_CREDENTIALS = acme\nGITHUB_PAT_TOKEN =\n' "$LAB/wts" | local_env "$LAB/named"
     git -C "$LAB/named" worktree add -q "$LAB/wts/ps" -b feature/XX-9-a

@@ -14,13 +14,22 @@
 # (JST-331 — the JST-146 per-request pattern, applied to gh).
 #
 # Pass-through contract: gh's arguments, stdout, stderr and exit code are gh's
-# own. The wrapper adds two errors of its own, both on stderr as "jst-gh: …":
+# own. The wrapper adds three errors of its own, all on stderr as "jst-gh: …":
 #   127 — gh (GitHub CLI) is not installed
 #   4   — no GITHUB_PAT_TOKEN: unset, or the credentials can't be resolved (a
 #         partial set, a missing or open profile, an owner mismatch) — gh's own
 #         "authentication required" code.
 #         Never a fall back to gh's stored session: that is whichever account
 #         logged in last, possibly for another project.
+#   5   — `pr merge` without JSW_LANDING (JSW-44): merges go through the web
+#         app's landing queue, which sets JSW_LANDING=<landing id> for its own
+#         merge only. A skill run, a session or a script that merges a PR by
+#         itself is refused before gh runs, so it can't skip the reviewer's
+#         approval, the CI and the merge-by-policy setting the app checks.
+#         The threat model is mistakes, not a hostile caller: anyone can set
+#         the variable, and `gh api` can still reach the merge endpoint. A PR
+#         merged on GitHub by hand is detected by the app instead ("merged
+#         outside the app").
 #
 # PowerShell twin: ../win/gh.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Docs:
@@ -29,6 +38,26 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh"
+
+# is_pr_merge <gh arguments> — `pr merge`: the subcommand after `pr`, past the
+# repo flag `pr` takes before it (`gh pr -R o/r merge 5`).
+is_pr_merge() {
+  [ "${1:-}" = pr ] || return 1
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -R|--repo) [ $# -ge 2 ] || return 1; shift 2 ;;
+      -R*|--repo=*) shift ;;
+      merge) return 0 ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+if is_pr_merge "$@" && [ -z "${JSW_LANDING:-}" ]; then
+  printf '%s\n' "jst-gh: gh pr merge refused: merges go through the app (jsw merge), whose landing queue runs it with JSW_LANDING set" >&2
+  exit 5
+fi
 
 command -v gh >/dev/null 2>&1 || {
   printf '%s\n' "jst-gh: gh (GitHub CLI) is not installed — https://cli.github.com" >&2; exit 127; }
