@@ -282,6 +282,12 @@ bash scripts/check-repos.sh [--ports]
 # touching instance.sh, _stack.sh or the guide's hooks.
 bash scripts/check-instance.sh
 
+# jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
+# file (0600, keyed by the URL, never printed), the version handshake and wait's
+# wake rule, against a stub server (python3); no app, a scratch XDG_CONFIG_HOME.
+# Run it after touching jsw.sh.
+bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
+
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
 python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
 python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
@@ -439,6 +445,8 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 (`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
+Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app, never called by a skill;
+the app runs where bash does.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the
 diff's reach): real backslash paths / drive letters and CRLF — confirm those on
