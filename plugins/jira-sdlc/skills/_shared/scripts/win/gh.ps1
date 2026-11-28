@@ -10,7 +10,10 @@
 # becomes GH_TOKEN for that one gh process, so nothing global is written and
 # gh's stored login is never a fallback.
 #   127 — gh is not installed · 4 — no GITHUB_PAT_TOKEN (unset, or the
-#   credentials can't be resolved) · else gh's own.
+#   credentials can't be resolved) · 5 — `pr merge` without JSW_LANDING
+#   (JSW-44: merges go through the web app's landing queue, which sets it for
+#   its own merge only; the threat model is mistakes, not a hostile caller, so
+#   gh.sh says why in full) · else gh's own.
 #
 # Two ways in:
 #   run it      — the skills, and anything that wants a child process
@@ -37,6 +40,27 @@ function Get-JstGhToken {
     $val
 }
 
+# Test-JstGhMergeRefused <gh arguments> — `pr merge` (past the repo flag `pr`
+# takes before it: `gh pr -R o/r merge 5`) with no JSW_LANDING set.
+function Test-JstGhMergeRefused {
+    param([string[]]$GhArgs)
+    if ($env:JSW_LANDING) { return $false }
+    if ($GhArgs.Count -lt 1 -or $GhArgs[0] -cne 'pr') { return $false }
+    $i = 1
+    while ($i -lt $GhArgs.Count) {
+        $a = $GhArgs[$i]
+        if ($a -ceq '-R' -or $a -ceq '--repo') {
+            if ($i + 1 -ge $GhArgs.Count) { return $false }
+            $i += 2
+        } elseif ($a.StartsWith('-R') -or $a.StartsWith('--repo=')) {
+            $i += 1
+        } else {
+            return ($a -ceq 'merge')
+        }
+    }
+    $false
+}
+
 # Invoke-JstGh <gh arguments> — gh with this project's PAT, in-process; sets
 # $LASTEXITCODE like a native call. GH_TOKEN is restored afterwards, so it
 # never outlives the one command.
@@ -47,11 +71,11 @@ function Invoke-JstGh {
     # back into the one comma-separated argument `& gh` would have passed.
     $ghArgs = @(foreach ($a in $args) { if ($a -is [array]) { $a -join ',' } else { $a } })
     $tok = ''
-    if (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue) {
+    if ((-not (Test-JstGhMergeRefused $ghArgs)) -and (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
         $tok = Get-JstGhToken
     }
     if (-not $tok) {
-        # Not installed, or no token: the run-mode path below prints the
+        # Refused, not installed, or no token: the run-mode path below prints the
         # message as a native process would, so it lands wherever the caller
         # redirected stderr, and sets the exit code — one source for the text.
         & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'gh.ps1') @ghArgs
@@ -67,6 +91,11 @@ function Invoke-JstGh {
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced: functions only
+
+if (Test-JstGhMergeRefused @(foreach ($a in $args) { "$a" })) {
+    [Console]::Error.WriteLine('jst-gh: gh pr merge refused: merges go through the app (jsw merge), whose landing queue runs it with JSW_LANDING set')
+    exit 5
+}
 
 if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
     [Console]::Error.WriteLine('jst-gh: gh (GitHub CLI) is not installed — https://cli.github.com')
