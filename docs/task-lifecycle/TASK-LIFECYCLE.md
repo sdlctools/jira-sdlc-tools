@@ -16,6 +16,8 @@ flowchart LR
     Kickoff([👤<br/>Phase 0 · Kickoff<br/>Human<br/>invokes /jira-task-assigner]) -->|feature · task · bug| Plan
     Plan([🤖<br/>Phase 1 · Plan<br/>jira-task-assigner<br/>To Do]) -->|create issues<br/>branches<br/>worktrees| Execute([🤖<br/>Phase 2 · Implement<br/>jira-task-executor<br/>In Progress])
     Execute -->|implement<br/>run tests<br/>open PRs| Review([🤖<br/>Phase 3 · Review<br/>jira-task-reviewer<br/>In Review])
+    Execute -.->|QA plan| QA([🤖<br/>QA · optional<br/>jira-task-qa<br/>In Review])
+    QA -.->|QA report| Review
     Review -->|changes requested<br/>back to In Progress| Execute
     Review -->|approved<br/>verdicts posted| Merge([👤<br/>Phase 4 · Merge<br/>Human<br/>Done])
 ```
@@ -41,12 +43,14 @@ flowchart LR
    - confirms the issue is assigned to it, then runs the same discovery healthcheck (`statuscheck.sh --role executor`)
    - runs the project's optional `.jst/bootstrap.sh` hook, and brings the branch up to date
    - implements the issue, runs the tests, commits, pushes, and opens a PR — or updates the existing one on a re-run after a rejection
+   - writes a QA plan (`docs/qa/<KEY>.md`) when the change shows in a browser, or says why not
    - issue moves to *In Review*
+   - **QA (optional)** — `jira-task-qa` follows the plan in Chrome on the issue's instance and writes a report for the reviewer: [QA](QA.md)
 3. **Phase 3 · Review & aggregate approval**\
    skill: `jira-task-reviewer`\
    Jira state: **In Review**
    - runs the same discovery healthcheck (`statuscheck.sh --role reviewer`) before anything else
-   - reviews each PR across six dimensions (correctness, patterns, scope, regressions, tests, hygiene)
+   - reviews each PR across six dimensions (correctness, patterns, scope, regressions, tests, hygiene), plus consistency across a set that spans member repos, and QA when a QA report is given
    - posts its verdict to GitHub and Jira
    - sends rejected issues back to *In Progress*
    - never merges — that stays a human call, and it ends by asking whether to close what it approved

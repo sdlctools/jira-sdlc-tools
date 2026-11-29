@@ -4,8 +4,10 @@ This repo is a private Claude Code plugin **marketplace** that ships one
 plugin, `jira-sdlc` — three coupled skills (`jira-task-assigner`,
 `jira-task-executor`, `jira-task-reviewer`) that plan a feature into Jira
 issues + git worktrees, implement each piece in parallel, and then
-review the set, plus `jst-install`, which sets a project up for them and
-is not part of that lifecycle. Full explanation, architecture diagram, and
+review the set, plus `jira-task-qa`, an optional QA run between the executor
+and the reviewer that follows the executor's QA plan in Chrome (the contract
+the three share is `skills/_shared/qa-plan.md`), and `jst-install`, which
+sets a project up for them and is not part of that lifecycle. Full explanation, architecture diagram, and
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 

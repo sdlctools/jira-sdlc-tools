@@ -371,8 +371,8 @@ context.
         - Yes → once it's in, fold the "run one test" / "run full suite"
           commands into `CLAUDE.md` / `AGENTS.md` so the next session doesn't
           re-derive them.
-        - No → skip the rest of this step, note in the final report that
-          testing was skipped and why, and continue to step 8 (commit).
+        - No → skip 7b–7c, note in the final report that testing was
+          skipped and why, and continue to 7d (the QA plan still applies).
 
     - **7b. Run tests for this change.** If test coverage exists already,
       identify the affected tests; if it doesn't, add the new test(s) to
@@ -394,6 +394,15 @@ context.
       - If an individually re-run test fails again → stop. Report the
         failure and wait for instructions — don't commit, push, or open a
         PR, and don't keep retrying on your own.
+
+    - **7d. Write the QA plan** — the steps `/jira-sdlc:jira-task-qa` follows
+      in a browser, on a cheaper model that has never seen the code. Read
+      `../_shared/qa-plan.md` and write `docs/qa/<KEY>.md` (in the member whose
+      UI it checks) to its format: the instance's URLs, the data each step needs
+      set up, exact clicks and expected text, and a coverage row for every
+      "Done when" criterion. A re-run whose fix changes the UI updates the plan
+      in the same commits. Nothing a browser shows (backend only, docs,
+      scripts) → no plan; step 12 says why.
 
 08. **Commit** — stage the files this change touched explicitly
     (`git add <file>…`, not `-A`, which can sweep in strays), then
@@ -531,7 +540,9 @@ context.
 
 12. **Report back** — branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge
-    order — and the issue's new status. Post this same report
+    order — the issue's new status, and on a line of its own exactly one of
+    `QA plan: <path from the worktree root>` or `QA: none, because <reason>`
+    (7d; a caller queues the QA run from it). Post this same report
     to the user in chat **and** as a single Jira comment: it is the one
     comprehensive **run report**, so don't fragment it (no separate trivial
     "PR opened" comment earlier). Step 10's fix-summary on a re-run isn't a
