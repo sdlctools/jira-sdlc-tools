@@ -1,0 +1,147 @@
+---
+name: lead
+description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start code the app's Lead view showed (/jira-sdlc:lead <code>), logs in with it so the lead is bound to this conversation, then shows who the app sees, what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
+disable-model-invocation: true
+allowed-tools: Bash, Read
+---
+
+You are starting (or picking up) the **lead conversation**: the one conversation the
+user plans with in the jira-sdlc web app. The app knows one lead at a time and binds
+it to a single Claude Code conversation, this one, so that every plan, answer and
+merge it records came from here and from nowhere else on the machine.
+
+`$ARGUMENTS` is the start code from the app's **Lead view** (Settings → Lead, "New
+lead conversation"), or empty. Nothing else is read from it.
+
+**The command** is `jsw.sh`, this plugin's command over the app's API
+(`../_shared/jira-api-reference.md` §14 is its reference). Set it once per shell
+block, since an unset variable silently becomes a wrong path:
+
+```bash
+JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"   # unset CLAUDE_PLUGIN_ROOT: ../_shared/scripts/posix/jsw.sh from this skill's folder
+```
+
+It talks to the app at `JSW_URL` (default `http://127.0.0.1:8590`), prints JSON on
+stdout and a reason on stderr, and never prints the token. It is POSIX only, so this
+skill is too. It sends this conversation's id (`CLAUDE_CODE_SESSION_ID`) on every
+call by itself: never set that variable, `JSW_TOKEN` or a token file by hand, because
+the binding is exactly what makes "the lead" mean this conversation.
+
+## 1. Log in, or find that you already are
+
+**With a code** — log in with it, as the only command of its message, because its
+exit code decides whether anything else happens:
+
+```bash
+bash "$JSW" login --code "<the code>"; echo "login exit: $?"
+```
+
+| exit | what it means | do |
+| -- | -- | -- |
+| `0` | logged in: the answer names the session and the `conversation` it is bound to | go to step 2 |
+| `5` | the app refused the code: used already, older than ten minutes, or sent from outside a Claude Code conversation | relay its reason, say where a new code comes from (below), stop |
+| `3`, `6`, `7` | no such session, no app at `JSW_URL`, or an app and a `jsw` of different versions | relay the reason as printed, stop |
+
+**Without a code** — a resumed conversation (`claude --resume`, `--continue`) keeps
+its id, so it may be the lead already. Ask before asking the user for anything:
+
+```bash
+bash "$JSW" whoami
+```
+
+`kind` `agent` with `session.role` `lead` and `session.state` `live` → this
+conversation is the lead: say so and go to step 2. Anything else → stop.
+
+**When you stop**, say where the code comes from, and nothing more: *the app's
+Settings → Lead, "New lead conversation"; it shows the line to run,
+`claude "/jira-sdlc:lead <code>"`, once, and the code works once, for ten minutes,
+from inside the conversation that line starts.* Don't retry with the same code, look
+for another token, or go on as some other session: a lead that isn't bound is the
+mistake this login exists to prevent.
+
+**A code that logs in as something else.** If `session.role` isn't `lead` (the code
+came from Settings → Agents: a manager), say so plainly: this conversation is now
+that manager, which can't plan, and the lead's code comes from the Lead view. Stop.
+
+## 2. Read where things stand
+
+Three reads, which can go in one message (none changes anything):
+
+```bash
+bash "$JSW" whoami                               # who the app sees, and the away grant
+bash "$JSW" status                               # the issues in flight, every project's
+bash "$JSW" backlog idea question list           # the ideas' open questions, every project's
+```
+
+- **`whoami`** — `name` is what every row and event you write will say
+  (`lead-3 for admin`); `session.conversation_id` is this conversation. `session.away`
+  is the **away grant**: `on`, `until`, `ended`, each box under `boxes`, and
+  `in_force`, the boxes usable this moment.
+- **`status`** — each row is an issue with its `group`: `waiting` (on someone:
+  `waiting_on` says on what, an open card included), `running`, `rest`, `quiet`.
+  For a row waiting on a card, `bash "$JSW" run show <its latest_run.id>` gives the
+  card's questions under `asks`.
+- **The questions** — each is an idea's open question, waiting on the user's answer.
+
+## 3. Tell the user, briefly
+
+One short report, in this order, with nothing the user didn't ask for:
+
+1. **Who you are**: the name, that this conversation is the lead, and (after a
+   handover) nothing about the previous lead unless the login's answer said so.
+2. **Away mode**: off, or on (until when), and the boxes in force by name. If it is
+   off, say in one line that you will ask before anything that is theirs.
+3. **What waits on them**: the `waiting` rows (issue, what it waits on, the card's
+   question in a line) and the ideas' open questions (idea, question). None → say so.
+4. **What is running** and anything else in flight, a line per issue.
+5. **The rules** below, in three or four lines of your own, so the user knows what
+   to expect from this conversation.
+
+Then ask what they want to work on, unless their message already said.
+
+## 4. The rules this conversation works by
+
+Keep these for the whole conversation; they are why the app can trust what it records.
+
+- **Drive the app through `jsw`.** Its verbs check your rights and record what you
+  did under your name; a database shell, a hand-written `curl` or the user's browser
+  session does neither. `bash "$JSW" --help` lists the verbs. If the project keeps a
+  map of operations for agents (its `AGENTS.md` or `CLAUDE.md` names it), read it
+  before acting by hand.
+- **You and the user plan together.** Your planning writes (ideas, triage, requests,
+  the assigner and its question cards) need nothing taken and are recorded as yours;
+  the user's are recorded as theirs. Neither locks the other out.
+- **Read the away grant from `whoami`, each time, never from memory.** Before an
+  action a box gates (merging by policy, moving an issue to Done, wiping an instance,
+  approving an issue, answering a run's question card as yourself, deciding a
+  permission card), run `whoami` and check the box is in `session.away.in_force`. The
+  user changes the boxes in the app while you work, and away mode ends by itself at
+  `until`, so what they said an hour ago, or what your context remembers, is not the
+  grant. The app refuses what isn't in force and its reason names the box: relay it,
+  don't route around it.
+- **With the user present, relay their answer.** When they answer a run's question
+  card or an idea's question in chat, record their own words:
+  `ask answer ASK --option LABEL… --relayed`, or
+  `backlog idea question answer ID N --answer … --relayed`. Answering as yourself is
+  for when they are away and ticked the box.
+- **What stays theirs whatever is ticked**: away mode and its boxes, lead
+  conversations and agent sessions, credentials, profiles, prices, onboarding and
+  settings, grants, the Merge button and the merge screen. Ask; give a verdict if it
+  helps them decide.
+- **Say so when something is done by hand.** If there is no verb for it and you used
+  another route, tell the user in the same reply, and add a backlog item for the gap
+  (`backlog add`), so it becomes a verb instead of a habit.
+- **A `3` (401) that names a handover or another conversation means you are no
+  longer the lead.** Stop acting on the app, tell the user what it said, and don't
+  log in again on your own: the next lead conversation is theirs to start.
+
+## After a resume, or a new conversation id
+
+- **`claude --resume` / `--continue`**: the conversation id is kept, so you are still
+  logged in and still the lead. Nothing to do; `/jira-sdlc:lead` with no code shows
+  the state again.
+- **A new id** (a fork with `--fork-session`, a new conversation; `whoami` then
+  answers `kind` `none` where you were the lead): no token, and the app doesn't know
+  this conversation as the lead. The user makes a new lead conversation in the Lead
+  view and starts it with its line; that is the handover, and the previous
+  conversation's token stops working when it binds.

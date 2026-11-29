@@ -3,9 +3,11 @@
 #
 # No app, no database, no network: a small Python server on 127.0.0.1 answers the
 # endpoints jsw calls with canned rows, records each request (method, path, query,
-# body, Authorization) for the asserts, and takes new events from the test
-# (POST /stub/emit) so the long-poll waits can be woken. A scratch XDG_CONFIG_HOME
-# keeps the token file away from the real one. Run it after touching jsw.sh.
+# body, Authorization, X-Jsw-Conversation) for the asserts, and takes new events from
+# the test (POST /stub/emit) so the long-poll waits can be woken. A scratch
+# XDG_CONFIG_HOME keeps the token files away from the real ones, and
+# CLAUDE_CODE_SESSION_ID is the test's own (a run from inside Claude Code has one).
+# Run it after touching jsw.sh.
 #
 # Usage:  bash jsw.test.sh
 # Exit 0 — all checks passed.   Exit 1 — one or more checks failed.
@@ -98,6 +100,7 @@ class H(BaseHTTPRequestHandler):
         raw = self.rfile.read(n).decode() if n else ""
         body = json.loads(raw) if raw else None
         auth = self.headers.get("Authorization") or ""
+        conv = self.headers.get("X-Jsw-Conversation") or ""
         p, m = url.path, self.command
         if p.startswith("/stub/"):
             if p == "/stub/last":
@@ -107,20 +110,38 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, CONFIG)
             if p == "/stub/emit":
                 return self.send(201, event(body["type"], body["subject_type"], body["subject_id"], body.get("payload", {})))
-        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth})
+        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv})
         token = auth[7:] if auth.startswith("Bearer ") else ""
         if p == "/status/version/":   # no auth, as the app's
             if CONFIG["api"] is None:
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
             return self.send(200, {"api": CONFIG["api"], "events": CONFIG["events"]})
-        if token and token != "tok-1":
+        # tok-1: a manager's, bound to no conversation. tok-lead: the lead's, bound to the one that exchanged it.
+        if token and token not in ("tok-1", "tok-lead"):
             return self.send(401, {"error": "unknown agent token"})
+        if token == "tok-lead" and conv != CONFIG.get("lead"):
+            return self.send(401, {"error": f"lead-1 is bound to conversation {CONFIG.get('lead')}: this call comes "
+                                            f"from {'conversation ' + conv if conv else 'no conversation'}"})
         if p == "/api/v1/agent/exchange/":
-            if (body or {}).get("code") == "good":
-                return self.send(201, {"token": "tok-1", "session": {"id": 1, "label": "lead-1", "state": "live"}})
+            code = (body or {}).get("code")
+            if code == "good":
+                return self.send(201, {"token": "tok-1", "session": {"id": 1, "label": "manager-1", "state": "live",
+                                                                     "conversation_id": conv}})
+            if code == "lead":
+                if not conv:
+                    return self.send(403, {"error": "a lead conversation's code is exchanged from inside its Claude "
+                                                    "Code conversation, which this call doesn't name"})
+                CONFIG["lead"] = conv
+                return self.send(201, {"token": "tok-lead", "session": {"id": 2, "label": "lead-1", "state": "live",
+                                                                        "conversation_id": conv}})
             return self.send(403, {"error": "this start code isn't valid (each works once)"})
         if p == "/api/v1/agent/me/":
-            return self.send(200, {"kind": "agent", "name": "lead-1 for admin"} if token else
+            if token == "tok-lead":
+                return self.send(200, {"kind": "agent", "name": "lead-1 for admin", "session": {
+                    "label": "lead-1", "role": "lead", "conversation_id": conv,
+                    "away": {"on": True, "until": None, "ended": False, "in_force": ["merge"],
+                             "boxes": {"merge": True, "permission": False}}}})
+            return self.send(200, {"kind": "agent", "name": "manager-1 for admin"} if token else
                              {"kind": "none", "name": "anonymous", "session": None})
         if m == "POST" and not token:
             return self.send(403, {"error": "staff session required"})
@@ -151,6 +172,14 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, run) if run else self.send(404, {"error": f"no run {mm[1]}"})
         if p == "/api/v1/projects/p/runs/11/asks/7/answer/":
             return self.send(200, {**QUESTION, "status": "answered", "answers": body.get("answers")})
+        if p == "/api/v1/projects/p/runs/11/asks/8/answer/":   # a permission card: the lead's under its away box
+            if token != "tok-lead":
+                return self.send(403, {"error": "manager-1 can't answer a permission card: that is the user's"})
+            return self.send(200, {**PERMISSION, "status": "allowed" if body.get("allow") else "denied"})
+        if p == "/api/v1/projects/p/issues/JSW-1/review/approve/":
+            if token != "tok-lead":
+                return self.send(403, {"error": "manager-1 can't approve an issue: that is the user's"})
+            return self.send(201, {"key": "JSW-1", "approved": True})
         if p == "/api/v1/events/":
             wait = int(q.get("wait", 0))
             deadline = time.monotonic() + wait
@@ -191,7 +220,7 @@ for _ in $(seq 1 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
 BASE="http://127.0.0.1:$(cat "$TMP/port")"
 
 export JSW_URL="$BASE" XDG_CONFIG_HOME="$TMP/config"
-unset JSW_TOKEN JSW_PROJECT
+unset JSW_TOKEN JSW_PROJECT CLAUDE_CODE_SESSION_ID   # no conversation, until a test says which
 J() { bash "$JSW_SH" "$@"; }
 last() { curl -s "$BASE/stub/last" | jq -c "$@"; }
 stub() { curl -s -X POST -H 'Content-Type: application/json' --data "$2" "$BASE/stub/$1" >/dev/null; }
@@ -225,13 +254,15 @@ run login --code bad; rc "a bad start code -> 5" 5 $?
 has "its reason is the app's" "isn't valid" "$(cat "$ERR")"
 run login --code good; rc "login -> 0" 0 $?
 TF=$(jq -r .token_file "$OUT")
-eq "the session is printed" "lead-1" "$(jq -r .session.label "$OUT")"
+eq "the session is printed" "manager-1" "$(jq -r .session.label "$OUT")"
 case "$(cat "$OUT")" in *tok-1*) _c no "the token is never printed" ;; *) _c ok "the token is never printed" ;; esac
 eq "the token file is 0600" "600" "$(stat -c %a "$TF")"
 eq "its folder is 0700" "700" "$(stat -c %a "$(dirname "$TF")")"
-eq "the file is keyed by the URL" "http_127.0.0.1_$(cat "$TMP/port").json" "$(basename "$TF")"
+KEY="http_127.0.0.1_$(cat "$TMP/port")"
+eq "outside a conversation the file is the URL's no-conversation one" "$KEY.no-conversation.json" "$(basename "$TF")"
 run whoami; rc "whoami -> 0" 0 $?
 eq "whoami sends the stored token" '"Bearer tok-1"' "$(last .auth)"
+eq "and no conversation outside one" '""' "$(last .conversation)"
 JSW_TOKEN=nope J whoami >/dev/null 2>"$ERR"; rc "JSW_TOKEN wins, and a bad one -> 3" 3 $?
 has "a 401 says how to get a new token" "jsw login --code" "$(cat "$ERR")"
 run logout; rc "logout -> 0" 0 $?
@@ -240,6 +271,57 @@ run whoami; eq "without a token the app sees nobody" "none" "$(jq -r .kind "$OUT
 run run executor JSW-2 --fresh; rc "a write without a token -> 5" 5 $?
 has "the refusal says to log in" "jsw login --code" "$(cat "$ERR")"
 J login --code good >/dev/null
+
+# 2b. a token per conversation, the id on every call (JSW-55) ----------------
+run login --code lead; rc "a lead's code outside a conversation -> 5" 5 $?
+has "the app says where it is exchanged" "from inside its Claude Code conversation" "$(cat "$ERR")"
+CLAUDE_CODE_SESSION_ID="not an id" J whoami >/dev/null 2>"$ERR"; rc "a CLAUDE_CODE_SESSION_ID that isn't an id -> 2" 2 $?
+export CLAUDE_CODE_SESSION_ID=conv-A
+run whoami; eq "a conversation has no token until it logs in (the no-conversation file isn't its)" "none" "$(jq -r .kind "$OUT")"
+eq "yet it says who it is on every call" '"conv-A"' "$(last .conversation)"
+printf '{"url": "%s", "token": "tok-1"}\n' "$BASE" > "$TMP/config/jira-sdlc/jsw/$KEY.json"   # the layout before JSW-55
+run whoami; eq "the old per-URL file is never read as this conversation's" "none" "$(jq -r .kind "$OUT")"
+run login --code lead; rc "the lead's login from its conversation -> 0" 0 $?
+LF=$(jq -r .token_file "$OUT")
+eq "the exchange names the conversation" '"conv-A"' "$(last .conversation)"
+eq "the file is keyed by the URL and the conversation" "$KEY.conv-A.json" "$(basename "$LF")"
+eq "it is 0600" "600" "$(stat -c %a "$LF")"
+eq "the login says which conversation it bound" "conv-A" "$(jq -r .conversation "$OUT")"
+case "$(cat "$OUT")" in *tok-lead*) _c no "the lead's token is never printed" ;; *) _c ok "the lead's token is never printed" ;; esac
+run whoami; rc "whoami as the lead -> 0" 0 $?
+eq "the token and the conversation go on every call" '["Bearer tok-lead","conv-A"]' "$(last -c '[.auth, .conversation]')"
+eq "whoami carries the away grant" '["merge"]' "$(jq -c .session.away.in_force "$OUT")"
+run status; eq "a read says the conversation too" '"conv-A"' "$(last .conversation)"
+CLAUDE_CODE_SESSION_ID=conv-B J whoami >"$OUT" 2>"$ERR"
+eq "another conversation has no token: the app sees nobody" "none" "$(jq -r .kind "$OUT")"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-B J whoami >/dev/null 2>"$ERR"; rc "the lead's token from another conversation -> 3" 3 $?
+has "the app names the bound conversation" "lead-1 is bound to conversation conv-A" "$(cat "$ERR")"
+has "and jsw says where a lead's code comes from" "Settings → Lead" "$(cat "$ERR")"
+( unset CLAUDE_CODE_SESSION_ID; JSW_TOKEN=tok-lead J whoami >/dev/null 2>"$ERR" ); rc "the lead's token from no conversation -> 3" 3 $?
+CLAUDE_CODE_SESSION_ID=conv-B J logout >/dev/null
+[ -e "$LF" ] && _c ok "a logout elsewhere leaves this conversation's token" || _c no "a logout elsewhere leaves this conversation's token"
+[ -e "$TF" ] && _c ok "and the no-conversation one" || _c no "and the no-conversation one"
+
+# 2c. what the lead does under away mode's boxes, and relays -----------------
+run ask answer 8 --allow --note "read only"; rc "the lead decides a permission card (its away box) -> 0" 0 $?
+eq "allow and its note are sent" '{"allow":true,"note":"read only"}' "$(last -c .body)"
+run ask answer 8 --deny; eq "a deny" '{"allow":false}' "$(last -c .body)"
+run ask answer 7 --allow; rc "--allow on a question card -> 5" 5 $?
+run ask answer 8 --allow --deny; rc "--allow and --deny -> 2" 2 $?
+run ask answer 8 --allow --option Yes; rc "--allow with --option -> 2" 2 $?
+run ask answer 7 --option yes --note x; rc "--note without a decision -> 2" 2 $?
+run ask answer 7 --option yes --relayed; rc "ask answer --relayed -> 0" 0 $?
+eq "the user's own answer is marked relayed" '{"answers":[{"id":"q1","pick":["Yes (Recommended)"]}],"relayed":true}' "$(last -c .body)"
+run ask answer 7 --recommended --relayed; rc "--relayed names the user's option, never the recommended -> 2" 2 $?
+run approve JSW-1; rc "approve (its away box) -> 0" 0 $?
+eq "it approves on the issue's project" "POST /api/v1/projects/p/issues/JSW-1/review/approve/" "$(last -r '"\(.method) \(.path)"')"
+run approve; rc "approve without a key -> 2" 2 $?
+run logout; rc "the lead's logout -> 0" 0 $?
+[ -e "$LF" ] && _c no "it removes this conversation's token" || _c ok "it removes this conversation's token"
+unset CLAUDE_CODE_SESSION_ID
+run ask answer 8 --allow; rc "a manager's decision of a permission card -> 5" 5 $?
+has "the app says it is the user's" "that is the user's" "$(cat "$ERR")"
+run approve JSW-1; rc "a manager's approve -> 5" 5 $?
 
 # 3. status, issue ------------------------------------------------------------
 run status; rc "status -> 0" 0 $?
@@ -321,12 +403,13 @@ run ask answer 7 --option no; rc "ask answer --option -> 0" 0 $?
 eq "an option by its label, any case" '["No"]' "$(last -c '.body.answers[0].pick')"
 run ask answer 7 --option yes
 eq "a recommended option without its tag" '["Yes (Recommended)"]' "$(last -c '.body.answers[0].pick')"
+eq "an answer as the agent isn't marked relayed" '["answers"]' "$(last -c '.body | keys')"
 run ask answer 7 --option maybe; rc "an option it doesn't have -> 5" 5 $?
 has "the refusal lists the options" "Yes (Recommended) | No" "$(cat "$ERR")"
 run ask answer 7 --option No --option Yes; rc "more options than questions -> 2" 2 $?
 run ask answer 7; rc "neither --option nor --recommended -> 2" 2 $?
-run ask answer 8 --recommended; rc "a permission card -> 5" 5 $?
-has "it is the user's" "permission card" "$(cat "$ERR")"
+run ask answer 8 --recommended; rc "a permission card answered as a question -> 5" 5 $?
+has "it says how one is decided, and whose it is" "--allow or --deny, by the user" "$(cat "$ERR")"
 run ask answer 9 --recommended; rc "an ask that doesn't exist -> 4" 4 $?
 
 # 8. backlog --------------------------------------------------------------------

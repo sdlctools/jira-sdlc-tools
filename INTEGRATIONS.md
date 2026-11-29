@@ -41,6 +41,10 @@ Before opening a platform's doc, use the table above to tell which family your p
 
 `jira-task-qa` (the optional QA run between the executor and the reviewer) drives a browser through **Claude in Chrome**, Claude Code's Chrome extension: its tools (`mcp__claude-in-chrome__*`) exist only in a Claude Code session started with `--chrome` (or `claude -p --chrome` headless), with Chrome running and the extension connected. No other client on the table above has them, and the skill names no other browser tool, so on those clients skip QA: the reviewer reviews as before when no QA report is given. The executor's QA plan (`docs/qa/<KEY>.md`) is plain Markdown, so a person can follow it by hand on any client. See [QA](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/task-lifecycle/QA.md).
 
+## `lead` is Claude Code only
+
+`lead` (`/jira-sdlc:lead <code>`, for a project managed by the jira-sdlc web app) binds the app's lead to one conversation by its id, which is `CLAUDE_CODE_SESSION_ID`: Claude Code sets it in the session's shell, and `jsw.sh` sends it on every call. Another client doesn't set it, so a lead's start code is refused there by the app (a lead is one conversation, and that client's call names none). `jsw.sh` itself still works on such a client for a manager's session, bound to no conversation. It is POSIX only, as `jsw.sh` is.
+
 ## Locating the shared scripts — `CLAUDE_PLUGIN_ROOT`
 
 The three skills invoke their shared helper scripts through
