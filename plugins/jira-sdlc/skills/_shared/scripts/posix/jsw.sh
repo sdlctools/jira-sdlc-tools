@@ -9,11 +9,19 @@
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
-# Identity:  `jsw login --code <start code>` trades a start code (Settings → Agents) for
-#            the agent session's bearer token, kept 0600 in
-#            ${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.json (a 0700 folder),
-#            one per app URL. JSW_TOKEN, when set, is used instead. Without a token the
-#            reads still work; every write is refused by the app.
+# Identity:  `jsw login --code <start code>` trades a start code (Settings → Agents; the
+#            lead's from Settings → Lead) for the agent session's bearer token, kept 0600 in
+#            ${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json
+#            (a 0700 folder): one per app URL and Claude Code conversation (JSW-55).
+#            The conversation is CLAUDE_CODE_SESSION_ID, which Claude Code sets in its
+#            shell; jsw sends it on every call (X-Jsw-Conversation), the app binds the
+#            session to it at the login and refuses the token from any other, so another
+#            conversation, a headless run or a plain terminal never acts as this one.
+#            Without it (a plain terminal, another assistant) the file is
+#            <the URL>.no-conversation.json and the session is bound to none: a manager
+#            or a station only, a lead's code is refused there. JSW_TOKEN, when set, is
+#            used instead of the file (still from this conversation). Without a token
+#            the reads still work; every write is refused by the app.
 # Handshake: every call first reads GET status/version/ and stops when the app's API or
 #            events version isn't the one this command speaks (exit 7).
 #
@@ -44,9 +52,11 @@ usage() {
   cat >&2 <<'EOF'
 usage: jsw.sh [--url URL] <command>
 
-  login --code CODE                     trade a start code for this app's token (kept 0600)
-  logout                                forget this app's token
-  whoami                                who the app sees: {kind, name, session}
+  login --code CODE                     trade a start code for this conversation's token (kept
+                                        0600); a lead's code binds the lead to this conversation
+  logout                                forget this conversation's token for this app
+  whoami                                who the app sees: {kind, name, session}; a lead's
+                                        session.away is its away grant (on, until, in_force)
   version                               this command's and the app's API and events versions
   status [--project SLUG]               the issues in flight (GET active/)
   issue KEY                             an issue's whole picture (GET issues/KEY/work/)
@@ -58,8 +68,14 @@ usage: jsw.sh [--url URL] <command>
   wait RUN… [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
                                         ends; D as 90, 90s, 10m, 2h (default 10m)
-  ask answer ASK (--option LABEL… | --recommended)
-                                        answer a question card: one --option per question
+  ask answer ASK (--option LABEL… | --recommended) [--relayed]
+                                        answer a question card: one --option per question;
+                                        --relayed: the user's own answer, given in chat
+  ask answer ASK (--allow | --deny) [--note TEXT]
+                                        decide a permission card: the lead's only under away
+                                        mode's box, else the user's (the app refuses)
+  approve KEY                           approve an issue on its review: the lead's only under
+                                        away mode's box, else the user's
   backlog list|add|show|triage …        --project SLUG (or JSW_PROJECT); see below
   backlog request list|show|make|edit|discard|plan …
   backlog idea list|add|show|edit|status|promote …
@@ -75,9 +91,10 @@ backlog:
   show ID · triage ID
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
-  request plan ID [--profile NAME]      queues the assigner: the lead seat's (plan scope)
+  request plan ID [--profile NAME]      queues the assigner: the lead conversation's (plan scope)
 
-backlog idea (the stage before the backlog; writes are the plan scope's, as triage):
+backlog idea (the stage before the backlog; writes are the plan scope's, as triage: the lead
+conversation's, with no seat to take):
   idea list [--status S[,S…]] [--q TEXT]
   idea add --title T [--words W | --words-file F] [--body-file F] [--source S] [--ref R]…
            [--conversation ID|SESSION_ID] [--moment M]
@@ -102,10 +119,23 @@ EOF
 
 # ─── config, token ──────────────────────────────────────────────────────────
 
+# The Claude Code conversation this shell belongs to ("" outside one): what the token file is keyed by, and what
+# every call says (JSW-55). An id the app would refuse is refused here.
+_conversation() {
+  local id="${CLAUDE_CODE_SESSION_ID:-}"
+  [ -z "$id" ] && return 0
+  [[ "$id" =~ ^[A-Za-z0-9._-]{1,80}$ ]] \
+    || die "$EX_USAGE" "CLAUDE_CODE_SESSION_ID isn't a conversation id (up to 80 letters, digits, dots, dashes, underscores)"
+  printf '%s' "$id"
+}
+
+# One file per app URL and conversation; outside a conversation, the URL's no-conversation file. The file of
+# the layout before JSW-55 (<the URL>.json, one per URL) is never read: it was every conversation's.
 _token_file() {
-  local key
+  local key conv
   key=$(printf '%s' "$URL" | sed 's#://#_#; s#[^A-Za-z0-9._-]#_#g')
-  printf '%s/jira-sdlc/jsw/%s.json' "${XDG_CONFIG_HOME:-$HOME/.config}" "$key"
+  conv=$(_conversation) || exit $?
+  printf '%s/jira-sdlc/jsw/%s.%s.json' "${XDG_CONFIG_HOME:-$HOME/.config}" "$key" "${conv:-no-conversation}"
 }
 
 _ready() {   # [nohandshake]
@@ -118,10 +148,13 @@ _ready() {   # [nohandshake]
   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-body.XXXXXX")
   trap 'rm -f "$RESP_FILE" "$HDR_FILE" "$BODY_FILE"' EXIT
   _TOKEN="${JSW_TOKEN:-}"
-  local f; f=$(_token_file)
+  local f conv
+  conv=$(_conversation) || exit $?
+  f=$(_token_file) || exit $?
   if [ -z "$_TOKEN" ] && [ -f "$f" ]; then _TOKEN=$(jq -r '.token // empty' "$f" 2>/dev/null); fi
   : > "$HDR_FILE"
-  [ -n "$_TOKEN" ] && printf 'Authorization: Bearer %s\n' "$_TOKEN" > "$HDR_FILE"
+  [ -n "$_TOKEN" ] && printf 'Authorization: Bearer %s\n' "$_TOKEN" >> "$HDR_FILE"
+  [ -n "$conv" ] && printf 'X-Jsw-Conversation: %s\n' "$conv" >> "$HDR_FILE"
   [ "${1-}" = nohandshake ] || _handshake
 }
 
@@ -163,7 +196,7 @@ _is_json() { jq -e . "$RESP_FILE" >/dev/null 2>&1; }
 _fail() {
   local why; why=$(_reason)
   [ -n "$why" ] || why="HTTP $HTTP_CODE"
-  [ "$1" = "$EX_AUTH" ] && why="$why (a new start code from Settings → Agents, then jsw login --code …)"
+  [ "$1" = "$EX_AUTH" ] && why="$why (ask the user for a start code: Settings → Agents, or for the lead a new lead conversation in Settings → Lead; then jsw login --code …)"
   [ "$HTTP_CODE" = 403 ] && [ -z "$_TOKEN" ] && why="$why (no token: jsw login --code …)"
   [ -n "${_QUIET:-}" ] || printf 'jsw: %s\n' "$why" >&2
   return "$1"
@@ -228,24 +261,30 @@ _newest_id() {
 
 # ─── identity ───────────────────────────────────────────────────────────────
 
+# The exchange carries this conversation's id as every call does (X-Jsw-Conversation, _ready): the app binds the
+# session to it. The token it answers is this conversation's file, whatever JSW_TOKEN held.
 cmd_login() {
-  local code="" f dir tmp
+  local code="" f dir tmp conv
   while [ $# -gt 0 ]; do case "$1" in --code) code="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac; done
   [ -n "$code" ] || usage
+  conv=$(_conversation) || exit $?
   _call POST /api/v1/agent/exchange/ "$(jq -nc --arg c "$code" '{code: $c}')"
-  f=$(_token_file); dir=$(dirname "$f")
+  f=$(_token_file) || exit $?; dir=$(dirname "$f")
   ( umask 077; mkdir -p "$dir" ) || die "$EX_ERR" "can't make $dir"
   chmod 700 "$dir"
   tmp=$(umask 077; mktemp "$dir/.login.XXXXXX") || die "$EX_ERR" "can't write in $dir"
-  jq --arg u "$URL" '{url: $u, token: .token, session: .session}' "$RESP_FILE" > "$tmp" && chmod 600 "$tmp" && mv "$tmp" "$f" \
-    || { rm -f "$tmp"; die "$EX_ERR" "can't write $f"; }
-  jq --arg f "$f" '{session: .session, token_file: $f}' "$RESP_FILE"
+  jq --arg u "$URL" --arg c "$conv" '{url: $u, conversation: $c, token: .token, session: .session}' "$RESP_FILE" > "$tmp" \
+    && chmod 600 "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; die "$EX_ERR" "can't write $f"; }
+  jq --arg f "$f" --arg c "$conv" '{session: .session, conversation: $c, token_file: $f}' "$RESP_FILE"
 }
 
+# Only this conversation's token: another conversation's file is its own.
 cmd_logout() {
-  local f; f=$(_token_file)
+  local f conv
+  conv=$(_conversation) || exit $?
+  f=$(_token_file) || exit $?
   rm -f "$f"
-  jq -n --arg u "$URL" --arg f "$f" '{logged_out: $u, token_file: $f}'
+  jq -n --arg u "$URL" --arg c "$conv" --arg f "$f" '{logged_out: $u, conversation: $c, token_file: $f}'
 }
 
 # ─── runs ───────────────────────────────────────────────────────────────────
@@ -391,16 +430,28 @@ cmd_ask() {
   [ "${1-}" = answer ] || usage; shift
   [ $# -ge 1 ] || usage
   local id="$1"; shift; _int ASK "$id"
-  local recommended=0 options=() run slug ask answers n
+  local recommended=0 options=() run slug ask answers n relayed=0 decide="" note="" kind
   while [ $# -gt 0 ]; do
     case "$1" in
       --option)      [ $# -ge 2 ] || usage; options+=("$2"); [ $# -ge 2 ] || usage; shift 2 ;;
       --recommended) recommended=1; shift ;;
+      --relayed)     relayed=1; shift ;;
+      --allow)       [ -z "$decide" ] || usage; decide=true; shift ;;
+      --deny)        [ -z "$decide" ] || usage; decide=false; shift ;;
+      --note)        [ $# -ge 2 ] || usage; note="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
-  { [ "$recommended" = 1 ] && [ ${#options[@]} -eq 0 ]; } || { [ "$recommended" = 0 ] && [ ${#options[@]} -ge 1 ]; } \
-    || die "$EX_USAGE" "give --option LABEL (one per question) or --recommended"
+  if [ -n "$decide" ]; then
+    [ "$recommended" = 0 ] && [ ${#options[@]} -eq 0 ] && [ "$relayed" = 0 ] \
+      || die "$EX_USAGE" "--allow or --deny decides a permission card: no --option, --recommended or --relayed with it"
+  else
+    [ -z "$note" ] || die "$EX_USAGE" "--note goes with --allow or --deny"
+    { [ "$recommended" = 1 ] && [ ${#options[@]} -eq 0 ]; } || { [ "$recommended" = 0 ] && [ ${#options[@]} -ge 1 ]; } \
+      || die "$EX_USAGE" "give --option LABEL (one per question) or --recommended; --allow or --deny for a permission card"
+    # The user's own answer is the options they named: "the recommended one" is the agent's choice, not theirs.
+    [ "$relayed" = 1 ] && [ "$recommended" = 1 ] && die "$EX_USAGE" "--relayed records the user's own answer: name it with --option"
+  fi
   _call GET "/api/v1/events/?subject=RunAsk:$id&types=ask.created&limit=1"
   run=$(jq -r '.results[0].payload.run // empty' "$RESP_FILE")
   slug=$(jq -r '.results[0].project_slug // empty' "$RESP_FILE")
@@ -408,9 +459,17 @@ cmd_ask() {
   _call GET "/api/v1/runs/$run/"
   ask=$(jq -c --argjson i "$id" 'first(.asks[] | select(.id == $i)) // empty' "$RESP_FILE")
   [ -n "$ask" ] || die "$EX_NOTFOUND" "no ask $id in run $run"
-  [ "$(jq -r .kind <<<"$ask")" = question ] \
-    || die "$EX_REFUSED" "ask $id is a permission card: answering it is the user's"
+  kind=$(jq -r .kind <<<"$ask")
   [ "$(jq -r .status <<<"$ask")" = pending ] || die "$EX_REFUSED" "ask $id is $(jq -r .status <<<"$ask"), not pending"
+  if [ -n "$decide" ]; then
+    # A permission card: the user's, or the lead's under away mode's box. The app decides which, with its reason.
+    [ "$kind" = permission ] || die "$EX_REFUSED" "ask $id is a question card: answer it with --option or --recommended"
+    _call POST "/api/v1/projects/$(_enc "$slug")/runs/$run/asks/$id/answer/" \
+      "$(jq -nc --argjson a "$decide" --arg n "$note" '{allow: $a} + (if $n == "" then {} else {note: $n} end)')"
+    _out; return
+  fi
+  [ "$kind" = question ] \
+    || die "$EX_REFUSED" "ask $id is a permission card: it is decided with --allow or --deny, by the user (or the lead under away mode's box)"
   if [ "$recommended" = 1 ]; then
     answers=$(jq -c '[.questions[] | {id, pick: [first(.options[] | select(.label | test("\\(recommended\\)"; "i")) | .label)]}]' <<<"$ask")
     n=$(jq -r '[.[] | select(.pick == [])] | map(.id) | join(", ")' <<<"$answers")
@@ -429,7 +488,19 @@ cmd_ask() {
     [ -z "$n" ] || die "$EX_REFUSED" "ask $id: $n"
     answers=$(jq -c 'map({id, pick})' <<<"$answers")
   fi
-  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$run/asks/$id/answer/" "$(jq -nc --argjson a "$answers" '{answers: $a}')"
+  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$run/asks/$id/answer/" \
+    "$(jq -nc --argjson a "$answers" --argjson r "$relayed" '{answers: $a} + (if $r == 1 then {relayed: true} else {} end)')"
+  _out
+}
+
+# ─── approve (JSW-55): the user's, or the lead's under away mode's box ──────
+
+cmd_approve() {
+  [ $# -eq 1 ] || usage
+  local slug
+  _call GET "/api/v1/issues/$(_enc "$1")/work/"
+  slug=$(jq -r '.project.slug' "$RESP_FILE")
+  _call POST "/api/v1/projects/$(_enc "$slug")/issues/$(_enc "$1")/review/approve/" '{}'
   _out
 }
 
@@ -739,7 +810,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|backlog|events|merge) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|backlog|events|merge) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -761,6 +832,7 @@ case "$cmd" in
   runs)    cmd_runs "$@" ;;
   wait)    cmd_wait "$@" ;;
   ask)     cmd_ask "$@" ;;
+  approve) cmd_approve "$@" ;;
   backlog) cmd_backlog "$@" ;;
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;
