@@ -34,8 +34,9 @@ can't decide how statuscheck itself is run. It takes a required `--role reviewer
   single-step track it is a standalone issue with no sub-tasks.
 - `$ARGUMENTS`, when non-empty, is free-form notes about this run (focus
   areas, constraints, context) — fold them into the review criteria (3c); a
-  re-review request in them also overrides 3a's already-approved skip. Never
-  parsed as an issue key.
+  re-review request in them also overrides 3a's already-approved skip. A
+  `qa-report=<path>` line names a QA report (dimension 8). Never parsed as an
+  issue key.
 - `<PARENT-BRANCH>` = the git branch for `<PARENT-KEY>`, always named
   `feature/<PARENT-KEY>-<slug>` or `hotfix/<PARENT-KEY>-<slug>`.
 - `<BASE_BRANCH>` = whatever `<PARENT-BRANCH>` itself should merge into.
@@ -50,17 +51,11 @@ can't decide how statuscheck itself is run. It takes a required `--role reviewer
   `<STATUS_IN_REVIEW>`; the rest are silently ignored — the executor
   transitions them when ready.
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root, and every script path below
-  hangs off it. If it isn't set (a non-Claude client), resolve the root
-  yourself, in order: (1) this skill's own directory — given at the top of the
-  loaded SKILL.md, or the folder containing it — so the scripts are at
-  `../_shared/scripts/posix/` relative to it (correct on every platform); (2) if
-  you can't derive that, probe the platform's default skills locations —
-  project-root `.agent/skills/`, `.agents/skills/`, `.codex/skills/`,
-  `.opencode/skills/`, `.claude/skills/`, `.grok/skills/`, the home global
-  `~/.claude/skills/`, or the path named in the platform's config
-  (`kilo.jsonc`, `settings.json`, `config.toml`). `jira.sh` and every other
-  script the steps call live there; see INTEGRATIONS.md → "Locating the shared
-  scripts".
+  hangs off it. Unset (a non-Claude client) → resolve it from this skill's own
+  directory (given at the top of the loaded SKILL.md): the scripts are at
+  `../_shared/scripts/posix/` relative to it on every platform. If even that
+  isn't derivable, INTEGRATIONS.md → "Locating the shared scripts" lists each
+  platform's skills locations.
 - **Jira access is the `jira.sh` / `jira.ps1` client**
   (`../_shared/jira-api-reference.md` §9), **GitHub access is `gh.sh` /
   `gh.ps1`** — any `gh` arguments, run with this project's PAT for that one
@@ -451,6 +446,10 @@ except where a dimension itself carves out an exception (dimension 3 does):
    docs say which interfaces cross repos — and no repo the change needs is
    missing. Decide the merge order (what's depended on merges first) and
    state it in the report.
+8. **QA** — only with a QA report (a `qa-report=` line, or one the human
+   names): judge the plan as well as the report, as `../_shared/qa-plan.md`
+   §8 says. A `fail` is a finding to weigh, not an automatic rejection; a
+   `couldn't perform` is no failure; QA's clicking is never redone.
 
 ### 3d. Execute verdict immediately
 
@@ -736,7 +735,5 @@ instead.
 
 Reference: `../_shared/jira-api-reference.md` is the operational + REST
 reference — the `jira.sh` command surface, confirmed issue types, and
-git/branch conventions this skill depends on. The `.jst/jira-sdlc-tools.env`
-(team-shared) and `.jst/jira-sdlc-tools.local.env` (machine-specific) files
-under the project root have this repo's specific values for every `<TOKEN>`
-used above.
+git/branch conventions this skill depends on; `../_shared/project-config.md`
+describes every `<TOKEN>` used above.
