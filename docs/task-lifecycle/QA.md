@@ -67,8 +67,10 @@ The note takes four optional `key=value` lines: `plan=` (another plan path), `ev
 `previous=` with `since=` for a rerun after a revision, which repeats only the steps the
 diff since that commit touches and the ones that didn't pass, and carries the rest over.
 
-The report's last line is its marker, which a caller (the jira-sdlc web app runs QA
-headless) reads as the outcome:
+The report is the run's final message and `report.md` in the evidence folder, the same
+text, on every ending: the folder is made first, so an early stop (a failed healthcheck, no
+plan, nothing to check) leaves a `report.md` too. Its last line is its marker, which a
+caller (the jira-sdlc web app runs QA headless) reads as the outcome:
 
 | marker | means |
 | -- | -- |

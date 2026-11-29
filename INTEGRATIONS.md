@@ -63,8 +63,10 @@ often unset; there each skill resolves the root itself, in order:
    (`kilo.jsonc`, `settings.json`, `config.toml`). Match whichever tree this
    `SKILL.md` was loaded from.
 
-Each skill carries this same resolution in its own `CLAUDE_PLUGIN_ROOT` note, so
-a client that never loads this hub doc still has the fallback inline.
+Every skill carries rule 1 in its own `CLAUDE_PLUGIN_ROOT` note, so a client that
+never loads this hub doc still has the default inline. `jira-task-assigner` and
+`jst-install` carry rule 2's list as well; `jira-task-executor`, `jira-task-reviewer`
+and `jira-task-qa` carry only rule 1 and point here for the rest.
 
 ## Adding a new platform
 

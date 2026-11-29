@@ -12,7 +12,9 @@ and you don't need to: the plan says what to open, what to do and what to expect
 **What you never do**, because the reviewer relies on this run being a witness and not
 a participant: edit code or the plan, judge the design or the diff, commit, push, or
 post to Jira or GitHub. A step that can't be done as written is `couldn't perform`,
-never a step of your own instead.
+never a step of your own instead. **The browser is Claude in Chrome and nothing else**:
+never Playwright MCP or any other browser tool, and nothing installed for this run (a
+new dependency is the user's call, not a QA run's).
 
 The plan's format, the note's lines, the report and its marker are the contract in
 **`../_shared/qa-plan.md`**: read it before step 2, and fill its report template rather
@@ -50,8 +52,23 @@ than composing your own. The sections named `§n` below are that file's.
   stop included: `QA INCOMPLETE 0/0: <reason>` when you stop before the plan is read. A
   headless caller reads the outcome from it, and a near-miss reads as no marker.
 
-- **Save the report before you end**: `<evidence>/report.md` holds the same text as
-  your final message, marker included.
+- **Save the report before you end, on every ending**: `<evidence>/report.md` holds the
+  same text as your final message, marker included. An early ending (a healthcheck stop,
+  no plan, `QA NOT NEEDED`, the instance down) writes it too: its header line, one line
+  saying why, and the marker. A caller reads the outcome from that file.
+
+## 0. The evidence folder, before anything else
+
+So that every ending has a `report.md`, make the folder first: the note's `evidence=`, else
+a new one keyed on the branch's issue key (`unknown` when the branch has none):
+
+```bash
+K=$(git branch --show-current | sed -nE 's#^(feature|hotfix)/([A-Z][A-Z0-9]*-[0-9]+)-.*#\2#p')
+E="${TMPDIR:-/tmp}/jira-task-qa/${K:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"   # or the note's evidence=
+mkdir -p "$E" && echo "evidence=$E"
+```
+
+Keep only §7's files in it.
 
 ## 1. Healthcheck
 
@@ -73,7 +90,7 @@ STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "$S/statuscheck.sh" --rol
 `gh_*` and `current_pr` don't concern this run (it posts nothing to GitHub): a FAIL
 there is said in the report, not a stop. A stop is `QA INCOMPLETE 0/0: <the row and its remedy>`. Otherwise state what the rows above read before your next call.
 
-## 2. The issue, the plan, the evidence folder
+## 2. The issue and the plan
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
@@ -88,10 +105,6 @@ criteria, whatever the heading: one per bullet). Then the plan: the note's `plan
   report (§3): a `QA: none, because <reason>` line → `QA NOT NEEDED: <reason>`, and
   end. Neither → `QA INCOMPLETE 0/0: no QA plan at <the paths you looked at>`, and end.
 - **The plan says `QA: none, because <reason>`** → `QA NOT NEEDED: <reason>`, and end.
-
-The evidence folder: the note's `evidence=`, else
-`${TMPDIR:-/tmp}/jira-task-qa/<KEY>-$(date -u +%Y%m%dT%H%M%SZ)/`. Create it
-(`mkdir -p`), and keep only §7's files in it.
 
 ## 3. Coverage first, then what to run
 
@@ -164,10 +177,11 @@ Rules that hold throughout:
 
 - **No secret on screen.** Before a screenshot, look at what it would show: a token, a
   password, a key or a secrets form's value → no screenshot, and the step is
-  `couldn't perform: it would show a secret`.
+  `<n>. couldn't perform — it would show a secret — evidence: none`.
 - **No browser dialogs**: don't click what raises a confirm or alert unless the plan says
   to; one that blocks the page ends the browser part (the remaining steps are
-  `couldn't perform: a browser dialog blocked the page`, and say a person must dismiss it).
+  `<n>. couldn't perform — a browser dialog blocked the page — evidence: none`, and say
+  a person must dismiss it).
 - **Stay in the plan**: no other pages, no exploring. Errors from the tools two or three
   times on one step → `couldn't perform` with the error, and move on.
 
@@ -185,7 +199,7 @@ cd "<evidence>" && F=$(ls step-*.jpg step-*.png 2>/dev/null | sort -V) && [ -n "
 ```
 
 Then the report (§6's template, every section): the coverage table with its gaps, one line
-per step in the exact form `<n>. pass|fail|couldn't perform — … — evidence: …`, the
+per step in the exact form `<n>. pass|fail|couldn't perform — … — evidence: <files, or none>`, the
 evidence line, and the marker last, chosen by §6's table (`FAILED` wins, then
 `INCOMPLETE`). Write it to `<evidence>/report.md` with the Write tool, and end with the
 same text as your final message: nothing after the marker line.

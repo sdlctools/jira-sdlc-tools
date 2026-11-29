@@ -77,7 +77,7 @@ sequenceDiagram
         opt the repo has no test layer at all
             Executor->>User: install a runner and the test deps now?<br/>(its own task — not the executor's call to make for them)
             User-->>Executor: yes → fold both commands into CLAUDE.md · AGENTS.md<br/>no → skip testing
-            Note right of Executor: declined → skip the rest of step 7, say so in the report,<br/>and go straight to step 8. This is the one path that commits untested
+            Note right of Executor: declined → skip 7b–7c, say so in the report,<br/>and go on to 7d (the QA plan). This is the one path that commits untested
         end
         Executor->>Executor: Step 7b — run each affected test alone, then the whole suite<br/>Step 7c — a suite failure is re-run individually before it counts
         Note right of Executor: still failing on the individual re-run → stop & ask, no commit/push/PR
@@ -174,9 +174,10 @@ sequenceDiagram
   `package.json` scripts, `Makefile` targets or CI config when only half of
   it is written down. If the repo has **no test layer at all**, installing
   one is its own task and not the executor's call: it asks. Declining is a
-  real path with a real consequence — the rest of step 7 is skipped, the
-  report has to say testing was skipped and why, and the run commits
-  untested. That is the only path here that reaches step 8 without 7b/7c.
+  real path with a real consequence — 7b and 7c are skipped, the report
+  has to say testing was skipped and why, and the run commits untested.
+  That is the only path here that reaches 7d (the QA plan, which still
+  applies) and step 8 without 7b/7c.
 - **The QA plan is its own step (7d)** — when the change shows in a browser,
   the executor writes `docs/qa/<KEY>.md` for `jira-task-qa`, a cheaper model
   that has never seen the code: exact URLs, clicks and expected text, the data

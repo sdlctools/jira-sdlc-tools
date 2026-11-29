@@ -129,10 +129,14 @@ or no readable previous `report.md` → a full run, said in the report.
 
 ## 6. The QA report (contract)
 
-The QA run's final message and `<evidence>/report.md` are the same text:
+The QA run's final message and `<evidence>/report.md` are the same text, **on every
+ending**: the skill makes the evidence folder before anything else, so `report.md` exists
+after an early ending too (a healthcheck stop, no plan, `QA NOT NEEDED`, an instance that
+didn't come up). A caller can always read the outcome from `<evidence>/report.md`'s last
+line. An early ending's report is its header line, one line saying why, and the marker.
 
 ```markdown
-# QA report: <KEY> — <plan path> @ <short sha of the repo holding the plan>
+# QA report: <KEY> — <plan path, or "no plan"> @ <short sha of the repo holding the plan>
 
 Instance <N>: <frontend URL> · <full run | rerun since <sha>: steps 2, 5 rerun, the rest carried>
 
@@ -149,6 +153,7 @@ Instance <N>: <frontend URL> · <full run | rerun since <sha>: steps 2, 5 rerun,
 2. fail — expected "<expected>", saw "<seen>" — evidence: step-2-1.jpg, console.txt
 3. couldn't perform — <the reason: the element wasn't there, the page didn't load> — evidence: step-3-1.jpg
 4. pass — carried from <previous dir>: <what it saw then> — evidence: step-4-1.jpg
+5. couldn't perform — it would show a secret — evidence: none
 
 ## Evidence
 
@@ -157,8 +162,10 @@ Instance <N>: <frontend URL> · <full run | rerun since <sha>: steps 2, 5 rerun,
 QA FAILED 1/4: step 2 expected "<expected>", saw "<seen>"
 ```
 
-Each step line is exactly `<n>. pass|fail|couldn't perform — <what was seen, or the reason> — evidence: <file names>`.
-A `removed` step gets no line. Then **one marker line, last**, with `<n>` the plan's
+Each step line is exactly `<n>. pass|fail|couldn't perform — <what was seen, or the reason> — evidence: <file names, or none>`,
+with `—` (space, em dash, space) between its three parts, every time it is quoted. A step
+with no evidence file (a step that couldn't be performed before anything showed, the
+secret case) says `evidence: none`. A `removed` step gets no line. Then **one marker line, last**, with `<n>` the plan's
 step count, `removed` steps not counted (0 when no plan was read), and nothing after it:
 
 | marker | when |
@@ -190,7 +197,8 @@ In the evidence folder, nothing else:
 - `report.md`: the report.
 
 **No secret in the evidence**: no screenshot of a token, a password, a key or a secrets
-form's value. A step that would show one is `couldn't perform: it would show a secret`.
+form's value. A step that would show one is
+`<n>. couldn't perform — it would show a secret — evidence: none`.
 
 ## 8. The reviewer's note (contract) and how it reads the report
 

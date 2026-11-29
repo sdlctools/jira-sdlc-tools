@@ -371,8 +371,8 @@ context.
         - Yes → once it's in, fold the "run one test" / "run full suite"
           commands into `CLAUDE.md` / `AGENTS.md` so the next session doesn't
           re-derive them.
-        - No → skip the rest of this step, note in the final report that
-          testing was skipped and why, and continue to step 8 (commit).
+        - No → skip 7b–7c, note in the final report that testing was
+          skipped and why, and continue to 7d (the QA plan still applies).
 
     - **7b. Run tests for this change.** If test coverage exists already,
       identify the affected tests; if it doesn't, add the new test(s) to
