@@ -37,6 +37,10 @@ Before opening a platform's doc, use the table above to tell which family your p
 
 > **One platform spans a third axis.** NVIDIA NIM is *native-spec* for skills wiring (Mechanism A), but introduces a separate, orthogonal concern — the model endpoint itself. NIM serves an OpenAI-compatible API, so an Anthropic-compatible **model proxy** (fcc, Router9, or a self-run gateway) must sit between Claude Code and NIM. That proxy is transport, not a skills mechanism — the skills reader is still Claude Code — see [`NVIDIA-NIM.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/STEP-BY-STEP-INSTALLATION/coding-assistant/non-claude-clients/NVIDIA-NIM.md) for why a proxy is required and exactly what it does and does not touch.
 
+## `jira-task-qa` is Claude Code only
+
+`jira-task-qa` (the optional QA run between the executor and the reviewer) drives a browser through **Claude in Chrome**, Claude Code's Chrome extension: its tools (`mcp__claude-in-chrome__*`) exist only in a Claude Code session started with `--chrome` (or `claude -p --chrome` headless), with Chrome running and the extension connected. No other client on the table above has them, and the skill names no other browser tool, so on those clients skip QA: the reviewer reviews as before when no QA report is given. The executor's QA plan (`docs/qa/<KEY>.md`) is plain Markdown, so a person can follow it by hand on any client. See [QA](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/task-lifecycle/QA.md).
+
 ## Locating the shared scripts — `CLAUDE_PLUGIN_ROOT`
 
 The three skills invoke their shared helper scripts through

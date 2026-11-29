@@ -53,6 +53,12 @@ Three skills, three jobs:
 | `jira-task-executor` | Once per leaf issue, inside its worktree | Implements: branch/worktree setup, Jira status transition, investigation, implementation, tests, commit, push, PR. |
 | `jira-task-reviewer` | Once, on the parent issue | Reviews: iterates over each In Review sub-task PR, approves or requests changes per-PR (continuing past rejections), posts findings to Jira, and reviews the aggregate parent PR. Never merges anything — all merges are manual. |
 
+Between the executor and the reviewer, an optional QA run:
+
+| Skill | Runs | Does |
+| -- | -- | -- |
+| `jira-task-qa` | After the executor, in the issue's worktree, when its run report names a `QA plan:` | Follows the executor's QA plan (`docs/qa/<KEY>.md`) in Chrome through Claude in Chrome, on the issue's instance: checks the plan covers every acceptance criterion, records each step as pass, fail or couldn't perform with screenshots and a GIF, and ends with a report and a `QA PASSED` / `FAILED` / `INCOMPLETE` / `NOT NEEDED` marker the reviewer reads. Never edits code or posts anywhere. Claude Code only (`--chrome`). See [QA](https://kantorv.github.io/jira-sdlc-tools/docs/task-lifecycle-qa). |
+
 A fourth skill sits outside that lifecycle and runs before it:
 
 | Skill | Runs | Does |
@@ -77,6 +83,9 @@ hand from [Configuration](#configuration) — then:
 # cd into each worktree it creates, run this in each one (no key —
 # derived from that worktree's branch):
 /jira-sdlc:jira-task-executor
+
+# optional, when the executor's report names a QA plan (Chrome with Claude in Chrome):
+claude -p --chrome --allowedTools 'mcp__claude-in-chrome__*' '/jira-sdlc:jira-task-qa'
 
 # once the sub-task PRs are up, cd into the parent worktree:
 /jira-sdlc:jira-task-reviewer
@@ -337,6 +346,8 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │   │   └── SKILL.md
         │   ├── jira-task-reviewer/
         │   │   └── SKILL.md
+        │   ├── jira-task-qa/
+        │   │   └── SKILL.md                 # follows the executor's QA plan in Chrome, reports for the reviewer
         │   ├── jst-install/
         │   │   └── SKILL.md                 # guided first-time setup — run once, before the other three
         │   ├── jst-survey/
@@ -346,6 +357,7 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │   └── _shared/
         │       ├── jira-api-reference.md    # direct REST API — verified curl examples
         │       ├── project-config.md        # ← reference: describes each .env variable
+        │       ├── qa-plan.md               # the QA plan, the QA report and its markers (executor, QA, reviewer)
         │       ├── stack/                   # the stack contract, writing guide, patterns, example, survey method
         │       ├── templates/
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue

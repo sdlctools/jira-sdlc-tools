@@ -81,6 +81,7 @@ sequenceDiagram
         end
         Executor->>Executor: Step 7b — run each affected test alone, then the whole suite<br/>Step 7c — a suite failure is re-run individually before it counts
         Note right of Executor: still failing on the individual re-run → stop & ask, no commit/push/PR
+        Executor->>Executor: Step 7d — write the QA plan, docs/qa/<KEY-A>.md (exact steps, a coverage row per criterion)<br/>or nothing when no browser shows the change (the report says why)
         Executor->>GIT: Step 8 — commit (staged explicitly) • Step 9 — push -u origin
         GIT-->>Executor: branch pushed
         Executor->>Executor: Step 10 — read the healthcheck's current_pr row<br/>(never a fresh gh pr list — a filter that misses returns [], not an error)
@@ -95,8 +96,8 @@ sequenceDiagram
             Note right of Executor: gh fails here (repo permissions · network) → report the error and still<br/>hand back the compare URL so the user can open the PR by hand
         end
         Executor->>JIRA: Step 11 — transition → In Review<br/>(likewise skipped when already there — by now the work is<br/>committed and pushed, so a hard stop here would be the worst place to take one)
-        Executor->>JIRA: Step 12 — post the one run-report comment (PR URL, branch, status)
-        Executor-->>User: Step 12 — report (PR URL, branch, status)
+        Executor->>JIRA: Step 12 — post the one run-report comment (PR URL, branch, status, QA line)
+        Executor-->>User: Step 12 — report (PR URL, branch, status, "QA plan: path" or "QA: none, because …")
         Note right of Executor: Done is never set here — a sub-task waits for its PR to be merged<br/>into the parent branch, a single-step issue for the merge into the base.<br/>A reject sends the issue back to In Progress and this whole flow re-runs
         deactivate Executor
     and additional leaf (same flow, in parallel)
@@ -176,6 +177,12 @@ sequenceDiagram
   real path with a real consequence — the rest of step 7 is skipped, the
   report has to say testing was skipped and why, and the run commits
   untested. That is the only path here that reaches step 8 without 7b/7c.
+- **The QA plan is its own step (7d)** — when the change shows in a browser,
+  the executor writes `docs/qa/<KEY>.md` for `jira-task-qa`, a cheaper model
+  that has never seen the code: exact URLs, clicks and expected text, the data
+  each step needs, and a coverage row for every acceptance criterion. It is
+  committed with the change, and the run report names it on a line of its own
+  (`QA plan: <path>`, or `QA: none, because <reason>`). See [QA](QA.md).
 - **Uniform path** — the healthcheck confirms the worktree, then the
   executor brings its branch current, commits, pushes, opens (or updates) a
   PR (GIT), transitions to *In Review* (JIRA), and posts its run-report
