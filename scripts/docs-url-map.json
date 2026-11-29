@@ -258,6 +258,10 @@
       "slug": "/task-lifecycle-merge-conflicts",
       "sidebar_position": 5
     },
+    "docs/task-lifecycle/QA.md": {
+      "slug": "/task-lifecycle-qa",
+      "sidebar_position": 6
+    },
     "docs/process/SDLC.md": {
       "slug": "/sdlc",
       "sidebar_position": 1
