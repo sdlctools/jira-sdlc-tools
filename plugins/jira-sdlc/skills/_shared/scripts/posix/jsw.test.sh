@@ -205,9 +205,21 @@ class H(BaseHTTPRequestHandler):
             return self.send(201 if m == "POST" else 200, {"ok": True, "method": m, "path": p, "body": body})
         if re.fullmatch(r"/api/v1/issues/[^/]+/merge/", p):
             return self.send(404, "<h1>Not Found</h1>", "text/html")
+        if p == "/api/v1/recap/":   # JSW-56
+            if q.get("session") == "nobody":
+                return self.send(404, {"error": "no session nobody"})
+            if q.get("as") == "markdown":
+                return self.send(200, {"markdown": "# Recap: lead-1 for admin\n\n## Handover\n**Missing**: lead-1 ended without a handover.\n"})
+            return self.send(200, {"window": {"session": q.get("session")}, "handover": {"state": "missing"}, "query": q})
+        if p == "/api/v1/agent/lead/instructions/":
+            return self.send(200, {"version": 3, "text": "- rule 'one'\n- $HOME stays", "by": "admin", "versions": []})
+        if p == "/api/v1/agent/lead/handover/" and m == "PUT":
+            if token != "tok-lead":
+                return self.send(403, {"error": "manager-1 is a manager: a handover is the lead conversation's"})
+            return self.send(200, {"session": "lead-1", "handover": {"version": 1, "how": "lead", "text": body["text"]}})
         return self.send(500, "<h1>stub: no route</h1>", "text/html")
 
-    do_GET = do_POST = do_PATCH = handle_any
+    do_GET = do_POST = do_PATCH = do_PUT = handle_any
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(sys.argv[1], "w") as f:
@@ -515,6 +527,37 @@ eq "it prints each new event on a line" "instance.state" "$(jq -r .type "$OUT")"
 # 10. merge (JSW-44) ----------------------------------------------------------
 run merge JSW-1; rc "merge before JSW-44 -> 5" 5 $?
 has "it says merge by policy isn't here yet" "JSW-44" "$(cat "$ERR")"
+
+# 11. the recap and the lead's start (JSW-56) --------------------------------
+export CLAUDE_CODE_SESSION_ID=conv-A   # the lead's conversation (2b), logged in again
+J login --code lead >/dev/null
+run recap --session lead-1 --since 2026-11-29T10:00Z --issue JSW-1; rc "recap -> 0" 0 $?
+eq "recap reads GET recap/ with each filter" '"GET /api/v1/recap/"' "$(last -c '"\(.method) \(.path)"')"
+eq "the filters are sent as given" '{"session":"lead-1","since":"2026-11-29T10:00Z","issue":"JSW-1"}' "$(last -c .query)"
+eq "it prints the JSON" "missing" "$(jq -r .handover.state "$OUT")"
+run recap --conversation c-1 --project p --until 2026-11-30 --markdown; rc "recap --markdown -> 0" 0 $?
+eq "--markdown asks for it" '"markdown"' "$(last -c .query.as)"
+has "and prints the Markdown itself" "## Handover" "$(cat "$OUT")"
+eq "not as JSON" "# Recap: lead-1 for admin" "$(head -1 "$OUT")"
+run recap --session nobody; rc "an unknown session -> 4" 4 $?
+run recap --since; rc "a filter without its value -> 2" 2 $?
+run recap --everything; rc "an unknown filter -> 2" 2 $?
+run lead instructions; rc "lead instructions -> 0" 0 $?
+eq "they are the app's" 3 "$(jq -r .version "$OUT")"
+run lead instructions --text; eq "--text prints the text alone" "- rule 'one'
+- \$HOME stays" "$(cat "$OUT")"
+printf 'The user wants blue.\nNext: the header, "quoted" and $HOME.\n' > "$TMP/brief.md"
+run lead handover --body-file "$TMP/brief.md"; rc "lead handover as the lead -> 0" 0 $?
+eq "it PUTs the brief, byte for byte" '{"text":"The user wants blue.\nNext: the header, \"quoted\" and $HOME."}' "$(last -c .body)"
+eq "with the lead's token and conversation" '["PUT","Bearer tok-lead","conv-A"]' "$(last -c '[.method, .auth, .conversation]')"
+printf 'from stdin' | J lead handover --body-file - >"$OUT" 2>"$ERR"; rc "the brief from stdin -> 0" 0 $?
+eq "stdin's brief" '"from stdin"' "$(last -c .body.text)"
+run lead handover --text "x" --body-file "$TMP/brief.md"; rc "two briefs -> 2" 2 $?
+run lead handover --text "   "; rc "an empty brief -> 2" 2 $?
+run lead handover; rc "no brief -> 2" 2 $?
+run lead frobnicate; rc "an unknown lead verb -> 2" 2 $?
+( unset CLAUDE_CODE_SESSION_ID; J lead handover --text "x" >/dev/null 2>"$ERR" ); rc "a manager's handover is refused -> 5" 5 $?
+has "the app's reason is relayed" "the lead conversation's" "$(cat "$ERR")"
 
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

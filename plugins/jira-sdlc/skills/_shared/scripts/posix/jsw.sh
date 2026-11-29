@@ -4,8 +4,9 @@
 # A coding assistant's session drives jira-sdlc through the web app with this, as the
 # skills drive Jira with jira.sh: it runs the executor and the reviewer, waits on their
 # asks and ends, reads their reports and costs, answers their question cards, works the
-# backlog and its ideas (JSW-54: the stage before it, and their questions) and follows the
-# app's events. It never reads the database, a run's stream file
+# backlog and its ideas (JSW-54: the stage before it, and their questions), follows the
+# app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
+# brief and standing instructions. It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -83,6 +84,16 @@ usage: jsw.sh [--url URL] <command>
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id]
          [--include sync] [--limit N] [--follow [--timeout D]]
   merge KEY                             merge by policy, through the app's landing queue
+  recap [--since T] [--until T] [--session LABEL|ID] [--conversation ID] [--issue KEY]
+        [--project SLUG] [--markdown]   what happened in a window, gathered by the app from its
+                                        records (no model): events with their authors, runs,
+                                        commits, PRs, Jira moves, the conversation's last turns;
+                                        a lead's handover brief, or why it is missing. T: ISO 8601
+  lead instructions [--text]            the user's standing instructions for the lead (version,
+                                        text); --text prints the text alone
+  lead handover (--body-file F | --text T)
+                                        the live lead writes its handover brief (a new version);
+                                        any other session is refused
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -783,6 +794,54 @@ cmd_events() {
   done
 }
 
+# ─── recap and the lead's start (JSW-56) ────────────────────────────────────
+
+cmd_recap() {
+  local q="" k markdown=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --markdown) markdown=1; shift ;;
+      --since|--until|--session|--conversation|--issue|--project)
+        [ $# -ge 2 ] || usage; k="${1#--}"; q="$q&$k=$(_enc "$2")"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  if [ "$markdown" = 1 ]; then
+    _call GET "/api/v1/recap/?as=markdown$q"
+    jq -r '.markdown' "$RESP_FILE"
+  else
+    _call GET "/api/v1/recap/?${q#&}"
+    _out
+  fi
+}
+
+cmd_lead() {
+  local verb="${1-}"; shift || true
+  case "$verb" in
+    instructions)
+      local text=0
+      while [ $# -gt 0 ]; do case "$1" in --text) text=1; shift ;; *) usage ;; esac; done
+      _call GET /api/v1/agent/lead/instructions/
+      if [ "$text" = 1 ]; then jq -r '.text' "$RESP_FILE"; else _out; fi ;;
+    handover)
+      local brief="" given=0
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        [ "$given" = 0 ] || die "$EX_USAGE" "one brief: --body-file F or --text T"
+        case "$1" in
+          --body-file) brief=$(_read_file "$2") || exit $? ;;
+          --text)      brief="$2" ;;
+          *) usage ;;
+        esac
+        given=1; shift 2
+      done
+      [ -n "$(printf '%s' "$brief" | tr -d '[:space:]')" ] || die "$EX_USAGE" "lead handover needs the brief: --body-file F (- for stdin) or --text T"
+      _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --arg t "$brief" '{text: $t}')"
+      _out ;;
+    *) usage ;;
+  esac
+}
+
 # ─── merge (JSW-44) ─────────────────────────────────────────────────────────
 
 cmd_merge() {
@@ -810,7 +869,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|backlog|events|merge) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|backlog|events|merge|recap|lead) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -836,4 +895,6 @@ case "$cmd" in
   backlog) cmd_backlog "$@" ;;
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;
+  recap)   cmd_recap "$@" ;;
+  lead)    cmd_lead "$@" ;;
 esac

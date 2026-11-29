@@ -71,7 +71,8 @@ And one for a project managed by the jira-sdlc web app:
 
 | Skill | Runs | Does |
 | -- | -- | -- |
-| `lead` | Once per lead conversation, with the start code the app's Lead view shows: `claude "/jira-sdlc:lead <code>"` | Starts the lead conversation, the one conversation the user plans with: logs in with `jsw.sh` so the app binds the lead to this Claude Code conversation (and ends the previous lead: the handover), then shows who the app sees, the away grant (what the user lets the lead do while away), the issues in flight and what waits on the user, and states the rules it works by. Claude Code only, POSIX only. |
+| `lead` | Once per lead conversation, with the line the app's Lead view shows: `claude --plugin-dir … --append-system-prompt '<instructions>' '/jira-sdlc:lead <code>` + the previous lead's recap `'` | Starts the lead conversation, the one conversation the user plans with: logs in with `jsw.sh` so the app binds the lead to this Claude Code conversation (and ends the previous lead: the handover), reads the previous lead's recap again from the app (its handover brief, or why it is missing), then shows who the app sees, the away grant (what the user lets the lead do while away), the issues in flight and what waits on the user, and states the rules it works by. Claude Code only, POSIX only. |
+| `handover` | In the live lead conversation, before the user starts the next lead: `/jira-sdlc:handover` | Writes the lead's handover brief into the app (`jsw lead handover`), a new version each time: what only the conversation holds (intent, the user's unrecorded words, what was tried and dropped, the next step), never the facts the app's recap gathers by itself. Its final message is the brief, so the app can also run it headless in a fork of an ended lead's conversation (`mode=late`). Creates no code, starts nothing. Claude Code only, POSIX only. |
 
 ## Quick start
 
@@ -361,7 +362,9 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │   ├── jst-stack/
         │   │   └── SKILL.md                 # builds ./stack from it, tries it, opens a PR
         │   ├── lead/
-        │   │   └── SKILL.md                 # starts the web app's lead conversation: jsw login, the away grant, the state
+        │   │   └── SKILL.md                 # starts the web app's lead conversation: jsw login, the recap, the away grant, the state
+        │   ├── handover/
+        │   │   └── SKILL.md                 # writes the lead's handover brief into the web app (jsw lead handover)
         │   └── _shared/
         │       ├── jira-api-reference.md    # direct REST API — verified curl examples
         │       ├── project-config.md        # ← reference: describes each .env variable

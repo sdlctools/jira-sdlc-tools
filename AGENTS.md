@@ -10,7 +10,8 @@ the three share is `skills/_shared/qa-plan.md`), and `jst-install`, which
 sets a project up for them and is not part of that lifecycle. `lead` (JSW-55)
 is for a project managed by the jira-sdlc web app: it starts the lead
 conversation with the Lead view's start code, through `jsw.sh`, which binds
-the lead to that Claude Code conversation. Full explanation, architecture diagram, and
+the lead to that Claude Code conversation; `handover` (JSW-56) writes the
+outgoing lead's brief into the app for the next one. Full explanation, architecture diagram, and
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
@@ -453,7 +454,7 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
 Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
-does. One skill calls it, `lead` (JSW-55), which is therefore POSIX only too, and says so.
+does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the
 diff's reach): real backslash paths / drive letters and CRLF — confirm those on
