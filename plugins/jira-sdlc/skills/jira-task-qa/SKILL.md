@@ -159,6 +159,15 @@ instance's frontend URL and call `read_console_messages` and `read_network_reque
 there before step 1: they record only from their first call, and can't start on a blank
 tab, so a step-1 load they missed has to be repeated. The extension not connected, or no answer → `QA INCOMPLETE 0/<n>: Claude in Chrome isn't connected`.
 
+**A sign-in the plan needs.** When steps need a signed-in session (the plan's login, or an
+action only a signed-in user has) and your tab isn't signed in, ask the user once with
+`AskUserQuestion` before the first such step, since a password is never yours to read or
+type: header `Sign in`, the question "Steps <list> need a signed-in session at <the
+frontend URL>. Sign in there in this Chrome (the profile Claude in Chrome is connected to),
+then choose 'I signed in'.", options `I signed in` and `Skip the signed-in steps`. The card
+waits on the user in the app. `I signed in` → reload your tab and check it is signed in
+(once more if not, then skip); `Skip`, or no answer → those steps are `couldn't perform — not signed in`.
+
 For each step to run, in order:
 
 1. Do exactly what `Do` says, in your tab.
