@@ -4,7 +4,8 @@
 # A coding assistant's session drives jira-sdlc through the web app with this, as the
 # skills drive Jira with jira.sh: it runs the executor and the reviewer, waits on their
 # asks and ends, reads their reports and costs, answers their question cards, works the
-# backlog and follows the app's events. It never reads the database, a run's stream file
+# backlog and its ideas (JSW-54: the stage before it, and their questions) and follows the
+# app's events. It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -61,6 +62,8 @@ usage: jsw.sh [--url URL] <command>
                                         answer a question card: one --option per question
   backlog list|add|show|triage …        --project SLUG (or JSW_PROJECT); see below
   backlog request list|show|make|edit|discard|plan …
+  backlog idea list|add|show|edit|status|promote …
+  backlog idea question add|answer|withdraw|list …
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id]
          [--include sync] [--limit N] [--follow [--timeout D]]
   merge KEY                             merge by policy, through the app's landing queue
@@ -73,6 +76,24 @@ backlog:
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
   request plan ID [--profile NAME]      queues the assigner: the lead seat's (plan scope)
+
+backlog idea (the stage before the backlog; writes are the plan scope's, as triage):
+  idea list [--status S[,S…]] [--q TEXT]
+  idea add --title T [--words W | --words-file F] [--body-file F] [--source S] [--ref R]…
+           [--conversation ID|SESSION_ID] [--moment M]
+  idea show ID
+  idea edit ID [--title T] [--words W | --words-file F] [--body-file F] [--ref R… | --no-refs]
+           [--depends-on ID,…] [--alternative-to ID,…] [--part-of ID,…]
+                                        a link kind given replaces that kind ('' empties it)
+  idea status ID seed|exploring|shaped|parked|dropped [--reason R]   dropped needs --reason
+  idea promote ID (--item TITLE… | --item-file F)
+                                        F: a JSON list of {title, what?, why?, urgency?, impact?}
+  idea question add ID --text T [--suggestion S | --suggestion-file F]
+  idea question answer ID N (--answer A | --answer-file F) [--relayed]
+                                        --relayed: the user's own words, given in chat (an agent's
+                                        answer is refused without it)
+  idea question withdraw ID N [--reason R]
+  idea question list [--status S]       every project's (open by default); --project keeps one's
 
 A FILE of `-` is stdin.
 EOF
@@ -421,6 +442,10 @@ cmd_backlog() {
     case "$1" in --project) project="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) args+=("$1"); shift ;; esac
   done
   set -- ${args[@]+"${args[@]}"}
+  # Every project's open questions (the "waiting on you" list): no project needed; --project keeps one's.
+  if [ "$verb" = idea ] && [ "${1-}" = question ] && [ "${2-}" = list ]; then
+    shift 2; _idea_questions "$project" "$@"; return
+  fi
   local p; p=$(_project "$project") || exit $?
   local base="/api/v1/projects/$p/backlog"
   case "$verb" in
@@ -455,6 +480,7 @@ cmd_backlog() {
     show)   [ $# -eq 1 ] || usage; _int ID "$1"; _call GET "$base/items/$1/"; _out ;;
     triage) [ $# -eq 1 ] || usage; _int ID "$1"; _call POST "$base/items/$1/triage/" '{}'; _out ;;
     request) _backlog_request "$base" "$@" ;;
+    idea)    _backlog_idea "/api/v1/projects/$p/ideas" "$@" ;;
     *) usage ;;
   esac
 }
@@ -500,6 +526,148 @@ _backlog_request() {
       _call POST "$base/$id/plan/" "$body"; _out ;;
     *) usage ;;
   esac
+}
+
+# ─── ideas (JSW-54): the stage before the backlog ───────────────────────────
+
+# _put BODY KEY VALUE — BODY with KEY set to the string VALUE; a key given twice (--words and --words-file,
+# or one flag repeated) is a usage error, never a silent last-wins.
+_put() {
+  jq -e --arg k "$2" 'has($k)' <<<"$1" >/dev/null && die "$EX_USAGE" "${2//_/-} given twice (a flag, or a flag and its -file)"
+  jq -c --arg k "$2" --arg v "$3" '. + {($k): $v}' <<<"$1"
+}
+
+# _ids KIND LIST JSON — JSON with LIST (comma-separated idea ids, '' for none) added to its KIND list.
+_ids() {
+  jq -c --arg k "$1" --arg v "$2" '.[$k] = ((.[$k] // []) + ($v | split(",") | map(select(length > 0)
+    | if test("^[0-9]+$") then tonumber else error("bad id") end)))' <<<"$3" 2>/dev/null \
+    || die "$EX_USAGE" "--${1//_/-} is a comma list of idea ids (got '$2')"
+}
+
+_backlog_idea() {
+  local base="$1" verb="${2-}"; shift 2 || usage
+  case "$verb" in
+    list)
+      local q="" k
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --status|--q) k="${1#--}"; q="$q&$k=$(_enc "${2-}")"; [ $# -ge 2 ] || usage; shift 2 ;;
+          *) usage ;;
+        esac
+      done
+      _call GET "$base/?${q#&}"; _out ;;
+    show) [ $# -eq 1 ] || usage; _int ID "$1"; _call GET "$base/$1/"; _out ;;
+    add|edit)
+      local id="" body='{}' refs='[]' norefs=0 links='{}' v k
+      if [ "$verb" = edit ]; then [ $# -ge 1 ] || usage; id="$1"; shift; _int ID "$id"; fi
+      while [ $# -gt 0 ]; do
+        if [ "$1" = --no-refs ]; then [ "$verb" = edit ] || usage; norefs=1; shift; continue; fi
+        [ $# -ge 2 ] || usage
+        case "$verb:$1" in
+          *:--title|*:--words|add:--source|add:--moment)
+            body=$(_put "$body" "${1#--}" "$2") || exit $? ;;
+          *:--words-file|*:--body-file)
+            v=$(_read_file "$2") || exit $?
+            k="${1#--}"; body=$(_put "$body" "${k%-file}" "$v") || exit $? ;;
+          *:--ref) refs=$(jq -c --arg v "$2" '. + [$v]' <<<"$refs") ;;
+          add:--conversation)   # a Conversation's id, or a session_id of one of the project's conversations
+            jq -e 'has("conversation")' <<<"$body" >/dev/null && die "$EX_USAGE" "conversation given twice"
+            if [[ "$2" =~ ^[0-9]+$ ]]; then body=$(jq -c --argjson v "$2" '. + {conversation: $v}' <<<"$body")
+            else body=$(jq -c --arg v "$2" '. + {conversation: $v}' <<<"$body"); fi ;;
+          edit:--depends-on|edit:--alternative-to|edit:--part-of)
+            k="${1#--}"; links=$(_ids "${k//-/_}" "$2" "$links") || exit $? ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ "$norefs" = 1 ] && [ "$refs" != "[]" ] && die "$EX_USAGE" "--ref or --no-refs, not both"
+      { [ "$refs" != "[]" ] || [ "$norefs" = 1 ]; } && body=$(jq -c --argjson r "$refs" '. + {refs: $r}' <<<"$body")
+      [ "$links" = '{}' ] || body=$(jq -c --argjson l "$links" '. + {links: $l}' <<<"$body")
+      if [ "$verb" = add ]; then
+        [ -n "$(jq -r '.title // empty' <<<"$body")" ] || die "$EX_USAGE" "idea add needs --title"
+        _call POST "$base/" "$body"
+      else
+        [ "$body" != '{}' ] || die "$EX_USAGE" "idea edit ID needs --title, --words, --body-file, --ref, --no-refs or a link"
+        _call PATCH "$base/$id/" "$body"
+      fi
+      _out ;;
+    status)
+      [ $# -ge 2 ] || usage; local id="$1" to="$2" body; shift 2; _int ID "$id"
+      body=$(jq -nc --arg s "$to" '{status: $s}')
+      while [ $# -gt 0 ]; do
+        case "$1" in --reason) [ $# -ge 2 ] || usage; body=$(_put "$body" reason "$2") || exit $?; shift 2 ;; *) usage ;; esac
+      done
+      _call POST "$base/$id/status/" "$body"; _out ;;
+    promote)
+      [ $# -ge 1 ] || usage; local id="$1" items='[]' f; shift; _int ID "$id"
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --item)      items=$(jq -c --arg t "$2" '. + [{title: $t}]' <<<"$items") ;;
+          --item-file) f=$(_read_file "$2") || exit $?
+                       items=$(jq -c --argjson i "$items" 'if type == "array" and all(.[]; type == "object")
+                                 then $i + . else error("not a list") end' <<<"$f" 2>/dev/null) \
+                         || die "$EX_USAGE" "--item-file is a JSON list of items ({title, what?, why?, urgency?, impact?})" ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ "$items" != '[]' ] || die "$EX_USAGE" "idea promote ID needs an item: --item TITLE or --item-file F"
+      _call POST "$base/$id/promote/" "$(jq -nc --argjson i "$items" '{items: $i}')"; _out ;;
+    question) _idea_question "$base" "$@" ;;
+    *) usage ;;
+  esac
+}
+
+_idea_question() {
+  local base="$1" verb="${2-}"; shift 2 || usage
+  [ $# -ge 1 ] || usage
+  local id="$1" body='{}' v k; shift; _int ID "$id"
+  case "$verb" in
+    add)
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --text|--suggestion) body=$(_put "$body" "${1#--}" "$2") || exit $? ;;
+          --suggestion-file)   v=$(_read_file "$2") || exit $?; body=$(_put "$body" suggestion "$v") || exit $? ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ -n "$(jq -r '.text // empty' <<<"$body")" ] || die "$EX_USAGE" "idea question add ID needs --text"
+      _call POST "$base/$id/questions/" "$body"; _out ;;
+    answer|withdraw)
+      [ $# -ge 1 ] || usage; local n="$1"; shift; _int N "$n"
+      while [ $# -gt 0 ]; do
+        case "$verb:$1" in
+          answer:--relayed) body=$(jq -c '. + {relayed: true}' <<<"$body"); shift; continue ;;
+        esac
+        [ $# -ge 2 ] || usage
+        case "$verb:$1" in
+          answer:--answer)      body=$(_put "$body" answer "$2") || exit $? ;;
+          answer:--answer-file) v=$(_read_file "$2") || exit $?; body=$(_put "$body" answer "$v") || exit $? ;;
+          withdraw:--reason)    body=$(_put "$body" reason "$2") || exit $? ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      if [ "$verb" = answer ]; then
+        [ -n "$(jq -r '.answer // empty | gsub("\\s"; "")' <<<"$body")" ] \
+          || die "$EX_USAGE" "idea question answer ID N needs --answer A or --answer-file F"
+      fi
+      _call POST "$base/$id/questions/$n/$verb/" "$body"; _out ;;
+    *) usage ;;
+  esac
+}
+
+_idea_questions() {   # PROJECT [--status S] — GET ideas/questions/, every project's; --project keeps one's
+  local project="$1" q=""; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in --status) q="?status=$(_enc "${2-}")"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac
+  done
+  _call GET "/api/v1/ideas/questions/$q"
+  jq --arg p "$project" 'if $p == "" then . else .questions |= map(select(.project.slug == $p))
+    | .count = (.questions | length) end' "$RESP_FILE"
 }
 
 # ─── events ─────────────────────────────────────────────────────────────────

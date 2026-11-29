@@ -164,7 +164,15 @@ class H(BaseHTTPRequestHandler):
             page = found[off:off + lim]
             return self.send(200, {"count": len(found), "next": "more" if off + lim < len(found) else None,
                                    "previous": None, "results": page})
-        if p.startswith("/api/v1/projects/p/backlog/"):
+        if p == "/api/v1/ideas/questions/":
+            qs = [{"id": 1, "number": 1, "status": "open", "project": {"slug": "p", "name": "P"}},
+                  {"id": 2, "number": 1, "status": "open", "project": {"slug": "o", "name": "O"}}]
+            return self.send(200, {"questions": qs, "count": len(qs)})
+        if re.fullmatch(r"/api/v1/projects/p/ideas/\d+/questions/\d+/answer/", p) and not (body or {}).get("relayed"):
+            return self.send(400, {"error": "an agent records the user's own answer: send relayed: true"})
+        if p == "/api/v1/projects/p/ideas/9/promote/":
+            return self.send(409, {"error": "idea 9 is dropped"})
+        if p.startswith("/api/v1/projects/p/backlog/") or p.startswith("/api/v1/projects/p/ideas/"):
             return self.send(201 if m == "POST" else 200, {"ok": True, "method": m, "path": p, "body": body})
         if re.fullmatch(r"/api/v1/issues/[^/]+/merge/", p):
             return self.send(404, "<h1>Not Found</h1>", "text/html")
@@ -344,6 +352,71 @@ run backlog request plan 2 --profile opus --project p
 eq "request plan, with a profile" '"/api/v1/projects/p/backlog/requests/2/plan/ {\"profile\":3}"' "$(last -c '"\(.path) \(.body | tojson)"')"
 run backlog request discard 2 --project p
 eq "request discard" "/api/v1/projects/p/backlog/requests/2/discard/" "$(last -r .path)"
+
+# 8b. backlog idea (JSW-54) ----------------------------------------------------
+mp() { last -r '"\(.method) \(.path)"'; }
+run help; has "help lists the idea verbs" "backlog idea list|add|show|edit|status|promote" "$(cat "$ERR")"
+has "and the question verbs" "idea question answer ID N (--answer A | --answer-file F) [--relayed]" "$(cat "$ERR")"
+run backlog idea list; rc "idea list without a project -> 2" 2 $?
+run backlog idea list --project p --status seed,exploring --q 'teams idea'; rc "idea list -> 0" 0 $?
+eq "idea list is GET ideas/" "GET /api/v1/projects/p/ideas/" "$(mp)"
+eq "with its filters" '{"status":"seed,exploring","q":"teams idea"}' "$(last -c .query)"
+printf 'what if teams had leads\n' > "$TMP/words"
+printf '# Design\n\nthe body\n' > "$TMP/body"
+JSW_PROJECT=p J backlog idea add --title Teams --words-file "$TMP/words" --body-file "$TMP/body" --source hub \
+  --ref JSW-1 --ref x.md --conversation 12 --moment 2026-11-29T10:00:00Z >"$OUT" 2>"$ERR"; rc "idea add (JSW_PROJECT) -> 0" 0 $?
+eq "idea add is POST ideas/" "POST /api/v1/projects/p/ideas/" "$(mp)"
+eq "with every field" '{"title":"Teams","words":"what if teams had leads","body":"# Design\n\nthe body","source":"hub","conversation":12,"moment":"2026-11-29T10:00:00Z","refs":["JSW-1","x.md"]}' "$(last -c .body)"
+printf 'from stdin\n' | J backlog idea add --project p --title T --words-file - --conversation sess-abc >"$OUT" 2>"$ERR"
+eq "words from stdin; a session_id is a string" '{"title":"T","words":"from stdin","conversation":"sess-abc"}' "$(last -c .body)"
+run backlog idea add --project p --words x; rc "idea add without a title -> 2" 2 $?
+run backlog idea add --project p --title T --words a --words-file "$TMP/words"; rc "idea add with --words and --words-file -> 2" 2 $?
+has "it says the field was given twice" "words given twice" "$(cat "$ERR")"
+run backlog idea add --project p --title T --depends-on 3; rc "idea add with a link (edit's) -> 2" 2 $?
+run backlog idea show 4 --project p
+eq "idea show" "GET /api/v1/projects/p/ideas/4/" "$(mp)"
+run backlog idea show x --project p; rc "idea show of a non-number -> 2" 2 $?
+run backlog idea edit 4 --project p --title T2 --words W --depends-on 2,3 --depends-on 5 --part-of '' --no-refs; rc "idea edit -> 0" 0 $?
+eq "idea edit is a PATCH" "PATCH /api/v1/projects/p/ideas/4/" "$(mp)"
+eq "of what was given; '' empties a link kind" '{"title":"T2","words":"W","refs":[],"links":{"depends_on":[2,3,5],"part_of":[]}}' "$(last -c .body)"
+run backlog idea edit 4 --project p --alternative-to 2 --ref a.md
+eq "a link kind and refs" '{"refs":["a.md"],"links":{"alternative_to":[2]}}' "$(last -c .body)"
+run backlog idea edit 4 --project p; rc "idea edit with nothing -> 2" 2 $?
+run backlog idea edit 4 --project p --ref a --no-refs; rc "idea edit --ref and --no-refs -> 2" 2 $?
+run backlog idea edit 4 --project p --depends-on 2,x; rc "idea edit with a bad id -> 2" 2 $?
+run backlog idea status 4 dropped --reason 'not ours' --project p; rc "idea status -> 0" 0 $?
+eq "idea status" '"POST /api/v1/projects/p/ideas/4/status/ {\"status\":\"dropped\",\"reason\":\"not ours\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog idea status 4 --project p; rc "idea status without a status -> 2" 2 $?
+printf '[{"title":"A","what":"w","urgency":"soon"}]' > "$TMP/items"
+run backlog idea promote 4 --item-file "$TMP/items" --item B --project p; rc "idea promote -> 0" 0 $?
+eq "idea promote is POST promote/" "POST /api/v1/projects/p/ideas/4/promote/" "$(mp)"
+eq "the file's items, then each --item" '{"items":[{"title":"A","what":"w","urgency":"soon"},{"title":"B"}]}' "$(last -c .body)"
+run backlog idea promote 4 --project p; rc "idea promote without an item -> 2" 2 $?
+printf '{"title":"A"}' > "$TMP/notalist"
+run backlog idea promote 4 --item-file "$TMP/notalist" --project p; rc "an item-file that isn't a list -> 2" 2 $?
+run backlog idea promote 9 --item A --project p; rc "promoting a dropped idea (409) -> 5" 5 $?
+has "its reason is the app's" "idea 9 is dropped" "$(cat "$ERR")"
+printf 'Use the hub.\n' > "$TMP/sugg"
+run backlog idea question add 4 --text 'Which station?' --suggestion-file "$TMP/sugg" --project p; rc "idea question add -> 0" 0 $?
+eq "idea question add" '"POST /api/v1/projects/p/ideas/4/questions/ {\"text\":\"Which station?\",\"suggestion\":\"Use the hub.\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog idea question add 4 --project p; rc "idea question add without --text -> 2" 2 $?
+printf 'the hub, as said\n' > "$TMP/answer"
+run backlog idea question answer 4 2 --answer-file "$TMP/answer" --relayed --project p; rc "idea question answer --relayed -> 0" 0 $?
+eq "it sends relayed: true" '"POST /api/v1/projects/p/ideas/4/questions/2/answer/ {\"answer\":\"the hub, as said\",\"relayed\":true}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog idea question answer 4 2 --answer 'the hub' --project p; rc "an agent's answer without --relayed (400) -> 5" 5 $?
+eq "without the flag, no relayed key" '{"answer":"the hub"}' "$(last -c .body)"
+has "the refusal says to send relayed" "send relayed: true" "$(cat "$ERR")"
+run backlog idea question answer 4 2 --relayed --project p; rc "idea question answer without an answer -> 2" 2 $?
+run backlog idea question answer 4 --answer x --project p; rc "idea question answer without N -> 2" 2 $?
+run backlog idea question withdraw 4 2 --reason 'settled' --project p; rc "idea question withdraw -> 0" 0 $?
+eq "idea question withdraw" '"POST /api/v1/projects/p/ideas/4/questions/2/withdraw/ {\"reason\":\"settled\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog idea question withdraw 4 2 --relayed --project p; rc "withdraw --relayed (answer's) -> 2" 2 $?
+run backlog idea question list --status open; rc "idea question list, no project -> 0" 0 $?
+eq "it reads every project's" "GET /api/v1/ideas/questions/" "$(mp)"
+eq "with the status" '{"status":"open"}' "$(last -c .query)"
+eq "all of them" 2 "$(jq .count "$OUT")"
+run backlog idea question list --project o
+eq "--project keeps one's" '[["o"],1]' "$(jq -c '[[.questions[].project.slug], .count]' "$OUT")"
 
 # 9. events -------------------------------------------------------------------
 run events --after 101 --types 'run.*'; rc "events --after -> 0" 0 $?
