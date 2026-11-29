@@ -7,7 +7,10 @@ issues + git worktrees, implement each piece in parallel, and then
 review the set, plus `jira-task-qa`, an optional QA run between the executor
 and the reviewer that follows the executor's QA plan in Chrome (the contract
 the three share is `skills/_shared/qa-plan.md`), and `jst-install`, which
-sets a project up for them and is not part of that lifecycle. Full explanation, architecture diagram, and
+sets a project up for them and is not part of that lifecycle. `lead` (JSW-55)
+is for a project managed by the jira-sdlc web app: it starts the lead
+conversation with the Lead view's start code, through `jsw.sh`, which binds
+the lead to that Claude Code conversation. Full explanation, architecture diagram, and
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
@@ -286,9 +289,10 @@ bash scripts/check-repos.sh [--ports]
 bash scripts/check-instance.sh
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
-# file (0600, keyed by the URL, never printed), the version handshake and wait's
-# wake rule, against a stub server (python3); no app, a scratch XDG_CONFIG_HOME.
-# Run it after touching jsw.sh.
+# file (0600, keyed by the URL and the Claude Code conversation, never printed),
+# the conversation id on every call and a bound token refused from another
+# (JSW-55), the version handshake and wait's wake rule, against a stub server
+# (python3); no app, a scratch XDG_CONFIG_HOME. Run it after touching jsw.sh.
 bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
@@ -448,8 +452,8 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 (`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
-Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app, never called by a skill;
-the app runs where bash does.
+Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
+does. One skill calls it, `lead` (JSW-55), which is therefore POSIX only too, and says so.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the
 diff's reach): real backslash paths / drive letters and CRLF — confirm those on
