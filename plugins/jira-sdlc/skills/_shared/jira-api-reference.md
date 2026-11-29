@@ -728,16 +728,49 @@ executor and the reviewer, wait on their asks and ends, read their reports and
 costs, answer their question cards, work the backlog, follow the app's events.
 It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
 exit codes. It calls the app's REST API only (never its database, a run's stream
-file or Dagster), and no skill calls it.
+file or Dagster). One skill calls it: `lead`, which starts the lead conversation
+(`/jira-sdlc:lead <code>`); the lifecycle's skills never do.
 
 - **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
   command. Every call first reads `GET status/version/` and stops (exit `7`) when
   the app's API or events version isn't the one this `jsw` speaks.
 - **Identity**: `jsw login --code <start code>` trades a start code (the app's
-  Settings → Agents) for the agent session's bearer token, kept `0600` in
-  `${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.json` (a `0700` folder);
-  `JSW_TOKEN` overrides it. The token is never printed. What the session may do is
-  its scopes', and the app refuses the rest with its reason.
+  Settings → Agents; the lead's from Settings → Lead) for the agent session's bearer
+  token, kept `0600` in
+  `${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json` (a
+  `0700` folder); `JSW_TOKEN` overrides the file. The token is never printed. What
+  the session may do is its scopes', and the app refuses the rest with its reason.
+- **One conversation, one identity** (JSW-55). The conversation id is
+  `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in its shell. `jsw` sends it on
+  every call (the `X-Jsw-Conversation` header, the login included), the app binds
+  the session to it at the login, and from then on refuses the token (`3`, a 401
+  that names the bound conversation) from another conversation or from none. So
+  another conversation on the machine, a headless run or a plain terminal has no
+  token of its own until it logs in, and never acts as this one. `logout` forgets
+  this conversation's token only. The file of the layout before JSW-55
+  (`<the URL>.json`, one per URL) is never read.
+  - **Outside a conversation** (no `CLAUDE_CODE_SESSION_ID`: a plain terminal,
+    another assistant) the file is `<the URL>.no-conversation.json` and the session
+    is bound to none: a manager's or a station's code works there, a lead's is
+    refused (`5`), since a lead is one conversation.
+  - **`claude --resume <id>` and `--continue` keep the conversation id** (checked on
+    Claude Code 2.1.332: the CLI's `session_id` and the shell's
+    `CLAUDE_CODE_SESSION_ID` are the same before and after), so a resumed
+    conversation is still logged in and still the lead: nothing to do.
+    `--fork-session` starts a new id, so the fork has no token and isn't the lead:
+    it needs a start code of its own, and for the lead that is a handover (a new
+    lead conversation from Settings → Lead).
+- **The lead conversation** is made in the app's Lead view and started with
+  `claude "/jira-sdlc:lead <code>"` (the `lead` skill, which runs the login). One is
+  live at a time: binding a new one ends the previous, whose token then gets a 401
+  that names the handover. It has no expiry, shares the seat with the user (its
+  `plan` writes need nothing taken) and is recorded under its own name
+  (`lead-3 for admin`).
+- **Away mode** is what the user lets the lead do in their place: `whoami`'s
+  `session.away` is the grant as it stands now, `{on, until, ended, boxes, in_force}`; `in_force` lists the boxes usable this moment (`merge`, `done`,
+  `wipe`, `approve`, `answer`, `permission`). Read it there before an action a box
+  gates, never from memory: the user changes it in the app, and it ends by itself
+  at `until`. The app enforces it and its refusal names the box.
 
 ```
 jsw [--url URL] <command>
@@ -750,8 +783,11 @@ jsw [--url URL] <command>
   run show RUN · runs cost RUN…              GET runs/RUN/ (and prices/ for the window's K)
   wait RUN… [--until ask|end|change] [--timeout D] [--after N]
                                              the long-poll, GET events/?wait=
-  ask answer ASK (--option LABEL… | --recommended)
-                                             POST projects/<slug>/runs/<run>/asks/ASK/answer/ (questions only)
+  ask answer ASK (--option LABEL… | --recommended) [--relayed]
+                                             POST projects/<slug>/runs/<run>/asks/ASK/answer/ {answers, relayed?}
+  ask answer ASK (--allow | --deny) [--note TEXT]
+                                             the same, {allow, note?}: a permission card
+  approve KEY                                POST projects/<slug>/issues/KEY/review/approve/
   backlog list|add|show|triage, backlog request list|show|make|edit|discard|plan   --project SLUG (or JSW_PROJECT)
   backlog idea list|add|show|edit|status|promote                                  projects/<slug>/ideas/ (…/status/, …/promote/)
   backlog idea question add|answer|withdraw                                       …/ideas/ID/questions/ (…/N/answer/, …/N/withdraw/)
@@ -769,8 +805,17 @@ jsw [--url URL] <command>
   ask or a run's end, `--until end` on a run's end, which an ended run gives at once.
   Its answer's `after` is the next wait's `--after`, so nothing between two waits is
   missed. A timeout is exit `0` with `"woke": "timeout"`.
-- **`ask answer`** answers a question card only: a permission card is the user's,
-  refused before it is sent.
+- **`ask answer`** answers a question card with `--option` / `--recommended`, as the
+  agent; with `--relayed` it records the user's own answer, given in chat (`by` is
+  then `admin (relayed by lead-3)`), which needs the options named, never
+  `--recommended`. The lead answers as itself only under away mode's "Answer
+  question cards" box; with the user present it relays. A permission card is
+  decided with `--allow` / `--deny` (`--note` for the run to read): the user's,
+  and the lead's only under away mode's "Answer permission cards" box, for that
+  call alone (never a rule for the run or the project). The app refuses the rest
+  with its reason (`5`).
+- **`approve KEY`** approves an issue on its review: the user's, and the lead's
+  under away mode's "Approve an issue" box.
 - **`backlog idea`** (JSW-54) works ideas, the stage before the backlog: a "what if",
   explored, then promoted into backlog items (`promote ID --item TITLE…` or
   `--item-file F`, a JSON list of `{title, what?, why?, urgency?, impact?}`), parked or
@@ -781,7 +826,7 @@ jsw [--url URL] <command>
   `--depends-on`, `--alternative-to`, `--part-of` (comma lists of idea ids: each kind
   given replaces that kind, `''` empties it). A field given twice (a flag and its
   `-file`) is a usage error. The writes are the plan scope's, as `triage`: a staff
-  session or the lead seat.
+  session or the lead conversation, with no seat to take.
 - **`backlog idea question answer ID N (--answer A | --answer-file F) --relayed`** records
   the user's own words, given in chat, as the answer to an idea's open question: an
   agent's answer is refused (`5`) without `--relayed`, which is how the app tells the
