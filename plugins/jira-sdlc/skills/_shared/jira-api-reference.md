@@ -753,6 +753,9 @@ jsw [--url URL] <command>
   ask answer ASK (--option LABEL… | --recommended)
                                              POST projects/<slug>/runs/<run>/asks/ASK/answer/ (questions only)
   backlog list|add|show|triage, backlog request list|show|make|edit|discard|plan   --project SLUG (or JSW_PROJECT)
+  backlog idea list|add|show|edit|status|promote                                  projects/<slug>/ideas/ (…/status/, …/promote/)
+  backlog idea question add|answer|withdraw                                       …/ideas/ID/questions/ (…/N/answer/, …/N/withdraw/)
+  backlog idea question list [--status S]    GET ideas/questions/ (every project's; --project keeps one's)
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N] [--follow]
   merge KEY                                  POST issues/KEY/merge/ (merge by policy)
 ```
@@ -768,6 +771,24 @@ jsw [--url URL] <command>
   missed. A timeout is exit `0` with `"woke": "timeout"`.
 - **`ask answer`** answers a question card only: a permission card is the user's,
   refused before it is sent.
+- **`backlog idea`** (JSW-54) works ideas, the stage before the backlog: a "what if",
+  explored, then promoted into backlog items (`promote ID --item TITLE…` or
+  `--item-file F`, a JSON list of `{title, what?, why?, urgency?, impact?}`), parked or
+  dropped (`status ID dropped --reason R`). `add` takes `--title` and
+  `--words W | --words-file F` (the user's words), `--body-file F` (the design),
+  `--source`, `--ref R…`, `--conversation` (a conversation's id or session id) and
+  `--moment`; `edit ID` the same text, `--ref R… | --no-refs`, and
+  `--depends-on`, `--alternative-to`, `--part-of` (comma lists of idea ids: each kind
+  given replaces that kind, `''` empties it). A field given twice (a flag and its
+  `-file`) is a usage error. The writes are the plan scope's, as `triage`: a staff
+  session or the lead seat.
+- **`backlog idea question answer ID N (--answer A | --answer-file F) --relayed`** records
+  the user's own words, given in chat, as the answer to an idea's open question: an
+  agent's answer is refused (`5`) without `--relayed`, which is how the app tells the
+  user's words from an agent's. The others:
+  `question add ID --text T [--suggestion S | --suggestion-file F]`,
+  `question withdraw ID N [--reason R]`; `question list` is the "waiting on you" list
+  across every project.
 - Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
   `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
   Tests: `jsw.test.sh`, against a stub server.
