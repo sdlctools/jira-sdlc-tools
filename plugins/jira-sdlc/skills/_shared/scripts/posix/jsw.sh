@@ -4,7 +4,8 @@
 # A coding assistant's session drives jira-sdlc through the web app with this, as the
 # skills drive Jira with jira.sh: it runs the executor and the reviewer, waits on their
 # asks and ends, reads their reports and costs, answers their question cards, works the
-# backlog and its ideas (JSW-54: the stage before it, and their questions), follows the
+# backlog and its ideas (JSW-54: the stage before it, and their questions), lists the station's teams and sets a
+# request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
 # brief (JSW-59: read alone with `lead brief`) and standing instructions. It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
@@ -80,8 +81,10 @@ usage: jsw.sh [--url URL] <command>
                                         mode's box, else the user's (the app refuses)
   approve KEY                           approve an issue on its review: the lead's only under
                                         away mode's box, else the user's
+  teams                                 this station's teams: each role's profile (name, model,
+                                        effort), the default team, the built-in default
   backlog list|add|show|triage …        --project SLUG (or JSW_PROJECT); see below
-  backlog request list|show|make|edit|discard|plan …
+  backlog request list|show|make|edit|discard|plan|team …
   backlog idea list|add|show|edit|status|promote …
   backlog idea question add|answer|withdraw|list …
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id]
@@ -111,7 +114,11 @@ backlog:
   show ID · triage ID
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
-  request plan ID [--profile NAME]      queues the assigner: the lead conversation's (plan scope)
+  request plan ID [--team NAME] [--profile NAME]
+                                        queues the assigner: the lead conversation's (plan scope);
+                                        --team: the request's team (default: the station's default
+                                        team); --profile: the assigner run's own profile
+  request team ID NAME                  the request's team, for its runs not yet queued (plan scope)
 
 backlog idea (the stage before the backlog; writes are the plan scope's, as triage: the lead
 conversation's, with no seat to take):
@@ -266,6 +273,23 @@ _profile_id() {   # a worker profile's name → its id
   local id
   id=$(jq -r --arg n "$1" 'first(.profiles[] | select(.name == $n and (.retired | not)) | .id) // empty' "$RESP_FILE")
   [ -n "$id" ] || die "$EX_NOTFOUND" "no worker profile '$1': the profiles are $(jq -r '[.profiles[] | select(.retired | not) | .name] | join(", ")' "$RESP_FILE")"
+  printf '%s' "$id"
+}
+
+# The station's teams (JSW-61), each role as {profile, model, effort}: a role with no profile is the built-in
+# default's model and effort, profile null. `default` is the default team's name, null when the built-in applies.
+_TEAMS_JQ='.builtin as $b | {station, roles,
+  default: (first(.teams[] | select(.default) | .name) // null),
+  teams: [.teams[] | {id, name, default, roles: (.roles | with_entries(.key as $r | .value |= (
+    if . == null then {profile: null, model: $b[$r].model, effort: $b[$r].effort}
+    else {profile: .name, model, effort} end)))}],
+  builtin: $b}'
+
+_team_id() {   # a team's name → its id
+  _call GET /api/v1/teams/
+  local id
+  id=$(jq -r --arg n "$1" 'first(.teams[] | select(.name == $n) | .id) // empty' "$RESP_FILE")
+  [ -n "$id" ] || die "$EX_NOTFOUND" "no team '$1': the teams are $(jq -r '[.teams[].name] | if length == 0 then "none (the built-in default applies)" else join(", ") end' "$RESP_FILE")"
   printf '%s' "$id"
 }
 
@@ -608,13 +632,22 @@ _backlog_request() {
       [ "$body" != '{}' ] || die "$EX_USAGE" "request edit ID needs --title, --text-file or --items"
       _call PATCH "$base/$id/" "$body"; _out ;;
     plan)
-      [ $# -ge 1 ] || usage; local id="$1" profile="" body='{}'; shift; _int ID "$id"
-      while [ $# -gt 0 ]; do case "$1" in --profile) profile="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac; done
-      if [ -n "$profile" ]; then
-        local pid; pid=$(_profile_id "$profile") || exit $?
-        body=$(jq -nc --argjson p "$pid" '{profile: $p}')
-      fi
+      # No --team: the body names none, and the app presets the station's default team (JSW-61).
+      [ $# -ge 1 ] || usage; local id="$1" profile="" team="" body='{}' pid tid; shift; _int ID "$id"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --profile) profile="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          --team)    team="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          *) usage ;;
+        esac
+      done
+      if [ -n "$team" ]; then tid=$(_team_id "$team") || exit $?; body=$(jq -c --argjson t "$tid" '. + {team: $t}' <<<"$body"); fi
+      if [ -n "$profile" ]; then pid=$(_profile_id "$profile") || exit $?; body=$(jq -c --argjson p "$pid" '. + {profile: $p}' <<<"$body"); fi
       _call POST "$base/$id/plan/" "$body"; _out ;;
+    team)
+      [ $# -eq 2 ] || usage; _int ID "$1"; local tid
+      tid=$(_team_id "$2") || exit $?
+      _call POST "$base/$1/team/" "$(jq -nc --argjson t "$tid" '{team: $t}')"; _out ;;
     *) usage ;;
   esac
 }
@@ -898,7 +931,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|backlog|events|merge|recap|lead) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|recap|lead) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -921,6 +954,7 @@ case "$cmd" in
   wait)    cmd_wait "$@" ;;
   ask)     cmd_ask "$@" ;;
   approve) cmd_approve "$@" ;;
+  teams)   [ $# -eq 0 ] || usage; _call GET /api/v1/teams/; jq "$_TEAMS_JQ" "$RESP_FILE" ;;
   backlog) cmd_backlog "$@" ;;
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;

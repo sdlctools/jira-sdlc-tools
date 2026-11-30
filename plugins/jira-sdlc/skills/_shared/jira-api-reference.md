@@ -725,7 +725,8 @@ prefix rather than a long-lived branch name.
 Where a project is managed by the jira-sdlc web app, a coding assistant's session
 drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `instance.sh`): run the
 executor and the reviewer, wait on their asks and ends, read their reports and
-costs, answer their question cards, work the backlog, follow the app's events.
+costs, answer their question cards, work the backlog, pick a request's team,
+follow the app's events.
 It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
 exit codes. It calls the app's REST API only (never its database, a run's stream
 file or Dagster). Two skills call it: `lead`, which starts the lead conversation
@@ -790,7 +791,11 @@ jsw [--url URL] <command>
   ask answer ASK (--allow | --deny) [--note TEXT]
                                              the same, {allow, note?}: a permission card
   approve KEY                                POST projects/<slug>/issues/KEY/review/approve/
-  backlog list|add|show|triage, backlog request list|show|make|edit|discard|plan   --project SLUG (or JSW_PROJECT)
+  teams                                      GET teams/: this station's teams, each role's profile
+  backlog list|add|show|triage, backlog request list|show|make|edit|discard|plan|team   --project SLUG (or JSW_PROJECT)
+  backlog request plan ID [--team NAME] [--profile NAME]
+                                             POST …/requests/ID/plan/ {team?, profile?}
+  backlog request team ID NAME               POST …/requests/ID/team/ {team}
   backlog idea list|add|show|edit|status|promote                                  projects/<slug>/ideas/ (…/status/, …/promote/)
   backlog idea question add|answer|withdraw                                       …/ideas/ID/questions/ (…/N/answer/, …/N/withdraw/)
   backlog idea question list [--status S]    GET ideas/questions/ (every project's; --project keeps one's)
@@ -855,6 +860,21 @@ jsw [--url URL] <command>
 - **`approve KEY`** approves an issue on its review: the user's, and the lead's
   under away mode's "Approve an issue" box.
 
+- **Teams** (JSW-61). A team is a station's named set of worker profiles, one per
+  role (`assigner`, `executor`, `reviewer`, `qa`); a backlog request picks its team at
+  planning, and every run of its issues takes its role's profile from it. `teams`
+  prints `{station, roles, default, teams, builtin}`: `default` the station's default
+  team's name (`null`: none, so the built-in default applies), each team
+  `{id, name, default, roles}` with each role `{profile, model, effort}` (`profile`
+  `null`: that role's built-in model and effort), `builtin` each role's
+  `{model, effort}`. `backlog request plan ID --team NAME` sends the team's id; without
+  `--team` the body names none and the app presets the station's default team.
+  `--profile` is the assigner run's own override, not the request's team.
+  `backlog request team ID NAME` changes a `planning` or `planned` request's team; it
+  applies to the runs not yet queued (a queued or running one keeps its profile). An
+  unknown team name is `4`, before any write, the reason listing the teams; a request
+  past `planned` is `5` (the app's 409). Both writes are the plan scope's, as `plan`.
+
 - **`backlog idea`** (JSW-54) works ideas, the stage before the backlog: a "what if",
   explored, then promoted into backlog items (`promote ID --item TITLE…` or
   `--item-file F`, a JSON list of `{title, what?, why?, urgency?, impact?}`), parked or
@@ -899,5 +919,6 @@ members test. A change to one of these is a change to both members, made in one 
 | `jsw.sh status`, `issue`, `run show`, `runs cost` | `GET active/`; `GET issues/<KEY>/work/` (`project.slug`, `shown`: the instance a run goes to, `runs.<kind>[0]` with `revisable` and `followup`); `GET runs/<id>/` (`status`, `asks`, `own_cost_usd`, `session_cost_usd`, …); `GET prices/` (`window_k_usd`); `GET profiles/` (a profile's name → its id) | `core/issue_work.py`, `core/stream_views.py` (`RunDetail`), `core/setup_runs.py` (`payload`, `detail`), `core/run_costs.py` |
 | `jsw.sh run executor\|reviewer`, `ask answer`, `approve` | `POST projects/<slug>/instances/<id>/runs/` `{kind, note, profile}`; `POST projects/<slug>/runs/<id>/revise/` `{note}`; `POST projects/<slug>/runs/<run>/asks/<ask>/answer/`, the ask's run and project read from its `ask.created` event: a question card `{answers: [{id, pick}]}`, with `relayed: true` (`--relayed`, JSW-55) when it is the user's own answer given in chat (recorded `human:<user> (relayed by <label>)`, the `ask.answered` event's `relayed` true; the `answer` scope, no away box); a permission card `{allow, note?}` (`--allow` / `--deny`), which the app refuses any agent but the lead under away mode's box, and never with a `scope` (a rule for the run or the project stays the user's). `approve KEY`: `POST projects/<slug>/issues/<KEY>/review/approve/`, the slug from `GET issues/<KEY>/work/` | `core/views.py` (`instance_runs`, `issue_approve`), `core/setup_views.py` (`run_revise`, `run_answer`, `_answer_scope`), `core/asks.py` |
 | `jsw.sh wait`, `events` | `GET events/?after=&types=&wait=N` (the long-poll, 0–60 s; `count`, `next` and `results` as every page): `wait` reads `run.*` / `setup_run.*` by their `Run` subject and `ask.*` by `payload.run`. A live run's `run.activity` (JSW-47, one per heartbeat) is left out unless `include=activity`, so `wait` wakes on a run's changes of state only; a usage-limit stop is `status` `failed` with `outcome` `limit_stopped` (and `run.limit_stopped`), and a scheduled resume stays `queued` until its `not_before` | `core/views.py` (`EventViewSet`), `core/events.py`, `jira-sdlc-web/docs/events.md` |
-| `jsw.sh backlog` | `projects/<slug>/backlog/items/` (list, add, show, triage) and `…/requests/` (list, make, show, edit as a PATCH, discard, plan `{profile}`) | `core/backlog_views.py` |
+| `jsw.sh backlog` | `projects/<slug>/backlog/items/` (list, add, show, triage) and `…/requests/` (list, make, show, edit as a PATCH, discard, plan `{profile?, team?}`, team `{team}`: 200 the request, 409 unless `planning` or `planned`, 400 an unknown team). A request's JSON carries `team` (`{id, name}` or `null`) and `team_changes` (`[{by, at, from, to}]`, oldest first) | `core/backlog_views.py`, `core/teams.py` |
+| `jsw.sh teams` (JSW-61) | `GET teams/` (anyone): `{teams: [{id, name, default, roles: {<role>: Profile \| null}, created, updated}], default: <id> \| null, builtin: {<role>: {model, effort}}, roles, station}`, a Profile `{id, name, model, effort, note, retired}`; `jsw` resolves a team's name to its id here for `request plan --team` and `request team` | `core/teams.py` (`payload`, `change_request_team`), `core/router.py` |
 | `jsw.sh merge <KEY>` | `POST issues/<KEY>/merge/` (JSW-44); a 404 that isn't the app's JSON refusal is "not in this app yet", exit 5. The app answers 201 with the queued landing, 409 naming the condition that failed (the merge setting, the approval, the gate, the base, the head, CI), 403 without the `merge` scope or off the lane, a JSON 404 without a live worktree | `core/views.py` (`IssueMergeView`), `core/merge_policy.py` |
