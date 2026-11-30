@@ -144,7 +144,8 @@ Keep these for the whole conversation; they are why the app can trust what it re
   before acting by hand.
 - **You and the user plan together.** Your planning writes (ideas, triage, requests,
   the assigner and its question cards) need nothing taken and are recorded as yours;
-  the user's are recorded as theirs. Neither locks the other out.
+  the user's are recorded as theirs. Neither locks the other out. A request's team
+  is the user's pick (step 5).
 - **Read the away grant from `whoami`, each time, never from memory.** Before an
   action a box gates (merging by policy, moving an issue to Done, wiping an instance,
   approving an issue, answering a run's question card as yourself, deciding a
@@ -177,6 +178,25 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **A `3` (401) that names a handover or another conversation means you are no
   longer the lead.** Stop acting on the app, tell the user what it said, and don't
   log in again on your own: the next lead conversation is theirs to start.
+
+## 5. Planning a request: the user picks its team
+
+A request's **team** (JSW-61) is the station's set of worker profiles, one per role
+(assigner, executor, reviewer, qa); every run of the request's issues takes its role's
+profile from it. Which models do the work is the user's call, so before
+`backlog request plan`:
+
+1. `bash "$JSW" teams`: each team, each role's `profile`, `model` and `effort`
+   (`profile` null: the built-in default's), which is the `default`, and `builtin`.
+2. Ask the user **which team**, in one question: each team by name with its four
+   roles' model and effort, the default marked (none: the built-in default, its four
+   roles the same way).
+3. Plan with their pick: `bash "$JSW" backlog request plan ID --team NAME --project SLUG`.
+
+Never pick a team or a profile yourself, and add no `--profile` unless the user asked
+for one for the assigner run. To change a request's team later (while `planning` or
+`planned`; runs already queued keep theirs): ask the same way, then
+`backlog request team ID NAME`.
 
 ## After a resume, or a new conversation id
 
