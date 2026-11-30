@@ -6,7 +6,7 @@
 # asks and ends, reads their reports and costs, answers their question cards, works the
 # backlog and its ideas (JSW-54: the stage before it, and their questions), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
-# brief and standing instructions. It never reads the database, a run's stream file
+# brief (JSW-59: read alone with `lead brief`) and standing instructions. It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -93,7 +93,13 @@ usage: jsw.sh [--url URL] <command>
                                         text); --text prints the text alone
   lead handover (--body-file F | --text T)
                                         the live lead writes its handover brief (a new version);
-                                        any other session is refused
+                                        any other session is refused; over its budget (8,000
+                                        characters) refused, exit 5
+  lead brief [--of ID] [--version N] [--text]
+                                        a lead's handover brief alone, never the recap: by default
+                                        the one this lead started after (whoami's
+                                        session.lead.brief.of), its latest version; --text prints
+                                        the text alone; exit 4 when it has none
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -838,6 +844,26 @@ cmd_lead() {
       [ -n "$(printf '%s' "$brief" | tr -d '[:space:]')" ] || die "$EX_USAGE" "lead handover needs the brief: --body-file F (- for stdin) or --text T"
       _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --arg t "$brief" '{text: $t}')"
       _out ;;
+    brief)
+      # JSW-59: the brief alone (GET agent/lead/<id>/brief/, read scope), for a lead to read again
+      # after whoami says it moved, or after a compaction: never the whole recap.
+      local of="" version="" text=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --text) text=1; shift ;;
+          --of)      [ $# -ge 2 ] || usage; of="$2"; shift 2 ;;
+          --version) [ $# -ge 2 ] || usage; version="$2"; shift 2 ;;
+          *) usage ;;
+        esac
+      done
+      if [ -z "$of" ]; then
+        _call GET /api/v1/agent/me/
+        of=$(jq -r '.session.lead.brief.of.id // empty' "$RESP_FILE")
+        [ -n "$of" ] || die "$EX_NOTFOUND" "this session started after no lead (whoami's session.lead.brief.of is empty): name one with --of ID"
+      fi
+      case "$of" in *[!0-9]*|"") die "$EX_USAGE" "--of is a lead's id (a number), as whoami's session.lead.brief.of.id gives it" ;; esac
+      _call GET "/api/v1/agent/lead/$of/brief/${version:+?version=$(_enc "$version")}"
+      if [ "$text" = 1 ]; then jq -r '.text' "$RESP_FILE"; else _out; fi ;;
     *) usage ;;
   esac
 }
