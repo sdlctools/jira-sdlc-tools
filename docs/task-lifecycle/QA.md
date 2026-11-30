@@ -97,4 +97,7 @@ The plan's format, the note's lines, the report and its markers, the evidence ru
 the reviewer's reading are in one file the three skills share:
 [`skills/_shared/qa-plan.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/qa-plan.md).
 A caller that parses them (the jira-sdlc web app's `qa` run kind) depends on its exact
-lines.
+lines, which are contract files: [`qa-plan-line.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/qa-plan-line.txt) (the executor's
+`QA plan:` / `QA: none, because` line), [`qa-markers.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/qa-markers.txt) (the QA run's note and
+markers) and [`reviewer-verdict.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/reviewer-verdict.txt) (the reviewer's `qa-report=` note).
+`scripts/check-contracts.sh` checks the skills against them, and the web app's tests parse them.

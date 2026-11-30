@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read
 ---
 
+<!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
+
 You are starting (or picking up) the **lead conversation**: the one conversation the
 user plans with in the jira-sdlc web app. The app knows one lead at a time and binds
 it to a single Claude Code conversation, this one, so that every plan, answer and

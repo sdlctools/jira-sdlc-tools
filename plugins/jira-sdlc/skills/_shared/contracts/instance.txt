@@ -1,0 +1,55 @@
+# contract: instance
+# kind: script
+# source: skills/_shared/scripts/posix/instance.sh
+# parser: core/instances.py (instance_sh, read_instance, stale_claims), core/instance_ops.py (execute, claim_refusal, wipe)
+# checked-by: scripts/check-contracts.sh
+# what: an issue worktree's instance number N (JSW-31), `--conf <resources.conf>` on every call. The Instances tab
+# reads `lookup --checkout <worktree>` (`instance=<N>` and `home=`, or `instance=none`: "no instance yet"; exit 2
+# `claims=<N>,<M>` when the checkout holds two), `owner <N>` (`owner=<dir|none>`, `home=`) and `list` (stale claims:
+# `<N> <live|stale> <owner>` lines). Its start runs `assign <KEY> --checkout <worktree>` first: the checkout's claim,
+# else a free N (the key's hash when free, else the next) claimed under a lock; `instance=` and `home=`, or exit 2
+# (`full=`, `claims=`; stderr the reason). A stop, teardown or wipe first reads `owner <N>` and refuses unless it is
+# the row's worktree; a teardown or wipe runs `release <N>` when the worktree still owns it. Never `number <KEY>`,
+# the key's hash, which two keys can share. Below, the check's scratch HOME and conf (NAME_PREFIX jstcontract).
+
+=== lookup-none
+instance=none
+exit=0
+
+=== assign
+instance=120
+home=<LAB>/home/.local/state/jstcontract/i120
+exit=0
+
+=== lookup
+instance=120
+home=<LAB>/home/.local/state/jstcontract/i120
+exit=0
+
+=== owner
+owner=<LAB>/co/one
+home=<LAB>/home/.local/state/jstcontract/i120
+exit=0
+
+=== owner-none
+owner=none
+home=<LAB>/home/.local/state/jstcontract/i7
+exit=0
+
+=== list
+120 live <LAB>/co/one
+exit=0
+
+=== assign-full
+full=1-1
+stderr: instance: no free N in 1-1 (each one held, stale, busy or unowned): tear down what is done (instance.sh list), or widen INSTANCE_MIN..INSTANCE_MAX
+exit=2
+
+=== lookup-claims
+claims=9,120
+stderr: instance: <LAB>/co/one holds N=9,120: release the one it does not use (instance.sh release <N>)
+exit=2
+
+=== release
+released=9
+exit=0

@@ -1,0 +1,23 @@
+# contract: stack-verbs
+# kind: marker
+# source: skills/_shared/stack/contract.md
+# parser: core/instances.py (read_instance), core/instance_ops.py (STEP_FAILED_RE, failed_step, parse_urls)
+# literal: `::step-failed::<name> (exit <code>)`
+# literal: `{"urls": {"<label>": "<url>", …}}`
+# literal: refuses (exit 3) while a service still runs
+# literal: 0 only when every service answers
+# shape: ^\{"urls": \{.*\}\}$
+# shape: ^::step-failed::[^[:space:]].* \(exit [0-9]+\)$
+# what: a project's `./stack` (stack contract v1), not a plugin script: the plugin defines the contract. The
+# Instances tab reads `./stack status --instance N`'s exit code (0 = every service answers, 2 = refused) and shows
+# its output as is; its ops (slice 5b) run `./stack start|stop|teardown --instance N`: exit 0 done, 2 refused (a bad
+# --instance or environment), 3 a teardown refused while a service runs; the last `::step-failed::<step> (exit N)`
+# line names the step a failed op stopped at; a start's last `{"urls": {…}}` line its URLs.
+
+=== urls reads=urls
+::step::Wait for the services
+{"urls": {"web app": "http://i16.localhost:23047", "API docs": "http://i16.localhost:23045/api/docs/"}}
+
+=== step-failed reads=migrate
+::step::migrate
+::step-failed::migrate (exit 3)

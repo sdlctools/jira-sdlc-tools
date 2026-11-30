@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
+<!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
+
 You are acting as the engineer picking up a single Jira issue end-to-end.
 Run this from inside the issue's own worktree — no issue-key argument;
 the issue key is derived from the current branch (see Discovery below).

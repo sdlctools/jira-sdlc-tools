@@ -10,8 +10,14 @@
 #   2. python3 -m json.tool                  (manifests are well-formed JSON;
 #      a fallback that doesn't depend on the claude CLI at all)
 # The skills themselves are prompt files with no build step, so there is
-# nothing to compile or unit-test — these structural checks are the whole
-# suite. See AGENTS.md for the rationale behind each one.
+# nothing to compile. The second job, contracts, is the one test suite that
+# runs here (JSW-60): scripts/check-contracts.sh checks that the scripts the
+# jira-sdlc web app parses still print what their contract files under
+# plugins/jira-sdlc/skills/_shared/contracts/ say, and the skills still name
+# their markers. It needs no secrets (scratch repos, a fake gh and curl, no
+# network), which keeps this public repo without any; the web app's own CI,
+# and the workspace's landing PR, test its parsers against the same files.
+# See AGENTS.md for the rationale behind each check.
 name: Validator
 
 on:
@@ -61,3 +67,16 @@ jobs:
         run: |
           python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
           python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
+
+  contracts:
+    name: Contracts with the jira-sdlc web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # check-repos.sh (run by check-contracts.sh) compares statuscheck's
+          # table with the base commit's: it needs origin/development.
+          fetch-depth: 0
+      - name: check-contracts.sh (with check-repos.sh and check-credentials.sh)
+        run: bash scripts/check-contracts.sh

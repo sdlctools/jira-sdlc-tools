@@ -1,0 +1,42 @@
+# contract: gh
+# kind: script
+# source: skills/_shared/scripts/posix/gh.sh
+# parser: core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal)
+# checked-by: scripts/check-contracts.sh
+# what: every GitHub call the app makes goes through gh.sh, with the project's GITHUB_PAT_TOKEN per request (JST-331;
+# never a `gh auth login`); gh's own answer passes through unchanged, stdout and exit code. Before a merge (JSW-28):
+# `gh.sh api "repos/<slug>/actions/runs?head_sha=<sha>&per_page=100"`, then `…/actions/runs/<id>/jobs?per_page=100`:
+# the PR head's CI from GitHub Actions; per workflow its latest run, each job a row (name, state, link, its run's name
+# as workflow), bucketed as `gh pr checks` does (pending until completed, then by conclusion); a run without jobs (a
+# workflow that failed to start) is a row of its own; no runs = no checks; a non-zero exit (a 403 included) or a
+# non-JSON answer is an error, never "0 checks". Needs the PAT's Actions: read, on the workspace repo too (its landing
+# PR's CI, JSW-60). Not `gh.sh pr checks`: check runs need a Checks permission a fine-grained PAT can't have.
+# `gh.sh pr view <N> -R <slug> --json files,…,headRefOid`: sensitive paths (.jst/, stack, stack.d/,
+# .github/workflows/) among files, the size as GitHub shows it, fewer files than changedFiles said; headRefOid is the
+# commit whose CI is read. `gh.sh api repos/<slug>/branches/<base> --jq .commit.sha`: a landed PR's base tip, other
+# worktrees whose branch lacks it are behind. `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`
+# (JSW-21, JSW-33): merges with a merge commit, pinned to the head the approval's run ended on; non-zero exit = the
+# landing stops, stderr's first line its reason. Only with JSW_LANDING=<landing id> set for that subprocess (JSW-44):
+# without it gh.sh refuses pr merge (exit 5, before gh runs), so only the landing queue merges. A merge by policy's
+# landing then posts `gh.sh pr comment <N> -R <slug> --body …`: who asked and what was checked.
+# The api answers below are GitHub's shapes, cut down to the fields the app reads.
+
+=== actions-runs
+{"total_count":2,"workflow_runs":[{"id":500,"name":"CI","workflow_id":11,"status":"completed","conclusion":"failure"},{"id":501,"name":"CI","workflow_id":11,"status":"completed","conclusion":"success"}]}
+exit=0
+
+=== actions-jobs
+{"total_count":2,"jobs":[{"id":9001,"name":"backend","status":"completed","conclusion":"success","html_url":"https://github.com/acme/app/actions/runs/501/job/9001"},{"id":9002,"name":"frontend","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/app/actions/runs/501/job/9002"}]}
+exit=0
+
+=== pr-view
+{"additions":12,"changedFiles":2,"deletions":3,"files":[{"path":".github/workflows/ci.yml","additions":2,"deletions":0},{"path":"src/app.py","additions":10,"deletions":3}],"headRefOid":"0123456789abcdef0123456789abcdef01234567","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE"}
+exit=0
+
+=== base-tip
+89abcdef0123456789abcdef0123456789abcdef
+exit=0
+
+=== api-error
+stderr: gh: Not Found (HTTP 404)
+exit=1

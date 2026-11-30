@@ -1,0 +1,35 @@
+# contract: resolve-markers
+# kind: marker
+# source: skills/_shared/resolve-conflicts.md
+# source: skills/jira-task-executor/SKILL.md
+# parser: core/resolutions.py (MODE_LINE, SENSITIVE_LINE, MARKER_RE, OUTCOME_OF, resolver_marker, is_resolver, run_ended), core/setup_runs.py (_run_claimed)
+# literal: mode=resolve-conflicts
+# literal: sensitive=yes
+# literal: CONFLICT RESOLVED <repo>@<sha> [<repo>@<sha> …]
+# literal: CONFLICT NOT RESOLVED: <reason>
+# shape: ^mode=resolve-conflicts$
+# shape: ^CONFLICT RESOLVED( [^[:space:]]+@[0-9a-f]{7,40})+$
+# shape: ^CONFLICT NOT RESOLVED: [^[:space:]].*$
+# what: the merge-conflict card's "Let the agent resolve it", or a grant (JSW-33): a headless
+# /jira-sdlc:jira-task-executor whose note's first line is `mode=resolve-conflicts` runs the executor's resolve mode
+# in the issue's worktree (a `sensitive=yes` line when a human chose it for sensitive files). Its last line is its
+# marker, exactly `CONFLICT RESOLVED <repo>@<sha> [<repo>@<sha>…]` (7-40 lowercase hex) or `CONFLICT NOT RESOLVED:
+# <reason>`; a near-miss is no marker. The run's outcome is resolved / not_resolved; then the app reads the gate again.
+
+=== note reads=resolve
+mode=resolve-conflicts
+sensitive=yes
+The app paused XX-7 on a merge conflict: conflicts with origin/development in app: README.md.
+
+=== resolved reads=resolved
+Resolved both repos.
+CONFLICT RESOLVED app@0123abc .@89abcdef0123
+
+=== not-resolved reads=not_resolved
+CONFLICT NOT RESOLVED: sensitive path app:.github/workflows/ci.yml needs a human
+
+=== near-miss-no-sha reads=-
+CONFLICT RESOLVED
+
+=== near-miss-upper-sha reads=-
+CONFLICT RESOLVED app@0123ABC

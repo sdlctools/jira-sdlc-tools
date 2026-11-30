@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# check-contracts.sh — the plugin's contracts with the jira-sdlc web app (JSW-60): each
+# interface the app parses has a file in plugins/jira-sdlc/skills/_shared/contracts/
+# (its README.md is the format), and this fails when the plugin stops matching one.
+#
+#   1. Every contract file is well formed: its header names an existing source that
+#      carries its `contract: <name>` line, a parser, and (a script's) the check that
+#      produces it; its cases are unique, and a script case ends with exit=<code>. Every
+#      `contract:` line in the plugin names an existing file.
+#   2. Markers: each `literal:` is in a source verbatim; each case that reads something
+#      matches a `shape:`, and a `reads=-` case (a near-miss, no marker) matches none.
+#   3. Scripts: every case is the script's real output, through the real script, on
+#      scratch fixtures (no credentials, no network): instance.sh, stack-resources.sh,
+#      jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's versions and the credential
+#      profile here; repos.sh's verbs in check-repos.sh, statuscheck's credentials row
+#      and gh.sh's merge refusal in check-credentials.sh, which this runs.
+#   4. Coverage: every script case was produced, and matched, at least once.
+#
+# A change on purpose: edit the contract file in the same PR (the web app's tests read it
+# at the commit they pin), or rerun with CONTRACT_DUMP=<dir> to get the outputs as printed.
+#
+# Usage:  bash scripts/check-contracts.sh [--no-delegate]
+#           --no-delegate   skip check-repos.sh and check-credentials.sh (and their
+#                           cases' coverage): sections 1-3 only, in a few seconds
+# Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
+
+set -u
+cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
+PLUGIN="$ROOT/plugins/jira-sdlc"
+P="$PLUGIN/skills/_shared/scripts/posix"
+DELEGATE=1; [ "${1:-}" = "--no-delegate" ] && DELEGATE=""
+
+LAB=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$LAB"' EXIT
+export HOME="$LAB/home"; mkdir -p "$HOME"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$LAB/cache"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$LAB/gitconfig"
+git config --file "$GIT_CONFIG_GLOBAL" user.email t@t
+git config --file "$GIT_CONFIG_GLOBAL" user.name t
+git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch development
+
+PASS=0; FAIL=0
+ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
+no() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
+. "$ROOT/scripts/lib/contracts.sh"
+export CONTRACT_LOG="$LAB/contract.log"; : > "$CONTRACT_LOG"
+
+hdr() { sed -n "s/^# $2: //p" "$CONTRACTS_DIR/$1.txt"; }   # hdr <contract> <key> — every value of a header key
+cases() { sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/$1.txt"; }
+attr() { sed -n "s/^=== $2 .*$3=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/$1.txt"; }   # attr <contract> <case> <key>
+src() { printf '%s\n' "${1%% (*}"; }   # a source's path without its "(verbs)"
+
+# --- 1. well formed ----------------------------------------------------------------
+echo "1. the contract files are well formed"
+NAMES=()
+for f in "$CONTRACTS_DIR"/*.txt; do
+  n=$(basename "$f" .txt); NAMES+=("$n")
+  [ "$(hdr "$n" contract)" = "$n" ] && ok "$n: names itself" || no "$n: its '# contract:' isn't '$n'"
+  kind=$(hdr "$n" kind)
+  case "$kind" in script|marker|file) ok "$n: kind $kind" ;; *) no "$n: kind '$kind' (script, marker or file)" ;; esac
+  [ -n "$(hdr "$n" parser)" ] && ok "$n: names its parser" || no "$n: no '# parser:'"
+  [ -n "$(hdr "$n" source)" ] || no "$n: no '# source:'"
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    s=$(src "$s")
+    if [ ! -f "$PLUGIN/$s" ]; then no "$n: source $s doesn't exist"
+    elif grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then ok "$n: $s carries its contract: line"
+    else no "$n: $s has no 'contract: $n (contracts/$n.txt)' line"; fi
+  done <<< "$(hdr "$n" source)"
+  if [ "$kind" != marker ]; then
+    c=$(hdr "$n" checked-by); c=${c%% *}
+    [ -n "$c" ] && [ -f "$ROOT/$c" ] && ok "$n: checked by $c" || no "$n: '# checked-by:' ($c) isn't a script here"
+  fi
+  dups=$(cases "$n" | sort | uniq -d)
+  [ -z "$(cases "$n")" ] && no "$n: no cases"
+  [ -z "$dups" ] || no "$n: cases named twice: $dups"
+  if [ "$kind" = script ]; then
+    for c in $(cases "$n"); do
+      last=$(contract_body "$n" "$c" | sed '/^$/d' | tail -1)
+      case "$last" in exit=[0-9]*) ;; *) no "$n/$c: a script case ends with exit=<code> (got '$last')" ;; esac
+    done
+  fi
+done
+# The other way round: a `contract:` line names a file that exists.
+while IFS=: read -r file _ name; do
+  [ -f "$CONTRACTS_DIR/$name.txt" ] || no "${file#"$ROOT"/}: 'contract: $name' names no contract file"
+done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" --exclude-dir=contracts | sed -E 's/^([^:]*):[0-9]+:contract: ([a-z0-9-]+) .*/\1::\2/')
+
+# --- 2. markers ------------------------------------------------------------------------
+echo "2. markers: literals in their sources, cases against their shapes"
+bare() { sed -E 's/^[[:space:]]*([-*+>][[:space:]]+|[0-9]+[.)][[:space:]]+)?//; s/^[*_`#[:space:]]+//; s/[*_`[:space:]]+$//'; }
+for n in "${NAMES[@]}"; do
+  [ "$(hdr "$n" kind)" = marker ] || continue
+  srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$PLUGIN/$(src "$s")"); done <<< "$(hdr "$n" source)"
+  while IFS= read -r lit; do
+    [ -n "$lit" ] || continue
+    if grep -qF -- "$lit" "${srcs[@]}" 2>/dev/null; then ok "$n: literal '$lit'"; else no "$n: literal '$lit' is in no source"; fi
+  done <<< "$(hdr "$n" literal)"
+  shapes=$(hdr "$n" shape)
+  for c in $(cases "$n"); do
+    reads=$(attr "$n" "$c" reads)
+    [ -n "$reads" ] || { no "$n/$c: a marker case says what it reads (reads=…)"; continue; }
+    hit=""
+    while IFS= read -r line; do
+      line=$(printf '%s\n' "$line" | bare)
+      while IFS= read -r re; do
+        [ -n "$re" ] && printf '%s\n' "$line" | grep -qE -- "$re" && hit=1
+      done <<< "$shapes"
+    done < <(contract_body "$n" "$c")
+    if [ "$reads" = - ]; then [ -z "$hit" ] && ok "$n/$c: no marker, as it says" || no "$n/$c: says no marker (reads=-), but matches a shape"
+    else [ -n "$hit" ] && ok "$n/$c: a marker (reads=$reads)" || no "$n/$c: reads=$reads, but matches no shape"; fi
+  done
+done
+
+# --- 3. scripts, on scratch fixtures ----------------------------------------------------
+echo "3. scripts: their real output, case by case"
+
+# instance.sh — a scratch conf whose prefix nothing else uses, two checkouts.
+PREFIX=jstcontract   # the claims live under the scratch HOME; no container or listener uses it
+conf() { printf 'NAME_PREFIX=%s\nINSTANCE_MIN=%s\nINSTANCE_MAX=%s\n' "$PREFIX" "$2" "$3" > "$1"; }
+CONF="$LAB/resources.conf"; conf "$CONF" 1 250
+SMALL="$LAB/small.conf"; conf "$SMALL" 1 1
+mkdir -p "$LAB/co/one" "$LAB/co/two" "$LAB/co/three"
+inst() { (cd "$LAB" && bash "$P/instance.sh" "$@"); }
+contract_run instance lookup-none inst lookup --checkout "$LAB/co/one" --conf "$CONF"
+contract_run instance assign inst assign JSW-27 --checkout "$LAB/co/one" --conf "$CONF"
+contract_run instance lookup inst lookup --checkout "$LAB/co/one" --conf "$CONF"
+contract_run instance owner inst owner 120 --conf "$CONF"
+contract_run instance owner-none inst owner 7 --conf "$CONF"
+contract_run instance list inst list --conf "$CONF"
+inst assign JSW-29 --checkout "$LAB/co/two" --conf "$SMALL" >/dev/null 2>&1
+contract_run instance assign-full inst assign JSW-31 --checkout "$LAB/co/three" --conf "$SMALL"
+inst claim 9 --checkout "$LAB/co/one" --conf "$CONF" --force >/dev/null 2>&1
+contract_run instance lookup-claims inst lookup --checkout "$LAB/co/one" --conf "$CONF"
+contract_run instance release inst release 9 --conf "$CONF"
+
+# stack-resources.sh check — a block nothing else uses, then one that overlaps another project's.
+res() { printf 'NAME_PREFIX=%s\nINSTANCE_MIN=1\nINSTANCE_MAX=10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=10\n' "$1" "$2" > "$3"; }
+res "${PREFIX}a" 29100 "$LAB/a.conf"; res "${PREFIX}b" 29150 "$LAB/b.conf"; res "${PREFIX}c" 29300 "$LAB/c.conf"   # below the ephemeral range
+printf 'NAME_PREFIX=bad prefix\n' > "$LAB/bad.conf"
+sres() { (cd "$LAB" && JST_STACK_CONFS="$2" bash "$P/stack-resources.sh" check "$1"); }
+contract_run stack-resources ok sres "$LAB/c.conf" "$LAB/a.conf"
+contract_run stack-resources clash sres "$LAB/a.conf" "$LAB/b.conf"
+contract_run stack-resources bad-conf sres "$LAB/bad.conf" ""
+
+# jira.sh — a project with dummy credentials, the site's cloud id cached, and a fake curl
+# that answers as Jira does: the status code on stdout (-w), the body in the -o file.
+J="$LAB/jproj"; mkdir -p "$J/.jst"; git -C "$J" init -q
+printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.invalid\n' > "$J/.jst/jira-sdlc-tools.env"
+printf 'jira-sdlc-tools.local.env\n' > "$J/.jst/.gitignore"
+( umask 077; for k in ASSIGNER EXECUTOR REVIEWER; do printf 'JIRA_%s_EMAIL = %s@example.invalid\nJIRA_%s_TOKEN = dummy\n' "$k" "$k" "$k"; done
+  printf 'GITHUB_PAT_TOKEN = dummy\n' ) > "$J/.jst/jira-sdlc-tools.local.env"
+mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.invalid.cloudid"
+mkdir -p "$LAB/jbin"
+cat > "$LAB/jbin/curl" <<'CURL'
+#!/usr/bin/env bash
+out=/dev/null method=GET url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift 2 ;; -X) method=$2; shift 2 ;; -u|-H|-w|--data|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+path=${url#*/rest/api/3}; path=${path%%\?*}
+say() { printf '%s' "$2" > "$out"; printf '%s' "$1"; }
+case "$method $path" in
+  "GET /issue/XX-1")         say 200 '{"key":"XX-1","fields":{"summary":"A title","status":{"name":"In Review"}}}' ;;
+  "GET /issue/XX-1/comment") say 200 '{"comments":[{"id":"10","body":{"type":"doc","version":1,"content":[]}}],"total":1}' ;;
+  "PUT /issue/XX-1")         say 204 '' ;;
+  "POST /issue/XX-1/comment") say 201 '{"id":"11"}' ;;
+  "GET /search/jql")         say 200 '{"issues":[],"isLast":true}' ;;
+  *"/XX-401"*)               say 401 '{"message":"Client must be authenticated to access this resource."}' ;;
+  *"/XX-403"*)               say 403 '{"errorMessages":["You do not have permission to edit this issue."]}' ;;
+  "PUT /issue/XX-400")       say 400 '{"errors":{"summary":"Field summary cannot be empty."}}' ;;
+  *)                         say 404 '{"errorMessages":["Issue does not exist or you do not have permission to see it."]}' ;;
+esac
+CURL
+chmod +x "$LAB/jbin/curl"
+jira() { (cd "$J" && PATH="$LAB/jbin:$PATH" bash "$P/jira.sh" --role assigner "$@"); }
+printf 'A line.\n' > "$LAB/comment.txt"
+printf '{"type":"doc","version":1,"content":[]}\n' > "$LAB/doc.json"
+contract_run jira raw-get jira raw GET "/search/jql?jql=project%3DXX&fields=summary"
+contract_run jira issue-view jira issue view XX-1 --fields summary,status
+contract_run jira comment-list jira issue comment list XX-1
+contract_run jira issue-edit jira issue edit XX-1 --summary "A new title" --adf-file "$LAB/doc.json"
+contract_run jira comment-add jira issue comment add XX-1 --body-file "$LAB/comment.txt"
+contract_run jira auth jira issue view XX-401
+contract_run jira not-found jira issue view XX-404
+contract_run jira validation jira issue edit XX-400 --summary " "
+contract_run jira forbidden jira issue edit XX-403 --summary "x"
+
+# gh.sh — what the app asks it, before a merge: gh's answer passes through as gh gave it.
+G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add origin git@github.com:acme/app.git
+cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$G/.jst/"; cp "$J/.jst/jira-sdlc-tools.local.env" "$G/.jst/"
+mkdir -p "$LAB/gbin"
+{ printf '#!/usr/bin/env bash\n[ "${GH_TOKEN:-}" = dummy ] || { echo "fake gh: no project PAT" >&2; exit 4; }\ncase "$*" in\n'
+  for c in actions-runs actions-jobs pr-view base-tip; do
+    case $c in
+      actions-runs) a='api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100' ;;
+      actions-jobs) a='api repos/acme/app/actions/runs/501/jobs?per_page=100' ;;
+      pr-view) a='pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid' ;;
+      base-tip) a='api repos/acme/app/branches/development --jq .commit.sha' ;;
+    esac
+    printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$a" "$(contract_body gh "$c" | sed '/^exit=/d')"
+  done
+  printf '  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\nesac\n'; } > "$LAB/gbin/gh"
+chmod +x "$LAB/gbin/gh"
+ghx() { (cd "$G" && PATH="$LAB/gbin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$P/gh.sh" "$@"); }
+contract_run gh actions-runs ghx api "repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100"
+contract_run gh actions-jobs ghx api "repos/acme/app/actions/runs/501/jobs?per_page=100"
+contract_run gh pr-view ghx pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid
+contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commit.sha
+contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
+
+# jsw.sh — the versions its handshake requires, which the app's GET status/version/ answers.
+versions() { printf '{"api": %s, "events": %s}\n' "$(sed -n 's/^JSW_API=\([0-9]*\).*/\1/p' "$P/jsw.sh")" \
+  "$(sed -n 's/^JSW_EVENTS=\([0-9]*\).*/\1/p' "$P/jsw.sh")"; }
+contract_run jsw-api handshake versions
+
+# The credential profile, as the app writes it: the plugin's reader reads every key from it.
+PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"
+C="$LAB/cproj"; mkdir -p "$C/.jst"; git -C "$C" init -q; git -C "$C" remote add origin git@github.com:acme/app.git
+cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$C/.jst/"
+for c in $(cases credential-profile); do
+  name="contract-$c"; ( umask 077; contract_body credential-profile "$c" > "$PROFILES/$name.env" )
+  printf 'JST_CREDENTIALS = %s\n' "$name" > "$C/.jst/jira-sdlc-tools.local.env"
+  got=$( cd "$C" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init && jst_cred_resolve && echo "source=$JST_CRED_SOURCE" \
+    && for k in $JST_CRED_KEYS; do printf '%s = %s\n' "$k" "$(jst_cred "$k")"; done )
+  got=$(printf '%s\n' "$got" | sed 's/ = /=/' | sort)
+  want=$( (printf 'source=profile\n'; contract_body credential-profile "$c" | grep -E '^(JIRA_|GITHUB_PAT_TOKEN)' | sed 's/[[:space:]]*=[[:space:]]*/=/') | sort)
+  if [ "$got" = "$want" ]; then ok "contract credential-profile/$c: read as written"
+  else no "contract credential-profile/$c: the reader doesn't read it as written"; diff <(echo "$want") <(echo "$got") | sed 's/^/        /'; fi
+  printf 'credential-profile\t%s\t%s\n' "$c" "$([ "$got" = "$want" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
+done
+
+# The local env template onboarding copies: every key the app reads is in it, as a placeholder.
+TPL="$PLUGIN/skills/_shared/templates/jira-sdlc-tools.local.env.example"
+for c in $(cases env-template); do
+  missing=$(contract_body env-template "$c" | while read -r k; do [ -n "$k" ] && ! grep -qE "^$k=" "$TPL" && echo "$k"; done)
+  [ -z "$missing" ] && ok "contract env-template/$c: every key in the template" || no "contract env-template/$c: not in the template: $missing"
+  printf 'env-template\t%s\t%s\n' "$c" "$([ -z "$missing" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
+done
+
+# --- the checks that build repos.sh's and statuscheck's fixtures ---------------------------
+if [ -n "$DELEGATE" ]; then
+  for s in check-repos check-credentials; do
+    echo "3. (via scripts/$s.sh)"
+    if bash "$ROOT/scripts/$s.sh" > "$LAB/$s.out" 2>&1; then ok "scripts/$s.sh passes"
+    else no "scripts/$s.sh fails:"; grep -E '^  FAIL|^[^ ]' "$LAB/$s.out" | tail -40 | sed 's/^/      /'; fi
+  done
+fi
+
+# --- 4. coverage -------------------------------------------------------------------------------
+echo "4. every case was produced and matched"
+for n in "${NAMES[@]}"; do
+  kind=$(hdr "$n" kind); [ "$kind" = marker ] && continue
+  by=$(hdr "$n" checked-by); by=${by%% *}
+  if [ -z "$DELEGATE" ] && [ "$by" != scripts/check-contracts.sh ]; then continue; fi
+  for c in $(cases "$n"); do
+    st=$(awk -F'\t' -v n="$n" -v c="$c" '$1 == n && $2 == c { print $3 }' "$CONTRACT_LOG" | sort -u | tr '\n' ' ')
+    case "$st" in "ok ") ok "$n/$c" ;; "") no "$n/$c: no check produced this case ($by)" ;; *) no "$n/$c: $st" ;; esac
+  done
+done
+
+echo
+echo "check-contracts: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

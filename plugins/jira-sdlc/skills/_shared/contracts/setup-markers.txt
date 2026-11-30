@@ -1,0 +1,34 @@
+# contract: setup-markers
+# kind: marker
+# source: skills/jst-survey/SKILL.md
+# source: skills/jst-stack/SKILL.md
+# parser: core/setup_runs.py (MARKER_RE, OUTCOME_OF, marker_of)
+# literal: STACK DOC WRITTEN <PR url>
+# literal: STACK DOC NOT WRITTEN: <reason>
+# literal: STACK WRITTEN <PR url>
+# literal: STACK WRITTEN, TRIAL NOT RUN: <reason> <PR url>
+# literal: STACK SKIPPED <PR url>
+# literal: STACK NOT WRITTEN: <reason>
+# shape: ^(STACK DOC WRITTEN|STACK WRITTEN|STACK SKIPPED) https://github\.com/[^[:space:]]+/pull/[0-9]+$
+# shape: ^STACK WRITTEN, TRIAL NOT RUN: .* https://github\.com/[^[:space:]]+/pull/[0-9]+$
+# shape: ^(STACK DOC NOT WRITTEN|STACK NOT WRITTEN): [^[:space:]].*$
+# what: the Setup tab's runs, headless `claude -p` of jst-survey and jst-stack: the skill's last line is its marker,
+# which gives the run's outcome (written, untried, skipped, not_written) and its PR.
+
+=== doc-written reads=written
+STACK DOC WRITTEN https://github.com/acme/app/pull/12
+
+=== doc-not-written reads=not_written
+STACK DOC NOT WRITTEN: 2 local commits on development to land first
+
+=== written reads=written
+STACK WRITTEN https://github.com/acme/app/pull/13
+
+=== untried reads=untried
+STACK WRITTEN, TRIAL NOT RUN: postgres isn't running https://github.com/acme/app/pull/14
+
+=== skipped reads=skipped
+STACK SKIPPED https://github.com/acme/app/pull/15
+
+=== not-written reads=not_written
+STACK NOT WRITTEN: no confirmed .jst/STACK.md

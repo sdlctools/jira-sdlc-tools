@@ -1,5 +1,7 @@
 # Resolve mode: the executor resolves a paused merge conflict
 
+<!-- contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
+
 `jira-task-executor` loads this file only when its notes' first line is exactly
 `mode=resolve-conflicts`. Every other run keeps step 2's rule: never resolve a
 merge conflict on its own.

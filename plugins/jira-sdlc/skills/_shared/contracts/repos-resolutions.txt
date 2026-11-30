@@ -1,0 +1,37 @@
+# contract: repos-resolutions
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (resolutions, since)
+# parser: none (the reviewer reads them: skills/_shared/resolution-review.md, jira-task-reviewer step 3a)
+# checked-by: scripts/check-repos.sh
+# what: not run by the app. `repos.sh resolutions --branch <b>` (JSW-33): TSV `repo commit by files`, the merges on
+# origin/<b> its base lacks whose parents, merged again, conflict; `by` agent (a Conflict-Resolved: trailer) or
+# hand; exit 4 with error rows. `repos.sh since --branch <b> --repo <r> --commit <sha>`: does an approval of <sha>
+# still cover origin/<b>? `verdict=approved` (nothing since, or only clean base merges), `resolution-review` (the
+# rest conflict-resolving merges), `full` (any other commit or merge, or a head without <sha>: a rebase, a force
+# push), `error` (exit 4); then TSV `commit kind`.
+
+=== resolutions-hand
+repo	commit	by	files
+app	<sha>	hand	README.md
+exit=0
+
+=== since-approved
+verdict=approved
+reason=origin/feature/XX-11-one is the approved commit
+commit	kind
+exit=0
+
+=== since-resolution-review
+verdict=resolution-review
+reason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development
+commit	kind
+<sha>	resolution
+<sha>	base-merge
+exit=0
+
+=== since-full
+verdict=full
+reason=1 commit(s) since the approval no review read (a commit, or a merge that isn't a clean one of origin/development)
+commit	kind
+<sha>	commit
+exit=0

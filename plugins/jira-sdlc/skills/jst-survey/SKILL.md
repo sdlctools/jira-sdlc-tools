@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
+<!-- contract: setup-markers (contracts/setup-markers.txt): the jira-sdlc web app parses it -->
+
 You are surveying **the user's project** so its stack can be built: one document,
 `.jst/STACK.md`, that says what the project is, what runs, and — for each resource — what
 an issue's worktree shares with the main checkout and what it gets its own copy of. The
