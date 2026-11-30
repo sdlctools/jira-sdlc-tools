@@ -147,6 +147,13 @@
 #          unknown, never none.
 #
 # win/repos.ps1 is the twin: same arguments, output and exit codes.
+#
+# contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
+# contract: repos-gate (contracts/repos-gate.txt): gate: read by jira-sdlc-web core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved).
+# contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
+# contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
+# contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

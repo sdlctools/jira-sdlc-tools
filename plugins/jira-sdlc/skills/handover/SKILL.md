@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read
 ---
 
+<!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
+
 You are the **outgoing lead conversation** of a project managed by the jira-sdlc web
 app, writing your **handover brief**: what the next lead needs from this conversation
 that it can't get anywhere else.

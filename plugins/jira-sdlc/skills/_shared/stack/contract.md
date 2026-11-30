@@ -3,6 +3,8 @@ plugins/controlfreak/skills/space-init/instances/stack-contract.md). The contrac
 shared with ControlFreak, unchanged: same marker, verbs, exit codes, keys and variables, so one
 project's ./stack serves both tools. Owned here. -->
 
+<!-- contract: stack-verbs (contracts/stack-verbs.txt): the jira-sdlc web app parses it -->
+
 # The stack contract, version 1
 
 What a caller needs from a project's own `./stack`, and nothing more. The callers are the

@@ -51,6 +51,9 @@
 #
 # Exit 0 done; 1 usage; 2 refused (above, or a bad resources.conf). Docs:
 # https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
+#
+# contract: instance (contracts/instance.txt): read by jira-sdlc-web core/instances.py (instance_sh, read_instance, stale_claims), core/instance_ops.py (execute, claim_refusal, wipe).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"

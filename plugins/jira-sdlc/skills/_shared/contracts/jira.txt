@@ -1,0 +1,48 @@
+# contract: jira
+# kind: script
+# source: skills/_shared/scripts/posix/jira.sh
+# parser: core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve)
+# checked-by: scripts/check-contracts.sh
+# what: `jira.sh --role <role> raw GET <path>`: the Jira sync, JSON on stdout. `issue view <KEY> --fields …` and
+# `issue comment list <KEY>`: an issue's review screen (JSW-17), the issue's and its comments' JSON (the app converts
+# the ADF description to Markdown, and reads the approval marker from the comments). `issue edit <KEY> [--summary S]
+# [--adf-file F]` and `issue comment add <KEY> --body-file F`: the review's writes, as JSW_REVIEW_ROLE (default
+# assigner): only the changed fields; nothing on stdout. The approval comment's first line is the app's own,
+# `Issue approved by <name> at <UTC>`, <name> the approver's as the app records it (a staff user's, or `lead-3 for
+# admin` for the lead under its away box, JSW-55: spaces included), read back up to ` at <UTC>`. Errors: a reason on stderr and a
+# semantic exit code: 1 transport, 2 usage, 3 auth (401), 4 not found (404), 5 validation (400), 6 forbidden (403),
+# 7 unexpected, 8 no such transition. Below, a fake curl answers as Jira does.
+
+=== raw-get
+{"issues":[],"isLast":true}
+exit=0
+
+=== issue-view
+{"key":"XX-1","fields":{"summary":"A title","status":{"name":"In Review"}}}
+exit=0
+
+=== comment-list
+{"comments":[{"id":"10","body":{"type":"doc","version":1,"content":[]}}],"total":1}
+exit=0
+
+=== issue-edit
+exit=0
+
+=== comment-add
+exit=0
+
+=== auth
+stderr: jira: HTTP 401 — unauthorized — token stale/invalid for role 'assigner': Client must be authenticated to access this resource.
+exit=3
+
+=== not-found
+stderr: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): ["Issue does not exist or you do not have permission to see it."]
+exit=4
+
+=== validation
+stderr: jira: HTTP 400 — validation — bad body / unknown field or issue type: {"summary":"Field summary cannot be empty."}
+exit=5
+
+=== forbidden
+stderr: jira: HTTP 403 — forbidden — permission: ["You do not have permission to edit this issue."]
+exit=6

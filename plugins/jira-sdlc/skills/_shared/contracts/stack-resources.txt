@@ -1,0 +1,28 @@
+# contract: stack-resources
+# kind: script
+# source: skills/_shared/scripts/posix/stack-resources.sh (check)
+# parser: core/resources.py (run_check, ROW_RE)
+# checked-by: scripts/check-contracts.sh
+# what: the Resources page (slice 5c): `stack-resources.sh check <resources.conf>`, the other projects' confs in
+# JST_STACK_CONFS (colon-separated). statuscheck's table (`check | status | detail`); a FAIL row is a clash (exit 1);
+# exit 2 on a bad conf, its reason on stderr.
+
+=== ok
+| check | status | detail |
+| -- | -- | -- |
+| keys | OK | NAME_PREFIX=jstcontractc, instances 1-10 |
+| port_block | OK | 29300-29399 |
+| others | INFO | 1 other project(s) compared: jstcontracta |
+exit=0
+
+=== clash
+| check | status | detail |
+| -- | -- | -- |
+| keys | OK | NAME_PREFIX=jstcontracta, instances 1-10 |
+| port_block | FAIL | 29100-29199 overlaps jstcontractb (29150-29249) |
+| others | INFO | 1 other project(s) compared: jstcontractb |
+exit=1
+
+=== bad-conf
+stderr: stack: <LAB>/bad.conf:1 is not KEY=value: NAME_PREFIX=bad prefix
+exit=2

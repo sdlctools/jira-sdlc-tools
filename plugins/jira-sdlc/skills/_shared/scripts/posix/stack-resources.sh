@@ -17,6 +17,9 @@
 #
 # Exit 0 done / all OK; 1 a FAIL (check) or nothing free (propose); 2 usage or a
 # bad resources.conf. Docs: https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
+#
+# contract: stack-resources (contracts/stack-resources.txt): check: read by jira-sdlc-web core/resources.py (run_check, ROW_RE).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"

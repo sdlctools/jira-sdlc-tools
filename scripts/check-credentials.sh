@@ -51,6 +51,7 @@ ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
 no() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) no "$1 (no '$3' in: $2)" ;; esac; }
+. "$ROOT/scripts/lib/contracts.sh"   # contract_run: the contract files' cases (check-contracts.sh)
 
 # --- fixtures -----------------------------------------------------------------
 KEYS="JIRA_ASSIGNER_EMAIL JIRA_ASSIGNER_TOKEN JIRA_EXECUTOR_EMAIL JIRA_EXECUTOR_TOKEN JIRA_REVIEWER_EMAIL JIRA_REVIEWER_TOKEN GITHUB_PAT_TOKEN"
@@ -98,6 +99,10 @@ export PATH="$LAB/bin:$PATH"
 src() { local d=$1; shift; ( cd "$d" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init && "$@" ); }
 ghwho() { ( cd "$1" && bash "$P/gh.sh" api user --jq .login 2>&1 ); }
 credrow() { ( cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null ) | grep -E '^\| credentials \|'; }
+# sccred <dir> — statuscheck's table as the contract has it: its title, its header, the credentials row and its
+# remedy (the other rows depend on the machine: Jira and GitHub are unreachable here), then its exit code.
+scc() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| credentials \||^- `credentials`'; return "$rc"; }
 ALL_OUT="$LAB/all-output"; : > "$ALL_OUT"
 keep() { printf '%s\n' "$1" >> "$ALL_OUT"; printf '%s' "$1"; }
 
@@ -114,6 +119,7 @@ is "  source is the project, even naming a profile and with a default" "$(source
 is "  jst_cred reads the project's own value" "$(src "$LAB/own" jst_cred JIRA_EXECUTOR_EMAIL)" dummy-own-JIRA_EXECUTOR_EMAIL
 is "  gh.sh passes the project's PAT" "$(keep "$(ghwho "$LAB/own")")" own
 has "  credentials row: project .jst/" "$(keep "$(credrow "$LAB/own")")" "| credentials | OK | project .jst/"
+contract_run statuscheck credentials-project scc "$LAB/own"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"
@@ -122,6 +128,7 @@ printf 'JST_CREDENTIALS = acme\n' >> "$LAB/named/.jst/jira-sdlc-tools.env"
 git -C "$LAB/named" commit -qam "name the profile"
 is "  gh.sh passes the profile's PAT" "$(keep "$(ghwho "$LAB/named")")" acme-profile
 has "  credentials row names the profile and its file" "$(keep "$(credrow "$LAB/named")")" "| credentials | OK | profile acme (~/.config/jira-sdlc/profiles/acme.env)"
+contract_run statuscheck credentials-profile scc "$LAB/named"
 row=$(credrow "$LAB/named")
 has "  …and the match" "$row" "owners match (acme)"
 env_row=$( ( cd "$LAB/named" && bash "$P/statuscheck.sh" --role executor 2>/dev/null ) | grep -E '^\| env_local \|')
@@ -134,11 +141,13 @@ echo "3. the machine default applies only when the project names none"
 mkproj "$LAB/plain" acme
 is "  no name → the default" "$(keep "$(ghwho "$LAB/plain")")" default-profile
 has "  credentials row says it came from the default" "$(keep "$(credrow "$LAB/plain")")" "via the machine default"
+contract_run statuscheck credentials-default scc "$LAB/plain"
 is "  a name → that profile, not the default" "$(ghwho "$LAB/named")" acme-profile
 printf 'JST_CREDENTIALS = nosuch\n' | local_env "$LAB/plain"
 out=$(keep "$(ghwho "$LAB/plain")")
 has "  a named profile that doesn't exist fails, no fallback to the default" "$out" "profile 'nosuch' (JST_CREDENTIALS in .jst/jira-sdlc-tools.local.env) not found"
 has "  …and the row FAILs" "$(keep "$(credrow "$LAB/plain")")" "| credentials | FAIL |"
+contract_run statuscheck credentials-missing-profile scc "$LAB/plain"
 rm -f "$LAB/plain/.jst/jira-sdlc-tools.local.env"
 mv "$XDG_CONFIG_HOME/jira-sdlc/default" "$LAB/default.off"
 out=$(keep "$(ghwho "$LAB/plain")"); rc=$( (cd "$LAB/plain" && bash "$P/gh.sh" api user --jq .login >/dev/null 2>&1); echo $?)
@@ -155,6 +164,7 @@ has "  gh.sh refuses, naming what's missing" "$out" "missing: JIRA_ASSIGNER_EMAI
 out=$(keep "$( (cd "$LAB/partial" && bash "$P/jira.sh" --role executor whoami) 2>&1 )")
 has "  jira.sh refuses too (even for the role whose pair is set)" "$out" "sets part of the credential group"
 has "  the row FAILs" "$(keep "$(credrow "$LAB/partial")")" "| credentials | FAIL | the project's .jst/ sets part of the credential group"
+contract_run statuscheck credentials-partial scc "$LAB/partial"
 is "  jst_cred gives nothing" "$(src "$LAB/partial" jst_cred JIRA_EXECUTOR_TOKEN)" ""
 
 # --- 5. owner mismatch ---------------------------------------------------------------
@@ -163,6 +173,7 @@ mkproj "$LAB/foreign" globex
 printf 'JST_CREDENTIALS = acme\n' | local_env "$LAB/foreign"
 out=$(keep "$(credrow "$LAB/foreign")")
 has "  the row FAILs with the profile's owners" "$out" "is for GitHub owner(s) acme"
+contract_run statuscheck credentials-owner-mismatch scc "$LAB/foreign"
 has "  …and the project's" "$out" "owned by globex"
 out=$(keep "$(ghwho "$LAB/foreign")")
 has "  gh.sh refuses" "$out" "jst-gh: profile 'acme'"
@@ -185,6 +196,7 @@ printf 'JST_CREDENTIALS = loose\n' | local_env "$LAB/loose"
 out=$(keep "$(ghwho "$LAB/loose")")
 has "  refused, with the chmod to run" "$out" "chmod 600 ~/.config/jira-sdlc/profiles/loose.env"
 has "  the row FAILs" "$(keep "$(credrow "$LAB/loose")")" "(mode 644) — refused"
+contract_run statuscheck credentials-open-profile scc "$LAB/loose"
 chmod 600 "$PROFILES/loose.env"
 is "  …and works once fixed" "$(ghwho "$LAB/loose")" other
 
@@ -248,6 +260,7 @@ echo "9. gh.sh refuses pr merge unless the landing queue runs it (JSW_LANDING)"
 ghrun() { local d=$1; shift; ( cd "$LAB/$d" && bash "$P/gh.sh" "$@" 2>&1; echo "rc=$?" ); }
 out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr merge 7 -R acme/app --merge)")
 has "  a run calling gh.sh pr merge itself is refused" "$out" "jst-gh: gh pr merge refused: merges go through the app (jsw merge)"
+contract_run gh-merge merge-refused env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@"' "$P/gh.sh" "$LAB/own" pr merge 7 -R acme/app --merge
 has "  …exit 5" "$out" "rc=5"
 case "$out" in *"fake gh"*) no "  …gh never runs (it did: $out)" ;; *) ok "  …gh never runs" ;; esac
 out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr -R acme/app merge 7)")
@@ -256,6 +269,7 @@ out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&
 has "  refused before the credentials are read" "$out" "rc=5"
 out=$(keep "$(JSW_LANDING=12 ghrun own pr merge 7 -R acme/app --merge)")
 has "  with JSW_LANDING (the landing queue's merge) gh runs, with the project's PAT" "$out" "fake gh: merged as own"
+contract_run gh-merge merge-landing env JSW_LANDING=12 bash -c 'cd "$1" && shift && bash "$0" "$@"' "$P/gh.sh" "$LAB/own" pr merge 7 -R acme/app --merge
 has "  …exit 0" "$out" "rc=0"
 out=$(keep "$(env -u JSW_LANDING bash -c 'cd "$1" && shift && bash "$0" "$@" 2>&1; echo "rc=$?"' "$P/gh.sh" "$LAB/own" pr view merge)")
 has "  a branch named merge isn't a merge" "$out" "fake gh: not faked: pr view merge"

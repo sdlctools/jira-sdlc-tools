@@ -128,9 +128,19 @@ is `gitlink`, it merges the base in, keeps for each pointer the commit that cont
   only when no member takes part (a workspace-only issue, whose PR goes into `--base` like a single repo's);
   otherwise landing does.
 
+## What the web app reads
+
+The jira-sdlc web app runs `gate`, `conflicts`, `sync`, `push` and `remove-check` and parses what they print
+(`resolutions` and `since` are the reviewer's). Each verb's output, its error and exit-code forms included, is a
+contract file in [`skills/_shared/contracts/`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/README.md) (`repos-gate.txt`,
+`repos-conflicts.txt`, `repos-sync.txt`, `repos-remove-check.txt`, `repos-resolutions.txt`): `check-repos.sh`
+compares the real output with it, and the web app's tests parse it. A change to an output is a change to both
+members, made in one issue, with its contract file.
+
 ## Contributing
 
-- **Tests:** `bash scripts/check-repos.sh [--ports]`, plus `scripts/check-ensure-local-env.sh` for the credentials rule.
+- **Tests:** `bash scripts/check-repos.sh [--ports]` (which also checks the contract files above), plus
+  `scripts/check-ensure-local-env.sh` for the credentials rule.
   Both build throwaway repos with local bare remotes, behind GitHub-shaped URLs (`url.*.insteadOf`), and a fake `gh`.
   Run them after any change to `repos.sh`, the strategies, `_jst_root` or statuscheck.
 - **Two ports, one contract.** Edit `posix/` and `win/` together, and diff them under `STATUSCHECK_FORCE_OS=windows`

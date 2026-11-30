@@ -70,6 +70,8 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
 no() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi; }
+. "$ROOT/scripts/lib/contracts.sh"   # contract_run: the contract files' cases (check-contracts.sh)
+CONTRACT_SHAS=1                       # the fixtures' commits are new each run
 
 # Fixtures — the same shapes as check-ensure-local-env.sh's mkproj/mkmember.
 gsub() { git -c protocol.file.allow=always "$@"; }
@@ -473,11 +475,17 @@ rp() { # rp <port> <dir> <args…> — run repos with the fake gh; stdout, then 
   else ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" pwsh -NoProfile -File "$REPOS_PS" "$@" 2>/dev/null; echo "exit=$?" ); fi | norm
 }
 both4() { # both4 <label> <dir> <expected> <args…> — the same expected output from both ports
+
   local label="$1" dir="$2" want port; want=$(printf '%b' "$3"); shift 3
   for port in sh ${PORTS:+ps}; do
     is "$label$([ "$port" = ps ] && echo ' (win)')" "$(rp "$port" "$dir" "$@")" "$want"
   done
 }
+rpc() { # rpc <dir> <args…> — repos.sh (posix) with the fake gh, stderr kept: what contract_run compares
+  local dir="$1"; shift; withtok "$dir"
+  ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$REPOS_SH" "$@" )
+}
+cr() { [ "${port:-sh}" = sh ] && contract_run "$@"; return 0; }   # in a ports loop: the posix port's run only
 PH='repo\tslug\tpr\tstate\tbase\turl'
 U='https://github.com/acme'
 
@@ -502,22 +510,28 @@ NP=".\tacme/parent\t-\tnone\t-\t-"; NA="app\tacme/app\t-\tnone\t-\t-"; NS="serve
 OA="app\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11"; MA="app\tacme/app\t11\tMERGED\tdevelopment\t$U/app/pull/11"
 clearfgh
 both4 "gate: none" "$W" "$(G none "no PR on $B in any repo" none none)\n$(T "$NP" "$NA" "$NS")" gate
+cr repos-gate none rpc "$W" gate
 setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
 both4 "gate: review (a member PR open)" "$W" "$(G review "member PRs open: app" none open)\n$(T "$NP" "$OA" "$NS")" gate
+cr repos-gate review rpc "$W" gate
 setpr app "$B" "11\tMERGED\tdevelopment\t$U/app/pull/11"
 both4 "gate: land (every member PR merged, no root PR)" "$W" \
   "$(G land "every member PR is merged (app); no root PR yet — land it" none merged)\n$(T "$NP" "$MA" "$NS")" gate
+cr repos-gate land rpc "$W" gate
 setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
 OP=".\tacme/parent\t99\tOPEN\tdevelopment\t$U/parent/pull/99"
 both4 "gate: review-landing" "$W" "$(G review-landing "root PR #99 open; every member PR is merged (app)" open merged)\n$(T "$OP" "$MA" "$NS")" gate
+cr repos-gate review-landing rpc "$W" gate
 setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"
 both4 "gate: merged" "$W" "$(G merged "root PR #99 merged" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
+cr repos-gate merged rpc "$W" gate
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
 both4 "gate: stop — the root PR is open while a member's is" "$W" \
   "$(G stop "the root PR #99 is open while member PRs are still open (app) — it lands only after they merge" open open)\n$(T "$OP" "$OA" "$NS")" gate
 clearfgh; setpr app "$B" "11\tCLOSED\tdevelopment\t$U/app/pull/11"
 both4 "gate: stop — closed without merging" "$W" \
   "$(G stop "acme/app#11 was closed without merging — abandoned on purpose? Ask before reviewing or replacing it" none none)\n$(T "$NP" "app\tacme/app\t11\tCLOSED\tdevelopment\t$U/app/pull/11" "$NS")" gate
+cr repos-gate stop rpc "$W" gate
 setpr app "$B" "11\tOPEN\tmain\t$U/app/pull/11"
 both4 "gate: stop — an open PR off its base" "$W" \
   "$(G stop "acme/app#11 targets 'main', but its base is 'development'" none none)\n$(T "$NP" "app\tacme/app\t11\tOPEN\tmain\t$U/app/pull/11" "$NS")" gate
@@ -532,6 +546,7 @@ both4 "gate: an empty member branch doesn't take part" "$W" "$(G review "member 
 clearfgh; echo "gh: HTTP 502" > "$FGH/prs/$(K app "$B").error"
 both4 "gate: stop — PRs unknown" "$W" \
   "$(G stop "PRs unknown for: app — gh failed; unknown is not none" unknown unknown)\nunknown=prs\n$(T "$NP" "app\tacme/app\t-\terror\t-\t-" "$NS")" gate
+cr repos-gate stop-unknown-prs rpc "$W" gate
 # --multistep stops only once a member takes part; workspace-only multistep reads as one repo (JST-329).
 MS="multistep issues (Jira sub-tasks) across member repos aren't supported yet — review the sub-task PRs by hand"
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
@@ -641,17 +656,20 @@ for port in sh ${PORTS:+ps}; do
   is "provision --add server: scope growth$sfx" "$(rp $port "$W5" provision --add server)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
   is "  …server's branch is on its origin$sfx" "$(git -C "$W5/server" ls-remote --heads origin "$E" | wc -l | tr -d ' ')" 1
   is "sync: both current$sfx" "$(rp $port "$W5" sync)" "$(printf 'synced=app server\nexit=0')"
+  cr repos-sync synced rpc "$W5" sync
   # A conflict: app's base and app's branch change the same line.
   echo base > "$LAB/$ns/seed-tmp"; git clone -q "git@github.com:$ns/app.git" "$LAB/$ns/c"
   echo "from base" > "$LAB/$ns/c/README.md"; git -C "$LAB/$ns/c" commit -qam base; git -C "$LAB/$ns/c" push -q origin development
   echo "from the branch" > "$W5/app/README.md"; git -C "$W5/app" commit -qam branch
   is "sync: a conflict stops the run and names it$sfx" "$(rp $port "$W5" sync)" "$(printf 'conflict=app\nfiles=README.md\nsynced=\nexit=1')"
+  cr repos-sync conflict rpc "$W5" sync
   git -C "$W5/app" merge --abort
   git -C "$W5/app" reset -q --hard "origin/$E"   # back to the pushed branch
   echo work > "$W5/app/work.txt"; git -C "$W5/app" add work.txt; git -C "$W5/app" commit -qm "XX-8 work"
   is "push: the member with work, not the root$sfx" "$(rp $port "$W5" push)" "$(printf 'pushed=app\nexit=0')"
   is "  …it reached the member's origin$sfx" "$(git -C "$W5/app" rev-list --count "origin/$E..HEAD")" 0
   is "push again: nothing to push$sfx" "$(rp $port "$W5" push)" "$(printf 'pushed=\nexit=0')"
+  cr repos-sync pushed-nothing rpc "$W5" push
   # open-prs: app has commits ahead of its base; server's branch is empty, so it gets no PR.
   clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited"; echo 7 > "$FGH/next"
   printf 'XX-8: the work.\n' > "$LAB/$ns/body.md"
@@ -749,6 +767,7 @@ for port in sh ${PORTS:+ps}; do
   RCH='repo\tresult\tdetail'
   is "remove-check: everything pushed → safe$sfx" "$(rp $port "$WR" remove-check)" \
     "$(printf "$RCH"'\n.\tok\tclean, everything pushed\napp\tok\tclean, everything pushed\nserver\tok\tclean, everything pushed\nsafe=yes\nexit=0')"
+  cr repos-remove-check safe rpc "$WR" remove-check
   # The root's git dir is the main checkout's: another branch's unpushed commits outlive this worktree (JSW-14).
   git -C "$LAB/$ns/main" switch -qc side; echo s > "$LAB/$ns/main/s.txt"; git -C "$LAB/$ns/main" add s.txt
   git -C "$LAB/$ns/main" commit -qm side; git -C "$LAB/$ns/main" switch -q development
@@ -761,6 +780,7 @@ for port in sh ${PORTS:+ps}; do
   echo stray > "$WR/server/stray.txt"
   is "remove-check: an untracked file in a member is work$sfx" "$(rp $port "$WR" remove-check | grep -E '^server|^safe|^exit')" \
     "$(printf 'server\tdirty\t1 uncommitted or untracked path(s)\nsafe=no\nexit=1')"
+  cr repos-remove-check dirty rpc "$WR" remove-check
   rm "$WR/server/stray.txt"
   echo u > "$WR/app/u.txt"; git -C "$WR/app" add u.txt; git -C "$WR/app" commit -qm u
   is "remove-check: a commit pushed nowhere$sfx" "$(rp $port "$WR" remove-check | grep -E '^app|^safe')" \
@@ -815,22 +835,28 @@ for port in sh ${PORTS:+ps}; do
   clearfgh
   is "conflicts: against the base, clean; a member without the branch takes no part$sfx" "$(rp $port "$W1" conflicts)" \
     "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=0')"
+  cr repos-conflicts clean rpc "$W1" conflicts
   is "conflicts --against: two open branches conflict (P9), the base doesn't$sfx" "$(rp $port "$W1" conflicts --against "$C2")" \
     "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\t%s\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\napp\t%s\tconflict\tREADME.md\t-\t-\nexit=0' "$C2" "$C2")"
+  cr repos-conflicts against-branch rpc "$W1" conflicts --against "$C2"
   is "  …the dry run touched nothing$sfx" "$(git -C "$W1/app" status --porcelain; git -C "$W1/app" rev-parse --abbrev-ref HEAD)" "$C1"
   setprn "$ns" app "$C1" "21\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/21"
   is "gate: two open branches conflicting is no pause$sfx" "$(rp $port "$W1" gate | sed -n 1p)" "phase=review"
   is "conflicts: an --against branch the root's origin lacks is an error (exit 4), the member no row$sfx" \
     "$(rp $port "$W1" conflicts --against feature/XX-99-gone)" \
     "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\tfeature/XX-99-gone\terror\torigin has no feature/XX-99-gone\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=4')"
+  cr repos-conflicts error rpc "$W1" conflicts --against feature/XX-99-gone
   # The base moves: a clean change makes it behind, then a change to the same line conflicts.
   SC="$LAB/$ns/scratch-app"; git clone -q "git@github.com:$ns/app.git" "$SC"
   edit "$SC" other.txt x "base: another file"
   is "conflicts: behind, when it merges clean but lacks the base$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tbehind\t-\t-\t-')"
+  cr repos-conflicts behind rpc "$W1" conflicts
   edit "$SC" README.md base "base: the same line"
   is "conflicts: the base changed the same line$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tconflict\tREADME.md\t-\t-')"
+  cr repos-conflicts conflict rpc "$W1" conflicts
   is "gate: phase=conflict replaces review, naming the repo and files$sfx" "$(rp $port "$W1" gate | sed -n '1,4p')" \
     "$(printf 'phase=conflict\nreason=conflicts with origin/development in app: README.md\nroot=none\nmembers=open')"
+  cr repos-gate conflict rpc "$W1" gate
   is "  …and --base is read in the root only$sfx" "$(rp $port "$W1" gate --base development | sed -n 1p)" "phase=conflict"
   RP_PRE="$LAB/oldgit:"
   is "conflicts: a git older than 2.38 is an error per repo, never clean$sfx" "$(rp $port "$W1" conflicts)" \
@@ -849,6 +875,7 @@ for port in sh ${PORTS:+ps}; do
   # JSW-33: the resolutions verb lists the merges that resolved a conflict, newest first.
   is "resolutions: the hand merge, by=hand, with the file it resolved$sfx" "$(rp $port "$W1" resolutions)" \
     "$(printf "$RSH"'\napp\t%s\thand\tREADME.md\nexit=0' "$(git -C "$W1/app" rev-parse "origin/$C1")")"
+  cr repos-resolutions resolutions-hand rpc "$W1" resolutions
   HANDM=$(git -C "$W1/app" rev-parse "origin/$C1")
   edit "$SC" README.md "base again" "base: the same line again"
   git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q origin/development >/dev/null 2>&1; echo "one, base again" > "$W1/app/README.md"
@@ -864,13 +891,16 @@ for port in sh ${PORTS:+ps}; do
   AGENTM=$(git -C "$W1/app" rev-parse HEAD^1); BASEM=$(git -C "$W1/app" rev-parse HEAD)
   is "since: the approved commit is the head, approved$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
     "$(printf 'verdict=approved\nreason=origin/%s is the approved commit\n%s\nexit=0' "$C1" "$SNH")"
+  cr repos-resolutions since-approved rpc "$W1" since --repo app --commit "$BASEM"
   is "  …only a clean merge of the base since, approved$sfx" "$(rp $port "$W1" since --repo app --commit "$AGENTM")" \
     "$(printf 'verdict=approved\nreason=only clean merges of origin/development since the approval\n%s\n%s\tbase-merge\nexit=0' "$SNH" "$BASEM")"
   is "  …a resolution and a clean base merge since, the resolution review$sfx" "$(rp $port "$W1" since --repo app --commit "$HANDM")" \
     "$(printf 'verdict=resolution-review\nreason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development\n%s\n%s\tresolution\n%s\tbase-merge\nexit=0' "$SNH" "$AGENTM" "$BASEM")"
+  cr repos-resolutions since-resolution-review rpc "$W1" since --repo app --commit "$HANDM"
   edit "$W1/app" extra.txt late "XX-11 a commit after the approval"; PLAIN=$(git -C "$W1/app" rev-parse HEAD)
   is "  …a plain commit since is a full re-review$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
     "$(printf 'verdict=full\nreason=1 commit(s) since the approval no review read (a commit, or a merge that isn'"'"'t a clean one of origin/development)\n%s\n%s\tcommit\nexit=0' "$SNH" "$PLAIN")"
+  cr repos-resolutions since-full rpc "$W1" since --repo app --commit "$BASEM"
   edit "$SC" other3.txt z "base: another clean change"
   git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-commit origin/development >/dev/null 2>&1
   echo "slipped in" > "$W1/app/README.md"; git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"
@@ -899,12 +929,15 @@ for port in sh ${PORTS:+ps}; do
   is "conflicts: a CI workflow is sensitive, a migration both sides added is the migration-number recipe$sfx" \
     "$(rp $port "$W3" conflicts | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\t.github/workflows/ci.yml core/migrations/0002_ours.py\t.github/workflows/ci.yml\tmigration-number:core/migrations/0002_ours.py')"
+  cr repos-conflicts sensitive-recipe rpc "$W3" conflicts
   is "gate: phase=conflict says which files are sensitive$sfx" "$(rp $port "$W3" gate | sed -n '1p;5p')" \
     "$(printf 'phase=conflict\nsensitive=app:.github/workflows/ci.yml')"
+  cr repos-gate conflict-sensitive rpc "$W3" gate
   # Origin unreachable (a git whose ls-remote fails, as a network outage does): the check can't be read.
   RP_PRE="$LAB/nofetch:"
   is "gate: a check it can't read is stop, and says unknown=conflicts$sfx" "$(rp $port "$W3" gate | sed -n '1p;5p')" \
     "$(printf 'phase=stop\nunknown=conflicts')"
+  cr repos-gate stop-unknown-conflicts rpc "$W3" gate
   RP_PRE=""
   is "  …and a stop that is a decision says nothing of the kind$sfx" "$(rp $port "$W3" gate --multistep | grep -c '^unknown=')" "0"
   # JSW-36: one migration number under two names, one per side. Git merges it clean; Django's migrate doesn't.
@@ -963,6 +996,7 @@ for port in sh ${PORTS:+ps}; do
   setprn "$ns" app feature/XX-15-diverged "31\tMERGED\tdevelopment\thttps://github.com/$ns/app/pull/31"
   is "conflicts: a pointer that contains the other side's is gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
+  cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
   is "gate: gitlink is no pause (land fixes it)$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=review-landing"
   is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"

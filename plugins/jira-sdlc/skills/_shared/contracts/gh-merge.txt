@@ -1,0 +1,19 @@
+# contract: gh-merge
+# kind: script
+# source: skills/_shared/scripts/posix/gh.sh (pr merge)
+# parser: core/landing.py (merge, land), core/merge_policy.py
+# checked-by: scripts/check-credentials.sh
+# what: `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`, the landing queue's merge (JSW-21): a
+# merge commit, pinned (JSW-33) to the head the approval's run ended on (Run.heads), so a push after it is refused by
+# GitHub; non-zero exit = the landing stops, stderr's first line its reason. Run with JSW_LANDING=<landing id> for
+# that subprocess only (JSW-44): without it gh.sh refuses pr merge (exit 5, before gh runs and before the credentials
+# are read), so only the landing queue merges; mistakes, not a hostile caller, are the threat model. Below, a fake gh
+# says what it was asked.
+
+=== merge-refused
+stderr: jst-gh: gh pr merge refused: merges go through the app (jsw merge), whose landing queue runs it with JSW_LANDING set
+exit=5
+
+=== merge-landing
+fake gh: merged as own
+exit=0
