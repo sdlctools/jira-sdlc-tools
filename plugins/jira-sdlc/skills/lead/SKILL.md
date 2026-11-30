@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start code the app's Lead view showed (/jira-sdlc:lead <code>), logs in with it so the lead is bound to this conversation, then shows who the app sees, what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
+description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then its predecessor's recap), logs in with the code so the lead is bound to this conversation, reads the recap again from the app (the previous lead's handover brief included, or why it is missing), then shows who the app sees, what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
 disable-model-invocation: true
 allowed-tools: Bash, Read
 ---
@@ -10,8 +10,17 @@ user plans with in the jira-sdlc web app. The app knows one lead at a time and b
 it to a single Claude Code conversation, this one, so that every plan, answer and
 merge it records came from here and from nowhere else on the machine.
 
-`$ARGUMENTS` is the start code from the app's **Lead view** (Settings → Lead, "New
-lead conversation"), or empty. Nothing else is read from it.
+`$ARGUMENTS` is what the app's **Lead view** (Settings → Lead, "New lead
+conversation") put on the start line, or empty: **its first word is the start code**;
+everything after the first line, when there is anything, is the **recap of the previous
+lead**, built by the app when the code was made (Markdown: its handover brief, or why
+it is missing, then the recorded facts of its window and its last turns). The recap is
+**how things were at the start**: the live state (`jsw status`, the open questions, what
+waits on the user) stays the authority for facts, and a later read wins over it.
+
+The **standing instructions** the user keeps in the Lead view came in this
+conversation's system prompt (the line's `--append-system-prompt`). They outrank
+this file where the two differ: they are the user's.
 
 **The command** is `jsw.sh`, this plugin's command over the app's API
 (`../_shared/jira-api-reference.md` §14 is its reference). Set it once per shell
@@ -29,8 +38,8 @@ the binding is exactly what makes "the lead" mean this conversation.
 
 ## 1. Log in, or find that you already are
 
-**With a code** — log in with it, as the only command of its message, because its
-exit code decides whether anything else happens:
+**With a code** (the first word of `$ARGUMENTS`) — log in with it, as the only command
+of its message, because its exit code decides whether anything else happens:
 
 ```bash
 bash "$JSW" login --code "<the code>"; echo "login exit: $?"
@@ -54,7 +63,7 @@ conversation is the lead: say so and go to step 2. Anything else → stop.
 
 **When you stop**, say where the code comes from, and nothing more: *the app's
 Settings → Lead, "New lead conversation"; it shows the line to run,
-`claude "/jira-sdlc:lead <code>"`, once, and the code works once, for ten minutes,
+`claude … '/jira-sdlc:lead <code> …'`, once, and the code works once, for ten minutes,
 from inside the conversation that line starts.* Don't retry with the same code, look
 for another token, or go on as some other session: a lead that isn't bound is the
 mistake this login exists to prevent.
@@ -68,27 +77,40 @@ that manager, which can't plan, and the lead's code comes from the Lead view. St
 Three reads, which can go in one message (none changes anything):
 
 ```bash
-bash "$JSW" whoami                               # who the app sees, and the away grant
+bash "$JSW" whoami                               # who the app sees, the away grant, what you started with
 bash "$JSW" status                               # the issues in flight, every project's
 bash "$JSW" backlog idea question list           # the ideas' open questions, every project's
 ```
+
+Then, from `whoami`'s `session.lead`:
+
+- **`recap_of`** set (a predecessor) → read its recap again, now, from the app:
+  `bash "$JSW" recap --session <recap_of.id> --markdown`. The line was built when the
+  code was made, and the predecessor stayed live until your login, so it may have
+  written its handover since. Where the two differ, this read wins over the line's.
+
+- **`instructions.moved`** true → the user changed the standing instructions after
+  your line was made: `bash "$JSW" lead instructions --text`, and work by that text.
 
 - **`whoami`** — `name` is what every row and event you write will say
   (`lead-3 for admin`); `session.conversation_id` is this conversation. `session.away`
   is the **away grant**: `on`, `until`, `ended`, each box under `boxes`, and
   `in_force`, the boxes usable this moment.
+
 - **`status`** — each row is an issue with its `group`: `waiting` (on someone:
   `waiting_on` says on what, an open card included), `running`, `rest`, `quiet`.
   For a row waiting on a card, `bash "$JSW" run show <its latest_run.id>` gives the
   card's questions under `asks`.
+
 - **The questions** — each is an idea's open question, waiting on the user's answer.
 
 ## 3. Tell the user, briefly
 
 One short report, in this order, with nothing the user didn't ask for:
 
-1. **Who you are**: the name, that this conversation is the lead, and (after a
-   handover) nothing about the previous lead unless the login's answer said so.
+1. **Who you are**: the name, that this conversation is the lead, and the previous
+   lead's handover in a line: written (when, by whom, and what it says the next step
+   is), or missing with the recap's reason. No predecessor: say nothing of one.
 2. **Away mode**: off, or on (until when), and the boxes in force by name. If it is
    off, say in one line that you will ask before anything that is theirs.
 3. **What waits on them**: the `waiting` rows (issue, what it waits on, the card's
@@ -131,6 +153,13 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **Say so when something is done by hand.** If there is no verb for it and you used
   another route, tell the user in the same reply, and add a backlog item for the gap
   (`backlog add`), so it becomes a verb instead of a habit.
+- **Re-read when it moved, never from memory.** Before acting on the standing
+  instructions after a while, or after a compaction, check `whoami`'s
+  `session.lead.instructions.moved`; when true, read them again
+  (`jsw lead instructions --text`). After a compaction, read the recap again too
+  (`jsw recap --session <recap_of.id> --markdown`): it is one read away, the line isn't.
+- **The handover is the user's to ask for.** When they say they are about to start the
+  next lead, they run `/jira-sdlc:handover` here; don't write one on your own.
 - **A `3` (401) that names a handover or another conversation means you are no
   longer the lead.** Stop acting on the app, tell the user what it said, and don't
   log in again on your own: the next lead conversation is theirs to start.
@@ -145,3 +174,6 @@ Keep these for the whole conversation; they are why the app can trust what it re
   this conversation as the lead. The user makes a new lead conversation in the Lead
   view and starts it with its line; that is the handover, and the previous
   conversation's token stops working when it binds.
+- **After a compaction** (`/compact`, or an automatic one): you are still the lead, but
+  the recap you started with may be summarised away. Read it again from the app (step 2's
+  `jsw recap`), and the instructions if their version moved.

@@ -728,8 +728,9 @@ executor and the reviewer, wait on their asks and ends, read their reports and
 costs, answer their question cards, work the backlog, follow the app's events.
 It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
 exit codes. It calls the app's REST API only (never its database, a run's stream
-file or Dagster). One skill calls it: `lead`, which starts the lead conversation
-(`/jira-sdlc:lead <code>`); the lifecycle's skills never do.
+file or Dagster). Two skills call it: `lead`, which starts the lead conversation
+(`/jira-sdlc:lead <code>`), and `handover`, which writes its brief before the next
+one (JSW-56); the lifecycle's skills never do.
 
 - **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
   command. Every call first reads `GET status/version/` and stops (exit `7`) when
@@ -760,8 +761,9 @@ file or Dagster). One skill calls it: `lead`, which starts the lead conversation
     `--fork-session` starts a new id, so the fork has no token and isn't the lead:
     it needs a start code of its own, and for the lead that is a handover (a new
     lead conversation from Settings → Lead).
-- **The lead conversation** is made in the app's Lead view and started with
-  `claude "/jira-sdlc:lead <code>"` (the `lead` skill, which runs the login). One is
+- **The lead conversation** is made in the app's Lead view and started with the line
+  it shows (JSW-56: `claude --plugin-dir … --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the previous lead's recap>'`;
+  the `lead` skill runs the login, then reads the recap again with `recap`). One is
   live at a time: binding a new one ends the previous, whose token then gets a 401
   that names the handover. It has no expiry, shares the seat with the user (its
   `plan` writes need nothing taken) and is recorded under its own name
@@ -794,17 +796,39 @@ jsw [--url URL] <command>
   backlog idea question list [--status S]    GET ideas/questions/ (every project's; --project keeps one's)
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N] [--follow]
   merge KEY                                  POST issues/KEY/merge/ (merge by policy)
+  recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
+                                             GET recap/ (as=markdown with --markdown: the text itself)
+  lead instructions [--text]                 GET agent/lead/instructions/
+  lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only
 ```
+
+- **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
+  records, with no model: the events with their authors (`mine` marks the session's
+  own), the runs (outcome, report, PRs, a live one's pending cards), the commits on
+  each repo's base branch, the PRs listed and merged, the Jira status moves, the
+  conversation's last turns and its last compaction summary. `--session` is a
+  session's window (its login to its end); for a lead it adds `handover`, its brief
+  or why it is missing, and with a brief marks what came after it. With no filter,
+  the last 24 hours. A source it couldn't read is in `gaps`, never shown as none.
+
+- **`lead instructions`** reads the user's standing instructions (`version`, `text`);
+  `whoami`'s `session.lead.instructions.moved` says when the lead's start line's
+  version is no longer the current one. Saving them is the user's (Settings → Lead).
+
+- **`lead handover`** stores the live lead's handover brief, a new version each time;
+  any other session is refused (`5`), a token handed over gets `3`.
 
 - **A run with a previous session.** `run` without `--revise` or `--fresh`, when the
   issue's latest run of that kind ended with a session, is refused (exit `5`) with
   the choice on stdout: whether its cache is still warm, what resuming it would cost
   and what a fresh run would. `--revise` needs a `--note`.
+
 - **`wait`** wakes on any change of the runs named (a run's status, a new ask, an
   ask's answer), never because an ask is already pending; `--until ask` on a new
   ask or a run's end, `--until end` on a run's end, which an ended run gives at once.
   Its answer's `after` is the next wait's `--after`, so nothing between two waits is
   missed. A timeout is exit `0` with `"woke": "timeout"`.
+
 - **`ask answer`** answers a question card with `--option` / `--recommended`, as the
   agent; with `--relayed` it records the user's own answer, given in chat (`by` is
   then `admin (relayed by lead-3)`), which needs the options named, never
@@ -814,8 +838,10 @@ jsw [--url URL] <command>
   and the lead's only under away mode's "Answer permission cards" box, for that
   call alone (never a rule for the run or the project). The app refuses the rest
   with its reason (`5`).
+
 - **`approve KEY`** approves an issue on its review: the user's, and the lead's
   under away mode's "Approve an issue" box.
+
 - **`backlog idea`** (JSW-54) works ideas, the stage before the backlog: a "what if",
   explored, then promoted into backlog items (`promote ID --item TITLE…` or
   `--item-file F`, a JSON list of `{title, what?, why?, urgency?, impact?}`), parked or
@@ -827,6 +853,7 @@ jsw [--url URL] <command>
   given replaces that kind, `''` empties it). A field given twice (a flag and its
   `-file`) is a usage error. The writes are the plan scope's, as `triage`: a staff
   session or the lead conversation, with no seat to take.
+
 - **`backlog idea question answer ID N (--answer A | --answer-file F) --relayed`** records
   the user's own words, given in chat, as the answer to an idea's open question: an
   agent's answer is refused (`5`) without `--relayed`, which is how the app tells the
@@ -834,6 +861,7 @@ jsw [--url URL] <command>
   `question add ID --text T [--suggestion S | --suggestion-file F]`,
   `question withdraw ID N [--reason R]`; `question list` is the "waiting on you" list
   across every project.
+
 - Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
   `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
   Tests: `jsw.test.sh`, against a stub server.
