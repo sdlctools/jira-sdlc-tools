@@ -726,7 +726,7 @@ Where a project is managed by the jira-sdlc web app, a coding assistant's sessio
 drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `instance.sh`): run the
 executor and the reviewer, wait on their asks and ends, read their reports and
 costs, answer their question cards, work the backlog, pick a request's team,
-follow the app's events.
+follow the app's events, and drive a project's jobs (JSW-62).
 It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
 exit codes. It calls the app's REST API only (never its database, a run's stream
 file or Dagster). Two skills call it: `lead`, which starts the lead conversation
@@ -807,6 +807,18 @@ jsw [--url URL] <command>
   lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only, 8,000 characters at most
   lead brief [--of ID] [--version N] [--text]
                                              GET agent/lead/<id>/brief/ (?version=N): a lead's brief alone, never the recap
+  job start --skill NAME [--args T] [--title T] [--drive fresh|continue|terminal] [--team NAME]
+                                             POST projects/<slug>/jobs/ {skill, args, title?, drive, team?, cwd?}
+  job list · job show [JOB]                  GET projects/<slug>/jobs/ · GET jobs/JOB/
+  job plan [JOB] --propose FILE              POST jobs/JOB/plan/ {nodes}
+  job plan [JOB] --run [--edits FILE]        POST jobs/JOB/plan/run/ {edits}
+  job plan [JOB] --revise --note TEXT        POST jobs/JOB/plan/revise/ {note}
+  job agent start [JOB] --node ID [--brief-file F]
+                                             POST jobs/JOB/agents/ {node, brief?}
+  job report [JOB] FILE                      POST jobs/JOB/report/ {path, text}
+  job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
+                                             the long-poll on the job's own events, GET events/?subject=Job:JOB&wait=
+  job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
 ```
 
 - **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
@@ -895,6 +907,39 @@ jsw [--url URL] <command>
   `question withdraw ID N [--reason R]`; `question list` is the "waiting on you" list
   across every project.
 
+- **Jobs** (JSW-62): work for the system itself (an architecture review, an
+  investigation, an audit) as a project's job: a skill, a manager and its agents,
+  every one an app run. The manager holds the skill's judgment in steps: **plan**
+  (`job plan --propose FILE`, a JSON list of nodes `{id, title, size, brief, role}`:
+  `role` is the team seat its agent takes, `reviewer` by default, `brief` all it sees),
+  then the user shapes the plan on the app's plan card (merge, drop, add, or revise
+  with a note) and runs it; **start** (`job agent start --node ID` once per node,
+  `--brief-file` to rewrite a merged or added node's brief; never sub-agents of its
+  own); then, once every agent ended, **report** (`job report FILE`, a file in the
+  project's notes folder, `backlog/` until the file store). Agents are read-only
+  runs in the project's main checkout; their final message is their output
+  (`job show` lists each node's run, `run show RUN` its report).
+
+  - **Who drives** (`--drive`): `fresh`, the app runs a fresh manager run per step;
+    `continue`, the app resumes one manager conversation step by step; `terminal`,
+    this conversation runs the skill itself (signed in: its own session drives the
+    job, `cwd` its folder), shows the plan in its chat and runs it with
+    `job plan --run [--edits FILE]` once the user agrees. The app runs the agents in
+    every mode, and takes a terminal job over (the user's Take over) once that
+    conversation has gone quiet.
+  - **A manager run's token**: the app gives each manager run `JSW_TOKEN`, `JSW_URL`
+    and `JSW_JOB` (so `JOB` may be left out), bound to that run's own session and
+    good only for its job's verb of its step (`plan --propose` in the plan step,
+    `agent start` in the start step, `report` in the report step), gone when the run
+    ends (`3`). Any other write is refused (`5`).
+  - **`job wait`** answers at once when the job is already where `--until` asks
+    (`plan`: a plan proposed, the card waiting; `agents`: every agent ended, the
+    report due), and a job that is `done`, `stopped` or `cancelled` ends every wait
+    (`"woke": "end"`). A `stopped` job (an agent that failed, a step that ended
+    without its output) waits for whoever drives: `job retry` queues that run's
+    step or node again. A node stopped by the usage limit, or lost to a restart,
+    resumes by itself; `job show`'s `paused` says until when.
+
 - Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
   `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
   Tests: `jsw.test.sh`, against a stub server.
@@ -921,4 +966,5 @@ members test. A change to one of these is a change to both members, made in one 
 | `jsw.sh wait`, `events` | `GET events/?after=&types=&wait=N` (the long-poll, 0–60 s; `count`, `next` and `results` as every page): `wait` reads `run.*` / `setup_run.*` by their `Run` subject and `ask.*` by `payload.run`. A live run's `run.activity` (JSW-47, one per heartbeat) is left out unless `include=activity`, so `wait` wakes on a run's changes of state only; a usage-limit stop is `status` `failed` with `outcome` `limit_stopped` (and `run.limit_stopped`), and a scheduled resume stays `queued` until its `not_before` | `core/views.py` (`EventViewSet`), `core/events.py`, `jira-sdlc-web/docs/events.md` |
 | `jsw.sh backlog` | `projects/<slug>/backlog/items/` (list, add, show, triage) and `…/requests/` (list, make, show, edit as a PATCH, discard, plan `{profile?, team?}`, team `{team}`: 200 the request, 409 unless `planning` or `planned`, 400 an unknown team). A request's JSON carries `team` (`{id, name}` or `null`) and `team_changes` (`[{by, at, from, to}]`, oldest first) | `core/backlog_views.py`, `core/teams.py` |
 | `jsw.sh teams` (JSW-61) | `GET teams/` (anyone): `{teams: [{id, name, default, roles: {<role>: Profile \| null}, created, updated}], default: <id> \| null, builtin: {<role>: {model, effort}}, roles, station}`, a Profile `{id, name, model, effort, note, retired}`; `jsw` resolves a team's name to its id here for `request plan --team` and `request team` | `core/teams.py` (`payload`, `change_request_team`), `core/router.py` |
+| `jsw.sh job …` (JSW-62) | `POST projects/<slug>/jobs/` `{skill, args, title?, drive, team?, cwd?}` (staff, an agent with `run`; `terminal`: an agent session bound to its conversation, which drives it) → 201, the job; `GET projects/<slug>/jobs/` `{jobs}`; `GET jobs/<id>/` (anyone): `id, project, title, skill, args, drive, state` (`planning`, `plan_ready`, `running`, `reporting`, `done`, `stopped`, `cancelled`), `team, by, driver, session_id, nodes, runs, live_runs, cost_usd, seconds, stop_reason, paused` (`{window, resumes_at}` or null), `report`, `plan_proposed, plan, plan_edits, plan_notes, plan_run_by, plan_run_at, node_runs` (each node with `runs, run, status, outcome, cost_usd, seconds`), `steps` (`[{step, run, status, outcome}]`), `run_details` (each run as `runs/<id>/` gives it, with `job_node`, `role`), `report_path, report_at, report_text, stopped_from, stop_run, can_take_over`. The verbs: `POST jobs/<id>/plan/` `{nodes}`, `…/plan/run/` `{edits}`, `…/plan/revise/` `{note}`, `…/agents/` `{node, brief?}` (201, the run), `…/report/` `{path, text}`, `…/cancel/`, `…/retry/`, `…/take-over/` (staff). Who: the job's manager run's token in its step, a terminal job's driver, staff; the plan card's Run and Revise also the lead (`plan`). A refusal is 400 (the body), 403 (who), 409 (the job's state) | `core/job_views.py`, `core/jobs.py` (`refusal`, `run_for_token`, `detail`), `core/actors.py` (`RunUser`) |
 | `jsw.sh merge <KEY>` | `POST issues/<KEY>/merge/` (JSW-44); a 404 that isn't the app's JSON refusal is "not in this app yet", exit 5. The app answers 201 with the queued landing, 409 naming the condition that failed (the merge setting, the approval, the gate, the base, the head, CI), 403 without the `merge` scope or off the lane, a JSON 404 without a live worktree | `core/views.py` (`IssueMergeView`), `core/merge_policy.py` |
