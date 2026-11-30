@@ -15,6 +15,7 @@ Claude Code 2.1.332 with a throwaway headless skill: the arguments reach the mod
 command message, plus once per placeholder in this file; with none, Claude Code appends an
 `ARGUMENTS:` line instead. Zero or one placeholder: 2 copies; two: 3 (the brief read three times
 over). Keep it to one. -->
+
 What the app's **Lead view** (Settings → Lead, "New lead conversation") put on the start
 line, or nothing: `$ARGUMENTS`. **Its first word is the start code**; everything after the
 first line, when there is anything, is the **previous lead's handover brief** (a header line
