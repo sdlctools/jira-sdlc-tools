@@ -35,6 +35,9 @@
 #
 # POSIX only, like instance.sh: the web app runs where bash does. Tests: jsw.test.sh
 # (a stub server, no app needed).
+#
+# contract: jsw-api (contracts/jsw-api.txt): read by jira-sdlc-web core/version.py (API_VERSION), core/events.py (EVENTS_VERSION).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 

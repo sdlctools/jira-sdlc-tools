@@ -1,0 +1,26 @@
+# contract: repos-sync
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (sync, push)
+# parser: core/merge_screen.py (parse_values, _sync, save)
+# checked-by: scripts/check-repos.sh
+# what: the three-way merge screen (JSW-34), the user's own way out of a pause. `repos.sh sync --branch <b>` merges
+# each member's origin/<base> (the clean ones committed): `synced=` lists them; `conflict=<repo>` and `files=`
+# (exit 1) name the member the screen shows next, left mid-merge; any other non-zero exit is an error (`error=`).
+# The root's merge is the app's own `git merge --no-ff --no-commit origin/<base>`. After the user's commits (no
+# Conflict-Resolved: trailer, so `resolutions` reads by=hand), `repos.sh push --branch <b>` pushes members first,
+# the root last (`pushed=`); a non-zero exit stops the save, `error=` its reason. Then the app reads the gate: only
+# its lift (conflict → a phase that reviews) starts the resolution review.
+
+=== synced
+synced=app server
+exit=0
+
+=== conflict
+conflict=app
+files=README.md
+synced=
+exit=1
+
+=== pushed-nothing
+pushed=
+exit=0

@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read, Grep, Glob, Write, AskUserQuestion
 ---
 
+<!-- contract: reviewer-verdict (contracts/reviewer-verdict.txt): the jira-sdlc web app parses it -->
+
 You are acting as the code reviewer for the **`<PROJECT-KEY>`** project. Run
 this from the issue's own worktree — no issue-key argument; the issue is
 derived from the current branch (see Discovery below).

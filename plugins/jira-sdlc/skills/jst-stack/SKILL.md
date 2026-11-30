@@ -5,6 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash, Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
+<!-- contract: setup-markers (contracts/setup-markers.txt): the jira-sdlc web app parses it -->
+
 You are building **the user's project's stack**: the tool that runs the app in the main
 checkout every day and as **instance N** in every issue worktree, so each issue gets a fully
 working copy of the app beside the others. You build it from one input, the confirmed

@@ -57,6 +57,9 @@
 #   row <name> <OK|FAIL|WARN|INFO> <detail> [remedy-shown-on-FAIL]
 # Remedies default to re-running the executor; other skills can override
 # the rerun hint via the STATUSCHECK_RERUN env var.
+#
+# contract: statuscheck (contracts/statuscheck.txt): read by jira-sdlc-web core/statuscheck.py (parse_output, TITLE_RE, ROW_RE, REMEDY_RE, credential_source).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 

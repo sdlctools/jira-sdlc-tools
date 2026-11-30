@@ -30,6 +30,9 @@
 #
 # Nothing here prints a value: jst_cred hands one to its caller, and every
 # message names keys, files and owners only.
+#
+# contract: credential-profile (contracts/credential-profile.txt): read by jira-sdlc-web core/credential_profiles.py (create_profile, update_profile, owners_of, template).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 JST_LOCAL_ENV_NAME=jira-sdlc-tools.local.env
 JST_TEAM_ENV_NAME=jira-sdlc-tools.env

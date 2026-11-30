@@ -1,0 +1,19 @@
+# contract: env-template
+# kind: file
+# source: skills/_shared/templates/jira-sdlc-tools.local.env.example
+# parser: core/jst_config.py (local_template, local_env_state, write_local_env, LOCAL_KEYS)
+# checked-by: scripts/check-contracts.sh
+# what: onboarding copies this template into a new project's .jst/ (a missing local env starts from it, its comments
+# explaining each key), and the Setup tab reads each key's placeholder from it to tell `set` from `placeholder`. The
+# case lists the keys whose placeholder the app reads; each has a `KEY=` line in the template (JIRA_ACCOUNT_URL,
+# also one of the app's local keys, is the team file's: only a comment here).
+
+=== keys
+WORKTREES_DIR
+GITHUB_PAT_TOKEN
+JIRA_ASSIGNER_EMAIL
+JIRA_ASSIGNER_TOKEN
+JIRA_EXECUTOR_EMAIL
+JIRA_EXECUTOR_TOKEN
+JIRA_REVIEWER_EMAIL
+JIRA_REVIEWER_TOKEN

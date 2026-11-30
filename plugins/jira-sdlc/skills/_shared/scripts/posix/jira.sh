@@ -24,6 +24,9 @@
 #
 # PowerShell twin: ../win/jira.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Live smoke tests: jira.test.sh / ../win/jira.test.ps1.
+#
+# contract: jira (contracts/jira.txt): read by jira-sdlc-web core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"   # jst_root: the project root, even from inside a member submodule

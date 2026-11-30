@@ -241,9 +241,10 @@ assuming you're done:
 
 ## Validating a change
 
-There's no build or test suite — this repo is prompt files for an LLM
-agent plus two JSON manifests (one per `.claude-plugin/` directory).
-Instead:
+There's no build — this repo is prompt files for an LLM agent, the
+scripts they run, and two JSON manifests (one per `.claude-plugin/`
+directory). The scripts' checks below run by hand; `check-contracts.sh`
+also runs in CI (`validator.yml`). Instead of a test suite:
 
 ```bash
 # canonical structural validation — checks marketplace.json schema,
@@ -288,6 +289,20 @@ bash scripts/check-repos.sh [--ports]
 # range refuses. Scratch HOME, so real claims are never touched. Run it after
 # touching instance.sh, _stack.sh or the guide's hooks.
 bash scripts/check-instance.sh
+
+# the contracts with the jira-sdlc web app (JSW-60): every script and skill
+# marker the app parses has a file in skills/_shared/contracts/ (its README is
+# the format), and this checks the real output against each case: instance.sh,
+# stack-resources.sh, jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's
+# versions, the credential profile and the env template here; repos.sh's verbs
+# through check-repos.sh and statuscheck's credentials row through
+# check-credentials.sh, which it runs. Also: each source carries its
+# `contract: <name> (contracts/<name>.txt)` line, each marker's literals are in
+# its skill. Run it after touching anything a contract names (validator.yml runs
+# it on every PR); a change on purpose edits the contract file in the same PR,
+# since the web app's tests read it. CONTRACT_DUMP=<dir> writes what each script
+# prints now. --no-delegate skips the two checks it runs (a few seconds).
+bash scripts/check-contracts.sh [--no-delegate]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),

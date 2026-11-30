@@ -1,0 +1,58 @@
+# contract: repos-conflicts
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (conflicts)
+# parser: core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh conflicts --branch <b> [--against <branch>…]`, run in an issue's worktree (JSW-32): after each
+# landing, in the instance sync and on the card's Refresh, each live issue branch against its base and the other
+# live issue branches. TSV `repo against result files sensitive recipe` after its header (JSW-33; the four-column
+# form before it is still read). `against` is `origin/<base>` (a base row) or the other branch; `result` clean /
+# behind / conflict / gitlink / error; `files` space-separated, `-` when none, an error's `files` is its reason;
+# `sensitive` the conflicted files a human resolves; `recipe` `<recipe>:<path>` (gitlink, migration-number) the
+# ones a recipe does. Exit 0, or 4 with error rows (kept, never read as clean); anything else is a failed read.
+# Only git runs (an ls-remote and a fetch per repo: it needs the SSH agent's variables), no GitHub API. A base
+# conflict (or an instance already paused) makes the app read the gate, whose conflict is the pause, never the rows.
+
+=== clean
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+app	origin/development	clean	-	-	-
+exit=0
+
+=== against-branch
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+.	feature/XX-12-two	clean	-	-	-
+app	origin/development	clean	-	-	-
+app	feature/XX-12-two	conflict	README.md	-	-
+exit=0
+
+=== error
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+.	feature/XX-99-gone	error	origin has no feature/XX-99-gone	-	-
+app	origin/development	clean	-	-	-
+exit=4
+
+=== behind
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+app	origin/development	behind	-	-	-
+exit=0
+
+=== conflict
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+app	origin/development	conflict	README.md	-	-
+exit=0
+
+=== sensitive-recipe
+repo	against	result	files	sensitive	recipe
+.	origin/development	clean	-	-	-
+app	origin/development	conflict	.github/workflows/ci.yml core/migrations/0002_ours.py	.github/workflows/ci.yml	migration-number:core/migrations/0002_ours.py
+exit=0
+
+=== gitlink
+repo	against	result	files	sensitive	recipe
+.	origin/development	gitlink	app	-	gitlink:app
+exit=0

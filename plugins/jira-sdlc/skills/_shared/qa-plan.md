@@ -1,5 +1,7 @@
 # The QA plan and the QA report
 
+<!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->
+
 Three skills share this file. `jira-task-executor` writes the plan (its step 7d),
 `jira-task-qa` follows it in a browser and writes the report, and
 `jira-task-reviewer` judges both (its dimension 8). The lines marked **contract**

@@ -1,0 +1,66 @@
+# contract: statuscheck
+# kind: script
+# source: skills/_shared/scripts/posix/statuscheck.sh
+# parser: core/statuscheck.py (parse_output, TITLE_RE, ROW_RE, REMEDY_RE, credential_source)
+# checked-by: scripts/check-credentials.sh
+# what: `statuscheck.sh --role <role>`: the Setup tab's checklist. Its title (`## jira-sdlc statuscheck …`), its
+# markdown table (`check | status | detail`, status OK / FAIL / WARN / INFO) and each FAIL row's remedy under it
+# (``- `<check>`: <remedy>``); exit non-zero when a row FAILs. Its `credentials` row (JSW-37) is where the project's
+# credentials come from, never a value: `project .jst/ (…)`, or `profile <name> (<file>) · via <how> · owners match
+# (<owners>)`; a FAIL (a partial set, a missing or open profile, an owner mismatch, no credentials) names the
+# profile as `profile '<name>'` or by its file. Safe to run from the app only from JST-331 on (plugin f8f30ed): before
+# it, every run logged gh out and in with the project's PAT. The cases keep the title, the header, the credentials
+# row and its remedy: the other rows depend on the machine (Jira and GitHub are unreachable in the check).
+
+=== credentials-project
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | OK | project .jst/ (.jst/jira-sdlc-tools.local.env) |
+exit=1
+
+=== credentials-profile
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | OK | profile acme (~/.config/jira-sdlc/profiles/acme.env) · via JST_CREDENTIALS in .jst/jira-sdlc-tools.env · owners match (acme) |
+exit=1
+
+=== credentials-default
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | OK | profile dflt (~/.config/jira-sdlc/profiles/dflt.env) · via the machine default (~/.config/jira-sdlc/default) · owners match (acme) |
+exit=1
+
+=== credentials-missing-profile
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | FAIL | profile 'nosuch' (JST_CREDENTIALS in .jst/jira-sdlc-tools.local.env) not found: ~/.config/jira-sdlc/profiles/nosuch.env |
+- `credentials`: create the profile (see skills/_shared/templates/credential-profile.env.example; chmod 600), or name an existing one in ~/.config/jira-sdlc/profiles, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== credentials-partial
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | FAIL | the project's .jst/ sets part of the credential group (JIRA_EXECUTOR_EMAIL JIRA_EXECUTOR_TOKEN) — missing: JIRA_ASSIGNER_EMAIL JIRA_ASSIGNER_TOKEN JIRA_REVIEWER_EMAIL JIRA_REVIEWER_TOKEN GITHUB_PAT_TOKEN (a partial set is never filled in from a profile) |
+- `credentials`: set the missing keys in .jst/jira-sdlc-tools.local.env, or remove every key of the group from .jst/ and use a profile (JST_CREDENTIALS) — see skills/_shared/project-config.md § Credentials, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== credentials-owner-mismatch
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | FAIL | profile 'acme' (JST_CREDENTIALS in .jst/jira-sdlc-tools.local.env) is for GitHub owner(s) acme, but this project's remotes are owned by globex (not covered: globex) |
+- `credentials`: name a profile whose PROFILE_GITHUB_OWNERS covers globex, add the owner to ~/.config/jira-sdlc/profiles/acme.env if its PAT really is for it, or set the seven keys in .jst/jira-sdlc-tools.local.env, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== credentials-open-profile
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | FAIL | profile ~/.config/jira-sdlc/profiles/loose.env is open to group or others (mode 644) — refused |
+- `credentials`: chmod 600 ~/.config/jira-sdlc/profiles/loose.env, then rerun /jira-sdlc:jira-task-executor.
+exit=1
