@@ -117,7 +117,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
             return self.send(200, {"api": CONFIG["api"], "events": CONFIG["events"]})
         # tok-1: a manager's, bound to no conversation. tok-lead: the lead's, bound to the one that exchanged it.
-        if token and token not in ("tok-1", "tok-lead"):
+        if token == "tok-job" and conv != "sess-job":  # a job's manager run's token (JSW-62): its own session only
+            return self.send(401, {"error": "run 40's job token is bound to its own session (sess-job)"})
+        if token and token not in ("tok-1", "tok-lead", "tok-job"):
             return self.send(401, {"error": "unknown agent token"})
         if token == "tok-lead" and conv != CONFIG.get("lead"):
             return self.send(401, {"error": f"lead-1 is bound to conversation {CONFIG.get('lead')}: this call comes "
@@ -243,6 +245,23 @@ class H(BaseHTTPRequestHandler):
             if token != "tok-lead":
                 return self.send(403, {"error": "manager-1 is a manager: a handover is the lead conversation's"})
             return self.send(200, {"session": "lead-1", "handover": {"version": 1, "how": "lead", "text": body["text"]}})
+        # JSW-62: a project's jobs. Job 5's state is CONFIG["job"] (planning until a test says otherwise); job 6 refuses.
+        if p == "/api/v1/projects/p/jobs/":
+            if m == "POST":
+                return self.send(201, {"id": 5, "state": "planning", "sent": body})
+            return self.send(200, {"jobs": [{"id": 5, "state": CONFIG.get("job", "planning")}]})
+        jm = re.match(r"^/api/v1/jobs/(\d+)/(.*)$", p)
+        if jm:
+            jid, rest = int(jm.group(1)), jm.group(2)
+            if jid == 6 and m == "POST":
+                return self.send(409, {"error": "job 6 is planning: agents start in its run step"})
+            if jid not in (5, 6):
+                return self.send(404, {"error": "Not found."})
+            if m == "GET" and rest == "":
+                return self.send(200, {"id": jid, "state": CONFIG.get("job", "planning")})
+            if rest == "agents/":
+                return self.send(201, {"id": 41, "kind": "agent", "job": jid, "job_node": body["node"], "sent": body})
+            return self.send(200, {"id": jid, "state": CONFIG.get("job", "planning"), "sent": body, "route": rest})
         return self.send(500, "<h1>stub: no route</h1>", "text/html")
 
     do_GET = do_POST = do_PATCH = do_PUT = handle_any
@@ -632,6 +651,73 @@ run lead brief --of lead-0; rc "--of is an id -> 2" 2 $?
 has "it says to name one" "name one with --of ID" "$(cat "$ERR")"
 ( unset CLAUDE_CODE_SESSION_ID; J lead handover --text "x" >/dev/null 2>"$ERR" ); rc "a manager's handover is refused -> 5" 5 $?
 has "the app's reason is relayed" "the lead conversation's" "$(cat "$ERR")"
+
+# 12. jobs (JSW-62) --------------------------------------------------------------
+( unset CLAUDE_CODE_SESSION_ID
+  J job start --project p --skill architecture-review --args "--since 2026-11-01" --team nope >/dev/null 2>"$ERR" )
+rc "job start with an unknown team -> 4, before any write" 4 $?
+run job start --skill x; rc "job start without a project -> 2" 2 $?
+run job start --project p; rc "job start without --skill -> 2" 2 $?
+run job start --project p --skill x --drive sideways; rc "a bad --drive -> 2" 2 $?
+run job start --project p --skill architecture-review --args "--since 2026-11-01" --title "Review 02"
+rc "job start -> 0" 0 $?
+eq "it POSTs the skill, its args, the drive" '{"skill":"architecture-review","args":"--since 2026-11-01","drive":"fresh","title":"Review 02"}' "$(last -c .body)"
+(cd "$TMP" && J job start --project p --skill x --drive terminal >"$OUT" 2>"$ERR"); rc "a terminal job -> 0" 0 $?
+eq "a terminal job sends where its conversation runs" "\"$(cd "$TMP" && pwd)\"" "$(last -c .body.cwd)"
+run job list --project p; rc "job list -> 0" 0 $?
+eq "job list reads the project's jobs" "GET /api/v1/projects/p/jobs/" "$(last -r '.method + " " + .path')"
+run job show; rc "job show without a job -> 2" 2 $?
+JSW_JOB=5 J job show >"$OUT" 2>"$ERR"; rc "job show, JSW_JOB -> 0" 0 $?
+eq "JSW_JOB names the job" "GET /api/v1/jobs/5/" "$(last -r '.method + " " + .path')"
+run job show 99; rc "an unknown job -> 4" 4 $?
+printf '[{"id": "backend", "title": "Backend", "size": 10, "brief": "core/"}]' > "$TMP/plan.json"
+run job plan 5 --propose "$TMP/plan.json"; rc "job plan --propose -> 0" 0 $?
+eq "it POSTs the nodes" '{"nodes":[{"id":"backend","title":"Backend","size":10,"brief":"core/"}]}' "$(last -c .body)"
+printf 'not json' > "$TMP/bad.json"
+run job plan 5 --propose "$TMP/bad.json"; rc "a plan that isn't JSON -> 2" 2 $?
+run job plan 5 --run; rc "job plan --run -> 0" 0 $?
+eq "Run without edits" '{"edits":[]}' "$(last -c .body)"
+printf '[{"op": "drop", "node": "backend"}]' > "$TMP/edits.json"
+run job plan 5 --run --edits "$TMP/edits.json"; eq "Run with the edits" '{"edits":[{"op":"drop","node":"backend"}]}' "$(last -c .body)"
+run job plan 5 --revise; rc "a revise without a note -> 2" 2 $?
+run job plan 5 --revise --note "three reviewers"; eq "a revise sends the note" '"three reviewers"' "$(last -c .body.note)"
+run job plan 5 --run --propose "$TMP/plan.json"; rc "two modes -> 2" 2 $?
+run job agent start 5; rc "an agent without --node -> 2" 2 $?
+printf 'Review only views/.' > "$TMP/brief.txt"
+run job agent start 5 --node backend --brief-file "$TMP/brief.txt"; rc "job agent start -> 0" 0 $?
+eq "it POSTs the node and its brief" '{"node":"backend","brief":"Review only views/."}' "$(last -c .body)"
+run job agent start 6 --node backend; rc "an agent outside the run step -> 5" 5 $?
+has "the app's reason is relayed" "agents start in its run step" "$(cat "$ERR")"
+mkdir -p "$TMP/notes/backlog"; printf '# Review\n"quoted" $HOME\n' > "$TMP/notes/backlog/r.md"
+(cd "$TMP/notes" && J job report 5 backlog/r.md >"$OUT" 2>"$ERR"); rc "job report -> 0" 0 $?
+eq "it sends the file's absolute path and its text, byte for byte" "[\"$(cd "$TMP/notes/backlog" && pwd -P)/r.md\",\"# Review\\n\\\"quoted\\\" \$HOME\\n\"]" "$(last -c '[.body.path, .body.text]')"
+run job report 5 "$TMP/nope.md"; rc "a report that isn't there -> 2" 2 $?
+run job cancel 5; eq "job cancel" "POST /api/v1/jobs/5/cancel/" "$(last -r '.method + " " + .path')"
+run job retry 5; eq "job retry" "POST /api/v1/jobs/5/retry/" "$(last -r '.method + " " + .path')"
+# A job's manager run: its own token (JSW_TOKEN), from its own session only.
+( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-job JSW_JOB=5; J job plan --propose "$TMP/plan.json" >"$OUT" 2>"$ERR" )
+rc "the manager run's token from its session -> 0" 0 $?
+eq "with its token and its session" '["Bearer tok-job","sess-job"]' "$(last -c '[.auth, .conversation]')"
+( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-other; J job show 5 >/dev/null 2>"$ERR" )
+rc "the job token from another session -> 3" 3 $?
+# job wait: at once when the job is where --until asks, else on its own events.
+stub config '{"job": "plan_ready"}'
+run job wait 5 --until plan; rc "job wait --until plan, already proposed -> 0" 0 $?
+eq "it wakes at once" "plan" "$(jq -r .woke "$OUT")"
+stub config '{"job": "stopped"}'
+run job wait 5 --until agents; eq "a stopped job ends every wait" "end" "$(jq -r .woke "$OUT")"
+stub config '{"job": "done"}'
+run job wait 5 --until change --timeout 3; eq "--until change on a job that already ended answers at once, not at its timeout" "end" "$(jq -r .woke "$OUT")"
+stub config '{"job": "running"}'
+run job wait 5 --until sideways; rc "a bad --until -> 2" 2 $?
+( sleep 1; stub emit '{"type": "job.plan_run", "subject_type": "Job", "subject_id": 6, "payload": {"state": "running"}}'
+  stub emit '{"type": "run.queued", "subject_type": "Run", "subject_id": 44, "payload": {"job": 5}}'
+  stub emit '{"type": "job.reporting", "subject_type": "Job", "subject_id": 5, "payload": {"state": "reporting"}}' ) & EMIT=$!
+run job wait 5 --until agents --timeout 20; rc "job wait --until agents -> 0" 0 $?
+wait "$EMIT"
+eq "it wakes on its job's reporting, not another job's event" "agents:job.reporting:5" "$(jq -r '"\(.woke):\(.event.type):\(.event.subject_id)"' "$OUT")"
+run job wait 5 --until end --timeout 1 --after 100000; eq "a wait that times out says so" "timeout" "$(jq -r .woke "$OUT")"
+stub config '{"job": "planning"}'
 
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
