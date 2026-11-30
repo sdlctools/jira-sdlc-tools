@@ -7,7 +7,8 @@
 # backlog and its ideas (JSW-54: the stage before it, and their questions), lists the station's teams and sets a
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
-# brief (JSW-59: read alone with `lead brief`) and standing instructions. It never reads the database, a run's stream file
+# brief (JSW-59: read alone with `lead brief`) and standing instructions, and drives a project's jobs (JSW-62:
+# a skill, a manager and its agents as app runs). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -106,6 +107,28 @@ usage: jsw.sh [--url URL] <command>
                                         the one this lead started after (whoami's
                                         session.lead.brief.of), its latest version; --text prints
                                         the text alone; exit 4 when it has none
+  job …                                 a project's jobs (JSW-62); see below
+
+job (a skill, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which a job's
+manager run has, with its token):
+  job start --skill NAME [--args TEXT] [--title T] [--drive fresh|continue|terminal] [--team NAME]
+                                        --project SLUG (or JSW_PROJECT); terminal: this conversation
+                                        drives it (signed in), the app runs its agents
+  job list                              --project SLUG (or JSW_PROJECT)
+  job show [JOB]                        the job: its plan as proposed and as run, each node's runs,
+                                        its steps, cost, the report
+  job plan [JOB] --propose FILE         the manager's plan: FILE a JSON list of {id, title, size,
+                                        brief, role}
+  job plan [JOB] --run [--edits FILE]   run the plan (a terminal job's, once the user agrees):
+                                        FILE a JSON list of {op: merge|drop|add|edit, …}
+  job plan [JOB] --revise --note TEXT   the plan step again, with the user's note
+  job agent start [JOB] --node ID [--brief-file F]
+                                        a node's agent, read-only: in the job's run step only
+  job report [JOB] FILE                 the report (a file in the project's notes folder)
+  job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
+                                        block until the job's plan is proposed, its agents ended,
+                                        it ended (done, stopped, cancelled), or any change
+  job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -904,6 +927,169 @@ cmd_lead() {
   esac
 }
 
+# ─── jobs (JSW-62) ──────────────────────────────────────────────────────────
+
+_job_id() {   # [JOB] → the job's id: the argument, else JSW_JOB (a job's manager run has it)
+  local id="${1:-${JSW_JOB:-}}"
+  [ -n "$id" ] || die "$EX_USAGE" "name the job: JOB (or JSW_JOB)"
+  _int JOB "$id"; printf '%s' "$id"
+}
+
+# The states each --until waits for; a job that stopped, ended or was cancelled ends every wait.
+_job_woke() {   # UNTIL STATE → the wake reason, or nothing
+  case "$2" in done|stopped|cancelled) printf 'end'; return ;; esac
+  case "$1:$2" in
+    plan:plan_ready) printf 'plan' ;;
+    agents:reporting) printf 'agents' ;;
+  esac
+}
+
+cmd_job() {
+  local verb="${1-}"; shift || true
+  local project="" args=() slug id
+  while [ $# -gt 0 ]; do
+    case "$1" in --project) project="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  set -- ${args[@]+"${args[@]}"}
+  case "$verb" in
+    start)
+      local skill="" jargs="" title="" drive="" team="" body tid
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --skill) skill="$2" ;; --args) jargs="$2" ;; --title) title="$2" ;; --drive) drive="$2" ;; --team) team="$2" ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ -n "$skill" ] || die "$EX_USAGE" "job start needs --skill NAME"
+      case "${drive:-fresh}" in fresh|continue|terminal) : ;; *) die "$EX_USAGE" "--drive is fresh, continue or terminal" ;; esac
+      body=$(jq -nc --arg s "$skill" --arg a "$jargs" --arg t "$title" --arg d "${drive:-fresh}" --arg c "$PWD" \
+        '{skill: $s, args: $a, drive: $d} + (if $t == "" then {} else {title: $t} end)
+         + (if $d == "terminal" then {cwd: $c} else {} end)')
+      if [ -n "$team" ]; then tid=$(_team_id "$team") || exit $?; body=$(jq -c --argjson t "$tid" '. + {team: $t}' <<<"$body"); fi
+      slug=$(_project "$project") || exit $?
+      _call POST "/api/v1/projects/$slug/jobs/" "$body"; _out ;;
+    list)
+      [ $# -eq 0 ] || usage
+      slug=$(_project "$project") || exit $?
+      _call GET "/api/v1/projects/$slug/jobs/"; _out ;;
+    show)
+      [ $# -le 1 ] || usage
+      id=$(_job_id "${1-}") || exit $?
+      _call GET "/api/v1/jobs/$id/"; _out ;;
+    plan)
+      local id="" mode="" file="" note="" body
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --propose) [ -z "$mode" ] || usage; mode=propose; file="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          --run)     [ -z "$mode" ] || usage; mode=run; shift ;;
+          --revise)  [ -z "$mode" ] || usage; mode=revise; shift ;;
+          --edits)   file="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          --note)    note="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          -*) usage ;;
+          *) [ -z "$id" ] || usage; id="$1"; shift ;;
+        esac
+      done
+      id=$(_job_id "$id") || exit $?
+      case "$mode" in
+        propose)
+          body=$(_read_file "$file" | jq -c 'if type == "array" then {nodes: .} elif type == "object" and has("nodes") then {nodes} else error("not a plan") end' 2>/dev/null) \
+            || die "$EX_USAGE" "--propose FILE: a JSON list of {id, title, size, brief, role} (or {nodes: [...]})"
+          _call POST "/api/v1/jobs/$id/plan/" "$body" ;;
+        run)
+          [ -z "$note" ] || usage
+          body='{"edits": []}'
+          if [ -n "$file" ]; then
+            body=$(_read_file "$file" | jq -c 'if type == "array" then {edits: .} else error("not a list") end' 2>/dev/null) \
+              || die "$EX_USAGE" "--edits FILE: a JSON list of {op: merge|drop|add|edit, …}"
+          fi
+          _call POST "/api/v1/jobs/$id/plan/run/" "$body" ;;
+        revise)
+          [ -z "$file" ] || usage
+          [ -n "$(printf '%s' "$note" | tr -d '[:space:]')" ] || die "$EX_USAGE" "--revise needs --note TEXT: what to change"
+          _call POST "/api/v1/jobs/$id/plan/revise/" "$(jq -nc --arg n "$note" '{note: $n}')" ;;
+        *) usage ;;
+      esac
+      _out ;;
+    agent)
+      [ "${1-}" = start ] || usage; shift
+      local id="" node="" brief="" body
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --node)       node="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+          --brief-file) brief=$(_read_file "${2-}") || exit $?; [ $# -ge 2 ] || usage; shift 2 ;;
+          -*) usage ;;
+          *) [ -z "$id" ] || usage; id="$1"; shift ;;
+        esac
+      done
+      id=$(_job_id "$id") || exit $?
+      [ -n "$node" ] || die "$EX_USAGE" "job agent start needs --node ID"
+      body=$(jq -nc --arg n "$node" --arg b "$brief" '{node: $n} + (if $b == "" then {} else {brief: $b} end)')
+      _call POST "/api/v1/jobs/$id/agents/" "$body"; _out ;;
+    report)
+      local id file path
+      case $# in 1) id=""; file="$1" ;; 2) id="$1"; file="$2" ;; *) usage ;; esac
+      id=$(_job_id "$id") || exit $?
+      [ -f "$file" ] || die "$EX_USAGE" "file not found: $file"
+      path=$(cd "$(dirname "$file")" && printf '%s/%s' "$(pwd -P)" "$(basename "$file")")
+      _call POST "/api/v1/jobs/$id/report/" "$(jq -n --arg p "$path" --rawfile t "$file" '{path: $p, text: $t}')"
+      _out ;;
+    cancel|retry)
+      [ $# -le 1 ] || usage
+      id=$(_job_id "${1-}") || exit $?
+      _call POST "/api/v1/jobs/$id/$verb/" '{}'; _out ;;
+    wait) cmd_job_wait "$@" ;;
+    *) usage ;;
+  esac
+}
+
+# job wait: the job's own events (job.*, its subject), on the long-poll. A job already where --until asks (or ended)
+# answers at once; `after` in the answer is the next wait's --after.
+cmd_job_wait() {
+  local id="" until=change timeout=600 after="" state woke deadline left w hit
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --until)   until="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+      --timeout) timeout=$(_seconds "${2-}") || exit $?; [ $# -ge 2 ] || usage; shift 2 ;;
+      --after)   after="${2-}"; _int --after "$after"; [ $# -ge 2 ] || usage; shift 2 ;;
+      -*) usage ;;
+      *) [ -z "$id" ] || usage; id="$1"; shift ;;
+    esac
+  done
+  id=$(_job_id "$id") || exit $?
+  case "$until" in plan|agents|end|change) : ;; *) die "$EX_USAGE" "--until is plan, agents, end or change" ;; esac
+  [ -n "$after" ] || { after=$(_newest_id "subject=Job:$id") || exit $?; }
+  _call GET "/api/v1/jobs/$id/"
+  state=$(jq -r .state "$RESP_FILE")
+  woke=$(_job_woke "$until" "$state")
+  if [ -n "$woke" ] && [ "$until" != change ]; then
+    jq --arg w "$woke" --argjson a "$after" '{woke: $w, event: null, job: ., after: $a}' "$RESP_FILE"; return
+  fi
+  deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    left=$(( deadline - $(date +%s) ))
+    if [ "$left" -le 0 ]; then
+      jq -n --argjson a "$after" --argjson j "$id" '{woke: "timeout", event: null, job: null, after: $a, id: $j}'; return
+    fi
+    w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
+    _call GET "/api/v1/events/?subject=Job:$id&after=$after&limit=200&wait=$w" "" $(( w + 30 ))
+    while read -r hit; do
+      [ -n "$hit" ] || continue
+      after=$(jq -r .id <<<"$hit")
+      state=$(jq -r '.payload.state // empty' <<<"$hit")
+      woke=$(_job_woke "$until" "$state")
+      [ "$until" = change ] && woke=${woke:-change}
+      if [ -n "$woke" ]; then
+        _call GET "/api/v1/jobs/$id/"
+        jq --arg w "$woke" --argjson e "$hit" --argjson a "$after" '{woke: $w, event: $e, job: ., after: $a}' "$RESP_FILE"
+        return
+      fi
+    done < <(jq -c '.results[]' "$RESP_FILE")
+    after=$(jq -r --argjson a "$after" '[.results[].id] | max // $a' "$RESP_FILE")
+  done
+}
+
 # ─── merge (JSW-44) ─────────────────────────────────────────────────────────
 
 cmd_merge() {
@@ -931,7 +1117,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|recap|lead) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|recap|lead|job) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -960,4 +1146,5 @@ case "$cmd" in
   merge)   cmd_merge "$@" ;;
   recap)   cmd_recap "$@" ;;
   lead)    cmd_lead "$@" ;;
+  job)     cmd_job "$@" ;;
 esac
