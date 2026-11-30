@@ -140,7 +140,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"kind": "agent", "name": "lead-1 for admin", "session": {
                     "label": "lead-1", "role": "lead", "conversation_id": conv,
                     "away": {"on": True, "until": None, "ended": False, "in_force": ["merge"],
-                             "boxes": {"merge": True, "permission": False}}}})
+                             "boxes": {"merge": True, "permission": False}},
+                    "lead": {"brief": {"of": {"id": 4, "label": "lead-0"}, "started": 2, "current": 3,
+                                       "moved": True, "without": False}}}})
             return self.send(200, {"kind": "agent", "name": "manager-1 for admin"} if token else
                              {"kind": "none", "name": "anonymous", "session": None})
         if m == "POST" and not token:
@@ -211,6 +213,13 @@ class H(BaseHTTPRequestHandler):
             if q.get("as") == "markdown":
                 return self.send(200, {"markdown": "# Recap: lead-1 for admin\n\n## Handover\n**Missing**: lead-1 ended without a handover.\n"})
             return self.send(200, {"window": {"session": q.get("session")}, "handover": {"state": "missing"}, "query": q})
+        if p == "/api/v1/agent/lead/4/brief/":  # JSW-59: a lead's brief alone
+            if q.get("version") == "9":
+                return self.send(404, {"error": "lead-0 has no handover brief v9"})
+            return self.send(200, {"lead": {"id": 4, "label": "lead-0"}, "version": int(q.get("version", 3)),
+                                   "text": "The user wants 'blue'.\nNext: $HOME", "how": "lead", "query": q})
+        if p == "/api/v1/agent/lead/7/brief/":
+            return self.send(404, {"error": "lead-7 has no handover brief"})
         if p == "/api/v1/agent/lead/instructions/":
             return self.send(200, {"version": 3, "text": "- rule 'one'\n- $HOME stays", "by": "admin", "versions": []})
         if p == "/api/v1/agent/lead/handover/" and m == "PUT":
@@ -556,6 +565,19 @@ run lead handover --text "x" --body-file "$TMP/brief.md"; rc "two briefs -> 2" 2
 run lead handover --text "   "; rc "an empty brief -> 2" 2 $?
 run lead handover; rc "no brief -> 2" 2 $?
 run lead frobnicate; rc "an unknown lead verb -> 2" 2 $?
+# lead brief (JSW-59): the brief alone, by default the one whoami says this lead started after.
+run lead brief; rc "lead brief -> 0" 0 $?
+eq "whoami's brief.of names the lead" 'GET /api/v1/agent/lead/4/brief/' "$(last -r '.method + " " + .path')"
+eq "its latest version" 3 "$(jq -r .version "$OUT")"
+run lead brief --text; eq "--text prints the text alone" "The user wants 'blue'.
+Next: \$HOME" "$(cat "$OUT")"
+run lead brief --of 4 --version 2; eq "--version asks for that one" 2 "$(jq -r .version "$OUT")"
+run lead brief --of 4 --version 9; rc "no such version -> 4" 4 $?
+has "the app's reason is relayed" "has no handover brief v9" "$(cat "$ERR")"
+run lead brief --of 7; rc "a lead with no brief -> 4" 4 $?
+run lead brief --of lead-0; rc "--of is an id -> 2" 2 $?
+( unset CLAUDE_CODE_SESSION_ID; J lead brief >/dev/null 2>"$ERR" ); rc "a session that started after no lead -> 4" 4 $?
+has "it says to name one" "name one with --of ID" "$(cat "$ERR")"
 ( unset CLAUDE_CODE_SESSION_ID; J lead handover --text "x" >/dev/null 2>"$ERR" ); rc "a manager's handover is refused -> 5" 5 $?
 has "the app's reason is relayed" "the lead conversation's" "$(cat "$ERR")"
 
