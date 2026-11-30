@@ -246,6 +246,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "manager-1 is a manager: a handover is the lead conversation's"})
             return self.send(200, {"session": "lead-1", "handover": {"version": 1, "how": "lead", "text": body["text"]}})
         # JSW-62: a project's jobs. Job 5's state is CONFIG["job"] (planning until a test says otherwise); job 6 refuses.
+        if p == "/api/v1/jobs/kinds/":  # JSW-63
+            return self.send(200, {"kinds": [{"id": 1, "name": "architecture-review"}], "contract": {"key": "jsw-job"}})
         if p == "/api/v1/projects/p/jobs/":
             if m == "POST":
                 return self.send(201, {"id": 5, "state": "planning", "sent": body})
@@ -654,15 +656,30 @@ has "the app's reason is relayed" "the lead conversation's" "$(cat "$ERR")"
 
 # 12. jobs (JSW-62) --------------------------------------------------------------
 ( unset CLAUDE_CODE_SESSION_ID
-  J job start --project p --skill architecture-review --args "--since 2026-11-01" --team nope >/dev/null 2>"$ERR" )
+  J job start --project p --kind architecture-review --args "--since 2026-11-01" --team nope >/dev/null 2>"$ERR" )
 rc "job start with an unknown team -> 4, before any write" 4 $?
-run job start --skill x; rc "job start without a project -> 2" 2 $?
-run job start --project p; rc "job start without --skill -> 2" 2 $?
-run job start --project p --skill x --drive sideways; rc "a bad --drive -> 2" 2 $?
-run job start --project p --skill architecture-review --args "--since 2026-11-01" --title "Review 02"
-rc "job start -> 0" 0 $?
-eq "it POSTs the skill, its args, the drive" '{"skill":"architecture-review","args":"--since 2026-11-01","drive":"fresh","title":"Review 02"}' "$(last -c .body)"
-(cd "$TMP" && J job start --project p --skill x --drive terminal >"$OUT" 2>"$ERR"); rc "a terminal job -> 0" 0 $?
+run job start --kind x; rc "job start without a project -> 2" 2 $?
+run job start --project p; rc "job start without --kind or --prompt-file -> 2" 2 $?
+run job start --project p --kind x --prompt-file "$TMP/nope"; rc "job start with both -> 2" 2 $?
+run job start --project p --skill architecture-review; rc "--skill went (JSW-63) -> 2" 2 $?
+grep -q "add the skill as a kind" "$ERR"; rc "--skill says what replaced it" 0 $?
+run job start --project p --kind x --drive sideways; rc "a bad --drive -> 2" 2 $?
+run job kinds; rc "job kinds -> 0" 0 $?
+eq "job kinds reads the kinds" "GET /api/v1/jobs/kinds/" "$(last -r '.method + " " + .path')"
+run job start --project p --kind architecture-review --args "--since 2026-11-01" --title "Review 02"
+rc "job start --kind -> 0" 0 $?
+eq "it POSTs the kind and only what was given" '{"kind":"architecture-review","args":"--since 2026-11-01","title":"Review 02"}' "$(last -c .body)"
+run job start --project p --kind architecture-review
+eq "a kind alone leaves its defaults to the app" '{"kind":"architecture-review"}' "$(last -c .body)"
+run job start --project p --kind architecture-review --args ""
+eq "an empty --args is sent: the caller's, not the kind's" '{"kind":"architecture-review","args":""}' "$(last -c .body)"
+printf 'Find why the sync stalls.\nRead the logs.\n' >"$TMP/prompt.md"
+run job start --project p --prompt-file "$TMP/prompt.md" --drive continue; rc "job start --prompt-file -> 0" 0 $?
+eq "it POSTs the prompt as written" '{"prompt":"Find why the sync stalls.\nRead the logs.\n","drive":"continue"}' "$(last -c .body)"
+(J job start --project p --prompt-file - <"$TMP/prompt.md" >"$OUT" 2>"$ERR"); rc "a prompt from stdin -> 0" 0 $?
+run job start --project p --prompt-file "$TMP/prompt.md" --args x; rc "a prompt takes no --args -> 2" 2 $?
+run job start --project p --prompt-file "$TMP/nope.md"; rc "a prompt file that isn't there -> 2" 2 $?
+(cd "$TMP" && J job start --project p --kind x --drive terminal >"$OUT" 2>"$ERR"); rc "a terminal job -> 0" 0 $?
 eq "a terminal job sends where its conversation runs" "\"$(cd "$TMP" && pwd)\"" "$(last -c .body.cwd)"
 run job list --project p; rc "job list -> 0" 0 $?
 eq "job list reads the project's jobs" "GET /api/v1/projects/p/jobs/" "$(last -r '.method + " " + .path')"
