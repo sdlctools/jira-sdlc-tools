@@ -162,6 +162,23 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/profiles/":
             return self.send(200, {"profiles": [{"id": 3, "name": "opus", "retired": False},
                                                 {"id": 4, "name": "old", "retired": True}]})
+        if p == "/api/v1/teams/":   # JSW-61: acme is the default; beta leaves qa to the built-in
+            prof = lambda i, n, m, e: {"id": i, "name": n, "model": m, "effort": e, "note": "", "retired": False}
+            teams = [] if CONFIG.get("no_teams") else [
+                {"id": 1, "name": "acme", "default": True, "created": "", "updated": "", "roles": {
+                    "assigner": prof(3, "opus", "opus", "high"), "executor": prof(3, "opus", "opus", "high"),
+                    "reviewer": prof(5, "sonnet-hi", "sonnet", "high"), "qa": prof(6, "sonnet", "sonnet", "")}},
+                {"id": 2, "name": "beta", "default": False, "created": "", "updated": "", "roles": {
+                    "assigner": prof(3, "opus", "opus", "high"), "executor": prof(7, "fable", "fable", "max"),
+                    "reviewer": None, "qa": None}}]
+            return self.send(200, {"teams": teams, "default": None if CONFIG.get("no_teams") else 1, "station": "pc1",
+                                   "roles": ["assigner", "executor", "reviewer", "qa"],
+                                   "builtin": {"assigner": {"model": "opus", "effort": "high"},
+                                               "executor": {"model": "opus", "effort": "high"},
+                                               "reviewer": {"model": "sonnet", "effort": "high"},
+                                               "qa": {"model": "sonnet", "effort": ""}}})
+        if p == "/api/v1/projects/p/backlog/requests/3/team/":
+            return self.send(409, {"error": "request 3 is done: its team can't change"})
         if p == "/api/v1/prices/":
             return self.send(200, {"models": [], "window_k_usd": 0.5})
         if mm := re.fullmatch(r"/api/v1/projects/p/instances/(\d+)/runs/", p):
@@ -456,6 +473,41 @@ run backlog request plan 2 --profile opus --project p
 eq "request plan, with a profile" '"/api/v1/projects/p/backlog/requests/2/plan/ {\"profile\":3}"' "$(last -c '"\(.path) \(.body | tojson)"')"
 run backlog request discard 2 --project p
 eq "request discard" "/api/v1/projects/p/backlog/requests/2/discard/" "$(last -r .path)"
+
+# 8a. teams (JSW-61) -------------------------------------------------------------
+run teams; rc "teams -> 0" 0 $?
+eq "teams reads GET teams/" "GET /api/v1/teams/" "$(last -r '"\(.method) \(.path)"')"
+eq "the teams, the default by name, the station" '[["acme","beta"],"acme","pc1"]' "$(jq -c '[[.teams[].name], .default, .station]' "$OUT")"
+eq "each role's profile, model and effort" '{"profile":"sonnet-hi","model":"sonnet","effort":"high"}' "$(jq -c '.teams[0].roles.reviewer' "$OUT")"
+eq "a role with no profile is the built-in's" '{"profile":null,"model":"sonnet","effort":"high"}' "$(jq -c '.teams[1].roles.reviewer' "$OUT")"
+eq "the default is marked on its team" '[true,false]' "$(jq -c '[.teams[].default]' "$OUT")"
+eq "and the built-in default is there" '{"model":"opus","effort":"high"}' "$(jq -c '.builtin.executor' "$OUT")"
+run teams acme; rc "teams takes no argument -> 2" 2 $?
+run backlog request plan 2 --team beta --project p; rc "request plan --team -> 0" 0 $?
+eq "the team's name is sent as its id" '"/api/v1/projects/p/backlog/requests/2/plan/ {\"team\":2}"' "$(last -c '"\(.path) \(.body | tojson)"')"
+run backlog request plan 2 --team beta --profile opus --project p
+eq "--team and --profile together" '{"team":2,"profile":3}' "$(last -c .body)"
+run backlog request plan 2 --project p
+eq "without --team no team is sent (the app presets the default)" '{}' "$(last -c .body)"
+run backlog request plan 2 --team gamma --project p; rc "an unknown team -> 4" 4 $?
+has "the refusal lists the teams" "no team 'gamma': the teams are acme, beta" "$(cat "$ERR")"
+eq "and nothing is planned" "/api/v1/teams/" "$(last -r .path)"
+stub config '{"no_teams": true}'
+run backlog request plan 2 --team acme --project p; rc "a team on a station with none -> 4" 4 $?
+has "it says the built-in applies" "none (the built-in default applies)" "$(cat "$ERR")"
+run teams; eq "no teams: no default" '[[],null]' "$(jq -c '[.teams, .default]' "$OUT")"
+stub config '{"no_teams": false}'
+run backlog request team 2 acme --project p; rc "request team -> 0" 0 $?
+eq "request team" '"POST /api/v1/projects/p/backlog/requests/2/team/ {\"team\":1}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog request team 2 gamma --project p; rc "request team, an unknown team -> 4" 4 $?
+run backlog request team 2 --project p; rc "request team without a name -> 2" 2 $?
+run backlog request team x acme --project p; rc "request team of a non-number -> 2" 2 $?
+run backlog request team 3 acme --project p; rc "request team on a request past planned (409) -> 5" 5 $?
+has "its reason is the app's" "its team can't change" "$(cat "$ERR")"
+run backlog request team 2 acme; rc "request team without a project -> 2" 2 $?
+run help; has "help lists teams" "  teams " "$(cat "$ERR")"
+has "and request plan's --team" "request plan ID [--team NAME] [--profile NAME]" "$(cat "$ERR")"
+has "and request team" "request team ID NAME" "$(cat "$ERR")"
 
 # 8b. backlog idea (JSW-54) ----------------------------------------------------
 mp() { last -r '"\(.method) \(.path)"'; }
