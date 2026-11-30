@@ -807,8 +807,9 @@ jsw [--url URL] <command>
   lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only, 8,000 characters at most
   lead brief [--of ID] [--version N] [--text]
                                              GET agent/lead/<id>/brief/ (?version=N): a lead's brief alone, never the recap
-  job start --skill NAME [--args T] [--title T] [--drive fresh|continue|terminal] [--team NAME]
-                                             POST projects/<slug>/jobs/ {skill, args, title?, drive, team?, cwd?}
+  job kinds                                  GET jobs/kinds/ {kinds, seats, agent_roles, drives, contract}
+  job start (--kind NAME | --prompt-file F) [--args T] [--title T] [--drive fresh|continue|terminal] [--team NAME]
+                                             POST projects/<slug>/jobs/ {kind | prompt, args?, title?, drive?, team?, cwd?}
   job list · job show [JOB]                  GET projects/<slug>/jobs/ · GET jobs/JOB/
   job plan [JOB] --propose FILE              POST jobs/JOB/plan/ {nodes}
   job plan [JOB] --run [--edits FILE]        POST jobs/JOB/plan/run/ {edits}
@@ -908,8 +909,8 @@ jsw [--url URL] <command>
   across every project.
 
 - **Jobs** (JSW-62): work for the system itself (an architecture review, an
-  investigation, an audit) as a project's job: a skill, a manager and its agents,
-  every one an app run. The manager holds the skill's judgment in steps: **plan**
+  investigation, an audit) as a project's job: a skill or a prompt, a manager and
+  its agents, every one an app run. The manager holds the skill's judgment in steps: **plan**
   (`job plan --propose FILE`, a JSON list of nodes `{id, title, size, brief, role}`:
   `role` is the team seat its agent takes, `reviewer` by default, `brief` all it sees),
   then the user shapes the plan on the app's plan card (merge, drop, add, or revise
@@ -920,6 +921,39 @@ jsw [--url URL] <command>
   runs in the project's main checkout; their final message is their output
   (`job show` lists each node's run, `run show RUN` its report).
 
+  - **What it runs** (JSW-63): a job starts from a **kind** (`--kind NAME`) or a
+    **prompt** (`--prompt-file F`, `-` for stdin). A kind is a skill the user added
+    in the app (Jobs → Kinds; the app never scans for skills) by the name Claude
+    Code invokes it by (`architecture-review`, `plugin:skill`) or its folder's
+    path, with a card: title, purpose, the manager's seat and the role its agents
+    take when the plan names none, and defaults (team, who drives, arguments) that
+    fill what `job start` doesn't give. `job kinds` lists them, each with its
+    skill's check read now (found where, its frontmatter, `invoke`). A bare name
+    resolves to the project's `.claude/skills/<name>`, then `~/.claude/skills/<name>`;
+    `plugin:skill` to that plugin's `skills/<skill>` (`jira-sdlc` is the app's own);
+    a path is invoked by its frontmatter `name` when that name finds the same
+    folder, and otherwise its manager is told to read its `SKILL.md` and follow it.
+    A kind whose skill isn't found for the job's project is refused at the start
+    (`5`). A prompt is the job's instruction, written in the skill's place on the
+    manager's first prompt and kept with the job (`job show`'s `prompt`): the same
+    steps, plan card, agents and report; it takes no `--args`. `--skill` went with
+    JSW-63 (`2`; the API refuses `skill` with `5`): a skill runs as a job once it
+    is a kind.
+
+  - **The jsw job contract, for skill authors**: a skill written for jobs (it
+    calls the verbs above itself) declares it in its frontmatter, under the Agent
+    Skills format's `metadata` map:
+
+    ```yaml
+    metadata:
+      jsw-job: "1"
+    ```
+
+    The kind's card shows whether its skill declares it. It is information, not a
+    gate: the app's step texts tell every manager the verbs, so any skill, and any
+    prompt, can run as a job. Outside a job (no app), such a skill falls back to
+    sub-agents of its own.
+
   - **Who drives** (`--drive`): `fresh`, the app runs a fresh manager run per step;
     `continue`, the app resumes one manager conversation step by step; `terminal`,
     this conversation runs the skill itself (signed in: its own session drives the
@@ -927,11 +961,13 @@ jsw [--url URL] <command>
     `job plan --run [--edits FILE]` once the user agrees. The app runs the agents in
     every mode, and takes a terminal job over (the user's Take over) once that
     conversation has gone quiet.
+
   - **A manager run's token**: the app gives each manager run `JSW_TOKEN`, `JSW_URL`
     and `JSW_JOB` (so `JOB` may be left out), bound to that run's own session and
     good only for its job's verb of its step (`plan --propose` in the plan step,
     `agent start` in the start step, `report` in the report step), gone when the run
     ends (`3`). Any other write is refused (`5`).
+
   - **`job wait`** answers at once when the job is already where `--until` asks
     (`plan`: a plan proposed, the card waiting; `agents`: every agent ended, the
     report due), and a job that is `done`, `stopped` or `cancelled` ends every wait
@@ -966,5 +1002,5 @@ members test. A change to one of these is a change to both members, made in one 
 | `jsw.sh wait`, `events` | `GET events/?after=&types=&wait=N` (the long-poll, 0–60 s; `count`, `next` and `results` as every page): `wait` reads `run.*` / `setup_run.*` by their `Run` subject and `ask.*` by `payload.run`. A live run's `run.activity` (JSW-47, one per heartbeat) is left out unless `include=activity`, so `wait` wakes on a run's changes of state only; a usage-limit stop is `status` `failed` with `outcome` `limit_stopped` (and `run.limit_stopped`), and a scheduled resume stays `queued` until its `not_before` | `core/views.py` (`EventViewSet`), `core/events.py`, `jira-sdlc-web/docs/events.md` |
 | `jsw.sh backlog` | `projects/<slug>/backlog/items/` (list, add, show, triage) and `…/requests/` (list, make, show, edit as a PATCH, discard, plan `{profile?, team?}`, team `{team}`: 200 the request, 409 unless `planning` or `planned`, 400 an unknown team). A request's JSON carries `team` (`{id, name}` or `null`) and `team_changes` (`[{by, at, from, to}]`, oldest first) | `core/backlog_views.py`, `core/teams.py` |
 | `jsw.sh teams` (JSW-61) | `GET teams/` (anyone): `{teams: [{id, name, default, roles: {<role>: Profile \| null}, created, updated}], default: <id> \| null, builtin: {<role>: {model, effort}}, roles, station}`, a Profile `{id, name, model, effort, note, retired}`; `jsw` resolves a team's name to its id here for `request plan --team` and `request team` | `core/teams.py` (`payload`, `change_request_team`), `core/router.py` |
-| `jsw.sh job …` (JSW-62) | `POST projects/<slug>/jobs/` `{skill, args, title?, drive, team?, cwd?}` (staff, an agent with `run`; `terminal`: an agent session bound to its conversation, which drives it) → 201, the job; `GET projects/<slug>/jobs/` `{jobs}`; `GET jobs/<id>/` (anyone): `id, project, title, skill, args, drive, state` (`planning`, `plan_ready`, `running`, `reporting`, `done`, `stopped`, `cancelled`), `team, by, driver, session_id, nodes, runs, live_runs, cost_usd, seconds, stop_reason, paused` (`{window, resumes_at}` or null), `report`, `plan_proposed, plan, plan_edits, plan_notes, plan_run_by, plan_run_at, node_runs` (each node with `runs, run, status, outcome, cost_usd, seconds`), `steps` (`[{step, run, status, outcome}]`), `run_details` (each run as `runs/<id>/` gives it, with `job_node`, `role`), `report_path, report_at, report_text, stopped_from, stop_run, can_take_over`. The verbs: `POST jobs/<id>/plan/` `{nodes}`, `…/plan/run/` `{edits}`, `…/plan/revise/` `{note}`, `…/agents/` `{node, brief?}` (201, the run), `…/report/` `{path, text}`, `…/cancel/`, `…/retry/`, `…/take-over/` (staff). Who: the job's manager run's token in its step, a terminal job's driver, staff; the plan card's Run and Revise also the lead (`plan`). A refusal is 400 (the body), 403 (who), 409 (the job's state) | `core/job_views.py`, `core/jobs.py` (`refusal`, `run_for_token`, `detail`), `core/actors.py` (`RunUser`) |
+| `jsw.sh job …` (JSW-62, JSW-63) | `GET jobs/kinds/` (anyone) `{kinds, seats, agent_roles, drives, contract: {key, version}}`, each kind `id, name, title, purpose, skill, manager_seat, agent_role, defaults: {team, drive, args}, by, created, updated, jobs, check: {skill, found, where, path, looked, name, description, contract, invoke, problems}`; `POST jobs/kinds/` `{skill, name?, title?, purpose?, manager_seat?, agent_role?, team?, drive?, args?}`, `PATCH`/`DELETE jobs/kinds/<id>/` (staff, an agent with `settings`), `POST jobs/kinds/check/` `{skill, project?}` (signed in: writes nothing); `POST projects/<slug>/jobs/` `{kind \| prompt, args?, title?, drive?, team?, cwd?}` (`kind` a kind's name or id, its defaults for what is left out; `skill` refused; staff, an agent with `run`; `terminal`: an agent session bound to its conversation, which drives it) → 201, the job; `GET projects/<slug>/jobs/` `{jobs}`; `GET jobs/?state=S,…` every project's (none: all), with `project_name`; `GET jobs/<id>/` (anyone): `id, project, title, skill, args, type` (`skill` / `prompt`), `kind` (`{id, name, title}` or null), `manager_seat, agent_role, drive, state` (`planning`, `plan_ready`, `running`, `reporting`, `done`, `stopped`, `cancelled`), `team, by, driver, session_id, nodes, runs, live_runs, agents` (`{total, live, done}`), `cost_usd, seconds, stop_reason, paused` (`{window, resumes_at}` or null), `report`, `plan_proposed, plan, plan_edits, plan_notes, plan_run_by, plan_run_at, node_runs` (each node with `runs, run, status, outcome, cost_usd, seconds`), `steps` (`[{step, run, status, outcome}]`), `run_details` (each run as `runs/<id>/` gives it, with `job_node`, `role`), `report_path, report_at, report_text, stopped_from, stop_run, can_take_over, prompt`. The verbs: `POST jobs/<id>/plan/` `{nodes}`, `…/plan/run/` `{edits}`, `…/plan/revise/` `{note}`, `…/agents/` `{node, brief?}` (201, the run), `…/report/` `{path, text}`, `…/cancel/`, `…/retry/`, `…/take-over/` (staff). Who: the job's manager run's token in its step, a terminal job's driver, staff; the plan card's Run and Revise also the lead (`plan`). A refusal is 400 (the body), 403 (who), 409 (the job's state) | `core/job_views.py`, `core/jobs.py` (`refusal`, `run_for_token`, `detail`), `core/job_kinds.py` (`check`), `core/actors.py` (`RunUser`) |
 | `jsw.sh merge <KEY>` | `POST issues/<KEY>/merge/` (JSW-44); a 404 that isn't the app's JSON refusal is "not in this app yet", exit 5. The app answers 201 with the queued landing, 409 naming the condition that failed (the merge setting, the approval, the gate, the base, the head, CI), 403 without the `merge` scope or off the lane, a JSON 404 without a live worktree | `core/views.py` (`IssueMergeView`), `core/merge_policy.py` |

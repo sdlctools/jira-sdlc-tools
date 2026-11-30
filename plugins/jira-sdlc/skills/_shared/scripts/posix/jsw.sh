@@ -7,8 +7,8 @@
 # backlog and its ideas (JSW-54: the stage before it, and their questions), lists the station's teams and sets a
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
-# brief (JSW-59: read alone with `lead brief`) and standing instructions, and drives a project's jobs (JSW-62:
-# a skill, a manager and its agents as app runs). It never reads the database, a run's stream file
+# brief (JSW-59: read alone with `lead brief`) and standing instructions, and drives a project's jobs (JSW-62, JSW-63:
+# a kind or a prompt, a manager and its agents as app runs). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -109,11 +109,16 @@ usage: jsw.sh [--url URL] <command>
                                         the text alone; exit 4 when it has none
   job …                                 a project's jobs (JSW-62); see below
 
-job (a skill, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which a job's
-manager run has, with its token):
-  job start --skill NAME [--args TEXT] [--title T] [--drive fresh|continue|terminal] [--team NAME]
-                                        --project SLUG (or JSW_PROJECT); terminal: this conversation
-                                        drives it (signed in), the app runs its agents
+job (a skill or a prompt, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which
+a job's manager run has, with its token):
+  job kinds                             the job kinds (JSW-63): each a skill added in the app (Jobs →
+                                        Kinds) with its card, defaults and its skill's check
+  job start (--kind NAME | --prompt-file F) [--args TEXT] [--title T]
+            [--drive fresh|continue|terminal] [--team NAME]
+                                        --project SLUG (or JSW_PROJECT); a kind's defaults fill what
+                                        isn't given (its arguments, who drives, its team); a prompt is
+                                        the job's instruction ('-' = stdin; no --args); terminal: this
+                                        conversation drives it (signed in), the app runs its agents
   job list                              --project SLUG (or JSW_PROJECT)
   job show [JOB]                        the job: its plan as proposed and as run, each node's runs,
                                         its steps, cost, the report
@@ -952,21 +957,37 @@ cmd_job() {
   done
   set -- ${args[@]+"${args[@]}"}
   case "$verb" in
+    kinds)
+      [ $# -eq 0 ] || usage
+      _call GET "/api/v1/jobs/kinds/"; _out ;;
     start)
-      local skill="" jargs="" title="" drive="" team="" body tid
+      local kind="" pfile="" jargs="" title="" drive="" team="" body tid has_args=0
       while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || usage
         case "$1" in
-          --skill) skill="$2" ;; --args) jargs="$2" ;; --title) title="$2" ;; --drive) drive="$2" ;; --team) team="$2" ;;
+          --kind) kind="$2" ;; --prompt-file) pfile="$2" ;; --args) jargs="$2"; has_args=1 ;; --title) title="$2" ;;
+          --drive) drive="$2" ;; --team) team="$2" ;;
+          --skill) die "$EX_USAGE" "--skill went with JSW-63: add the skill as a kind in the app (Jobs → Kinds), then job start --kind NAME; or job start --prompt-file F" ;;
           *) usage ;;
         esac
         shift 2
       done
-      [ -n "$skill" ] || die "$EX_USAGE" "job start needs --skill NAME"
-      case "${drive:-fresh}" in fresh|continue|terminal) : ;; *) die "$EX_USAGE" "--drive is fresh, continue or terminal" ;; esac
-      body=$(jq -nc --arg s "$skill" --arg a "$jargs" --arg t "$title" --arg d "${drive:-fresh}" --arg c "$PWD" \
-        '{skill: $s, args: $a, drive: $d} + (if $t == "" then {} else {title: $t} end)
-         + (if $d == "terminal" then {cwd: $c} else {} end)')
+      if [ -n "$kind" ] && [ -n "$pfile" ] || [ -z "$kind$pfile" ]; then
+        die "$EX_USAGE" "job start needs --kind NAME or --prompt-file F (one of the two)"
+      fi
+      [ -z "$pfile" ] || [ "$has_args" = 0 ] || die "$EX_USAGE" "--args go with a kind: a prompt job's instruction is its prompt"
+      case "$drive" in ""|fresh|continue|terminal) : ;; *) die "$EX_USAGE" "--drive is fresh, continue or terminal" ;; esac
+      # Only what was given: the kind's defaults fill the rest on the server.
+      if [ -n "$kind" ]; then
+        body=$(jq -nc --arg k "$kind" '{kind: $k}')
+        [ "$has_args" = 0 ] || body=$(jq -c --arg a "$jargs" '. + {args: $a}' <<<"$body")
+      else
+        [ "$pfile" = "-" ] || [ -f "$pfile" ] || die "$EX_USAGE" "file not found: $pfile"
+        body=$(_read_file "$pfile" | jq -Rsc '{prompt: .}') || exit $?
+      fi
+      body=$(jq -c --arg t "$title" --arg d "$drive" --arg c "$PWD" \
+        '. + (if $t == "" then {} else {title: $t} end) + (if $d == "" then {} else {drive: $d} end)
+         + (if $d == "terminal" then {cwd: $c} else {} end)' <<<"$body")
       if [ -n "$team" ]; then tid=$(_team_id "$team") || exit $?; body=$(jq -c --argjson t "$tid" '. + {team: $t}' <<<"$body"); fi
       slug=$(_project "$project") || exit $?
       _call POST "/api/v1/projects/$slug/jobs/" "$body"; _out ;;
