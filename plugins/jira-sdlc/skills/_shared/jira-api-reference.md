@@ -799,7 +799,9 @@ jsw [--url URL] <command>
   recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
                                              GET recap/ (as=markdown with --markdown: the text itself)
   lead instructions [--text]                 GET agent/lead/instructions/
-  lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only
+  lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only, 8,000 characters at most
+  lead brief [--of ID] [--version N] [--text]
+                                             GET agent/lead/<id>/brief/ (?version=N): a lead's brief alone, never the recap
 ```
 
 - **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
@@ -810,13 +812,24 @@ jsw [--url URL] <command>
   session's window (its login to its end); for a lead it adds `handover`, its brief
   or why it is missing, and with a brief marks what came after it. With no filter,
   the last 24 hours. A source it couldn't read is in `gaps`, never shown as none.
+  It is read on demand only (JSW-59): no lead's start line carries a recap.
 
 - **`lead instructions`** reads the user's standing instructions (`version`, `text`);
   `whoami`'s `session.lead.instructions.moved` says when the lead's start line's
   version is no longer the current one. Saving them is the user's (Settings → Lead).
 
 - **`lead handover`** stores the live lead's handover brief, a new version each time;
-  any other session is refused (`5`), a token handed over gets `3`.
+  any other session is refused (`5`), a token handed over gets `3`. A brief over its
+  budget, **8,000 characters**, is refused (`5`, the budget and its size in the reason):
+  it rides the next lead's start line, after the code (JSW-59).
+
+- **`lead brief`** (JSW-59) reads a lead's brief alone (`lead`, `version`, `text`, `how`,
+  `by`, `at`, `chars`, `budget`, `versions`), the latest or `--version N`; read scope.
+  Without `--of`, the lead this session started after: `whoami`'s
+  `session.lead.brief` is `{of, started, current, moved, without}` (`of` that lead,
+  `started` the version its line carried, `current` the latest, `moved` true when it was
+  written or rewritten since the line was built, `without` true when the user chose to
+  start without one). No brief (or no such version): `4`.
 
 - **A run with a previous session.** `run` without `--revise` or `--fresh`, when the
   issue's latest run of that kind ended with a session, is refused (exit `5`) with
