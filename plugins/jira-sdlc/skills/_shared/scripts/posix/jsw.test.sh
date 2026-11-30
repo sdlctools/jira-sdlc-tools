@@ -706,6 +706,8 @@ run job wait 5 --until plan; rc "job wait --until plan, already proposed -> 0" 0
 eq "it wakes at once" "plan" "$(jq -r .woke "$OUT")"
 stub config '{"job": "stopped"}'
 run job wait 5 --until agents; eq "a stopped job ends every wait" "end" "$(jq -r .woke "$OUT")"
+stub config '{"job": "done"}'
+run job wait 5 --until change --timeout 3; eq "--until change on a job that already ended answers at once, not at its timeout" "end" "$(jq -r .woke "$OUT")"
 stub config '{"job": "running"}'
 run job wait 5 --until sideways; rc "a bad --until -> 2" 2 $?
 ( sleep 1; stub emit '{"type": "job.plan_run", "subject_type": "Job", "subject_id": 6, "payload": {"state": "running"}}'

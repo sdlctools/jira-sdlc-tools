@@ -1062,8 +1062,9 @@ cmd_job_wait() {
   [ -n "$after" ] || { after=$(_newest_id "subject=Job:$id") || exit $?; }
   _call GET "/api/v1/jobs/$id/"
   state=$(jq -r .state "$RESP_FILE")
+  # Already where --until asks, or ended (which ends every wait, --until change's too): answer at once.
   woke=$(_job_woke "$until" "$state")
-  if [ -n "$woke" ] && [ "$until" != change ]; then
+  if [ -n "$woke" ]; then
     jq --arg w "$woke" --argjson a "$after" '{woke: $w, event: null, job: ., after: $a}' "$RESP_FILE"; return
   fi
   deadline=$(( $(date +%s) + timeout ))
