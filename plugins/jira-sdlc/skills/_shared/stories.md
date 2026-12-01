@@ -5,6 +5,8 @@ Reference for `jira-task-assigner`, `jira-task-executor` and `jira-task-reviewer
 are marked with the skill that needs them. Stories replace the old "multistep"
 mode: a multistep plan is a story without edges.
 
+The target design is [stories-spec.md](stories-spec.md); until its build deletes `plan`, `gate` and `cut`, this file stays authoritative for them.
+
 ## What a story is
 
 - **A Jira `Story`** (the container) whose **features are its `Subtask`s**. A

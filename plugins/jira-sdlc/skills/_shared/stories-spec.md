@@ -1,0 +1,781 @@
+# Stories end to end: the normative design
+
+The target design of jira-sdlc's story machine, and the reference every step of its build (§17) implements. It was
+accepted with the user on 2026-12-02 (decisions D1–D16 and Q1–Q6, in the user's words in §16) after an audit of the
+first story support (JSW-72, JSW-73), a design review and a spike that measured what Jira, GitHub and Claude Code
+really allow.
+
+**Today and the target.** [stories.md](stories.md) describes the commands that run now (`repos.sh plan`, `gate`,
+`cut`) and stays authoritative for them until §17's step 6 deletes them. This document is the target: where the two
+differ, a step of the build changes the code toward this text, never the other way round. The jira-sdlc web app's
+`docs/architecture.md` points here and repeats nothing.
+
+**Its contracts.** Every output the new machine prints, and every record it posts, has a contract file in
+[contracts/](contracts/README.md), marked `planned` until the step that builds it makes it live (the README says what
+that means and how a planned contract is checked):
+
+| Contract | What | Built in |
+| -- | -- | -- |
+| [repos-next](contracts/repos-next.txt) | `repos.sh next <KEY>`: one issue's state and next action (§6, §12) | step 2 |
+| [repos-story](contracts/repos-story.txt) | `repos.sh story <KEY>`: a story's state, its features, its waits and findings (§9) | step 2 |
+| [record-review](contracts/record-review.txt) | the `jsw/review` commit status (§10) | step 3a |
+| [record-land](contracts/record-land.txt) | the `jsw/land` commit status (§10, §13) | step 3b |
+| [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d |
+| [user-commands](contracts/user-commands.txt) | `user.sh`'s verbs and what they print (§11) | step 4 |
+
+______________________________________________________________________
+
+## 1. The strategy in one page
+
+A **story** is one piece of work too big for one issue: a Jira Story whose **features** are its sub-tasks, ordered by
+"depends on" links. Its features are built on a **story branch**, tested together there, and the story lands into
+`development` **once**.
+
+Story support was built in two halves (JSW-72 in the plugin, JSW-73 in the app) and ran end to end once (JSW-74).
+The audit found the **parts** good and the **whole** not one machine: the next step is decided in three places
+(scripts, skill prose read by the model, the app), they disagree, and the cases a real project hits were never
+designed end to end. An independent review then tested the design against the code and against failure.
+
+The strategy:
+
+1. **One machine, in the plugin's scripts**, for **every** issue: it reads Jira and git, computes each branch's and
+   each story's state **and the next actions**, and runs the deterministic ones itself.
+2. **Two layers**: layer 1 is the lifecycle of one branch (any issue); layer 2 is the story (children, order, QA).
+   Layouts (one repo, submodules) sit underneath as strategies.
+3. **The model only judges**: writing code, reviewing, resolving a real conflict, QA, writing text.
+4. **People keep the decisions that are theirs**: merging, landing a story, taking a feature out of a story, creating a fixes
+   feature, Done. Enforced by the app's gates, and without the app by a prompt the model can't skip; where only the
+   app can enforce a gate, the spec says so.
+5. **Skills work without the app.** The app is one more caller: it schedules, applies grants, shows the UI, and keeps
+   no rule of its own.
+
+```mermaid
+flowchart LR
+  subgraph today [Today: the next step decided in three places]
+    direction TB
+    T1[repos.sh plan / gate<br/>states as free-text reasons]
+    T2[skill prose<br/>the model decides]
+    T3[web app<br/>its own copies of the rules]
+    T1 -. disagree .- T2
+    T2 -. disagree .- T3
+    T1 -. disagree .- T3
+  end
+  subgraph target [Target: one machine, many callers]
+    direction TB
+    M[repos.sh next / story / advance<br/>states + next actions as fields<br/>every issue, every layout]
+    S[skills, headless] --> M
+    A[web app] --> M
+    U[the user, by hand] --> M
+  end
+  today ==> target
+```
+
+______________________________________________________________________
+
+## 2. What the audit found
+
+| Area | Found | Example |
+| -- | -- | -- |
+| **Bugs** | the executor's "don't start a blocked feature" guard can never fire | `plan` computes `blocked` only for a feature with no branch; a cut feature always has one |
+|  | a merged feature whose branch was deleted reads `ready` again | `plan` reads features only through their branch on origin |
+|  | the story's worktree starts on a stale local story branch | QA would test code without the features; the story's landing push is rejected |
+|  | a story stops at `qa`: nothing starts the story's reviewer | the web app's `core/stories.py` |
+|  | `plan` and `gate` contradict each other in two cases | root merged with a member open; commits with no PR |
+|  | a merged issue stays paused after a failed resolution (item 150) | nothing treats "merged" as ending a pause |
+| **Never designed** | `development` moving under an open story, a dropped or reopened feature, the story's Jira status, finishing a half-done cut |  |
+| **The model reads prose** | the root merge, the advance-after-merge loop, routing on the story's state, story creation, collecting QA plans, Jira status moves |  |
+| **Decided twice** | what a story is, who approved, a feature's base (three ways), cycle checks, starting ready features |  |
+| **Never exercised** | parallel features, any conflict inside a story, two landings racing, story QA, the app landing a story, a headless story |  |
+| **Ancestry** | the old multistep design: the base kept in machine-local git config and a model-written comment, "the reviewer lands", single-issue branches cut by hand |  |
+
+The design review confirmed every claim above against the code.
+
+______________________________________________________________________
+
+## 3. Principles
+
+1. **Jira and git are the system of record.** Structure is Jira (the Story, its sub-tasks, Blocks links, statuses,
+   resolutions, findings). Progress and approvals are git and GitHub (branches, PRs, merges, commits, **commit
+   statuses**). Nothing keeps a lifecycle of its own; every state is derived, every time.
+2. **One machine in the plugin**, for every issue. States and next actions are printed as fields (`state=`,
+   `action=`, `who=`, `code=`), never as prose a caller interprets.
+3. **Collect, decide, act.** A few fixed reads collect the facts; a pure *decide* function turns facts into states and
+   actions; *act* performs the deterministic ones. Decide is tested with fixtures, case by case.
+4. **Deterministic steps are scripts; the model judges.**
+5. **Every command is idempotent, resumable and locked.** A re-run after a crash finishes the step or names what
+   remains; a refused command changes nothing; two callers never write the same story at once.
+6. **Gates are mechanical where they can be, and honest where they can't** (§11).
+7. **Headless parity.** Everything the app does for a story, a skill can do with the scripts alone.
+8. **Layout-blind.** The machine speaks of "the set of repos"; single repo and submodules differ only in the
+   strategy commands underneath.
+9. **Reads are complete or `unknown`.** A partial answer is never read as "none": each read is complete by its own
+   sign (Jira's `isLast`, a comment list's `total`, GraphQL with no `errors` and no `hasNextPage`), else `unknown`; a
+   gate never acts on a read that doesn't yet show the machine's own last write (GitHub returned stale data in the
+   probe).
+
+______________________________________________________________________
+
+## 4. The picture: a story's branches
+
+Three features: F1 first, then F2 and F3 in parallel (both depend on F1). `development` moves while the story is open.
+
+```mermaid
+%%{init: {'gitGraph': {'mainBranchName': 'development'}}}%%
+gitGraph
+  commit id: "dev"
+  branch story
+  checkout story
+  commit id: "story cut"
+  branch F1
+  checkout F1
+  commit id: "F1 work"
+  checkout story
+  merge F1 id: "F1 lands"
+  checkout development
+  commit id: "dev moves"
+  checkout story
+  merge development id: "R1 refresh"
+  branch F2
+  checkout F2
+  commit id: "F2 work"
+  checkout story
+  branch F3
+  checkout F3
+  commit id: "F3 work"
+  checkout story
+  merge F2 id: "F2 lands"
+  checkout F3
+  merge story id: "R2 F3 refreshed"
+  checkout story
+  merge F3 id: "F3 lands"
+  checkout development
+  commit id: "dev moves again"
+  checkout story
+  merge development id: "R4 before QA"
+  checkout development
+  merge story id: "story lands once"
+```
+
+- A feature's branch is cut **from the current story branch, only when it is ready**.
+- After F2 lands, F3 is **refreshed** with the story branch before its review and merge: that is where a conflict
+  between parallel features really appears, and is handled.
+- `development` enters the story only by a **refresh**, at fixed points (§7). A clean refresh is a merge commit the
+  script pushes; a refresh that conflicts becomes its own small feature (§8).
+- The story's QA tests all features together on current code, then the story lands into `development` once. QA
+  writes no commit: its result is a commit status on the story's head (§10).
+
+With member repos (this workspace), the same picture exists in the workspace and in every member the story touches;
+the workspace's member pointers follow each landing (§13).
+
+______________________________________________________________________
+
+## 5. The architecture: collect, decide, act over two layers
+
+```mermaid
+flowchart TB
+  subgraph callers [Callers]
+    direction LR
+    SK[skills<br/>assigner, executor, reviewer, QA<br/>headless or interactive]
+    APP[web app<br/>schedules, grants, UI, events]
+    USR[the user<br/>by hand, user commands]
+  end
+  subgraph machine [The machine: repos.sh, POSIX]
+    direction TB
+    CMD[next KEY · story KEY · advance KEY<br/>refresh · record · merge · finding]
+    COL[collect<br/>one Jira search + the story's comments<br/>one GraphQL query + one fetch per repo<br/>Actions runs for gated heads]
+    DEC[decide: a pure function, bash + jq<br/>layer 2 the story over layer 1 a branch]
+    ACT[act<br/>cut, refresh, land, open PRs,<br/>statuses, Jira moves]
+    LOCK[(lock<br/>a ref on origin)]
+    CMD --> COL --> DEC --> ACT
+    ACT --- LOCK
+  end
+  subgraph strategies [Strategies: the layout]
+    direction LR
+    SG[single<br/>one repo, or a monorepo]
+    SM[submodules<br/>a workspace and its members]
+  end
+  subgraph record [System of record]
+    direction LR
+    J[Jira<br/>structure, statuses, resolutions,<br/>findings, narrative]
+    G[git + GitHub<br/>branches, PRs, merges,<br/>commit statuses, CI runs]
+  end
+  SK --> CMD
+  APP --> CMD
+  USR --> CMD
+  COL --> J
+  COL --> G
+  ACT --> SG
+  ACT --> SM
+  SG --> G
+  SM --> G
+  ACT --> J
+```
+
+| Kind of issue | Uses | Its base | Refresh policy |
+| -- | -- | -- | -- |
+| **single issue** | layer 1 | `development` | at gates |
+| **feature** | layer 1, with `blocked` / `ready` from layer 2 | its story's branch | eager |
+| **story** | layer 2 up to its QA gate, then layer 1 for its own branch | `development` | at gates |
+
+- **Layer 1** holds every branch rule once (refresh, conflict, records, merge, land) and never asks what kind of
+  issue it serves. Its inputs: the branch, its base, its PRs, its records, a `blocked` flag and a refresh policy.
+- **Layer 2** is the only place that knows children, order, findings and story QA.
+- **Composition rule:** a story shows layer-2 states until its QA gate is passed, then exactly its own branch's
+  layer-1 state.
+- **Why two layers:** one branched machine is easy to get wrong; two machines would carry the same rules twice
+  (today's `plan` and `gate` are effectively two machines over the same branches and already disagree).
+- **Single issues move onto layer 1 in this build** (Q2): the reviewer and the landing queue are one track for every
+  issue, so moving only stories would fork both.
+
+______________________________________________________________________
+
+## 6. Layer 1: a branch's lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> ready
+  ready --> in_progress: cut (script)
+  in_progress --> in_review: PRs opened (script)
+  in_review --> approved: jsw/review success on these commits
+  in_review --> in_progress: jsw/review failure (changes requested)
+  approved --> in_review: new commits (not a verified clean refresh)
+  approved --> merging: merge (user, or grant)
+  merging --> landing: every member PR merged (with members)
+  merging --> merged: PR merged (one repo)
+  merging --> stopped: half merged and a head moved
+  landing --> merged: pointers landed (script)
+  merged --> [*]
+  in_progress --> conflict: refresh found a conflict
+  in_review --> conflict: refresh found a conflict
+  approved --> conflict: refresh found a conflict
+  conflict --> in_progress: resolved, from in_progress
+  conflict --> in_review: resolved, from in_review
+  conflict --> approved: resolved and resolution approved, from approved
+```
+
+| State | Means | Next action | Who |
+| -- | -- | -- | -- |
+| `ready` | nothing in its way, no branch yet | `cut` | script |
+| `in-progress` | a branch, no PR | `execute` | model |
+| `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` | model |
+| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` | user, or grant |
+| `merging` | some PRs of the set merged, others not yet | `merge` the rest, in order | user, or grant |
+| `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` (the lander) | script |
+| `merged` | the PR merged **and** its merge commit reachable from the base's current tip | none; "ready for Done" notice |  |
+| `conflict` | a refresh found a real conflict; remembers the state it came from | `resolve` | model or user |
+| `stopped` | a case no rule covers; `code=` says which (below) | `decide` | user |
+| `unknown` | Jira or GitHub couldn't answer completely | retry; never read as "none"; no writes on this story |  |
+
+`stopped` codes include: `closed-pr`, `off-base`, `several-open`, `commits-no-pr`, `half-merged`,
+`merged-not-in-base` (a deleted or force-pushed base), `foreign-commit` (a commit on a story branch that is not a
+covered merge, a lander commit or a verified refresh), `refresh-broke-gates`, `record-invalid`,
+`reopened-after-merge`, `done-not-merged` (Done in Jira, nothing merged: §9).
+
+**Precedence** when several apply: `unknown` > `stopped` > `blocked` > `conflict` > the layer-1 state.
+
+States are computed from PRs found in **one GraphQL query per repo** (measured: one rate-limit point), not from the
+branch's existence, so a deleted branch doesn't turn a merged feature back into `ready`:
+
+- **by head**, one alias per known branch (`pullRequests(headRefName:)`), which shows `off-base` and `several-open`;
+- **by base**, the story branch (`pullRequests(baseRefName:)`), which finds a merged feature whose branch is gone and
+  any PR into the story from outside the plan;
+- the issue key comes from `headRefName` (`^(feature|hotfix)/<KEY>(-|$)`), never from a PR title; cross-repo PRs are
+  ignored.
+
+**`merged`** = the PR merged **and** its merge commit an ancestor of the base's tip in the fetched git
+(`git merge-base --is-ancestor`: 0 reachable, 1 `stopped code=merged-not-in-base`, 128 `unknown`). The query's own
+ref oids are a cross-check against the fetch: if they differ, the base moved between reads, and the answer is
+`unknown` (read again).
+
+**Refresh policy**: with `eager` (a feature: base = story branch), `behind` → `refresh` at the next `advance` once
+the worktree is free, and `merge` refuses while behind; with `at gates` (a single issue or a story: base =
+`development`), `behind` is information and refresh runs only at R1, R4, R5 and by hand.
+
+______________________________________________________________________
+
+## 7. Refresh: how `development` and siblings come in
+
+**`repos.sh refresh`** merges a branch's parent into it:
+
+- a **dry run first** (nothing in any worktree changes; plumbing, so no worktree is needed);
+- **members first** (§13): each member's branch is refreshed, then the workspace pointer is set to the member's
+  refreshed head; from `development`, the script merges what `development`'s workspace records, not a member's tip;
+- a **clean** merge is pushed directly, and stays clean only if its tree equals `git merge-tree` of the two sides
+  (checked again on every read) **and** CI is green on it (read through GitHub's Actions API);
+- a **real conflict** pushes nothing anywhere: on a feature or a single issue it sets `conflict`; on a **story** it
+  creates a **refresh feature** (§8).
+
+| # | When | Direction | Enforced by |
+| -- | -- | -- | -- |
+| R1 | before a feature is cut | story ← development, then cut from it | `cut` runs it; a conflict creates the refresh feature and the cut proceeds from the current story branch |
+| R2 | right after a feature lands: every other open feature (eager policy) | feature ← story | `advance`; a feature a run is working in waits for its lease to end |
+| R3 | when an executor starts or resumes on a feature | feature ← story | the executor's first step calls `refresh` |
+| R4 | before story QA | story ← development, then the story worktree moved to it | cutting the story worktree runs it |
+| R5 | before the story lands | story ← development if it moved since QA | `land`; what happens to QA is the project setting `JST_STORY_QA_ON_REFRESH` (§10) |
+| R6 | any time, by hand | by where it runs | `repos.sh refresh`; `./stack update` calls it |
+
+- **Never** in a worktree a run holds, and **never** automatically on every push to `development`.
+- A verified clean refresh **keeps** a review approval (`jsw/review` is re-posted on the new head by the script, which
+  states why in its description); a resolved conflict needs the resolution review.
+
+```mermaid
+sequenceDiagram
+  participant U as user (or grant)
+  participant M as machine (advance)
+  participant SB as story branch
+  participant F3 as F3 (open)
+  participant F4 as F4 (a run is working)
+  U->>M: merge F2 (approved)
+  M->>SB: F2 merged (with members, pointers landed)
+  M->>F3: R2 refresh, dry run
+  alt clean, tree verified, CI green
+    M->>F3: merge pushed, jsw/review re-posted, review continues
+  else conflict
+    M->>F3: state conflict, action resolve
+    M-->>U: card in Waiting on you
+  end
+  M-->>F4: waits (worktree leased by a run)
+  Note over F4: refreshed when the lease ends, or at R3
+```
+
+______________________________________________________________________
+
+## 8. Conflicts: one flow everywhere
+
+| Where | Detected by | Resolved |
+| -- | -- | -- |
+| a feature vs the story branch | refresh (R2, R3) | on the feature's own branch: resolve mode, or the merge screen, then the resolution review |
+| a single issue vs `development` | refresh (R6) or the gate | on its own branch, the same way |
+| **the story vs `development`** | refresh (R1, R4, R5) | **a refresh feature**: a sub-task "Refresh: development into the story" created by the script, cut from the story branch; its run (resolve mode) merges `development` and resolves; reviewed and merged like any feature. Nothing unreviewed reaches the story branch |
+| a member pointer only, one side contains the other | refresh's dry run | the script, always |
+| two landing PRs moving one pointer | the lander | the lander re-lands (script) |
+
+```mermaid
+flowchart TD
+  A[refresh: dry-run merge, members first] --> B{result}
+  B -->|clean| C[push, verify tree and CI, carry on]
+  B -->|pointer only, one side contains the other| D[script fixes it, push]
+  B -->|real conflict on a feature or single issue| E[nothing pushed<br/>state conflict, files listed<br/>sensitive paths flagged]
+  B -->|real conflict on the story| R[refresh feature created<br/>an ordinary feature, base = story branch]
+  R --> E
+  E --> G{who resolves}
+  G -->|resolve-conflicts grant, no sensitive path| H[resolver run<br/>executor in resolve mode]
+  G -->|the user clicks Resolve by agent| H
+  G -->|the user| I[merge screen, or by hand]
+  H --> J[resolution review]
+  I --> J
+  J -->|approved| K[back to the state it came from<br/>advance resumes the waiting step]
+  J -->|rejected| H
+  E -.->|PRs merged outside meanwhile| L[conflict ends, state re-derived]
+```
+
+- **What stops:** a conflict on a feature blocks only that feature's review and merge. A story conflict doesn't block
+  new cuts (they proceed from the current story branch); it blocks story QA and Land until its refresh feature merges.
+- **How it is raised:** `state=conflict, action=resolve` in the machine's output; in the app a pause, an event, a card
+  in Waiting on you, a push when the user is away; headless, the skill stops and names the resolve-mode run.
+- **Sensitive paths** come from one list, in the machine (today's code list `.jst/`, `stack`, `stack.d/`, workflows,
+  migrations, plus `.gitmodules` and credentials); they always ask the user. Known recipes (the member-pointer fix,
+  migration renumbering) are the script's.
+
+______________________________________________________________________
+
+## 9. Layer 2: the story
+
+```mermaid
+stateDiagram-v2
+  [*] --> planned
+  planned --> collecting: story branch cut
+  collecting --> collecting: a feature lands, R2 on the others
+  collecting --> refresh: every feature merged
+  refresh --> qa: story is current (R4), QA on
+  refresh --> branch: story is current, QA off
+  refresh --> collecting: conflict, refresh feature created
+  qa --> failed: QA failed
+  failed --> collecting: the user confirms a fixes feature
+  failed --> stopped: round limit reached
+  qa --> stopped: QA incomplete, no browser, no plans
+  qa --> branch: QA passed, or reported
+  branch --> [*]: the story's own branch follows layer 1
+```
+
+| Story state | Means | Next action | Who |
+| -- | -- | -- | -- |
+| `planned` | the Story and its features exist in Jira, no story branch | cut the story branch | script |
+| `collecting` | features still open (including refresh and fixes features) | per feature (layer 1) |  |
+| `refresh` | every feature merged, `development` not yet in | refresh (R4) | script |
+| `qa` | current, QA due (`JST_QA` = reported or required) | cut the story worktree (with an instance), one QA run per feature plan, plus the open findings | script, then model |
+| `failed` | a QA round failed | confirm a fixes feature (group, split or leave items out), or dismiss findings | **user** (or an away box) |
+| `stopped` | the round limit reached; QA couldn't run (incomplete, no browser, no plans); see layer-1 codes | decide | user |
+| after the QA gate | the story's own branch, by layer 1: open the story's PRs (body written by the script from the features, QA record and findings), review the whole, approved, Land, landing, merged | layer 1 |  |
+
+**Abandoning a story** is the user's, by hand (D15); the machine has no command for it. The instruction:
+
+1. Close the story's open PRs in every repo: the features', the story's own and any landing PR (don't merge them).
+2. In Jira, move the Story and its open sub-tasks to Done, with a comment on the Story saying it was abandoned and why.
+3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace and each member) and remove its
+   worktrees (`git worktree remove`).
+
+The machine then reads the story as **closed without landing**: Done in Jira, every PR closed, none merged. It shows
+that once and nothing waits on it. (A single feature is different, D12: a feature Done with nothing merged holds its
+story, because the story still waits for it.)
+
+### Features: order, taken out, stopped
+
+- **`blocked`**: a feature it depends on isn't merged, whether or not its own branch exists. The executor's guard asks
+  the machine (`next F`, exit code), so it can fire.
+- **Starting a ready feature** is the Start button, or the `start-features` grant; headless, the user runs the
+  executor.
+- **There is no "dropped" feature** (D12). A feature is finished only when its PR is merged; Jira's Done never
+  finishes it. A feature the user decides not to build is **taken out of the story by the user, in Jira** (delete
+  the sub-task, or convert it to a standalone issue). Until then:
+  - the feature shows `stopped code=done-not-merged` when it is Done in Jira with nothing merged (or `closed-pr` when
+    its PR was closed), and the story stays `collecting`, its wait naming the feature and why ("waiting for B: Done
+    in Jira, nothing merged"), in the skills' output and on the story page;
+  - a feature that depends on it stays `blocked`, naming it; once it is taken out of the story, a dependency on an
+    issue outside the story stays `blocked` ("C depends on B, which is not in the story") until the user removes
+    the link in Jira. The machine never decides by itself that a feature can start without what it depends on.
+- No `.jst/` key, no label, no resolution and no user command for this: it is the user's, by hand, and the machine
+  only has to make the wait visible.
+
+### Findings and fixes
+
+```mermaid
+flowchart LR
+  subgraph during [While features are built]
+    R1[an executor or reviewer<br/>notices a problem<br/>outside its own feature] --> FC[finding<br/>a comment on the STORY<br/>fixed first line, by a script]
+    R1 -->|it stops the run| BL[run stops<br/>the user decides]
+  end
+  FC --> LIST[the story read lists them<br/>findings=3]
+  LIST --> QA[story QA round N<br/>feature plans + open findings]
+  QA -->|passed| REV[the story's review and landing]
+  QA -->|failed| ASK[the user confirms<br/>one fixes feature, split,<br/>leave out, or dismiss a finding]
+  ASK --> FIX[Fixes: round N<br/>an ordinary feature]
+  FIX --> QA2[story QA again]
+  QA2 -.->|round limit, default 3| STOP[stopped: the user looks]
+```
+
+- A run **records** a finding; it never fixes, reopens or creates anything. The commands that create features belong
+  to the assigner and to the user commands (§11).
+- **The user can dismiss a finding** with a reason (recorded on the story; never checked again).
+- A merged feature is final; a fixes feature is a new feature. After the story has landed, a fix is a new issue.
+- The **round limit** is `JST_STORY_QA_ROUNDS` in `.jst/` (default 3).
+
+______________________________________________________________________
+
+## 10. Records: commit statuses, QA and settings
+
+**The record the machine gates on is a GitHub commit status** on the exact commit, posted by a script (Q1):
+
+| Context | Posted by | Means |
+| -- | -- | -- |
+| `jsw/review` | the reviewer, through `repos.sh record review` | `success` approved · `failure` changes requested; the description names the run and the role |
+| `jsw/qa` | the QA run, through `repos.sh record qa` | the story's QA round on these commits: `success` · `failure` · `error` (incomplete) |
+| `jsw/land` | the lander | the pointer commit is a lander commit, proven by `land --check`'s rule (so it needs no review) |
+
+- With member repos, a record is posted on each repo's head commit of the set, same context.
+
+- **Why statuses** (probed on the free plan with the bot's token): GitHub binds them to the commit, so new code has no
+  status; they can't be edited, only superseded (the newest per context wins; history is kept); GitHub records who
+  posted them; they come back in the per-repo GraphQL query the machine already makes; they show on the PR next to
+  CI. No paid plan: required checks (rulesets) aren't available for private repos on the free plan, so enforcement is
+  the machine's. A custom Jira field was considered: it isn't bound to code, can be edited by anyone who can edit the
+  issue, and needs per-project Jira admin setup.
+
+- **The Jira comment** stays as the readable narrative (the review report, the QA report), never parsed.
+
+- **Validity:** a status counts only if its context and version are known and it was posted by the bot's account; in
+  an app run, the app also checks it names a reviewer or QA run it started for that issue (today's guarantee,
+  kept). A look-alike → `stopped code=record-invalid`.
+
+- **Read as** `Commit.status { context(name: "jsw/review") … }` in the per-repo query, never through
+  `statusCheckRollup`: the rollup includes check runs, which the fine-grained token can't read (measured: FORBIDDEN,
+  partial data, gh exit 1), and it mixes CI with the records.
+
+- **Reads after writes:** right after posting, GitHub can still return the old status (seen in the probe). Act trusts
+  the response to its own write and ends the step there; a gate acts only on a later collect, and a collect that
+  doesn't yet show a status this machine posted (same context and commit, `createdAt` at or after the write's) is
+  `unknown` and is read again, never acted on. The lock's release records each status posted (commit, context, id,
+  `createdAt`) so the next process can compare. Jira's search is eventually consistent too: after its own Jira write,
+  the next search passes the written issues' ids in `reconcileIssues` (measured: Jira accepts it).
+
+- **CI** is read through the Actions API (`/actions/runs?head_sha=…`), with the token's existing "Actions" permission
+  (a fine-grained token has no "Checks" permission); one read per head a gate is about to rule on.
+
+- **Which CI a gate waits for is the project owner's, declared in `.jst/`** (D13), never guessed from an empty run
+  list (measured: "no CI" and "not started yet" look the same). Two lists, by where a PR goes, because an owner may
+  test the story's PR and not each feature's:
+
+  - `JST_CI_REQUIRED`: the workflows every PR into `development` (an issue's, a story's own) must pass;
+  - `JST_CI_REQUIRED_FEATURES`: the workflows every feature PR into a story branch must pass.
+
+  Empty = no CI gate there. A listed workflow with no run yet is `pending`; the newest run per (workflow, event)
+  counts, a re-run is pending again, `skipped` and `neutral` pass. statuscheck checks that each named workflow exists
+  in the repo. Running CI on feature PRs (a `pull_request` trigger on story branches) is the owner's choice in their
+  workflow files; jira-sdlc's own repos turn it on.
+
+**QA settings, in the project's `.jst/`** (edited in the app's project settings; a headless run reads the same):
+
+| Key | Values | Meaning |
+| -- | -- | -- |
+| `JST_QA` | `off` · `reported` · `required` | off: no story QA · reported: QA runs and is shown at Land, a failure doesn't hold · required: QA must pass before Land, with the user's recorded override |
+| `JST_STORY_QA_ON_REFRESH` | `keep-if-clean` (default) · `hold` · `ask` | what R5 does when `development` moved since QA: keep the result if the refresh was clean and CI is green (a resolved conflict → QA again; "run QA again anyway" offered) · hold the project's landing lock from R5 to the merge · ask the user |
+| `JST_STORY_QA_ROUNDS` | a number, default 3 | failed rounds before nothing more is automatic |
+| `JST_CI_REQUIRED` | workflow names, per repo, or empty | CI every PR into `development` must pass (D13) |
+| `JST_CI_REQUIRED_FEATURES` | workflow names, per repo, or empty | CI every feature PR into a story branch must pass (D13) |
+
+**The QA override** ("Land without passing QA", the user's, with a reason) is itself recorded: a `jsw/qa` status
+`success` whose description says "override by the user: <reason>", on the exact commits, so it never covers later
+code; the reason also goes on the story as a comment.
+
+**The story's QA section** in the app is the same as an issue's QA tab: every round kept (round 1 failed → its fixes
+feature → round 2 …), each with its plans' results, steps, screenshots and report, the findings it checked, the
+fixes feature it produced. The evidence stays in the app's per-run store (headless: the run's report folder); the
+status is what gates.
+
+______________________________________________________________________
+
+## 11. Who does what, and how honest each gate is
+
+**Threat model:** the machine protects against **mistakes** (a model misreading, a stale read, a crash, a person
+merging out of order), not against a hostile caller holding the bot's token: every role shares that token, and any
+holder can post a status or call a script. The app's server-side checks are the strongest gates; headless, the
+strongest gate is a prompt the model can't skip.
+
+| Step | Who | Gate |
+| -- | -- | -- |
+| plan the story (features, order) | the assigner proposes, **the user confirms** | the assigner asks once |
+| create the Story, its features, links | script (one resumable command, a key per create) | the assigner's role |
+| cut, refresh, open PRs, land pointers, the pointer fix, statuses' re-post after a clean refresh | **script** | inside the commands |
+| execute, review, resolve a real conflict, QA, write the review and QA narratives | **model** |  |
+| record a verdict, a QA result, a finding | the model decides, **a script records** | validity rules (§10) |
+| start a ready feature | **user** (Start), or the `start-features` grant | app; headless, the user runs the executor |
+| merge a feature's or an issue's PRs | **user**, or a merge grant | app: grants · headless: a user command |
+| land the story into `development` | **user**, or the `land-story` grant | app: the Land button, the away box · headless: a user command |
+| take a feature out of a story (in Jira, by hand), re-point a dependency, confirm a fixes feature, dismiss a finding, the QA override | **user** | user commands |
+| In Progress, In Review | **script**, reconciled by `advance` (a crash never leaves Jira stale) |  |
+| Done | **user**: a click in Jira, or the project's own automation | the machine only notifies "ready for Done" |
+
+**User commands** live in their own script, `user.sh` (merge, land, relink, confirm-fixes, dismiss, override),
+separate from `repos.sh`:
+
+- the skills' `allowed-tools` are narrowed to the commands each skill needs, so no skill pre-approves `user.sh`;
+- **no hook** (D16): a `user.sh` call is an ordinary permission request. `jst-install` writes one "always ask" rule
+  for it into the project's Claude settings (`permissions.ask`, `Bash(*user.sh*)`), which Claude Code documents as
+  prompting in every mode, auto included. In a terminal the user gets the prompt; in an app run it becomes a
+  permission card, for the user, or for the lead under the away box, as every permission request does today; with
+  `claude -p` and nobody to ask, Claude Code denies it;
+- inside an app run `user.sh` refuses: there, the app's landing queue and its buttons are the route;
+- what's **app-only**: a gate on a grant, on an away box, or on "a run the app started" exists only when the app
+  drives. Headless, the user's prompt is the gate, and the spec says so rather than calling it enforced.
+
+**Merging with no app:** the skill stops at `merge` and lists the PRs in their order; the user merges on GitHub, or
+says "you merge" and the skill runs `user.sh merge`, behind the prompt, merging in the scripted order only commits a
+`jsw/review` success covers.
+
+**Jira statuses:** nothing moves an issue to Done. When an issue merges, a feature merges into its story, or a story
+lands, the machine notifies (the skill's report; in the app an event and an item in Waiting on you), and Done is the
+user's, by hand or by an automation the project chooses, as long as one member's merge never closes an issue whose
+other PRs are open.
+
+______________________________________________________________________
+
+## 12. Running it: the loop, the lock, failures
+
+```mermaid
+sequenceDiagram
+  participant C as caller (skill or app)
+  participant M as machine (repos.sh)
+  participant L as lock (ref on origin)
+  participant W as Jira + GitHub
+  C->>M: next KEY
+  M->>W: collect (one Jira search, one GraphQL query per repo, CI runs)
+  M-->>C: states + actions (who=script, model, user)
+  C->>M: advance KEY
+  M->>L: take the story's lock (atomic ref create)
+  M->>W: act on every due who=script action
+  M->>L: release
+  M-->>C: what it did, what remains
+  alt who=model
+    C->>C: skill does it · app queues that run
+  else who=user
+    C->>C: skill stops and says so · app shows a card or a button
+  end
+```
+
+- **The lock** is a ref on origin (`refs/jsw/lock/<STORY>`, and a project-wide one for landings), created atomically;
+  it works across stations. A stale lock expires after a stated time and is reported.
+- **A worktree lease**: a run writes one at start and clears it at end; the app and `advance` honour it; a lost run's
+  lease is cleared by the app's liveness sweep or by age.
+- **Every Jira create carries a key** (the plan's hash and ordinal; the QA round), looked up before creating, so a
+  re-run never makes a second story, feature or fixes feature.
+- **Failures:** a rejected push means "read again"; an `unknown` read stops every write on that story; a partial read
+  is `unknown`: a Jira search without a final `isLast: true` page (a short page is not the end), a comment list whose
+  `total` exceeds what came back, a GraphQL answer with `errors` (HTTP 200 with partial data; the script parses
+  `errors` itself), `hasNextPage`, or `totalCount` above the nodes returned, or a PR head that differs from its last
+  commit; a crash between steps leaves a state the next read names.
+- **Cost:** a story read is a constant number of reads per repo, whatever the number of features: one Jira search of
+  the story and its sub-tasks with their links (`key = S OR parent = S`, paged to `isLast`; the linked issues come
+  with their status), the story's comments (`GET /issue/S/comment`, page 100), one GraphQL query and one fetch per
+  repo; plus one Actions read per head a CI gate is about to rule on (the Actions API takes one commit per request).
+  Each read is complete by its own sign or `unknown`.
+
+______________________________________________________________________
+
+## 13. Layouts
+
+| Step | single repo / monorepo | submodules (a workspace and its members) |
+| -- | -- | -- |
+| a branch's PRs | one PR | one per member it touches, plus the workspace's landing PR |
+| landing | the PR merge is the landing; `land` does nothing | after the member PRs merge, the lander moves the workspace's pointers (plumbing, no worktree), `jsw/land` on its commit |
+| refresh | one merge | members first, then the workspace pointer set to each member's refreshed head (checked to contain both sides); from `development`, the pointers `development`'s workspace records |
+| one member conflicts | n/a | nothing is pushed in any repo |
+| a member added mid-story | n/a | the story branch grows into that member |
+
+Every difference lives in `strategies/single.sh` and `strategies/submodules.sh`. **POSIX only** (Linux and macOS):
+the old `win/` twins of `repos` are retired with the old commands; statuscheck on Windows says the machine isn't
+supported there yet; full Windows support is backlog item 160. Requirements checked by statuscheck: git ≥ 2.38
+and jq (its own row). No bash 4: the scripts stay bash 3.2-safe (macOS's), and `repos.sh plan`'s associative arrays
+(`declare -A`, the reason `plan` breaks on a stock Mac today) go with it into decide, in bash + jq (D14).
+
+______________________________________________________________________
+
+## 14. Invariants: each becomes a test
+
+01. A feature branch is cut only when its feature is `ready`, from the current story branch.
+02. A story branch changes only by: a PR of its features (including refresh and fixes features) merging, a lander
+    commit, or a verified clean refresh. Nothing else; a commit that is none of these is `foreign-commit`.
+03. Every member pointer on a story branch names a commit on that member's story branch; on `development`, a commit
+    on the member's `development`.
+04. A merge is pinned to commits a `jsw/review` success covers (directly, or through a verified clean refresh or a
+    lander commit).
+05. `development` enters a story branch only through refresh, at R1, R4, R5 or by hand.
+06. A story lands into `development` once, after its QA gate (per `JST_QA`) and its approval.
+07. No two writers on one story at once (the lock); no refresh in a leased worktree; landings one at a time per
+    project.
+08. Every command is idempotent; a partial failure leaves a state the next read names and `advance` finishes.
+09. Nothing about a story's progress lives only in a run note, a handoff or the app's database.
+10. Nothing moves an issue to Done but the user or the project's own automation.
+11. A story read costs a constant number of reads per repo, plus one Actions read per head a CI gate rules on; each
+    read is complete by its own sign or `unknown`.
+12. `merged` means reachable from the base's current tip.
+
+______________________________________________________________________
+
+## 15. The gap list: what changes
+
+**Plugin scripts**
+
+01. Collect, decide, act; `next` for every issue, `story`, `advance`; states from one GraphQL query per repo; actions as
+    fields.
+02. `refresh` (R1–R6, members first, the pointer recipe, tree and CI verification) built into `cut`, `advance`, the
+    story-worktree cut and `land`; the root included.
+03. Refresh features for story conflicts; fixes features on the user's confirmation; the round limit.
+04. The lander: plumbing, `jsw/land`, one merge decision covers the set.
+05. `record` (review, QA, finding), the validity rules, the re-post after a clean refresh.
+06. The lock, the worktree lease, keys on Jira creates, reads complete or `unknown`; `jira.sh`: `issue search` (pages
+    to `isLast`, non-zero unless complete), `comment list` checks `total` and pages; `gh.sh api graphql` as it is.
+07. `user.sh` (merge, land, relink, confirm-fixes, dismiss, override); narrowed `allowed-tools`; the "always ask"
+    rule written by `jst-install` and checked by statuscheck (D16).
+08. Jira status moves reconciled by `advance`; "ready for Done" notices.
+09. A feature's base from its Jira parent; `parentbranch` a cache that `next` verifies.
+10. The `.jst/` keys (§10) and statuscheck rows; one sensitive-path list; jira-sdlc's own workflows (web `ci.yml`,
+    the workspace's `contracts.yml`, the plugin's gates) also triggered by PRs into story branches (D13).
+
+**Skills**
+11\. Executor: the guard through `next`; `refresh` first; resolve mode on a refresh feature.
+12\. Reviewer: reviews only (no landing); records through `record review`; routes on the machine's action; reviews
+root commits that ride a landing PR.
+13\. Assigner: story creation through the script; the plan reaches each feature's executor.
+14\. QA: story QA per the listed plans and findings; records through `record qa`; the story worktree gets an instance.
+15\. No "move to Done?" question anywhere.
+16\. The ancestry removed: `SDLC.md` (story branches are long-lived integration branches), "multistep" wording, unused
+scripts.
+
+**Web app**
+17\. Reads states and actions from the machine for every issue; deletes its own rules: what a story is, bases by
+branch name, the cycle walk, QA sequencing and clearance, the pairwise check for stories, the approval rules in
+`landing.refusal`, the `land()` rounds, the pause lifecycle (`Resolution` rows record attempts only).
+18\. Queues what the machine asks for (including the story's reviewer after QA); its landing calls the same `merge` and
+lander as headless, adding the queue, grants and the CI wait; retries a failed Start.
+19\. The story page: findings (dismiss), the QA section with every round, confirm-fixes, the override with a reason,
+the project's QA settings, "ready for Done" notices.
+20\. Cutover for work in flight: old approvals name no commits (re-review once, or read as legacy v0), QA clearance
+backfilled as statuses, `landing`'s new meaning never sent through the old contract.
+
+**Tests**
+21\. The decide layer with fixtures: every (state, event) pair of both layers, every invariant.
+22\. A scenario suite on real git (a single repo, and a workspace with two members; stateful fakes for Jira and
+GitHub in python3), both strategies.
+23\. The app's tests against the contract cases.
+24\. A live test story in a throwaway project: two parallel features that conflict, `development` moving, a story
+conflict with `development` (a refresh feature), QA on with a failed round and a fixes feature, a finding, a
+feature taken out of the story by hand (the wait shown, then gone), the app landing it.
+
+______________________________________________________________________
+
+## 16. Decisions and the user's words
+
+| # | Decision | The user, 2026-12-01–02 |
+| -- | -- | -- |
+| D1, D2 | One `refresh` command, scripted, at R1–R6; clean → pushed, conflict → paused; one conflict flow | "just give rules when this refresh would run, so we can script it … Not just by word instructions?" · "Okay, I like this plan." |
+| D3 → Q1 | The record is a commit status (`jsw/review`, `jsw/qa`) on the exact commit; the Jira comment is the narrative; no paid plan; not a custom Jira field | "I prefer to continue commenting on the PR rather than the approving" · "Run the probe first if it could be performed on the free plan … I prefer not to [pay]" · "I updated the token permission" · "you decide which is better, the commit statuses or custom field in Jira issue?" |
+| D4 | ~~Dropped = Done + the "won't do" resolution~~ (replaced by D12); a story read costs a constant number of requests | "I don't want to introduce new states" · "can be done in … two requests, one to Jira, one to GitHub?" · "Option A." |
+| D5 + Q4 | Merged is final; fixes are new features; findings are comments on the story; one fixes feature per failed round, **confirmed by the user**; a round limit; findings dismissable | "we will open the QA fixes branch …" · "Trying to simplify it." · "Agreed." · "Agreed." |
+| D6 | QA recorded by a script; the story's QA section like an issue's, all rounds kept; QA holds Land for everyone with a recorded override | "Can we make same QA section for the story? And then we will keep all the results?" · "c" |
+| D7 | Headless, the user merges, or says so and one gated command merges | "I just tell him you made the merge, and it makes it with order he says, so I'm okay with this option." |
+| D8 | A story always starts from `development` and lands back into it | "a" |
+| D9 | Scripts move In Progress / In Review; Done is never automatic | "Done is a separate click of me, and we will remove that question from the skill and just add some notifications." |
+| D10 | No early warning between features in progress; after each landing every open sibling is refreshed | "it's better to check after one finished … one by one, and after each one finished" |
+| D11 + Q2 | One lifecycle in two layers; layouts as strategies; **single issues onto layer 1 in this build** | "should we have multiple state machines … or one which would include all the kinds?" · "Yeah, I'm good with it." · "Let's go with it." |
+| Q3 | QA after a refresh before landing is a project setting: `keep-if-clean` (default), `hold`, `ask` | "Let's make it selectable in the project settings, so I can pick a strategy." |
+| Q5 | `JST_QA = off · reported · required` in `.jst/` | "Agreed" |
+| D12 (details confirmed: taken out = the sub-task deleted or converted to a standalone issue; the wait reads "Done in Jira, nothing merged") | No "dropped" state: a feature is finished only by its merge; one that won't be built is taken out of the story by the user in Jira; until then the story waits and names why; dependents wait too. Replaces D4's resolution, which team-managed projects can't set | "If issue is dropped, then user must explicitly drop it or move out from the story or whatever. It's on the user and we don't care about this case. The story stays stuck, so user will see that he has some dropped task." · "Yes, do it." |
+| D13 | The CI a gate waits for is declared per project in `.jst/`, separately for PRs into `development` and feature PRs into a story branch; empty = no gate; running CI on features is the owner's choice; jira-sdlc's own repos turn it on | "it's on the end user … to add CI to specific feature flow or not … I prefer that we add CI to the each feature … when it open at PR into the story, and it can run on each new commit … If owner decides not to add CI to its features, then it won't be." · the `.jst/` lists: "Ok," |
+| D14 | Decide is written in bash + jq, both already required: no new dependency. Python3 only in the tests, as today | "Can it be done in Bash … I prefer to stay with less dependencies." · "ok" |
+| D16 | No hook for user commands: no skill pre-approves `user.sh`, and one "always ask" rule makes every call a normal permission request (a prompt in a terminal, a card in the app, escalated to the user or the lead); bypass mode isn't part of the flow | "Can we just work just like we working now, that if we can run it in normal or auto mode, and if some permission request arrives, then we escalate it up to the lead or to the user?" · "yes" |
+| D15 | Abandoning a story is the user's, by hand, with a written instruction (§9); no command | "Okay, I'll do it, just write an instruction" |
+| Q6 | Linux and macOS only for now | "b, we'll make a total windows support later, currently only linux/macos" |
+
+The design review's fifteen fixes are folded into §6–§15 and needed no decision.
+
+______________________________________________________________________
+
+## 17. Build order: by contract, additive first, old commands last
+
+```mermaid
+flowchart TB
+  S0[0. Spike<br/>Jira search and resolution,<br/>GraphQL per repo, CI runs,<br/>the hook, decide's language] --> S1[1. The normative spec<br/>beside the old one,<br/>contract files]
+  S1 --> S2[2. Collect, decide, act<br/>next for every issue, story read,<br/>the lock, fixtures and harness<br/>old commands untouched]
+  S2 --> S3a[3a. Review record<br/>jsw/review, end to end:<br/>script, reviewer, app]
+  S3a --> S3b[3b. The lander<br/>jsw/land, end to end;<br/>no reviewer run lands]
+  S3b --> S3c[3c. Refresh<br/>R1 to R6, members first,<br/>refresh features]
+  S3c --> S3d[3d. Story QA record and settings<br/>jsw/qa, .jst keys,<br/>fixes features, findings]
+  S3d --> S4[4. advance and user.sh<br/>status reconcile, notices,<br/>narrowed allowed-tools]
+  S4 --> S5[5. The app on the machine<br/>its copies deleted,<br/>story page, cutover]
+  S5 --> S6[6. Old plan and gate deleted<br/>win twins retired,<br/>ancestry docs]
+  S6 --> S7[7. Live test story]
+```
+
+- **Additive first:** steps 1–2 add new commands and contract files beside the old ones; nothing the app parses
+  changes.
+- **By contract:** each of 3a–3d changes the script, the skill and the app's parser for one record **in one issue**,
+  for every kind of issue at once, so the app never sees a half-changed interface.
+- **Old commands last:** `plan`, `gate` and the old verdict line are deleted in step 6, once nothing uses them.
+- **Planned contracts become live with their step:** the step that builds an output (the table at the top) adds its
+  source's `contract:` line, the check that produces its cases and the app's parser, and drops `planned` from its
+  file, in its one issue. It may correct the planned text on the way: the file in that PR is the contract.
+- Ordinary issues in sequence (the story machine doesn't carry its own rebuild); the live test story (7) is the first
+  story on the new machine.
+
+______________________________________________________________________
+
+## 18. Out of scope, and later
+
+- Full Windows support (item 160).
+- The same "check after landing, not before" argument for the app's pairwise check between parallel **single** issues.
+- A story into a release branch (D8).
+- Hotfixes with members.
+- Reviewing a story before its QA instead of after (cheaper when a story review finds something; raised by the
+  review, not decided).
+- GitHub-side required checks, if the organisation ever moves to a paid plan: the same `jsw/review` and `jsw/qa`
+  contexts become required, and GitHub itself refuses an uncovered merge.

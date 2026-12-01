@@ -16,6 +16,10 @@
 #      and gh.sh's merge refusal in check-credentials.sh, which this runs.
 #   4. Coverage: every script case was produced, and matched, at least once.
 #
+# A planned contract (`# planned:`, JSW-85: the README's "Planned contracts") is designed, not built:
+# it is checked for what holds without a source (1, and 2's shapes, a record's lines), never run
+# (3, 4), and no source may carry its `contract:` line yet.
+#
 # A change on purpose: edit the contract file in the same PR (the web app's tests read it
 # at the commit they pin), or rerun with CONTRACT_DUMP=<dir> to get the outputs as printed.
 #
@@ -53,24 +57,31 @@ src() { printf '%s\n' "${1%% (*}"; }   # a source's path without its "(verbs)"
 
 # --- 1. well formed ----------------------------------------------------------------
 echo "1. the contract files are well formed"
-NAMES=()
+NAMES=(); PLANNED=()
+planned() { [ -n "$(hdr "$1" planned)" ]; }
 for f in "$CONTRACTS_DIR"/*.txt; do
   n=$(basename "$f" .txt); NAMES+=("$n")
   [ "$(hdr "$n" contract)" = "$n" ] && ok "$n: names itself" || no "$n: its '# contract:' isn't '$n'"
   kind=$(hdr "$n" kind)
-  case "$kind" in script|marker|file) ok "$n: kind $kind" ;; *) no "$n: kind '$kind' (script, marker or file)" ;; esac
+  case "$kind" in script|marker|file|record) ok "$n: kind $kind" ;; *) no "$n: kind '$kind' (script, marker, file or record)" ;; esac
+  planned "$n" && PLANNED+=("$n")
   [ -n "$(hdr "$n" parser)" ] && ok "$n: names its parser" || no "$n: no '# parser:'"
   [ -n "$(hdr "$n" source)" ] || no "$n: no '# source:'"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     s=$(src "$s")
-    if [ ! -f "$PLUGIN/$s" ]; then no "$n: source $s doesn't exist"
+    if planned "$n"; then   # its source comes with the step that builds it, and only then carries the line
+      if [ -f "$PLUGIN/$s" ] && grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then
+        no "$n: planned, but $s carries its contract: line (drop '# planned:': its cases are checked from now on)"
+      else ok "$n: planned, source $s to come"; fi
+    elif [ ! -f "$PLUGIN/$s" ]; then no "$n: source $s doesn't exist"
     elif grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then ok "$n: $s carries its contract: line"
     else no "$n: $s has no 'contract: $n (contracts/$n.txt)' line"; fi
   done <<< "$(hdr "$n" source)"
   if [ "$kind" != marker ]; then
     c=$(hdr "$n" checked-by); c=${c%% *}
-    [ -n "$c" ] && [ -f "$ROOT/$c" ] && ok "$n: checked by $c" || no "$n: '# checked-by:' ($c) isn't a script here"
+    if planned "$n"; then [ -n "$c" ] && ok "$n: planned, checked by $c to come" || no "$n: no '# checked-by:'"
+    else [ -n "$c" ] && [ -f "$ROOT/$c" ] && ok "$n: checked by $c" || no "$n: '# checked-by:' ($c) isn't a script here"; fi
   fi
   dups=$(cases "$n" | sort | uniq -d)
   [ -z "$(cases "$n")" ] && no "$n: no cases"
@@ -80,6 +91,21 @@ for f in "$CONTRACTS_DIR"/*.txt; do
       last=$(contract_body "$n" "$c" | sed '/^$/d' | tail -1)
       case "$last" in exit=[0-9]*) ;; *) no "$n/$c: a script case ends with exit=<code> (got '$last')" ;; esac
     done
+  fi
+  if [ "$kind" = record ]; then   # a commit status: context=, state=, description= (GitHub's 140), creator=
+    ctx=""
+    for c in $(cases "$n"); do
+      body=$(contract_body "$n" "$c" | sed '/^$/d')
+      keys=$(printf '%s\n' "$body" | sed 's/=.*//' | tr '\n' ' ')
+      [ "$keys" = "context state description creator " ] || { no "$n/$c: a record case is context=, state=, description=, creator= (got: $keys)"; continue; }
+      v() { printf '%s\n' "$body" | sed -n "s/^$1=//p"; }
+      [ -z "$ctx" ] && ctx=$(v context)
+      [ "$(v context)" = "$ctx" ] || no "$n/$c: context $(v context), not $ctx like its other cases"
+      case "$(v state)" in success|failure|error|pending) ;; *) no "$n/$c: state '$(v state)' isn't GitHub's" ;; esac
+      case "$(v creator)" in bot|other) ;; *) no "$n/$c: creator '$(v creator)' (bot or other)" ;; esac
+      [ "$(v description | wc -m)" -le 141 ] || no "$n/$c: the description is over GitHub's 140 characters"
+    done
+    case "$ctx" in jsw/*) ok "$n: records under $ctx" ;; *) no "$n: context '$ctx' isn't jsw/…" ;; esac
   fi
 done
 # The other way round: a `contract:` line names a file that exists.
@@ -91,10 +117,12 @@ done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" --exclude-dir=
 echo "2. markers: literals in their sources, cases against their shapes"
 bare() { sed -E 's/^[[:space:]]*([-*+>][[:space:]]+|[0-9]+[.)][[:space:]]+)?//; s/^[*_`#[:space:]]+//; s/[*_`[:space:]]+$//'; }
 for n in "${NAMES[@]}"; do
-  [ "$(hdr "$n" kind)" = marker ] || continue
+  kind=$(hdr "$n" kind)
+  [ "$kind" = marker ] || [ "$kind" = record ] || continue
   srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$PLUGIN/$(src "$s")"); done <<< "$(hdr "$n" source)"
   while IFS= read -r lit; do
     [ -n "$lit" ] || continue
+    planned "$n" && { ok "$n: planned, literal '$lit' to come"; continue; }
     if grep -qF -- "$lit" "${srcs[@]}" 2>/dev/null; then ok "$n: literal '$lit'"; else no "$n: literal '$lit' is in no source"; fi
   done <<< "$(hdr "$n" literal)"
   shapes=$(hdr "$n" shape)
@@ -102,6 +130,13 @@ for n in "${NAMES[@]}"; do
     reads=$(attr "$n" "$c" reads)
     [ -n "$reads" ] || { no "$n/$c: a marker case says what it reads (reads=…)"; continue; }
     hit=""
+    if [ "$kind" = record ]; then   # a record's shapes are its description's
+      [ "$reads" = invalid ] && { ok "$n/$c: invalid, by the validity rules"; continue; }
+      d=$(contract_body "$n" "$c" | sed -n 's/^description=//p')
+      while IFS= read -r re; do [ -n "$re" ] && printf '%s\n' "$d" | grep -qE -- "$re" && hit=1; done <<< "$shapes"
+      [ -n "$hit" ] && ok "$n/$c: a description of its shape (reads=$reads)" || no "$n/$c: reads=$reads, but its description matches no shape"
+      continue
+    fi
     while IFS= read -r line; do
       line=$(printf '%s\n' "$line" | bare)
       while IFS= read -r re; do
@@ -307,6 +342,7 @@ fi
 echo "4. every case was produced and matched"
 for n in "${NAMES[@]}"; do
   kind=$(hdr "$n" kind); [ "$kind" = marker ] && continue
+  planned "$n" && continue   # nothing produces a planned contract's cases yet
   by=$(hdr "$n" checked-by); by=${by%% *}
   if [ -z "$DELEGATE" ] && [ "$by" != scripts/check-contracts.sh ]; then continue; fi
   for c in $(cases "$n"); do
@@ -316,5 +352,6 @@ for n in "${NAMES[@]}"; do
 done
 
 echo
+[ ${#PLANNED[@]} -eq 0 ] || echo "planned, not built yet (checked as files only): ${PLANNED[*]}"
 echo "check-contracts: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

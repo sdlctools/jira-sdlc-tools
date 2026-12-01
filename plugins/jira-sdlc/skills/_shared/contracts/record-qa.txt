@@ -1,0 +1,54 @@
+# contract: record-qa
+# kind: record
+# planned: step 3d of skills/_shared/stories-spec.md §17 (story QA record and settings)
+# source: skills/_shared/scripts/posix/repos.sh (record qa)
+# parser: core/machine.py (parse_record)
+# checked-by: scripts/check-machine.sh
+# shape: ^v1 (passed|failed|incomplete) · round [0-9]+ · run (app:[0-9]+|session:[0-9a-f-]{36})$
+# shape: ^v1 passed · round [0-9]+ · override by the user: .+$
+# what: the `jsw/qa` commit status (stories-spec.md §10): a story's QA round on the exact commits, posted by
+# `repos.sh record qa <passed|failed|incomplete>` on each repo's head commit of the story's set, same context. state:
+# success (passed), failure (failed) or error (incomplete: QA couldn't run every plan). description: `v1 <result> ·
+# round <n> · run <run>`, run as in record-review. The QA override ("Land without passing QA", the user's, `user.sh
+# override`) is a success whose description is `v1 passed · round <n> · override by the user: <reason>` (the reason
+# cut to GitHub's 140 characters; the whole of it goes on the story as a comment), on the exact commits, so it never
+# covers later code. Valid only when the version is known, the state agrees with the result, and the creator is the
+# project's bot account; in an app run the app also checks `app:<id>` is a QA run it started for that story. Anything
+# else reads invalid (`stopped code=record-invalid`). Whether a result holds Land is JST_QA's (off, reported,
+# required); the evidence (plans, steps, screenshots, the report) stays in the run's store, never in the status.
+
+=== passed reads=passed
+context=jsw/qa
+state=success
+description=v1 passed · round 1 · run app:415
+creator=bot
+
+=== failed reads=failed
+context=jsw/qa
+state=failure
+description=v1 failed · round 1 · run app:415
+creator=bot
+
+=== incomplete reads=incomplete
+context=jsw/qa
+state=error
+description=v1 incomplete · round 2 · run session:4f1c2a9e-0b7d-4c3e-9a51-6d2f8e0b1c47
+creator=bot
+
+=== override reads=override
+context=jsw/qa
+state=success
+description=v1 passed · round 2 · override by the user: the failing step needs a staging account we don't have yet
+creator=bot
+
+=== state-disagrees reads=invalid
+context=jsw/qa
+state=success
+description=v1 failed · round 1 · run app:415
+creator=bot
+
+=== not-the-bot reads=invalid
+context=jsw/qa
+state=success
+description=v1 passed · round 1 · run app:415
+creator=other
