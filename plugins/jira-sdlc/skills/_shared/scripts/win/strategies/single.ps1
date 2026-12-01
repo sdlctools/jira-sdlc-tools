@@ -31,3 +31,5 @@ function s_sync      { v_sync }
 function s_push      { v_push }
 function s_open_prs  { v_open_prs }
 function s_remove_check { v_remove_check }
+function s_plan { v_plan }
+function s_cut  { v_cut }

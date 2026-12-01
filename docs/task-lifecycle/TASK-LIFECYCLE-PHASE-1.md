@@ -15,19 +15,31 @@ assigner refuses to run on an existing `feature/`/`hotfix/` issue branch or
 from a detached HEAD (which gives the new branches nothing nameable to be
 cut from), and asks the user how to proceed on any other branch.
 
+The assigner plans one of two shapes, and the user picks which: a **single
+issue** (`Task` or `Bug`) — one cohesive change, however many files or repos
+it touches — or a **story** (a Jira `Story`) when the request splits into
+logically different pieces. A story's pieces are its **features** (`Subtask`s),
+ordered by one kind of edge, "depends on" (Jira's `Blocks` link: B depends on
+A ⇔ A blocks B). Features with no edge between them run in parallel; a feature
+with an edge waits until what it depends on has merged into the story's
+branch. Stories replace the old "multistep" mode: a multistep plan is a story
+without edges. The full process is
+[`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md).
+
 This phase ends when the assigner reports back: issues exist, branches
-and worktrees are ready, a `"PR target branch: ... Worktree: ..."`
-comment is posted on every leaf issue (plus one more on the parent
-issue itself in the multistep case) for the next phase to read, and
-the report itself is posted as a Jira comment on the parent issue in
-addition to the chat reply.
+and worktrees are ready for whatever can start now, a
+`"PR target branch: ..."` comment is posted on every issue it created (a
+story's blocked features included) for the next phase to read, and the
+report itself is posted as a Jira comment on the top-level issue — the single
+issue, or the story — in addition to the chat reply.
 
 The diagram surfaces the two systems the assigner actually drives as
 their own swimlanes — **GIT** (anything that mutates repo state:
 the pre-branch fetch/pull, creating branches, setting
-`parentbranch` config, pushing, adding worktrees) and **JIRA**
-(anything that mutates issue state: creating the top-level or sub-task
-issue, posting comments) — so the full interaction reads
+`parentbranch` config, pushing, adding worktrees — for a story, through
+`repos.sh cut`) and **JIRA**
+(anything that mutates issue state: creating the issue, the story or a
+feature, linking the edges, posting comments) — so the full interaction reads
 `User ↔ Assigner ↔ GIT ↔ JIRA` left to right. The healthcheck and
 `get_assignee_email.sh` are drawn as self-calls because they **gather facts
 rather than mutate** either system — not because they stay local.
@@ -61,12 +73,18 @@ sequenceDiagram
         User-->>Assigner: answers
     end
 
-    Assigner->>Assigner: Step 5 — decide scope (single-step vs multistep)<br/>+ top-level type (Task / Story / Bug)<br/>+ base — planned work (default) or explicit hotfix
+    Assigner->>Assigner: Step 5 — decide scope (a single issue or a story)<br/>+ issue type (Task / Bug — or a Story with Subtask features)<br/>+ base — planned work (default) or explicit hotfix<br/>+ member repos in scope (5D)
+
+    opt Step 5A — the request splits into logically different pieces
+        Assigner->>User: a single issue, or a story with these features in this order?<br/>(each feature and its repos · each edge "B depends on A" and why · what runs in parallel)
+        User-->>Assigner: single issue | story
+        Note right of Assigner: the user's call — never a story without that answer,<br/>never a cohesive change split to offer one
+    end
 
     opt Step 5C — the base decision needs the user
         Assigner->>User: emergency production fix? name the path and get a yes<br/>(only deliberate wording counts — "urgent" or "asap" is not the signal)
         User-->>Assigner: confirm | decline
-        Note right of Assigner: no yes → create nothing · hotfix with production_branch unset → stop and ask ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production
+        Note right of Assigner: no yes → create nothing · hotfix with production_branch unset → stop and ask ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production ·<br/>a hotfix is always a single issue — and with member repos in scope, unsupported
     end
 
     Assigner->>GIT: Step 6 — git fetch origin<br/>+ git pull --ff-only origin BRANCH_FROM (planned work only)
@@ -74,30 +92,39 @@ sequenceDiagram
     Assigner->>Assigner: Step 6A — get_assignee_email.sh → ASSIGNEE_EMAIL<br/>(reads .jst config, no Jira call — no email configured → stop)
     Note right of Assigner: every create below carries<br/>--assignee ASSIGNEE_EMAIL
 
-    alt Multistep (split into parallel sub-tasks)
-        Assigner->>JIRA: Step 6A.1 — create <PARENT-KEY> issue (Task / Story / Bug)<br/>--assignee ASSIGNEE_EMAIL<br/>--desc-file (step 3 findings + step 4 acceptance criteria)
-        JIRA-->>Assigner: <PARENT-KEY>
-        Assigner->>GIT: Step 6A.2-4 — create branch feature/<PARENT-KEY>-<slug> + git push -u origin<br/>(multistep is always the planned path — feature/ from development),<br/>set parentbranch config = BASE_BRANCH, add parent worktree
-        GIT-->>Assigner: branch + worktree ready
-        loop Step 6C — per sub-task
-            Assigner->>JIRA: create sub-task issue (link parent <PARENT-KEY>)<br/>--assignee ASSIGNEE_EMAIL
-            JIRA-->>Assigner: sub-task key
-            Assigner->>GIT: create sub-task branch + worktree off the parent branch<br/>(one git worktree add -b), set parentbranch config = parent branch<br/>— no push here, the executor pushes it in phase 2
-            GIT-->>Assigner: branch + worktree ready
-            Assigner->>JIRA: post "PR target branch: ... Worktree: ..." comment
+    alt A story (features with "depends on" edges — planned work only)
+        Assigner->>JIRA: stories.md 1 — create <STORY-KEY> (Story)<br/>--desc-file (the request, acceptance criteria, the plan)
+        JIRA-->>Assigner: <STORY-KEY>
+        Assigner->>GIT: stories.md 2 — repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]<br/>cuts + pushes feature/<STORY-KEY>-<slug> from development<br/>(and in each in-scope member) — no worktree yet, none is due
+        GIT-->>Assigner: story branch
+        loop stories.md 3 — per feature
+            Assigner->>JIRA: create <FEATURE-KEY> (Subtask, --parent <STORY-KEY>)<br/>--desc-file (its own scope and acceptance criteria)
+            JIRA-->>Assigner: feature key
         end
-        Assigner->>JIRA: Step 6C — post "PR target branch: <BASE_BRANCH>.<br/>Worktree: worktree-<PARENT-KEY>" comment (on the parent)
-    else Single-step (one cohesive task, and every hotfix)
-        Assigner->>JIRA: Step 6A.1 — create single top-level issue<br/>--assignee ASSIGNEE_EMAIL<br/>--desc-file (step 3 findings + step 4 acceptance criteria)
+        loop stories.md 4 — per edge
+            Assigner->>JIRA: issue link add <B> --blocked-by <A> (B depends on A)
+        end
+        Assigner->>Assigner: repos.sh plan <STORY-KEY> --role assigner<br/>(every feature listed, in the order meant — a cycle is a mistake to fix now)
+        Assigner->>JIRA: stories.md 5 — "PR target branch: <story branch>. Worktree: ..." on every feature<br/>(blocked ones too) + "PR target branch: development. Story branch: ..." on the story
+        loop stories.md 6 — per feature plan calls ready
+            Assigner->>GIT: repos.sh cut <FEATURE-KEY> --role assigner<br/>(branch from origin/<story branch> + push, parentbranch = story branch,<br/>worktree, provisioned with the story's members)
+            GIT-->>Assigner: branch + worktree ready
+        end
+        Note right of Assigner: a blocked feature gets no branch yet — it is cut later,<br/>from the story's branch as it is then, once what it depends on has merged
+    else A single issue (one cohesive change, and every hotfix)
+        Assigner->>JIRA: Step 6A.1 — create the Task / Bug<br/>--desc-file (step 3 findings + step 4 acceptance criteria)
         JIRA-->>Assigner: issue key
         Assigner->>GIT: Step 6A.2-4 — create branch from the chosen base + git push -u origin<br/>(feature/ off development — hotfix/ off origin/main),<br/>set parentbranch config = BASE_BRANCH, add worktree
         GIT-->>Assigner: branch + worktree ready
+        opt Step 6A.5 — member repos (repo_strategy = submodules)
+            Assigner->>GIT: repos.sh provision in the new worktree<br/>(--add the in-scope members: cuts and pushes their issue branches)
+        end
         Assigner->>JIRA: Step 6B — post "PR target branch: ... Worktree: ..." comment
     end
-    Assigner->>JIRA: Step 7 — post report comment (on the parent issue)<br/>first line is the "Assignment report" marker the executor greps for
+    Assigner->>JIRA: Step 7 — post report comment (on the issue, or the story)<br/>first line is the "Assignment report" marker the executor greps for
     deactivate Assigner
 
-    Assigner-->>User: Step 7 — report (keys + links, scope and base path with reasons,<br/>branches, worktrees — plus the back-merge reminder on the hotfix path)
+    Assigner-->>User: Step 7 — report (keys + links, scope and base path with reasons,<br/>branches, worktrees — for a story, its edges, plan's output and which features wait —<br/>plus the back-merge reminder on the hotfix path)
     Note over User,JIRA: Step 8 — no code, no commits, no PRs.<br/>Hand-off: cd into each worktree and run /jira-sdlc:jira-task-executor<br/>with no key argument (optionally with free-form notes) — phase 2 starts there
 ```
 
@@ -123,11 +150,13 @@ sequenceDiagram
   three parties. **GIT** owns repo state (the pre-branch
   `fetch`/`pull --ff-only`, branch creation, the
   `branch.<branch>.parentbranch` git config entry, the push, and
-  `git worktree add`). **JIRA** owns issue state (creating the top-level or
-  sub-task issue — the sub-task carries its parent link — and posting the
-  durable `PR target branch` comment). Everything else (the healthcheck,
+  `git worktree add` — for a story, all of it through `repos.sh cut`). **JIRA**
+  owns issue state (creating the single issue, or the story and its features —
+  each feature carries its parent link — linking a story's edges, and posting
+  the durable `PR target branch` comment). Everything else (the healthcheck,
   reading the branch context off its rows, investigating the codebase,
-  deciding scope, and resolving `ASSIGNEE_EMAIL`) stays inside the assigner.
+  deciding scope, resolving `ASSIGNEE_EMAIL`, and reading a story's state with
+  `repos.sh plan`) stays inside the assigner.
 - **The branch context is read once, by the healthcheck** — step 2 judges
   the `branch` row step 1 already produced rather than asking GIT again;
   `SKILL.md` says so explicitly ("the script already ran
@@ -145,7 +174,7 @@ sequenceDiagram
   `reporter` of every issue
   here — both are derived from the authenticated account, no flag needed.
   But each issue is **assigned to the executor** (`get_assignee_email.sh`
-  → `--assignee` on every create, top-level *and* sub-task), because the
+  → `--assignee` on every create, the issue or story *and* each feature), because the
   executor is who will pick it up — and phase 2 *refuses* an issue that
   isn't assigned to it. So the board reads correctly end to end: filed by
   the assigner, owned by the executor. Both identities come from that role's
@@ -156,15 +185,29 @@ sequenceDiagram
   anything by `jira-task-assigner`; questions persist until scope,
   acceptance criteria, and priority are settled, and the answers are then
   written into the issue description at step 6A.1 rather than left in chat.
-  It is not the only place, though. Five other points can put a question to
+  It is not the only place, though. Six other points can put a question to
   the user, none of them drawn as this loop: an empty `$ARGUMENTS` (asked for
   before anything runs, the healthcheck included), a `worktrees_dir` row that
-  read WARN, the branch-context "ask otherwise" path, a
-  `git pull --ff-only` that exits on real divergence at step 6, and the
-  hotfix confirmation below — which carries a sixth of its own, the
-  `production_branch`-unset stop.
-- **The hotfix path has an explicit user gate (step 5C)** — the `opt` after
-  step 5. The assigner takes it *only* when the user deliberately asked for
+  read WARN, the branch-context "ask otherwise" path, the single-issue-or-story
+  question below, a `git pull --ff-only` that exits on real divergence at
+  step 6, and the hotfix confirmation below — which carries a seventh of its
+  own, the `production_branch`-unset stop.
+- **A story is the user's call (step 5A)** — the first `opt` after step 5.
+  When the investigation finds *logically different* pieces, the assigner
+  shows the proposal — each feature and the repos it touches, each edge
+  ("B depends on A", and why B needs A's code to start), and which features
+  run in parallel — and asks one closed question (`AskUserQuestion`; a
+  headless run ends on the question and the reply comes back as a revision):
+  a single issue, or that story. Pieces that must run in sequence can be
+  split now, because the edge carries the order; a single cohesive change is
+  never split just to offer a story. An edge is proposed only when B needs A's
+  result to start — two features that merely *might* touch the same files run
+  in parallel and meet in the story's branch, where a conflict goes through
+  the usual conflict handling. Only a **certain** overlap (both add a database
+  migration, both add strings to the same catalog) may be offered as a
+  suggestion to wait.
+- **The hotfix path has an explicit user gate (step 5C)** — the second `opt`
+  after step 5. The assigner takes it *only* when the user deliberately asked for
   an emergency production fix; urgency wording ("urgent", "asap",
   "blocking") is not that signal, and even on deliberate wording it names
   the path and waits for a yes before creating anything. A false positive
@@ -175,17 +218,22 @@ sequenceDiagram
   `production_branch` row read `unset` (don't invent the name of the branch
   you're about to target), and standing on the production branch when the
   decision turns out to be planned work (continuing would cut tomorrow's
-  feature from production). Two more hotfix-only obligations land later and
+  feature from production). The note adds the two scope limits: a hotfix is
+  always a single issue — splitting an emergency into a story serializes the
+  fix behind a set of PRs, and work too big for one branch isn't a patch — and
+  with member repos in scope the hotfix path isn't supported yet (each
+  member's production branch isn't modelled). Two more hotfix-only obligations land later and
   aren't drawn as nodes: step 6 confirms the `PR target branch` comment
   actually posted (the base resolver's last fallback is
   `<DEFAULT_BASE_BRANCH>`, so a hotfix that lost its comment reads as
   ordinary planned work to a later session), and step 7's report has to say
   the fix still needs to reach `<DEFAULT_BASE_BRANCH>` after it lands on
   production, or the bug returns with the next sprint release.
-- **Scope decision first** — the assigner settles scope and the
-  top-level type (`alt Multistep / else Single-step`); inside the
-  multistep loop it provisions each sub-task's issue (JIRA) and then its
-  branch and worktree (GIT) uniformly.
+- **Scope decision first** — the assigner settles scope and the issue type
+  (`alt A story / else A single issue`). The type follows the scope: a story
+  is a `Story` whose features are `Subtask`s — `Story` means that container,
+  never a size label — and a single issue is a `Bug` for a defect, a `Task`
+  for anything else, whatever its size.
 - **The base decision rides along with scope** — planned work (the
   default) branches `feature/` off `development`, while an *explicitly
   requested* emergency production fix branches a single `hotfix/` off
@@ -193,27 +241,39 @@ sequenceDiagram
   fetched remote ref rather than checking production out, the hotfix works
   the same whether you invoke it from `development` or from `main` — `main`
   is a permitted start state, never a required one, and step 5C stops if it
-  turns out to be planned work. Either way the `Multistep` arm is always the
+  turns out to be planned work. Either way the story arm is always the
   planned path, and the two never mix within a run.
-- **Provisioning is uniform, with one exception — the push** — *every*
-  scenario (single-step, multistep parent, sub-task) records
-  `branch.<branch>.parentbranch` in git config via GIT and ends with the
-  assigner posting a `PR target branch: ... Worktree: ...` comment to JIRA for
-  that leaf — the durable source of truth the executor and reviewer will read
-  later. In the multistep case that comment happens once per sub-task *and*
-  once more on the parent issue after the sub-task loop, so it's neither
-  one-per-leaf nor a single comment overall. **The branch is pushed only on
-  the top-level path**: step 6A.2 is the assigner's one and only
-  `git push -u origin`, for the single-step issue's branch or the multistep
-  parent's. Step 6C's three actions for a sub-task are `git worktree add -b`,
-  the `parentbranch` config, and the comment — no push. A sub-task branch
-  first reaches the remote in phase 2, at the executor's own step 09.
-  The recorded `parentbranch` value differs with it: `<BASE_BRANCH>` for a
-  top-level branch (never `<BRANCH_FROM>` — on the hotfix path `gh` can
-  target `main` but not `origin/main`), and the parent's branch for a
-  sub-task.
+- **A single issue: the steps by hand** — step 6A creates the issue, cuts its
+  branch from `<BRANCH_FROM>` and pushes it, records
+  `branch.<branch>.parentbranch` = `<BASE_BRANCH>` (never `<BRANCH_FROM>` — on
+  the hotfix path `gh` can target `main` but not `origin/main`), and adds its
+  worktree; with member repos it then runs `repos.sh provision` inside the new
+  worktree, which checks every member out (and, with `--add`, cuts each
+  in-scope member's issue branch). Step 6B posts the
+  `PR target branch: ... Worktree: ...` comment — the durable source of truth
+  the executor and reviewer read later, and on the hotfix path a load-bearing
+  one: the step confirms it posted.
+- **A story: the steps in `stories.md`, through `repos.sh`** — after the same
+  fetch and pull, step 6 follows `_shared/stories.md` § *Creating it* in place
+  of 6A–6C. `repos.sh cut` on the story cuts and pushes its branch,
+  `feature/<STORY-KEY>-<slug>`, from `development` — in the workspace and in
+  every in-scope member — and gives it no worktree: the story's worktree comes
+  only when every feature has merged, for its final QA and its one landing.
+  Each edge becomes a Jira `Blocks` link (`issue link add <B> --blocked-by <A>`),
+  and `repos.sh plan` must then list every feature in the order meant — the one
+  place readiness is computed, never re-derived by hand. Every feature, blocked
+  ones included, gets a `PR target branch: <story branch>.` comment, and the
+  story one naming `development` and its own branch. Then `repos.sh cut` runs
+  for each feature `plan` calls `ready`: a branch from the latest
+  `origin/<story branch>`, pushed, `parentbranch` = the story's branch, and a
+  worktree provisioned with the story's members. A **blocked** feature gets
+  nothing yet — its branch is cut later, from the story's branch as it is
+  then, when what it depends on has merged (the reviewer does it, or anyone
+  running `cut`), so it never starts on code that lacks its blockers and is
+  never stacked on another feature's branch.
 - **The final report is durable too** — before `deactivate Assigner`,
-  the report goes to JIRA as a comment on the parent issue in addition
+  the report goes to JIRA as a comment on the top-level issue (the single
+  issue, or the story) in addition
   to the chat reply to the user, so a later phase (or a fresh session)
   can recover it without relying on chat history. Its first line is the
   literal `Assignment report` marker, which is how phase 2's step 4 finds
@@ -223,11 +283,12 @@ sequenceDiagram
   by pointing the user (or one subagent per worktree) at
   `/jira-sdlc:jira-task-executor`, run from inside each worktree with **no
   key argument** — optionally with free-form prose notes for that run. Also
-  out of scope here: merging the parent branch back into its own base once
-  the sub-tasks land. That closing note is where phase 2's diagram picks up.
+  out of scope here: a story's blocked features, its worktree and its landing,
+  which come later through `repos.sh cut` and the reviewer. That closing note
+  is where phase 2's diagram picks up.
 
 ## Related
 
 - [Phase 2 — Implement](TASK-LIFECYCLE-PHASE-2.md)
-- [Phase 3 — Review & aggregate approval](TASK-LIFECYCLE-PHASE-3.md)
+- [Phase 3 — Review & landing](TASK-LIFECYCLE-PHASE-3.md)
 - [jira-task-assigner SKILL.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-assigner/SKILL.md)

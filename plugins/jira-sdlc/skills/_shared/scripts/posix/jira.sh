@@ -25,6 +25,7 @@
 # PowerShell twin: ../win/jira.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Live smoke tests: jira.test.sh / ../win/jira.test.ps1.
 #
+# contract: jira-links (contracts/jira-links.txt): issue link add|remove|list: a story's "depends on" edges (JSW-72), read by jira-sdlc-web core/stories.py (parse_links).
 # contract: jira (contracts/jira.txt): read by jira-sdlc-web core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve).
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
@@ -58,6 +59,9 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue comment list <KEY>                       raw JSON on stdout
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when none)
+  issue link list   <KEY>                {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]        escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 
 --desc-file/--body-file take PLAIN TEXT (one ADF paragraph per non-blank line).
@@ -240,6 +244,39 @@ op_issue_delete() {   # KEY [with_subtasks]
   _request DELETE "$path"
 }
 
+# Links (JSW-72): a story's "depends on" edges are Jira's "Blocks" links between its
+# features. Jira's /issueLink names the blocker inwardIssue and the blocked issue
+# outwardIssue (it reads "<inward> blocks <outward>"); on an issue's issuelinks, an
+# entry holding outwardIssue is one it blocks, inwardIssue one that blocks it. Only the
+# link type named "Blocks" counts, the type every Jira site ships.
+LINK_TYPE="Blocks"
+
+# _blocks_link_id BLOCKER BLOCKED — the id of the "Blocks" link, empty when none.
+_blocks_link_id() {
+  _request GET "/issue/$2?fields=issuelinks" || return
+  jq -r --arg t "$LINK_TYPE" --arg b "$1" \
+    'first(.fields.issuelinks[]? | select(.type.name == $t and .inwardIssue.key == $b) | .id) // empty' "$RESP_FILE"
+}
+
+op_link_add() {   # BLOCKER BLOCKED
+  local id; id=$(_blocks_link_id "$1" "$2") || return
+  [ -n "$id" ] && return 0
+  _request POST "/issueLink" "$(jq -nc --arg t "$LINK_TYPE" --arg b "$1" --arg d "$2" \
+    '{type: {name: $t}, inwardIssue: {key: $b}, outwardIssue: {key: $d}}')"
+}
+
+op_link_remove() {   # BLOCKER BLOCKED
+  local id; id=$(_blocks_link_id "$1" "$2") || return
+  [ -n "$id" ] || { printf 'jira: no "%s" link: %s doesn'"'"'t block %s\n' "$LINK_TYPE" "$1" "$2" >&2; return "$EX_NOTFOUND"; }
+  _request DELETE "/issueLink/$id"
+}
+
+op_link_list() {   # KEY — what it blocks and what blocks it, each sorted
+  _request GET "/issue/$1?fields=issuelinks" || return
+  jq -c --arg t "$LINK_TYPE" --arg k "$1" '[.fields.issuelinks[]? | select(.type.name == $t)] as $l
+    | {key: $k, blocks: ([$l[] | .outwardIssue.key // empty] | sort), blocked_by: ([$l[] | .inwardIssue.key // empty] | sort)}' "$RESP_FILE"
+}
+
 op_raw() {   # METHOD PATH [BODY]
   _request "$1" "$2" "${3-}" || return
   [ -s "$RESP_FILE" ] && cat "$RESP_FILE" || true
@@ -399,6 +436,23 @@ case "$group" in
       attach)
         [ $# -eq 2 ] || usage
         _ready; op_issue_attach "$1" "$2" ;;
+
+      link)
+        sub="${1-}"; shift || true
+        case "$sub" in
+          list) [ $# -eq 1 ] || usage; _ready; op_link_list "$1" ;;
+          add|remove)
+            [ $# -eq 3 ] || usage; key="$1"
+            case "$2" in
+              --blocks)     blocker="$key"; blocked="$3" ;;
+              --blocked-by) blocker="$3"; blocked="$key" ;;
+              *) usage ;;
+            esac
+            [ "$blocker" != "$blocked" ] || die "$EX_USAGE" "an issue can't block itself ($key)."
+            _ready
+            if [ "$sub" = add ]; then op_link_add "$blocker" "$blocked"; else op_link_remove "$blocker" "$blocked"; fi ;;
+          *) usage ;;
+        esac ;;
 
       *) usage ;;
     esac ;;

@@ -4,8 +4,14 @@
 # https://kantorv.github.io/jira-sdlc-tools/docs/submodules/repos-sh
 #
 # Usage: pwsh -File repos.ps1 <verb> [--branch <b>] [--state all|open]
-#                                    [--base <b>] [--check] [--multistep]
+#                                    [--base <b>] [--check]
 #                                    [--add <p>] [--title <t>] [--body-file <f>]
+#        pwsh -File repos.ps1 plan|cut <KEY> --role <role> [--add <p>] [--base <b>]
+#
+# Stories (JSW-72): --base naming an issue branch (a story's), or the root's
+# parentbranch for --branch when there is no --base and it names one, is the
+# base of every repo in the set; otherwise the root's is --base (default
+# DEFAULT_BASE_BRANCH) and each member's its own. repos.sh says why.
 #   strategy  key=value lines: strategy, root, members, pinned
 #   list      tab-separated rows, header first:
 #             repo role initialized slug base branch dirty ahead
@@ -30,6 +36,14 @@
 #   push      push every repo with work its origin lacks, members first
 #   open-prs  one PR per repo that needs one, plus the PR-set section
 #   remove-check  is this worktree safe to delete? rows, then safe=yes|no
+#   plan      a story's features and their states: story=, branch=, then
+#             `<KEY> <state> <reason>` per feature, then the story's line
+#   cut       a ready feature's branch and worktree; a story's branch (--add
+#             members), or its worktree once every feature merged
+#
+# Jira (plan, cut) is read through jira.ps1 in its own process, as --role. The
+# checks set JST_JIRA_PS to a fake (jira.ps1 talks HTTPS to Atlassian's fixed
+# host, which nothing on a test machine can stand in for); nothing else does.
 #
 # Exit 0 — ok. Exit 1 — land refused or failed, or --check failed. Exit 2 —
 # usage error (stderr only), or JST_MEMBERS is invalid (stdout ends with an
@@ -53,11 +67,11 @@ function Stop-Usage {
     exit 2
 }
 
-$Verbs = 'strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check'
+$Verbs = 'strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut'
 $Verb = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 if (-not $Verb) { Stop-Usage "a verb is required — one of: $Verbs" }
-if ($Verb -notin @('strategy', 'list', 'prs', 'gate', 'conflicts', 'resolutions', 'since', 'land', 'provision', 'sync', 'push', 'open-prs', 'remove-check')) { Stop-Usage "unknown verb '$Verb' — one of: $Verbs" }
-$OptBranch = ''; $OptState = 'all'; $OptBase = ''; $OptCheck = $false; $OptMultistep = $false
+if ($Verb -notin @('strategy', 'list', 'prs', 'gate', 'conflicts', 'resolutions', 'since', 'land', 'provision', 'sync', 'push', 'open-prs', 'remove-check', 'plan', 'cut')) { Stop-Usage "unknown verb '$Verb' — one of: $Verbs" }
+$OptBranch = ''; $OptState = 'all'; $OptBase = ''; $OptCheck = $false; $OptRole = ''; $OptKey = ''
 $OptAdd = ''; $OptTitle = ''; $OptBody = ''; $OptAgainst = ''; $OptRepo = ''; $OptCommit = ''
 $i = 1
 while ($i -lt $args.Count) {
@@ -71,7 +85,8 @@ while ($i -lt $args.Count) {
     elseif ($a -eq '--base')        { $OptBase = [string]$args[$i + 1]; $i += 2 }
     elseif ($a -like '--base=*')    { $OptBase = $a.Substring(7); $i += 1 }
     elseif ($a -eq '--check')       { $OptCheck = $true; $i += 1 }
-    elseif ($a -eq '--multistep')   { $OptMultistep = $true; $i += 1 }
+    elseif ($a -eq '--role')        { $OptRole = [string]$args[$i + 1]; $i += 2 }
+    elseif ($a -like '--role=*')    { $OptRole = $a.Substring(7); $i += 1 }
     elseif ($a -eq '--repo')        { $OptRepo = [string]$args[$i + 1]; $i += 2 }
     elseif ($a -like '--repo=*')    { $OptRepo = $a.Substring(7); $i += 1 }
     elseif ($a -eq '--commit')      { $OptCommit = [string]$args[$i + 1]; $i += 2 }
@@ -82,8 +97,14 @@ while ($i -lt $args.Count) {
     elseif ($a -like '--title=*')   { $OptTitle = $a.Substring(8); $i += 1 }
     elseif ($a -eq '--body-file')   { $OptBody = [string]$args[$i + 1]; $i += 2 }
     elseif ($a -like '--body-file=*') { $OptBody = $a.Substring(12); $i += 1 }
+    elseif (-not $a.StartsWith('-') -and $Verb -in @('plan', 'cut') -and -not $OptKey) { $OptKey = $a; $i += 1 }
     else { Stop-Usage "unknown argument '$a'" }
 }
+if ($Verb -in @('plan', 'cut')) {
+    if ($OptKey -cnotmatch '^[A-Za-z][A-Za-z0-9]*-[0-9]+$') { Stop-Usage "$Verb needs an issue key (got '$OptKey')" }
+    if (-not $OptRole) { Stop-Usage "$Verb needs --role <assigner|executor|reviewer>: Jira has no default credential" }
+} elseif ($OptRole) { Stop-Usage '--role is for plan and cut only' }
+if ($OptAdd -and $Verb -notin @('provision', 'cut')) { Stop-Usage '--add is for provision and cut only' }
 if ($OptState -notin @('all', 'open')) { Stop-Usage "--state must be all or open (got '$OptState')" }
 $Against = @(($OptAgainst -replace ',', ' ') -split '\s+' | Where-Object { $_ })
 if ($Against.Count -gt 0 -and $Verb -ne 'conflicts') { Stop-Usage '--against is for conflicts only' }
@@ -175,12 +196,24 @@ function Get-FirstLine { param([string]$Path)
 
 function Exit-With { param([int]$Code) Remove-Item -LiteralPath $ErrFile -Force -ErrorAction SilentlyContinue; exit $Code }
 
+function Test-IssueBranch { param([string]$B) return ($B -cmatch '^(feature|hotfix)/[A-Za-z][A-Za-z0-9]*-[0-9]+(-|$)') }
+
+# Set-Bases — the story base rule (the header): $StoryBase, the base of every repo in the set.
+$StoryBase = ''
+function Set-Bases {
+    if ($OptBase) { if (Test-IssueBranch $OptBase) { $script:StoryBase = $OptBase }; return }
+    $pb = (& git -C $Root config "branch.$($script:OptBranch).parentbranch" 2>$null)
+    $pb = if ($pb) { ([string]$pb).Trim() } else { '' }
+    if (Test-IssueBranch $pb) { $script:StoryBase = $pb; $script:RootBase = $pb }
+}
+
 function Use-Branch {
     if (-not $script:OptBranch) {
         $b = (& git -C $Root branch --show-current 2>$null)
         $script:OptBranch = if ($b) { ([string]$b).Trim() } else { '' }
     }
     if (-not $script:OptBranch) { Stop-Usage 'no branch: the root is on a detached HEAD — pass --branch <b>' }
+    Set-Bases
 }
 
 function Assert-ValidSet {   # an invalid JST_MEMBERS: say so before anything is captured
@@ -194,7 +227,7 @@ function Get-RepoSet {   # @{Repo; Slug; Base; Role} per repo, root first (from 
     $rows = @(s_list | Select-Object -Skip 1)
     return @($rows | ForEach-Object {
         $f = ([string]$_) -split "`t"
-        $b = if ($f[1] -eq 'root' -and $RootBase) { $RootBase } else { $f[4] }
+        $b = if ($script:StoryBase) { $script:StoryBase } elseif ($f[1] -eq 'root' -and $script:RootBase) { $script:RootBase } else { $f[4] }
         [pscustomobject]@{ Repo = $f[0]; Slug = $f[3]; Base = $b; Role = $f[1] }
     })
 }
@@ -586,7 +619,7 @@ function v_gate {
         $bad = @($t.Lines | Select-Object -Skip 1 | Where-Object { (([string]$_) -split "`t")[3] -eq 'error' } | ForEach-Object { (([string]$_) -split "`t")[0] }) -join ' '
         Write-Gate 'stop' "PRs unknown for: $bad — gh failed; unknown is not none" 'unknown' 'unknown' $t.Lines 'unknown=prs'
     }
-    $root = 'none'; $rootN = ''; $stop = ''; $stopExtra = ''; $openM = @(); $mergedM = @(); $nPart = 0; $mPart = $false
+    $root = 'none'; $rootN = ''; $stop = ''; $stopExtra = ''; $openM = @(); $mergedM = @(); $nPart = 0
     foreach ($r in $set) {
         $eff = Get-Effective (Get-RepoPrRows $t.Lines $r.Repo) $r.Base
         $word = ($eff -split ' ', 2)[0]
@@ -599,7 +632,7 @@ function v_gate {
         elseif ($word -eq 'MERGED') { $mergedM += $r.Repo; $nPart++ }
         else {
             $tp = Get-TakesPart $r.Slug $r.Base
-            if ($tp -eq 'pushed') { $mPart = $true; if (-not $stop) { $stop = "$($r.Repo) has commits on $($script:OptBranch) ahead of $($r.Base), but no PR — pushed, no PR" } }
+            if ($tp -eq 'pushed') { if (-not $stop) { $stop = "$($r.Repo) has commits on $($script:OptBranch) ahead of $($r.Base), but no PR — pushed, no PR" } }
             elseif ($tp.StartsWith('error')) { if (-not $stop) { $stop = "could not tell whether $($r.Repo) takes part: $($tp.Substring(6)) — unknown is not none"; $stopExtra = 'unknown=prs' } }
         }
     }
@@ -611,10 +644,7 @@ function v_gate {
         else { $members = 'none' }
     }
     $o = $openM -join ' '; $m = $mergedM -join ' '
-    # Multistep across members needs per-member parent PRs first (see the bash twin).
-    if ($OptMultistep -and ($nPart -gt 0 -or $mPart)) {
-        Write-Gate 'stop' "multistep issues (Jira sub-tasks) across member repos aren't supported yet — review the sub-task PRs by hand" $root $members $t.Lines ''
-    }
+
     if ($stop) { Write-Gate 'stop' $stop $root $members $t.Lines $stopExtra }
     if ($nPart -eq 0) {
         if ($root -eq 'none')   { Write-Gate 'none' "no PR on $($script:OptBranch) in any repo" $root $members $t.Lines }
@@ -803,7 +833,20 @@ function Test-RemoteBranch { param([string]$Dir)
     & git -C $Dir ls-remote --exit-code --heads origin $script:OptBranch > $null 2>&1
     return ($LASTEXITCODE -eq 0) }
 
+function Get-OwnBase { param([string]$Repo)   # the member's own base (list's base column), whatever the story rule says
+    foreach ($l in @(s_list | Select-Object -Skip 1)) { $f = ([string]$l) -split "`t"; if ($f[0] -eq $Repo) { return $f[4] } }
+    return '' }
+
+function Add-StoryToMember { param([string]$Repo, [string]$Story)   # push the story's branch to the member's origin, from its own base
+    $own = Get-OwnBase $Repo; $d = "$Root/$Repo"
+    & git -C $d fetch -q origin $own 2> $ErrFile
+    if ($LASTEXITCODE -ne 0) { Stop-Run "${Repo}: can't fetch origin/${own}: $(Get-FirstLine $ErrFile)" }
+    & git -C $d push -q origin "refs/remotes/origin/${own}:refs/heads/$Story" 2> $ErrFile
+    if ($LASTEXITCODE -ne 0) { Stop-Run "${Repo}: can't push the story's branch ${Story}: $(Get-FirstLine $ErrFile)" }
+}
+
 function v_provision {
+
     Use-Branch; Assert-ValidSet
     $set = @(Get-RepoSet); $mem = Get-Members $set
     if ($mem.Count -eq 0) { Write-Output 'provisioned='; Write-Output 'pinned='; Exit-With 0 }
@@ -819,6 +862,10 @@ function v_provision {
     foreach ($r in $mem) {
         $d = "$Root/$($r.Repo)"
         if (($adds -contains $r.Repo) -and -not (Test-RemoteBranch $d)) {
+            if ($script:StoryBase) {   # the story grows into this member: its branch, from the member's own base
+                & git -C $d ls-remote --exit-code --heads origin $r.Base > $null 2>&1
+                if ($LASTEXITCODE -ne 0) { Add-StoryToMember $r.Repo $r.Base }
+            }
             & git -C $d fetch -q origin $r.Base 2> $ErrFile
             if ($LASTEXITCODE -ne 0) { Stop-Run "$($r.Repo): can't fetch origin/$($r.Base): $(Get-FirstLine $ErrFile)" }
             & git -C $d switch -q -c $script:OptBranch "origin/$($r.Base)" 2> $ErrFile
@@ -1020,6 +1067,304 @@ function v_remove_check {
     }
     Write-Output "safe=$safe"
     if ($safe -eq 'yes') { Exit-With 0 } else { Exit-With 1 }
+}
+
+# --- stories: plan and cut (JSW-72): twins of repos.sh's ------------------------------
+
+$JiraPs = if ($env:JST_JIRA_PS) { $env:JST_JIRA_PS } else { Join-Path $PSScriptRoot 'jira.ps1' }
+$PsExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
+
+function Invoke-JiraRead {   # @{Ok; Out; Err} — jira.ps1 in its own process (it calls exit), as --role
+    $out = @(& $PsExe -NoProfile -File $JiraPs --role $OptRole @args 2> $ErrFile)
+    return [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Out = ($out -join "`n"); Err = (Get-FirstLine $ErrFile) }
+}
+
+function Get-Slug { param([string]$T)   # jira-api-reference §12: lowercase, spaces → hyphens, punctuation stripped
+    return ((($T.ToLowerInvariant() -creplace '[^a-z0-9 -]+', '') -replace '[ -]+', '-').Trim('-')) }
+
+function Get-OriginBranch { param($Heads, [string]$Key)   # the issue's branch among ls-remote's heads; '' none, 'several'
+    $m = @($Heads | ForEach-Object {
+        $b = ((([string]$_) -split "`t")[1]) -replace '^refs/heads/', ''
+        if ($b -cmatch "^(feature|hotfix)/$Key-" -or $b -ceq "feature/$Key" -or $b -ceq "hotfix/$Key") { $b } })
+    if ($m.Count -eq 0) { return '' } elseif ($m.Count -eq 1) { return $m[0] } else { return 'several' } }
+
+function Get-RepoEffective { param($R, [string]$Branch, [string]$Base)   # Get-Effective for one repo; 'unknown <reason>'
+    $rows = Get-PrRows $R.Slug $Branch
+    if ($null -eq $rows) { return "unknown $($R.Slug): $(Get-FirstLine $ErrFile)" }
+    return (Get-Effective @($rows | ForEach-Object { "$($R.Repo)`t$($R.Slug)`t$_" }) $Base) }
+
+function Get-FeaturePrs { param([string]$Branch, [string]$Sb, [string]$Verdict)   # "<state>`t<reason>"
+    $rootW = 'none'; $rn = ''; $rs = ''; $open = @(); $merged = @()
+    foreach ($r in @(Get-RepoSet)) {
+        if ($r.Slug -eq '-') { return "unknown`t$($r.Repo): origin is not a github.com remote" }
+        $eff = Get-RepoEffective $r $Branch $Sb
+        if ($eff.StartsWith('unknown ')) { return "unknown`t$($eff.Substring(8))" }
+        if ($eff.StartsWith('stop ')) { return "in-progress`t$($eff.Substring(5))" }
+        $w = @($eff -split ' ', 2)
+        if ($r.Role -eq 'root') { $rootW = $w[0]; $rn = $w[-1]; $rs = $r.Slug; continue }
+        if ($w[0] -eq 'OPEN') { $open += "$($r.Slug)#$($w[1])" } elseif ($w[0] -eq 'MERGED') { $merged += "$($r.Slug)#$($w[1])" }
+    }
+    $m = $merged -join ', '
+    if ($rootW -eq 'MERGED') { $pre = if ($m) { "$m, " } else { '' }; return "merged`t$pre$rs#$rn merged into $Sb" }
+    if ($open.Count -eq 0 -and $merged.Count -gt 0) {
+        if ($rootW -eq 'OPEN') { return "approved`tmember PRs merged ($m); the landing PR $rs#$rn into $Sb is open" }
+        return "approved`tmember PRs merged ($m); land them into $Sb (repos.sh land)"
+    }
+    if ($open.Count -gt 0) { $what = "$($open -join ', ') open" }
+    elseif ($rootW -eq 'OPEN') { $what = "$rs#$rn open" }
+    else { return "in-progress`t$Branch, no PR yet" }
+    if ($Verdict -eq 'approved') { return "approved`t$what; the last verdict APPROVED" }
+    if ($Verdict -eq 'changes') { return "in-review`t$what; the last verdict CHANGES REQUESTED" }
+    return "in-review`t$what"
+}
+
+function Get-StoryPrs { param([string]$Sb)   # "<none|open|merged|unknown>`t<reason>" for the story's own PRs
+    $rbase = (& git -C $Root config "branch.$Sb.parentbranch" 2>$null); $rbase = if ($rbase) { ([string]$rbase).Trim() } else { $BaseBranch }
+    $seen = @()
+    foreach ($r in @(Get-RepoSet)) {
+        $base = if ($r.Role -eq 'root') { $rbase } else { $r.Base }
+        if ($r.Slug -eq '-') { return "unknown`t$($r.Repo): origin is not a github.com remote" }
+        $eff = Get-RepoEffective $r $Sb $base
+        if ($eff.StartsWith('unknown ')) { return "unknown`t$($eff.Substring(8))" }
+        if ($eff -eq 'none') { continue }
+        if ($eff.StartsWith('stop ')) { $seen += $eff.Substring(5); continue }
+        $w = @($eff -split ' ', 2)
+        if ($w[0] -eq 'MERGED') {
+            if ($r.Role -eq 'root') { return "merged`t$($r.Slug)#$($w[1]) merged into $base" }
+            $seen += "$($r.Slug)#$($w[1]) merged"
+        } else { $seen += "$($r.Slug)#$($w[1]) open" }
+    }
+    if ($seen.Count -gt 0) { return "open`t$($seen -join '; ')" }
+    return "none`t-"
+}
+
+function Get-Topo { param([string[]]$Keys, $Edges)   # @{Key; Cycle} in dependency order (Kahn), ties by number, a cycle last
+    $num = { param($k) [long]($k -replace '^.*-', '') }
+    $indeg = @{}; $left = [ordered]@{}; $e = @{}
+    foreach ($k in $Keys) { $indeg[$k] = 0; $left[$k] = $true }
+    foreach ($p in $Edges) {
+        $a = $p[0]; $b = $p[1]
+        if ($indeg.ContainsKey($a) -and $indeg.ContainsKey($b) -and -not $e.ContainsKey("$a|$b")) { $e["$a|$b"] = $true; $indeg[$b]++ }
+    }
+    $out = @()
+    while ($true) {
+        $best = @(@($left.Keys) | Where-Object { $indeg[$_] -eq 0 } | Sort-Object { & $num $_ }) | Select-Object -First 1
+        if (-not $best) { break }
+        $out += [pscustomobject]@{ Key = $best; Cycle = 'no' }; $left.Remove($best)
+        foreach ($k in @($left.Keys)) { if ($e.ContainsKey("$best|$k")) { $indeg[$k]-- } }
+    }
+    foreach ($k in @(@($left.Keys) | Sort-Object { & $num $_ })) { $out += [pscustomobject]@{ Key = $k; Cycle = 'yes' } }
+    return ,$out
+}
+
+function Get-Plan { param([string]$Story)   # @{Lines; Rc; Err; Sb} — repos.sh's plan_compute
+    $res = [pscustomobject]@{ Lines = @(); Rc = 0; Err = ''; Sb = '' }
+    $j = Invoke-JiraRead issue view $Story --fields 'summary,issuetype,parent,subtasks'
+    if (-not $j.Ok) { $res.Err = "Jira can't read ${Story}: $($j.Err)"; $res.Rc = 4; return $res }
+    $js = $j.Out | ConvertFrom-Json
+    $parent = if ($js.fields.parent) { [string]$js.fields.parent.key } else { '' }
+    if ($parent) { $res.Err = "$Story is a feature of $parent — plan the story: repos.sh plan $parent"; $res.Rc = 1; return $res }
+    $keys = @($js.fields.subtasks | Where-Object { $_ } | ForEach-Object { [string]$_.key })
+    $fbl = @{}; $fvd = @{}; $fst = @{}; $frs = @{}; $edges = @()
+    foreach ($f in $keys) {
+        $fj = Invoke-JiraRead issue view $f --fields 'status,issuelinks,comment'
+        if (-not $fj.Ok) { $fst[$f] = 'unknown'; $frs[$f] = "Jira can't read it: $($fj.Err)"; continue }
+        $o = $fj.Out | ConvertFrom-Json
+        $bl = @($o.fields.issuelinks | Where-Object { $_ -and $_.type.name -eq 'Blocks' -and $_.inwardIssue } | ForEach-Object { [string]$_.inwardIssue.key })
+        $fbl[$f] = $bl
+        foreach ($b in $bl) { $edges += ,@($b, $f) }
+        $v = '-'
+        foreach ($c in @($o.fields.comment.comments | Where-Object { $_ })) {
+            $first = @($c.body.content)[0]
+            $t = if ($first) { (@($first.content | Where-Object { $_ } | ForEach-Object { [string]$_.text }) -join '') } else { '' }
+            $t = $t -replace '^[#*_ ]+', ''
+            if ($t.StartsWith('APPROVED — ')) { $v = 'approved' } elseif ($t.StartsWith('CHANGES REQUESTED — ')) { $v = 'changes' }
+        }
+        $fvd[$f] = $v
+    }
+    $heads = @(& git -C $Root ls-remote --heads origin 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { $res.Err = "can't read the branches on origin: $(Get-FirstLine $ErrFile)"; $res.Rc = 4; return $res }
+    $sb = Get-OriginBranch $heads $Story
+    if ($sb -eq 'several') { $res.Err = "$Story has several branches on origin — keep one"; $res.Rc = 1; return $res }
+    $res.Sb = $sb
+    $order = Get-Topo $keys $edges
+    foreach ($n in $order) {   # states from PRs first: a blocker's state decides its dependents'
+        $f = $n.Key
+        if ($fst.ContainsKey($f)) { continue }
+        $b = Get-OriginBranch $heads $f
+        if ($b -eq 'several') { $fst[$f] = 'unknown'; $frs[$f] = 'several branches on origin'; continue }
+        if (-not $b) { continue }
+        if (-not $sb) { $fst[$f] = 'in-progress'; $frs[$f] = "$b, but the story has no branch on origin"; continue }
+        $line = Get-FeaturePrs $b $sb $fvd[$f]
+        $fst[$f] = ($line -split "`t", 2)[0]; $frs[$f] = ($line -split "`t", 2)[1]
+    }
+    $lines = @("story=$Story", "branch=$(if ($sb) { $sb } else { '-' })")
+    $n = 0; $m = 0
+    foreach ($x in $order) {
+        $f = $x.Key; $n++
+        if (-not $fst.ContainsKey($f)) {
+            $unmerged = @(@($fbl[$f]) | Where-Object { $_ -and ($keys -ccontains $_) -and $fst[$_] -ne 'merged' })
+            if ($unmerged.Count -gt 0) {
+                $fst[$f] = 'blocked'; $frs[$f] = "by $($unmerged -join ' ')"
+                if ($x.Cycle -eq 'yes') { $frs[$f] += ' — a cycle: remove one of its links' }
+            } else { $fst[$f] = 'ready'; $frs[$f] = "no branch yet: repos.sh cut $f" }
+        }
+        if ($fst[$f] -eq 'merged') { $m++ }
+        if ($fst[$f] -eq 'unknown') { $res.Rc = 4 }
+        $lines += "$f $($fst[$f]) $($frs[$f])"
+    }
+    if (-not $sb) { $state = 'collecting'; $reason = "no branch on origin yet: repos.sh cut $Story" }
+    else {
+        $sp = @((Get-StoryPrs $sb) -split "`t", 2)
+        if ($sp[0] -eq 'unknown') { $state = 'unknown'; $reason = $sp[1]; $res.Rc = 4 }
+        elseif ($sp[0] -eq 'merged') { $state = 'merged'; $reason = $sp[1] }
+        elseif ($n -eq 0) { $state = 'collecting'; $reason = 'no features yet' }
+        elseif ($m -lt $n) { $state = 'collecting'; $reason = "$m of $n features merged" }
+        elseif ($sp[0] -eq 'open') { $state = 'landing'; $reason = $sp[1] }
+        else { $state = 'qa'; $reason = "every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut $Story)" }
+    }
+    $res.Lines = $lines + "$Story $state $reason"
+    return $res
+}
+
+function v_plan {
+    Assert-ValidSet
+    $p = Get-Plan $OptKey
+    if ($p.Err) { Write-Output "error=$($p.Err)"; Exit-With $p.Rc }
+    $p.Lines | ForEach-Object { Write-Output $_ }
+    Exit-With $p.Rc
+}
+
+function Get-CutWorktree { param([string]$Branch, [string]$Key)   # @{Wt; Err}: the worktree holding <Branch>, added when none does
+    $wt = ''; $cur = ''
+    foreach ($l in @(& git -C $Root worktree list --porcelain)) {
+        $l = [string]$l
+        if ($l.StartsWith('worktree ')) { $cur = $l.Substring(9) }
+        elseif ($l -ceq "branch refs/heads/$Branch") { $wt = $cur; break }
+    }
+    if ($wt) { return [pscustomobject]@{ Wt = $wt; Err = '' } }
+    $dir = Get-Cfg 'WORKTREES_DIR'
+    if (-not $dir -or -not $dir.StartsWith('/') -and $dir -notmatch '^[A-Za-z]:[\\/]') {
+        return [pscustomobject]@{ Wt = ''; Err = 'WORKTREES_DIR is unset or not an absolute path (.jst/jira-sdlc-tools.env) — nowhere to add the worktree' } }
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return [pscustomobject]@{ Wt = ''; Err = "WORKTREES_DIR ($dir) doesn't exist — create it, then cut again" } }
+    & git -C $Root worktree add -q "$dir/worktree-$Key" $Branch 2> $ErrFile
+    if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Wt = ''; Err = "git worktree add failed: $(Get-FirstLine $ErrFile)" } }
+    return [pscustomobject]@{ Wt = "$dir/worktree-$Key"; Err = '' }
+}
+
+function Invoke-CutProvision { param([string]$Wt, [string]$Members)   # @{Members; Err}: ensure_local_env, then provision there
+    Push-Location -LiteralPath $Wt
+    try {
+        $o = @(& $PsExe -NoProfile -File (Join-Path $PSScriptRoot 'ensure_local_env.ps1') 2>&1)
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Members = ''; Err = "ensure_local_env in ${Wt}: $(@($o | Where-Object { "$_".Trim() })[0])" } }
+        $pa = @('-NoProfile', '-File', $PSCommandPath, 'provision'); if ($Members) { $pa += @('--add', $Members) }
+        $o = @(& $PsExe @pa 2>&1)
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Members = ''; Err = "provision in ${Wt}: $((@($o | Where-Object { "$_" -like 'error=*' })[0] -replace '^error=', ''))" } }
+        return [pscustomobject]@{ Members = ((@($o | Where-Object { "$_" -like 'provisioned=*' })[0]) -replace '^provisioned=', ''); Err = '' }
+    } finally { Pop-Location }
+}
+
+function Test-MemberHas { param([string]$Path, [string]$Branch)   # the member's origin has <Branch>, read without a checkout
+    $name = (@(Get-Submodules | Where-Object { $_.Path -eq $Path }) | Select-Object -First 1).Name
+    $url = (& git config -f (Join-Path $Root '.gitmodules') --get "submodule.$name.url" 2>$null); $url = if ($url) { ([string]$url).Trim() } else { '' }
+    $ru = (& git -C $Root config --get remote.origin.url 2>$null); $ru = if ($ru) { ([string]$ru).Trim() } else { '' }
+    & git ls-remote --exit-code --heads (Resolve-SubUrl $ru $url) $Branch > $null 2>&1
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Use-LocalBranch { param([string]$B, [string]$From)   # '' or the error: <B> local, from origin/<From> (new) or tracking origin/<B>
+    & git -C $Root rev-parse -q --verify "refs/heads/$B" > $null 2>&1
+    if ($LASTEXITCODE -eq 0) { return '' }
+    if ($From) { & git -C $Root branch -q --no-track $B "refs/remotes/origin/$From" 2> $ErrFile }
+    else {
+        & git -C $Root fetch -q origin "+refs/heads/${B}:refs/remotes/origin/$B" 2>$null | Out-Null
+        & git -C $Root branch -q --track $B "refs/remotes/origin/$B" 2> $ErrFile
+    }
+    if ($LASTEXITCODE -ne 0) { return "can't create ${B}: $(Get-FirstLine $ErrFile)" }
+    return ''
+}
+
+function v_cut {
+    Assert-ValidSet
+    $j = Invoke-JiraRead issue view $OptKey --fields 'summary,parent'
+    if (-not $j.Ok) { Write-Output "error=Jira can't read ${OptKey}: $($j.Err)"; Exit-With 4 }
+    $js = $j.Out | ConvertFrom-Json
+    $summary = [string]$js.fields.summary
+    $parent = if ($js.fields.parent) { [string]$js.fields.parent.key } else { '' }
+    $mem = Get-Members @(Get-RepoSet)
+    if ($parent) {   # a feature
+        if ($OptAdd) { Stop-Usage "--add is for a story's branch: a feature takes its story's members (provision --add grows them)" }
+        $p = Get-Plan $parent
+        if ($p.Err) { Stop-Run $p.Err }
+        $sb = $p.Sb
+        if (-not $sb) { Stop-Run "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it" }
+        $line = @($p.Lines | Select-Object -Skip 2 | Where-Object { ([string]$_).Split(' ')[0] -ceq $OptKey }) | Select-Object -First 1
+        $rest = if ($line) { ([string]$line).Substring($OptKey.Length + 1) } else { '' }
+        $state = ($rest -split ' ', 2)[0]; $reason = if ($rest.Contains(' ')) { ($rest -split ' ', 2)[1] } else { $rest }
+        switch ($state) {
+            'blocked' { Stop-Run "$OptKey is blocked $reason — cut it once they merge" }
+            'merged'  { Stop-Run "$OptKey is merged into $sb — nothing to cut" }
+            'unknown' { Stop-Run "plan can't read ${OptKey}: $reason" }
+            ''        { Stop-Run "$OptKey isn't a feature of $parent in Jira" }
+        }
+        $heads = @(& git -C $Root ls-remote --heads origin 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { Stop-Run "can't read the branches on origin: $(Get-FirstLine $ErrFile)" }
+        $b = Get-OriginBranch $heads $OptKey
+        if (-not $b) {
+            $b = "$($sb.Split('/')[0])/$OptKey-$(Get-Slug $summary)"
+            & git -C $Root fetch -q origin "+refs/heads/${sb}:refs/remotes/origin/$sb" 2> $ErrFile
+            if ($LASTEXITCODE -ne 0) { Stop-Run "can't fetch origin/${sb}: $(Get-FirstLine $ErrFile)" }
+            $e = Use-LocalBranch $b $sb; if ($e) { Stop-Run $e }
+            & git -C $Root push -q -u origin $b 2> $ErrFile
+            if ($LASTEXITCODE -ne 0) { Stop-Run "created $b, but the push failed: $(Get-FirstLine $ErrFile)" }
+        } else { $e = Use-LocalBranch $b ''; if ($e) { Stop-Run $e } }
+        & git -C $Root config "branch.$b.parentbranch" $sb
+        $members = @($mem | Where-Object { Test-MemberHas $_.Repo $sb } | ForEach-Object { $_.Repo }) -join ' '
+        $w = Get-CutWorktree $b $OptKey; if ($w.Err) { Stop-Run $w.Err }
+        if ($mem.Count -gt 0) { $pv = Invoke-CutProvision $w.Wt $members; if ($pv.Err) { Stop-Run $pv.Err }; $members = $pv.Members }
+        @("cut=$OptKey", "branch=$b", "base=$sb", "worktree=$($w.Wt)", "members=$members") | ForEach-Object { Write-Output $_ }
+        Exit-With 0
+    }
+    # a story
+    $heads = @(& git -C $Root ls-remote --heads origin 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { Stop-Run "can't read the branches on origin: $(Get-FirstLine $ErrFile)" }
+    $sb = Get-OriginBranch $heads $OptKey
+    if ($sb -eq 'several') { Stop-Run "$OptKey has several branches on origin — keep one" }
+    if (-not $sb) {
+        $fbase = if ($OptBase) { $OptBase } else { $BaseBranch }
+        if (-not $fbase) { Stop-Run 'no base: DEFAULT_BASE_BRANCH is unset — pass --base <b>' }
+        $adds = @(($OptAdd -replace ',', ' ') -split '\s+' | Where-Object { $_ })
+        foreach ($a in $adds) {
+            if (-not (@($mem | Where-Object { $_.Repo -eq $a }).Count)) { Stop-Run "--add ${a}: not a member (JST_MEMBERS lists the members)" }
+            if (-not (Test-IsCheckedOut $a)) { Stop-Run "--add ${a}: not checked out here — cut the story from the main checkout" }
+        }
+        $sb = "feature/$OptKey-$(Get-Slug $summary)"
+        & git -C $Root fetch -q origin "+refs/heads/${fbase}:refs/remotes/origin/$fbase" 2> $ErrFile
+        if ($LASTEXITCODE -ne 0) { Stop-Run "can't fetch origin/${fbase}: $(Get-FirstLine $ErrFile)" }
+        $e = Use-LocalBranch $sb $fbase; if ($e) { Stop-Run $e }
+        & git -C $Root push -q -u origin $sb 2> $ErrFile
+        if ($LASTEXITCODE -ne 0) { Stop-Run "created $sb, but the push failed: $(Get-FirstLine $ErrFile)" }
+        & git -C $Root config "branch.$sb.parentbranch" $fbase
+        foreach ($a in $adds) { Add-StoryToMember $a $sb }
+        @("cut=$OptKey", "branch=$sb", "base=$fbase", 'worktree=', "members=$($adds -join ' ')") | ForEach-Object { Write-Output $_ }
+        Exit-With 0
+    }
+    if ($OptAdd) { Stop-Run "$OptKey already has its branch ($sb) — a feature's executor grows the story into a member (provision --add)" }
+    $p = Get-Plan $OptKey
+    if ($p.Err) { Stop-Run $p.Err }
+    $line = @($p.Lines | Where-Object { ([string]$_).Split(' ')[0] -ceq $OptKey })[-1]
+    $rest = ([string]$line).Substring($OptKey.Length + 1)
+    $state = ($rest -split ' ', 2)[0]; $reason = ($rest -split ' ', 2)[1]
+    if ($state -eq 'merged') { Stop-Run "$OptKey is merged — nothing to cut" }
+    if ($state -notin @('qa', 'landing')) { Stop-Run "$OptKey is $state ($reason) — its worktree comes once every feature has merged" }
+    $e = Use-LocalBranch $sb ''; if ($e) { Stop-Run $e }
+    $fbase = (& git -C $Root config "branch.$sb.parentbranch" 2>$null); $fbase = if ($fbase) { ([string]$fbase).Trim() } else { '' }
+    if (-not $fbase) { $fbase = $BaseBranch; & git -C $Root config "branch.$sb.parentbranch" $fbase }
+    $w = Get-CutWorktree $sb $OptKey; if ($w.Err) { Stop-Run $w.Err }
+    $members = ''
+    if ($mem.Count -gt 0) { $pv = Invoke-CutProvision $w.Wt ''; if ($pv.Err) { Stop-Run $pv.Err }; $members = $pv.Members }
+    @("cut=$OptKey", "branch=$sb", "base=$fbase", "worktree=$($w.Wt)", "members=$members") | ForEach-Object { Write-Output $_ }
+    Exit-With 0
 }
 
 & "s_$($Verb -replace '-', '_')"

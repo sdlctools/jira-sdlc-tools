@@ -45,10 +45,10 @@ worktree.
 
 | Works | Doesn't yet |
 | -- | -- |
-| Single-step, planned issues that change any members, the workspace, or both | **Multistep** issues (Jira sub-tasks) across members: the assigner, executor and reviewer stop with a clear message |
-| Any merge method on member PRs (squash, rebase, merge commit) | **Hotfixes** across members: each member's production branch isn't modelled yet |
-| Issues that touch only the workspace, multistep and hotfix included | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
-| Single-repo projects, exactly as before | A run on **real Windows** (the PowerShell port is tested under PowerShell on Linux) |
+| Planned issues that change any members, the workspace, or both | **Hotfixes** across members: each member's production branch isn't modelled yet |
+| **Stories** across members (JSW-72): features in their order, each landing into the story's branch, the story into `development` once | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
+| Any merge method on member PRs (squash, rebase, merge commit) | A run on **real Windows** (the PowerShell port is tested under PowerShell on Linux) |
+| Issues that touch only the workspace, hotfix included; single-repo projects, exactly as before |  |
 
 All of it was proven on a demo workspace with two members (an app and its server): a cross-repo issue went from a
 plain task description through all three skills to a landed, merged change. Details are in

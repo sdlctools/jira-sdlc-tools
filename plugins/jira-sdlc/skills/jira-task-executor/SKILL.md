@@ -228,17 +228,16 @@ context.
 
     - Also check `fields.subtasks` (§10's canonical list names it explicitly,
       so the narrowed payload keeps it):
-      - **Non-empty** → `<KEY>` is a parent: a merge target for its
-        sub-tasks' PRs, not an implementation surface. Implementing here
-        shadows the separate PRs those sub-tasks target at this same branch
-        and breaks the "every leaf gets its own PR" invariant. Confirm with
-        the user before continuing — not on a "this one's small" call.
-      - **Empty** → `<KEY>` is a leaf: a sub-task, or a single-step top-level
-        issue the assigner provisioned for direct implementation. Proceed —
-        except a **sub-task whose 1a `provisioned=` lists a member**: its
-        member PRs would have to target the parent branch in each member,
-        which isn't supported yet. Stop and say so. A workspace-only sub-task
-        (`provisioned=` empty) proceeds like a single repo's.
+      - **Non-empty** → `<KEY>` is a story: its features are the
+        implementation surface, each in its own worktree, and this worktree
+        exists for the story's final QA and landing. Implementing here
+        bypasses the features' PRs and their order. Confirm with the user
+        before continuing — not on a "this one's small" call.
+      - **Empty** → `<KEY>` is a leaf: a single top-level issue, or — with a
+        `PARENT_KEY` — a feature of a story, whose base is the story's branch.
+        Proceed; a feature first reads `../_shared/stories.md` § *A feature*
+        and runs `repos.sh plan <PARENT_KEY> --role executor`: its own line
+        **`blocked` → stop**, quoting that line.
 
 02. **Bring the worktree branch current.** Discovery already guaranteed you're
     on `<KEY>`'s own issue branch inside its own linked worktree, so there is
@@ -246,8 +245,8 @@ context.
     provisioned *before* this skill runs, by `../_shared/jira-api-reference.md`
     §12's no-assigner recipe.)
     What the branch *can* be is **stale**: the branch it was created from may
-    have moved since — most commonly a sibling sub-task's PR merging into the
-    shared parent. Read the parent from Discovery's `parent_branch` row rather
+    have moved since — most commonly another feature merging into the story's
+    branch. Read the parent from Discovery's `parent_branch` row rather
     than re-running the `git config` lookup.
 
     - **Set** → merge the parent's *remote* state — merging the local ref
@@ -336,8 +335,9 @@ context.
 06. **Implement** the change. With member repos, each member's files are
     changed in its folder, on the issue branch. A **pinned** member isn't part
     of the issue yet: run `bash "$S/repos.sh" provision --add <path>` before
-    changing it (that creates its issue branch), and say so in the report —
-    except on a sub-task, where that is 1b's unsupported case: stop and ask.
+    changing it (that creates its issue branch, from the story's branch on a
+    feature, which it first cuts in that member when missing), and say so in
+    the report.
 
     - **Record task memory as you go — but only when it's worth preserving.**
       Post a `Task memory (jira-task-executor)` comment (per the Task-memory
@@ -525,16 +525,16 @@ context.
     How it later reaches `<STATUS_DONE>` depends on whether `<KEY>` has
     a parent (check `fields.parent` from step 1):
 
-    - **Has a parent (multistep sub-task)** → Once the reviewer
-      approves the PR, the human merges it into the parent branch.
-      GitHub-for-Jira automation (if connected) transitions the
-      sub-task to `<STATUS_DONE>` on merge. If the reviewer rejects
-      it, the sub-task moves to `<STATUS_IN_PROGRESS>` and the
-      executor must re-run `/jira-sdlc:jira-task-executor` (bare, from
-      this same worktree) to fix it — that re-run reads the reviewer's
-      findings at step 4 and updates this same PR at step 10.
-    - **No parent (single-step top-level issue)** → the reviewer
-      (when run on that issue) will review this PR targeting the
+    - **Has a parent (a story's feature)** → the reviewer, run from this
+      worktree, reviews its PRs into the story's branch; the human merges
+      them there, and the reviewer (landing the member PRs first, with
+      member repos) cuts the features that become ready. If the reviewer
+      rejects it, the feature moves to `<STATUS_IN_PROGRESS>` and the
+      executor must re-run `/jira-sdlc:jira-task-executor` (bare, from this
+      same worktree) to fix it — that re-run reads the reviewer's findings
+      at step 4 and updates the same PRs at step 10.
+    - **No parent (a single top-level issue)** → the reviewer, when run
+      on that issue, will review this PR targeting the
       base branch. `<STATUS_DONE>` is handled when the human merges the
       PR into the base branch — via GitHub-for-Jira's merge automation
       if connected, or a manual `jira.sh --role executor issue transition <KEY> --to "<STATUS_DONE>"`
