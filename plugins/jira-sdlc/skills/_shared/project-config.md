@@ -30,7 +30,9 @@ Both env files are parsed (never sourced) by one reader, `_jst_config.sh` /
 `_jst_config.ps1`, which every script uses. Values in
 `jira-sdlc-tools.local.env` override those in `jira-sdlc-tools.env` if both
 define the same variable — except the credential group, which comes from one
-source as a whole (*Credentials* below).
+source as a whole (*Credentials* below). A value may be quoted: one matching
+pair of surrounding quotes (`"x"` or `'x'`) is taken off, by the reader, for
+every key.
 
 ### Reading config safely
 
@@ -264,7 +266,11 @@ every repo:
 
 **Precedence is per group, never per key.**
 
-1. The project's `.jst/` sets **any** key of the group → the project is the
+0. **Never the committed team file.** A key of the group in
+   `.jst/jira-sdlc-tools.env` is refused, not used: every script stops on an
+   error naming the keys (move them to the local env or a profile, delete them
+   there, rotate any token that was committed), whatever else is set.
+1. The project's `.jst/jira-sdlc-tools.local.env` sets **any** key of the group → the project is the
    source and must set **all seven**; no profile is read. A partial set is an
    error naming what's missing, never filled in from a profile.
 2. Otherwise the profile `JST_CREDENTIALS` names (missing → an error, not the
@@ -286,7 +292,9 @@ at all is fine. A project with its own credentials is copied whole, as before.
 statuscheck's **`credentials`** row shows the source — `project .jst/` or
 `profile <name> (<file>)` with how it was chosen and the owners matched — and
 FAILs with the remedy on an owner mismatch, a partial set, loose permissions, a
-named profile that doesn't exist, or no credentials at all. Its `env_local` row
+named profile that doesn't exist, a key in the team file, or no credentials at
+all. The local env template ships the seven keys commented out, so a project
+made from it runs on its profile until someone uncomments all seven. Its `env_local` row
 is INFO, not FAIL, for a missing local env when a profile supplies the
 credentials. Nothing prints a value.
 

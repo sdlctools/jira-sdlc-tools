@@ -145,23 +145,33 @@ contract_run stack-resources clash sres "$LAB/a.conf" "$LAB/b.conf"
 contract_run stack-resources bad-conf sres "$LAB/bad.conf" ""
 
 # jira.sh — a project with dummy credentials, the site's cloud id cached, and a fake curl
-# that answers as Jira does: the status code on stdout (-w), the body in the -o file.
+# that answers as Jira does: the status code on stdout (-w), the body in the -o file. The
+# credential reaches it only as a curl config on stdin (-K -), never in its argv (JSW-71):
+# it refuses a -u/--user, or the credential anywhere in its arguments, and answers 401 to a
+# config without it. The assigner's token is quoted in the file: the reader takes them off.
 J="$LAB/jproj"; mkdir -p "$J/.jst"; git -C "$J" init -q
 printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.invalid\n' > "$J/.jst/jira-sdlc-tools.env"
 printf 'jira-sdlc-tools.local.env\n' > "$J/.jst/.gitignore"
-( umask 077; for k in ASSIGNER EXECUTOR REVIEWER; do printf 'JIRA_%s_EMAIL = %s@example.invalid\nJIRA_%s_TOKEN = dummy\n' "$k" "$k" "$k"; done
+( umask 077; for k in ASSIGNER EXECUTOR REVIEWER; do printf 'JIRA_%s_EMAIL = %s@example.invalid\nJIRA_%s_TOKEN = "dummy"\n' "$k" "$k" "$k"; done
   printf 'GITHUB_PAT_TOKEN = dummy\n' ) > "$J/.jst/jira-sdlc-tools.local.env"
 mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.invalid.cloudid"
 mkdir -p "$LAB/jbin"
 cat > "$LAB/jbin/curl" <<'CURL'
 #!/usr/bin/env bash
-out=/dev/null method=GET url=""
-while [ $# -gt 0 ]; do
-  case "$1" in -o) out=$2; shift 2 ;; -X) method=$2; shift 2 ;; -u|-H|-w|--data|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+out=/dev/null method=GET url="" cfg=""
+for a in "$@"; do
+  case "$a" in -u|--user|--user=*|-u?*|*ASSIGNER@example.invalid:*|*dummy*) echo "fake curl: a credential in argv ($a)" >&2; exit 2 ;; esac
 done
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift 2 ;; -X) method=$2; shift 2 ;; -K) [ "$2" = - ] && cfg=$(cat); shift 2 ;;
+    -H|-w|--data|--max-time|-F) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+printf '%s\n' "$method ${url#*/rest/api/3}" >> "${FAKE_CURL_LOG:-/dev/null}"
 path=${url#*/rest/api/3}; path=${path%%\?*}
 say() { printf '%s' "$2" > "$out"; printf '%s' "$1"; }
+[ "$cfg" = 'user = "ASSIGNER@example.invalid:dummy"' ] || { say 401 '{"message":"fake curl: no credential on stdin"}'; exit 0; }
 case "$method $path" in
+  "POST /issue/XX-1/attachments") say 200 '[{"id":"20"}]' ;;
   "GET /issue/XX-1")         say 200 '{"key":"XX-1","fields":{"summary":"A title","status":{"name":"In Review"}}}' ;;
   "GET /issue/XX-1/comment") say 200 '{"comments":[{"id":"10","body":{"type":"doc","version":1,"content":[]}}],"total":1}' ;;
   "PUT /issue/XX-1")         say 204 '' ;;
@@ -179,6 +189,7 @@ case "$method $path" in
 esac
 CURL
 chmod +x "$LAB/jbin/curl"
+export FAKE_CURL_LOG="$LAB/curl.log"; : > "$FAKE_CURL_LOG"
 jira() { (cd "$J" && PATH="$LAB/jbin:$PATH" bash "$P/jira.sh" --role assigner "$@"); }
 printf 'A line.\n' > "$LAB/comment.txt"
 printf '{"type":"doc","version":1,"content":[]}\n' > "$LAB/doc.json"
@@ -197,6 +208,18 @@ contract_run jira-links remove jira issue link remove XX-2 --blocks XX-3
 contract_run jira-links remove-none jira issue link remove XX-2 --blocks XX-9
 contract_run jira-links self jira issue link add XX-2 --blocked-by XX-2
 contract_run jira-links not-found jira issue link list XX-404
+# The link verbs (JSW-72) write through the same credential path (JSW-71): their writes reached the fake curl.
+grep -q '^POST /issueLink$' "$FAKE_CURL_LOG" && grep -q '^DELETE /issueLink/11$' "$FAKE_CURL_LOG" \
+  && ok "jira.sh link: add and remove reached the fake curl, the credential on stdin" \
+  || no "jira.sh link: the fake curl saw: $(tr '\n' ' ' < "$FAKE_CURL_LOG")"
+# The attachment upload, jira.sh's other curl call (no contract case: the app doesn't attach), the same way.
+out=$(jira issue attach XX-1 "$LAB/comment.txt" 2>&1; echo "rc=$?")
+[ "$out" = "rc=0" ] && ok "jira.sh attach: the credential on stdin, none in curl's argv" || no "jira.sh attach: $out"
+grep -q '^POST /issue/XX-1/attachments$' "$FAKE_CURL_LOG" && [ "$(grep -c '' "$FAKE_CURL_LOG")" -ge 10 ] \
+  && ok "jira.sh: every request reached the fake curl" || no "jira.sh: the fake curl saw: $(tr '\n' ' ' < "$FAKE_CURL_LOG")"
+if grep -nE -- '(^|[[:space:]])(-u|--user)[[:space:]=]+["$'"'"']' "$P/jira.sh" | grep -v '^[0-9]*:[[:space:]]*#' | grep -q .; then
+  no "jira.sh: a -u/--user is left (the credential goes to curl on stdin)"
+else ok "jira.sh: no -u/--user anywhere"; fi
 
 # gh.sh — what the app asks it, before a merge: gh's answer passes through as gh gave it.
 G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add origin git@github.com:acme/app.git
@@ -242,13 +265,22 @@ for c in $(cases credential-profile); do
   printf 'credential-profile\t%s\t%s\n' "$c" "$([ "$got" = "$want" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
 done
 
-# The local env template onboarding copies: every key the app reads is in it, as a placeholder.
+# The local env template onboarding copies: every key the app reads is in it, as a placeholder: `set` on a KEY= line,
+# `commented` only on a `# KEY=` line, no line setting it (JSW-71: a project made from it runs on its profile).
 TPL="$PLUGIN/skills/_shared/templates/jira-sdlc-tools.local.env.example"
 for c in $(cases env-template); do
-  missing=$(contract_body env-template "$c" | while read -r k; do [ -n "$k" ] && ! grep -qE "^$k=" "$TPL" && echo "$k"; done)
-  [ -z "$missing" ] && ok "contract env-template/$c: every key in the template" || no "contract env-template/$c: not in the template: $missing"
-  printf 'env-template\t%s\t%s\n' "$c" "$([ -z "$missing" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
+  case "$c" in set) want='^%s=' ;; commented) want='^# %s=' ;; *) no "contract env-template/$c: no such kind of key"; continue ;; esac
+  bad=$(contract_body env-template "$c" | while read -r k; do
+    [ -n "$k" ] || continue
+    # shellcheck disable=SC2059  # the format is the case's pattern
+    grep -qE "$(printf "$want" "$k")" "$TPL" || echo "$k"
+    [ "$c" = commented ] && grep -qE "^[[:space:]]*$k[[:space:]]*=" "$TPL" && echo "$k(set)"
+  done)
+  [ -z "$bad" ] && ok "contract env-template/$c: every key in the template, as the case says" || no "contract env-template/$c: not so in the template: $bad"
+  printf 'env-template\t%s\t%s\n' "$c" "$([ -z "$bad" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
 done
+cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template: the repo-root copy is identical" \
+  || no "env-template: .jst/jira-sdlc-tools.local.env.example differs from the plugin's template (AGENTS.md: they stay identical)"
 
 # --- the checks that build repos.sh's and statuscheck's fixtures ---------------------------
 if [ -n "$DELEGATE" ]; then

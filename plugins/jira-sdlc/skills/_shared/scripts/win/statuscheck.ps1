@@ -370,10 +370,8 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
             $GhOk = $true
             Add-Row gh_auth OK "GITHUB_PAT_TOKEN authenticates as $ghLogin (GET /user, per request — gh's own login is never read or changed)"
         } else {
-            # Get-Cfg parses rather than sources the env file, so a quoted value
-            # keeps its quotes — strip one surrounding pair, as gh.ps1 does.
+            # The value gh.ps1 passed (the reader has taken off any quotes), redacted.
             $ghPat = Get-Cfg 'GITHUB_PAT_TOKEN'
-            if ($ghPat) { $ghPat = $ghPat.Trim().Trim('"').Trim("'") }
             $ghErr = (Get-Content -LiteralPath $ghErrFile -Raw)
             if (-not $ghErr) { $ghErr = '' }
             if ($ghPat) { $ghErr = $ghErr -replace [regex]::Escape($ghPat), '[REDACTED]' }

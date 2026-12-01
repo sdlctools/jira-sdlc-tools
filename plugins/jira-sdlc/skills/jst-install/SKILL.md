@@ -178,9 +178,9 @@ both install modes.
 **Credentials: a profile, or the project's own.** List the machine's profiles
 by name (`ls ~/.config/jira-sdlc/profiles/`: names only, never contents). If
 one is for this repo's GitHub owner, offer it (AskUserQuestion); chosen, write
-`JST_CREDENTIALS=<name>` to `.jst/jira-sdlc-tools.env`, and in the copied
-local.env the user deletes the seven credential keys (any one left makes the
-project its own source). No profile yet: offer to start one, the user copying
+`JST_CREDENTIALS=<name>` to `.jst/jira-sdlc-tools.env`; the copied local.env
+ships the seven credential keys commented out, so leave them so (any one set
+makes the project its own source). No profile yet: offer to start one, the user copying
 `${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/credential-profile.env.example`
 to `~/.config/jira-sdlc/profiles/<name>.env`, `chmod 600`, filled in by hand;
 the owner's next projects then need no tokens. The gate's `credentials` row
@@ -208,7 +208,8 @@ the site is the project's, not a credential. Then tell the user to open
   are required and there is no default account behind them; pointing all three
   roles at one Atlassian account is fine, just say so in all three pairs. Three
   separate accounts is what makes the board show who did what.
-- on a profile, none of those last seven: they are the profile's
+- those seven are commented out in the template: uncomment all seven to fill
+  them in; on a profile, none of them, they are the profile's
 
 Then **wait** for them to say it's filled in, and don't run the gate before they
 do — it would only fail on the template's placeholders. You can't inspect their

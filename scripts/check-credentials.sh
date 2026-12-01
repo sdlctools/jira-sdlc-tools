@@ -15,6 +15,11 @@
 #      project whose credentials equal a profile's.
 #   9. gh.sh refuses `pr merge` unless the web app's landing queue runs it
 #      (JSW_LANDING set, JSW-44), and lets every other command through.
+#  10. one quote rule, in the reader (JSW-71): one matching pair taken off, for
+#      every key, and no caller strips its own (a quoted Jira token reaching
+#      curl unquoted is check-contracts.sh's fake curl);
+#  11. a credential key in the committed team file is refused, with a remedy;
+#  12. a project made from the local env template runs on its profile.
 # Plus, on every output: no value of any dummy credential is ever printed.
 #
 # Scratch everything: projects in $TMPDIR, XDG_CONFIG_HOME pointing at a
@@ -276,9 +281,65 @@ has "  a branch named merge isn't a merge" "$out" "fake gh: not faked: pr view m
 out=$(keep "$(JSW_LANDING= ghrun own pr merge 7)")
 has "  an empty JSW_LANDING is none" "$out" "rc=5"
 
+# --- 10. one quote rule ------------------------------------------------------------------
+echo "10. one quote rule, in the reader: a matching pair of surrounding quotes is taken off, for every key"
+mkproj "$LAB/quoted" acme
+{ for k in $KEYS; do
+    case $k in *_EMAIL) printf "%s = 'dummy-own-%s'\n" "$k" "$k" ;; *) printf '%s = "dummy-own-%s"\n' "$k" "$k" ;; esac
+  done; printf 'WORKTREES_DIR = "%s"\n' "$LAB/wts"; } | local_env "$LAB/quoted"
+is "  a double-quoted token" "$(src "$LAB/quoted" jst_cred JIRA_EXECUTOR_TOKEN)" dummy-own-JIRA_EXECUTOR_TOKEN
+is "  a single-quoted email" "$(src "$LAB/quoted" jst_cred JIRA_EXECUTOR_EMAIL)" dummy-own-JIRA_EXECUTOR_EMAIL
+is "  a plain key too" "$(src "$LAB/quoted" jst_cfg WORKTREES_DIR)" "$LAB/wts"
+is "  gh.sh passes the PAT without them" "$(keep "$(ghwho "$LAB/quoted")")" own
+mkproj "$LAB/oddquotes" acme
+printf '%s\n' 'A = "x'"'" "B = 'y\"" 'C = "z' 'D = ""' "E = '\"w\"'" | local_env "$LAB/oddquotes"
+is "  a mixed pair is kept" "$(src "$LAB/oddquotes" jst_cfg_raw A)" "\"x'"
+is "  …and so is a lone quote" "$(src "$LAB/oddquotes" jst_cfg_raw C)" '"z'
+is "  an empty pair is no value" "$(src "$LAB/oddquotes" jst_cfg_raw D; echo "rc=$?")" "rc=1"
+is "  one pair only" "$(src "$LAB/oddquotes" jst_cfg_raw E)" '"w"'
+for f in "$P/gh.sh" "$P/statuscheck.sh" "$W/gh.ps1" "$W/statuscheck.ps1"; do
+  if grep -nE "#\\\\[\"']|%\\\\[\"']|Trim\('[\"']'\)|Trim\(\"'\"\)|\[-1\] -eq '\"'" "$f" | grep -q .; then
+    no "  ${f#"$ROOT"/} strips quotes itself"
+  else ok "  ${f#"$ROOT"/} strips no quotes of its own"; fi
+done
+
+# --- 11. a credential key in the team file is refused ------------------------------------------
+echo "11. a credential key in the committed team file is refused, with a remedy"
+mkproj "$LAB/teamfile" acme
+group own | local_env "$LAB/teamfile"
+printf 'GITHUB_PAT_TOKEN = dummy-team-GITHUB_PAT_TOKEN\n' >> "$LAB/teamfile/.jst/jira-sdlc-tools.env"
+out=$(keep "$( (cd "$LAB/teamfile" && bash "$P/gh.sh" api user --jq .login; echo "rc=$?") 2>&1 )")
+has "  gh.sh refuses, naming the key" "$out" "the committed team file .jst/jira-sdlc-tools.env sets credential key(s) (GITHUB_PAT_TOKEN) — refused"
+has "  …with the remedy (move it, rotate it)" "$out" "rotate any token that was committed"
+has "  …exit 4, gh never runs" "$out" "rc=4"
+out=$(keep "$( (cd "$LAB/teamfile" && bash "$P/jira.sh" --role executor whoami; echo "rc=$?") 2>&1 )")
+has "  jira.sh refuses too, though the local env holds all seven" "$out" "the committed team file"
+has "  …exit 1" "$out" "rc=1"
+has "  the credentials row FAILs" "$(keep "$(credrow "$LAB/teamfile")")" "| credentials | FAIL | the committed team file"
+contract_run statuscheck credentials-team-file scc "$LAB/teamfile"
+printf 'JST_CREDENTIALS = acme\nJIRA_EXECUTOR_TOKEN = x\n' > "$LAB/teamfile/.jst/jira-sdlc-tools.env"
+rm -f "$LAB/teamfile/.jst/jira-sdlc-tools.local.env"
+has "  with a profile named too: refused, not skipped" "$(keep "$(ghwho "$LAB/teamfile")")" "sets credential key(s) (JIRA_EXECUTOR_TOKEN)"
+printf 'JST_CREDENTIALS = acme\nGITHUB_PAT_TOKEN =\n' > "$LAB/teamfile/.jst/jira-sdlc-tools.env"
+is "  an empty key there is no key" "$(ghwho "$LAB/teamfile")" acme-profile
+
+# --- 12. a project made from the template runs on its profile ----------------------------------
+echo "12. the local env template: credential keys commented out, so a project made from it uses its profile"
+TPL="$ROOT/plugins/jira-sdlc/skills/_shared/templates/jira-sdlc-tools.local.env.example"
+is "  the two copies are identical" "$(cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example"; echo $?)" 0
+mkproj "$LAB/fromtpl" acme
+printf 'JST_CREDENTIALS = acme\n' >> "$LAB/fromtpl/.jst/jira-sdlc-tools.env"
+local_env "$LAB/fromtpl" < "$TPL"
+is "  the template sets no key of the group" "$(src "$LAB/fromtpl" jst_cred_kind)" profile
+is "  source is the named profile" "$(source_of "$LAB/fromtpl")" profile
+is "  gh.sh runs on the profile's PAT" "$(keep "$(ghwho "$LAB/fromtpl")")" acme-profile
+has "  the credentials row names it" "$(keep "$(credrow "$LAB/fromtpl")")" "| credentials | OK | profile acme"
+sed -E 's/^# (GITHUB_PAT_TOKEN|JIRA_[A-Z]+_(EMAIL|TOKEN))=/\1=/' "$TPL" | local_env "$LAB/fromtpl"
+is "  all seven uncommented: the project is the source" "$(source_of "$LAB/fromtpl")" project
+
 # --- no value is ever printed ------------------------------------------------------------
 echo "no output above holds a credential value"
-if grep -qE 'dummy-(own|acme|dflt|other)-(JIRA|GITHUB)_[A-Z_]*TOKEN' "$ALL_OUT"; then
+if grep -qE 'dummy-(own|acme|dflt|other|team)-(JIRA|GITHUB)_[A-Z_]*TOKEN' "$ALL_OUT"; then
   no "  a token value was printed: $(grep -oE 'dummy-[a-z]+-[A-Z_]*TOKEN' "$ALL_OUT" | sort -u | tr '\n' ' ')"
 else
   ok "  no token value in any captured output"
@@ -287,7 +348,8 @@ fi
 if [ -n "$PORTS" ]; then
   if command -v pwsh >/dev/null 2>&1; then
     echo "ports: win/ against posix/"
-    for d in own named plain partial foreign members loose; do
+    printf 'GITHUB_PAT_TOKEN = dummy-team-GITHUB_PAT_TOKEN\n' >> "$LAB/teamfile/.jst/jira-sdlc-tools.env"
+    for d in own named plain partial foreign members loose quoted teamfile fromtpl; do
       a=$( (cd "$LAB/$d" && bash "$P/gh.sh" api user --jq .login 2>&1; echo "rc=$?") )
       b=$( (cd "$LAB/$d" && pwsh -NoProfile -File "$W/gh.ps1" api user --jq .login 2>&1; echo "rc=$?") )
       is "  gh: $d" "$b" "$a"

@@ -141,10 +141,20 @@ _account_id_for() {
 
 # ─── Layer 2: transport core (the single curl choke point) ──────────────────
 
+# _curl_auth <curl arguments…> — curl with the role's credential, which goes in
+# on stdin as a curl config (-K -) and never on curl's command line: an argv is
+# readable by every local process (/proc/<pid>/cmdline), the web app's Jira sync
+# included (JSW-71). printf is a builtin, so the value is in no argv here either.
+# Both transport calls (_request, op_issue_attach) go through it; no -u anywhere.
+_curl_auth() {
+  local c=${_CRED//\\/\\\\}; c=${c//\"/\\\"}
+  printf 'user = "%s"\n' "$c" | curl -K - "$@"
+}
+
 # _request METHOD PATH [JSON_BODY]   body → $RESP_FILE; returns a semantic exit code.
 _request() {
   local method=$1 path=$2 body=${3-} code
-  local -a c=(curl -sS --max-time 60 -u "$_CRED" -H "Accept: application/json"
+  local -a c=(_curl_auth -sS --max-time 60 -H "Accept: application/json"
               -X "$method" -o "$RESP_FILE" -w '%{http_code}')
   [ -n "$body" ] && c+=(-H "Content-Type: application/json" --data "$body")
   code=$("${c[@]}" "$_BASE$path") || { echo "jira: transport error (curl failed) on $method $path" >&2; return "$EX_ERR"; }
@@ -212,7 +222,7 @@ op_comment_list() { _request GET  "/issue/$1/comment" && cat "$RESP_FILE"; }
 op_issue_attach() {
   local key="$1" file="$2" code
   [ -f "$file" ] || die "$EX_ERR" "file not found: $file"
-  code=$(curl -sS --max-time 120 -u "$_CRED" -H "Accept: application/json" \
+  code=$(_curl_auth -sS --max-time 120 -H "Accept: application/json" \
     -H "X-Atlassian-Token: no-check" -X POST \
     -o "$RESP_FILE" -w '%{http_code}' -F "file=@$file" \
     "$_BASE/issue/$key/attachments") || {
