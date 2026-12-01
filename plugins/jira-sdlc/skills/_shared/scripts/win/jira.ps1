@@ -56,6 +56,9 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue comment list <KEY>                       raw JSON on stdout
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when none)
+  issue link list   <KEY>                {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]        escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 
 --desc-file/--body-file take PLAIN TEXT (one ADF paragraph per non-blank line).
@@ -337,6 +340,52 @@ function Op-IssueDelete {
     return (Invoke-Request DELETE $path)
 }
 
+# Links (JSW-72): a story's "depends on" edges are Jira's "Blocks" links (as jira.sh:
+# /issueLink names the blocker inwardIssue and the blocked issue outwardIssue).
+$LINK_TYPE = 'Blocks'
+
+function Get-IssueLinks {  # the issue's "Blocks" links, or $null with the request's exit code in $script:LINKRC
+    param([string]$Key)
+    $script:LINKRC = Invoke-Request GET "/issue/$Key`?fields=issuelinks"
+    if ($script:LINKRC -ne 0) { return $null }
+    $links = @()
+    try { $links = @(($script:RESP | ConvertFrom-Json).fields.issuelinks) } catch { }
+    return @($links | Where-Object { $_ -and $_.type.name -eq $LINK_TYPE })
+}
+
+function Get-BlocksLinkId {  # BLOCKER BLOCKED — the link's id, '' when none
+    param([string]$Blocker, [string]$Blocked)
+    $l = Get-IssueLinks $Blocked
+    if ($script:LINKRC -ne 0) { return '' }
+    $hit = @($l | Where-Object { $_.PSObject.Properties['inwardIssue'] -and $_.inwardIssue.key -eq $Blocker } | Select-Object -First 1)
+    if ($hit.Count -gt 0) { return [string]$hit[0].id }
+    return ''
+}
+
+function Op-LinkAdd {
+    param([string]$Blocker, [string]$Blocked)
+    $id = Get-BlocksLinkId $Blocker $Blocked; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    if ($id) { return $EX_OK }
+    return (Invoke-Request POST '/issueLink' ('{"type":{"name":' + (JsonStr $LINK_TYPE) + '},"inwardIssue":{"key":' + (JsonStr $Blocker) + '},"outwardIssue":{"key":' + (JsonStr $Blocked) + '}}'))
+}
+
+function Op-LinkRemove {
+    param([string]$Blocker, [string]$Blocked)
+    $id = Get-BlocksLinkId $Blocker $Blocked; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    if (-not $id) { [Console]::Error.WriteLine("jira: no `"$LINK_TYPE`" link: $Blocker doesn't block $Blocked"); return $EX_NOTFOUND }
+    return (Invoke-Request DELETE "/issueLink/$id")
+}
+
+function Op-LinkList {
+    param([string]$Key)
+    $l = Get-IssueLinks $Key; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    $blocks = @($l | Where-Object { $_.PSObject.Properties['outwardIssue'] } | ForEach-Object { [string]$_.outwardIssue.key } | Sort-Object -CaseSensitive)
+    $by     = @($l | Where-Object { $_.PSObject.Properties['inwardIssue'] }  | ForEach-Object { [string]$_.inwardIssue.key }  | Sort-Object -CaseSensitive)
+    $arr = { param($xs) '[' + (@($xs | ForEach-Object { JsonStr $_ }) -join ',') + ']' }
+    [Console]::Out.WriteLine('{"key":' + (JsonStr $Key) + ',"blocks":' + (& $arr $blocks) + ',"blocked_by":' + (& $arr $by) + '}')
+    return $EX_OK
+}
+
 function Op-Raw {
     param([string]$Method, [string]$Path, [string]$Body)
     $rc = Invoke-Request $Method $Path $Body; if ($rc -ne 0) { return $rc }
@@ -511,6 +560,26 @@ switch ($group) {
             'attach' {
                 if ($rest2.Count -ne 2) { Usage }
                 Invoke-Ready; exit (Op-IssueAttach $rest2[0] $rest2[1])
+            }
+            'link' {
+                $sub   = if ($rest2.Count -ge 1) { $rest2[0] } else { '' }
+                $rest3 = @(if ($rest2.Count -gt 1) { $rest2[1..($rest2.Count - 1)] } else { @() })
+                switch ($sub) {
+                    'list' { if ($rest3.Count -ne 1) { Usage }; Invoke-Ready; exit (Op-LinkList $rest3[0]) }
+                    { $_ -in @('add', 'remove') } {
+                        if ($rest3.Count -ne 3) { Usage }
+                        $key = $rest3[0]
+                        switch ($rest3[1]) {
+                            '--blocks'     { $blocker = $key; $blocked = $rest3[2] }
+                            '--blocked-by' { $blocker = $rest3[2]; $blocked = $key }
+                            default        { Usage }
+                        }
+                        if ($blocker -eq $blocked) { Die $EX_USAGE "an issue can't block itself ($key)." }
+                        Invoke-Ready
+                        if ($sub -eq 'add') { exit (Op-LinkAdd $blocker $blocked) } else { exit (Op-LinkRemove $blocker $blocked) }
+                    }
+                    default { Usage }
+                }
             }
             default { Usage }
         }
