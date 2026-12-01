@@ -7,7 +7,8 @@
 # markdown table (`check | status | detail`, status OK / FAIL / WARN / INFO) and each FAIL row's remedy under it
 # (``- `<check>`: <remedy>``); exit non-zero when a row FAILs. Its `credentials` row (JSW-37) is where the project's
 # credentials come from, never a value: `project .jst/ (…)`, or `profile <name> (<file>) · via <how> · owners match
-# (<owners>)`; a FAIL (a partial set, a missing or open profile, an owner mismatch, no credentials) names the
+# (<owners>)`; a FAIL (a partial set, a missing or open profile, an owner mismatch, a credential key in the committed
+# team file (JSW-71), no credentials) names the
 # profile as `profile '<name>'` or by its file. Safe to run from the app only from JST-331 on (plugin f8f30ed): before
 # it, every run logged gh out and in with the project's PAT. The cases keep the title, the header, the credentials
 # row and its remedy: the other rows depend on the machine (Jira and GitHub are unreachable in the check).
@@ -63,4 +64,12 @@ exit=1
 |---|---|---|
 | credentials | FAIL | profile ~/.config/jira-sdlc/profiles/loose.env is open to group or others (mode 644) — refused |
 - `credentials`: chmod 600 ~/.config/jira-sdlc/profiles/loose.env, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== credentials-team-file
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| credentials | FAIL | the committed team file .jst/jira-sdlc-tools.env sets credential key(s) (GITHUB_PAT_TOKEN) — refused: that file is shared and must hold no secret |
+- `credentials`: delete them from .jst/jira-sdlc-tools.env, put the credentials in .jst/jira-sdlc-tools.local.env or a credential profile (JST_CREDENTIALS), and rotate any token that was committed — see skills/_shared/project-config.md § Credentials, then rerun /jira-sdlc:jira-task-executor.
 exit=1

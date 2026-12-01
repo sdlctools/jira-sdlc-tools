@@ -29,14 +29,12 @@
 . (Join-Path $PSScriptRoot '_jst_config.ps1')
 
 # Get-JstGhToken — GITHUB_PAT_TOKEN from the group's one source (parsed, never
-# sourced), one surrounding quote pair stripped; '' when unset or unresolved.
+# sourced; _jst_config.ps1 has already taken off a pair of quotes); '' when
+# unset or unresolved.
 function Get-JstGhToken {
     if (-not $script:JstCfgDir) { Initialize-JstConfig }   # dot-sourced: the caller's project
     $val = Get-JstCred 'GITHUB_PAT_TOKEN'
     if (-not $val) { return '' }
-    if ($val.Length -ge 2 -and (($val[0] -eq '"' -and $val[-1] -eq '"') -or ($val[0] -eq "'" -and $val[-1] -eq "'"))) {
-        $val = $val.Substring(1, $val.Length - 2)
-    }
     $val
 }
 

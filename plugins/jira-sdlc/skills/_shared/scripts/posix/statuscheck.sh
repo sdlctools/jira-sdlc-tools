@@ -445,10 +445,8 @@ else
     row gh_auth OK "GITHUB_PAT_TOKEN authenticates as $GH_LOGIN (GET /user, per request — gh's own login is never read or changed)"
   else
     GH_RC=$?
-    # cfg parses rather than sources the env file, so a quoted value keeps its
-    # quotes — strip one surrounding pair, as gh.sh does, before redacting it.
+    # The value gh.sh passed (the reader has taken off any quotes), redacted.
     GH_PAT=$(cfg GITHUB_PAT_TOKEN || true)
-    GH_PAT=${GH_PAT#\"}; GH_PAT=${GH_PAT%\"}; GH_PAT=${GH_PAT#\'}; GH_PAT=${GH_PAT%\'}
     ERR=$(cat "$GH_ERRF")
     [ -n "$GH_PAT" ] && ERR=${ERR//"$GH_PAT"/[REDACTED]}
     ERR=$(printf '%s' "$ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')

@@ -6,7 +6,9 @@
 # skills/_shared/project-config.md (§ Credentials) — this file is their code.
 #
 # Plain config — jst_cfg <NAME-PATTERN>:
-#   `NAME = value` lines, parsed, never sourced (the files hold secrets). The
+#   `NAME = value` lines, parsed, never sourced (the files hold secrets), one
+#   matching pair of surrounding quotes taken off (_jst_file_val: the one place
+#   that does it, so no caller strips its own). The
 #   last match in a file wins; .jst/jira-sdlc-tools.local.env (machine-specific,
 #   gitignored) overrides .jst/jira-sdlc-tools.env (team-shared, tracked).
 #   JIRA_ACCOUNT_URL is plain config: the site belongs to the project.
@@ -14,6 +16,8 @@
 # Credentials — jst_cred <KEY>, for the seven keys of the credential group:
 #   JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN} and GITHUB_PAT_TOKEN.
 #   They come from ONE source, decided per group, never per key (JSW-37):
+#     0. never the committed team file: a key of the group there is refused
+#        (an error naming it), not used and not skipped (JSW-71);
 #     1. the project's own .jst/ files, when they set any key of the group —
 #        then they must set all seven, and no profile is read;
 #     2. else the profile the project names (JST_CREDENTIALS, plain config);
@@ -51,12 +55,17 @@ jst_config_init() {
   _jst_cred_done=""
 }
 
-# _jst_file_val <file> <NAME-PATTERN> — the value of the last matching line.
+# _jst_file_val <file> <NAME-PATTERN> — the value of the last matching line,
+# with one matching pair of surrounding quotes taken off ("x" or 'x', never a
+# mixed pair). The one quote rule (JSW-71): every reader gets the same value, so
+# a quoted Jira token authenticates like a quoted PAT does. An empty value, or
+# an empty pair of quotes, is no value.
 _jst_file_val() {
   local v
   [ -f "$1" ] || return 1
   v=$(grep -E "^[[:space:]]*($2)[[:space:]]*=" "$1" 2>/dev/null \
       | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//')
+  case "$v" in \"*\"|\'*\') [ "${#v}" -ge 2 ] && v=${v:1:${#v}-2} ;; esac
   [ -n "$v" ] || return 1
   printf '%s' "$v"
 }
@@ -224,6 +233,18 @@ jst_cred_resolve() {
   _jst_cred_done=1
   JST_CRED_SOURCE=""; JST_CRED_ERR=""; JST_CRED_FIX=""; JST_CRED_WHERE=""
   JST_CRED_NAME=""; JST_CRED_FILE=""; JST_CRED_VIA=""; JST_CRED_OWNERS=""; JST_CRED_PROFILE_OWNERS=""
+
+  # 0. Never the committed team file (JSW-71): it is shared and secret-free, so a
+  #    key of the group there is refused, not used, whatever else is set.
+  for k in $JST_CRED_KEYS; do
+    _jst_file_val "$JST_CFG_DIR/$JST_TEAM_ENV_NAME" "$k" >/dev/null && set="$set $k"
+  done
+  if [ -n "$set" ]; then
+    JST_CRED_FILE="$JST_CFG_DIR/$JST_TEAM_ENV_NAME"; JST_CRED_WHERE=".jst/$JST_TEAM_ENV_NAME"
+    _jst_cred_fail "the committed team file .jst/$JST_TEAM_ENV_NAME sets credential key(s) (${set# }) — refused: that file is shared and must hold no secret" \
+      "delete them from .jst/$JST_TEAM_ENV_NAME, put the credentials in .jst/$JST_LOCAL_ENV_NAME or a credential profile (JST_CREDENTIALS), and rotate any token that was committed — see skills/_shared/project-config.md § Credentials"
+    return 1
+  fi
 
   # 1. The project's own .jst/ files: any key of the group makes them the source.
   for k in $JST_CRED_KEYS; do

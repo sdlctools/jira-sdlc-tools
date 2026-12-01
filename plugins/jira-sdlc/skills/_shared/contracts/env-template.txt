@@ -1,15 +1,22 @@
 # contract: env-template
 # kind: file
 # source: skills/_shared/templates/jira-sdlc-tools.local.env.example
-# parser: core/jst_config.py (local_template, local_env_state, write_local_env, LOCAL_KEYS)
+# parser: core/jst_config.py (local_template, template_placeholder, local_env_state, write_local_env, LOCAL_KEYS)
 # checked-by: scripts/check-contracts.sh
 # what: onboarding copies this template into a new project's .jst/ (a missing local env starts from it, its comments
-# explaining each key), and the Setup tab reads each key's placeholder from it to tell `set` from `placeholder`. The
-# case lists the keys whose placeholder the app reads; each has a `KEY=` line in the template (JIRA_ACCOUNT_URL,
-# also one of the app's local keys, is the team file's: only a comment here).
+# explaining each key), and the Setup tab reads each key's placeholder from it to tell `set` from `placeholder`. Two
+# cases, each a list of keys the app reads. `set`: a `KEY=` line holds the placeholder. `commented`: only a
+# commented `# KEY=` line holds it, and no line sets the key (JSW-71): the credential group ships commented out, so a
+# project made from the template runs on its credential profile, and JIRA_ACCOUNT_URL is the team file's. The app
+# reads a key's placeholder from its `KEY=` line, else from its `# KEY=` line, so a project whose local env still
+# holds an older template's placeholder reads `placeholder`, not `set`. The repo-root copy
+# (.jst/jira-sdlc-tools.local.env.example) is byte-identical.
 
-=== keys
+=== set
 WORKTREES_DIR
+
+=== commented
+JIRA_ACCOUNT_URL
 GITHUB_PAT_TOKEN
 JIRA_ASSIGNER_EMAIL
 JIRA_ASSIGNER_TOKEN
