@@ -843,6 +843,13 @@ jsw [--url URL] <command>
   story KEY read                             POST stories/KEY/read/ (sync): read the plan again
   story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan)
   story KEY start FEATURE                    POST stories/KEY/features/FEATURE/start/ (run): cut it, its executor run
+  epic list                                  GET projects/<slug>/epics/: every Epic, with done and left (JSW-76)
+  epic show KEY                              GET epics/KEY/: each kind with its state, done and left per kind and in all
+  epic add --summary S [--description-file F]
+                                             POST projects/<slug>/epics/ {summary, description?} (plan): a new Epic in
+                                             Jira, made by the app as the assigner
+  epic link|unlink KEY KIND TARGET           POST epics/KEY/links/ {kind, target, op: add|remove} (plan); KIND idea,
+                                             item, request, job (TARGET its id) or ref (a doc path or a URL)
   recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
                                              GET recap/ (as=markdown with --markdown: the text itself)
   lead instructions [--text]                 GET agent/lead/instructions/
@@ -864,6 +871,13 @@ jsw [--url URL] <command>
   job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
 ```
+
+- **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
+  issue is filed under it with `jira.sh issue edit --parent`, or by the assigner when the request names
+  `Epic: <KEY>`). The app links what Jira can't hold: ideas (their open questions count as decisions
+  left), backlog items, requests, jobs and refs, one epic per thing (linking it elsewhere moves it). A
+  request on an epic sends its assigner `Epic: <KEY>`; the items an epic's idea is promoted into, and
+  a request made of an epic's items, are on that epic. Writes are the `plan` scope's, as the backlog's.
 
 - **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
   records, with no model: the events with their authors (`mine` marks the session's

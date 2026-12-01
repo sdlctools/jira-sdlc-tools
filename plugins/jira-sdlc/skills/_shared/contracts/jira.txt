@@ -1,7 +1,7 @@
 # contract: jira
 # kind: script
 # source: skills/_shared/scripts/posix/jira.sh
-# parser: core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve)
+# parser: core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve), core/epics.py (parse_created)
 # checked-by: scripts/check-contracts.sh
 # what: `jira.sh --role <role> raw GET <path>`: the Jira sync, JSON on stdout. `issue view <KEY> --fields …` and
 # `issue comment list <KEY>`: an issue's review screen (JSW-17), the issue's and its comments' JSON (the app converts
@@ -13,7 +13,9 @@
 # semantic exit code: 1 transport, 2 usage, 3 auth (401), 4 not found (404), 5 validation (400), 6 forbidden (403),
 # 7 unexpected, 8 no such transition. `issue edit <KEY> --parent <EPIC>` / `--no-parent` (JSW-75): set or clear an
 # issue's epic (Jira's parent field; for a Story, Task or Bug it is its epic, never its story), nothing on stdout; both
-# at once is a usage error. Below, a fake curl answers as Jira does.
+# at once is a usage error. `issue create --project K --type Epic --summary S [--adf-file F]` (JSW-76): a new Epic made
+# from the app's epics, as JSW_REVIEW_ROLE; stdout is the new issue's key alone, which the app reads (core/epics.py,
+# parse_created). Below, a fake curl answers as Jira does.
 
 === raw-get
 {"issues":[],"isLast":true}
@@ -42,6 +44,10 @@ exit=0
 === epic-both
 stderr: jira: give --parent OR --no-parent, not both.
 exit=2
+
+=== issue-create
+XX-71
+exit=0
 
 === auth
 stderr: jira: HTTP 401 — unauthorized — token stale/invalid for role 'assigner': Client must be authenticated to access this resource.
