@@ -29,6 +29,11 @@
 #      lifts it, a git too old for merge-tree, and the gitlink case: a pointer
 #      both sides moved, a pause only when neither contains the other, and
 #      land's own fix (base_merged=).
+#   7. stories (JSW-72): plan (a fake curl answers as Jira does, with a fake gh)
+#      through every feature and story state, a cycle, and its errors; cut for a
+#      story's branch, a ready feature and the story's worktree, and its
+#      refusals; the story base: a feature's member PRs target the story's
+#      branch, and provision --add grows the story into a member.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -292,7 +297,7 @@ setmembers "$LAB/single" "app"
 golden "invalid: no .gitmodules" "$LAB/single" strategy \
   "strategy=submodules\nroot=<LAB>/single\nmembers=\npinned=\nerror=JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project\nexit=2"
 setmembers "$LAB/single" ""
-golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check\nexit=2"
+golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut\nexit=2"
 golden "usage: outside a repo" "$LAB/norepo" strategy "repos: not inside a git repository\nexit=2"
 setmembers "$M" "app server"
 
@@ -547,17 +552,6 @@ clearfgh; echo "gh: HTTP 502" > "$FGH/prs/$(K app "$B").error"
 both4 "gate: stop — PRs unknown" "$W" \
   "$(G stop "PRs unknown for: app — gh failed; unknown is not none" unknown unknown)\nunknown=prs\n$(T "$NP" "app\tacme/app\t-\terror\t-\t-" "$NS")" gate
 cr repos-gate stop-unknown-prs rpc "$W" gate
-# --multistep stops only once a member takes part; workspace-only multistep reads as one repo (JST-329).
-MS="multistep issues (Jira sub-tasks) across member repos aren't supported yet — review the sub-task PRs by hand"
-clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
-both4 "gate --multistep: stop — a member PR" "$W" "$(G stop "$MS" none open)\n$(T "$NP" "$OA" "$NS")" gate --multistep
-clearfgh; touch "$FGH/branches/$(K server "$B")"; echo 2 > "$FGH/ahead/$(K server "$B")"
-both4 "gate --multistep: stop — a member pushed, no PR" "$W" "$(G stop "$MS" none none)\n$(T "$NP" "$NA" "$NS")" gate --multistep
-clearfgh
-both4 "gate --multistep: workspace-only, no parent PR yet" "$W" "$(G none "no PR on $B in any repo" none none)\n$(T "$NP" "$NA" "$NS")" gate --multistep
-setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
-both4 "gate --multistep: workspace-only, the parent PR open" "$W" "$(G review "PR #99 open" open none)\n$(T "$OP" "$NA" "$NS")" gate --multistep
-
 # gate on a single repo: today's single-step phase check
 SO="$LAB/solo"; git clone -q git@github.com:acme/solo.git "$SO"; mkdir -p "$SO/.jst"
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SO/.jst/jira-sdlc-tools.env"
@@ -939,7 +933,9 @@ for port in sh ${PORTS:+ps}; do
     "$(printf 'phase=stop\nunknown=conflicts')"
   cr repos-gate stop-unknown-conflicts rpc "$W3" gate
   RP_PRE=""
-  is "  …and a stop that is a decision says nothing of the kind$sfx" "$(rp $port "$W3" gate --multistep | grep -c '^unknown=')" "0"
+  setprn "$ns" app "$C3" "26\tCLOSED\tdevelopment\thttps://github.com/$ns/app/pull/26"
+  is "  …and a stop that is a decision says nothing of the kind$sfx" "$(rp $port "$W3" gate | grep -c '^unknown=')" "0"
+  setprn "$ns" app "$C3" "26\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/26"
   # JSW-36: one migration number under two names, one per side. Git merges it clean; Django's migrate doesn't.
   mig() { # mig <branch> <file…> — a root branch, and app's branch off origin/development adding to each file, pushed
     local b="$1" f; shift; git -C "$MN" branch "$b"; git -C "$MN" push -q origin "$b"
@@ -1017,6 +1013,191 @@ for port in sh ${PORTS:+ps}; do
   else OUT=$(cd "$WL" && pwsh -NoProfile -File "$REPOS_PS" gate --against x 2>&1; echo "exit=$?"); fi
   is "usage: --against belongs to conflicts$sfx" "$OUT" \
     "$(printf 'repos: --against is for conflicts only\nexit=2')"
+done
+
+# --- 7. stories: plan, cut and the story base (JSW-72) ------------------------------
+echo "repos.sh — stories: plan, cut and the story base (fake Jira, fake gh, real git)"
+
+# jira.sh with a fake curl: issue view <KEY> answers $FJ/<KEY>.json, any other key 404s.
+export XDG_CACHE_HOME="$LAB/cache"; mkdir -p "$XDG_CACHE_HOME/jira-sdlc"
+printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
+FJ="$LAB/fj"; mkdir -p "$FJ"; export FJ
+cat > "$LAB/bin4/curl" <<'CURL'
+#!/usr/bin/env bash
+out=/dev/null url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -X|-u|-H|-w|--data|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+k=${url#*/rest/api/3/issue/}; k=${k%%\?*}
+if [ -f "$FJ/$k.json" ]; then cat "$FJ/$k.json" > "$out"; printf 200
+else printf '{"errorMessages":["Issue does not exist or you do not have permission to see it."]}' > "$out"; printf 404; fi
+CURL
+chmod +x "$LAB/bin4/curl"
+# The win/ port reads Jira through jira.ps1, which speaks HTTPS to Atlassian's host: JST_JIRA_PS points it at this
+# fake instead, answering as jira.sh over the fake curl does (repos.sh ignores it).
+cat > "$LAB/fake-jira.ps1" <<'FJPS'
+$k = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq 'view') { $k = [string]$args[$i + 1] } }
+$f = Join-Path $env:FJ "$k.json"
+if (Test-Path -LiteralPath $f) { [Console]::Out.Write((Get-Content -LiteralPath $f -Raw)); exit 0 }
+[Console]::Error.WriteLine('jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): ["Issue does not exist or you do not have permission to see it."]')
+exit 4
+FJPS
+export JST_JIRA_PS="$LAB/fake-jira.ps1"
+jstory() { # jstory <key> <summary> <feature…> — a story as issue view answers it
+  local k="$1" t="$2" f subs=""; shift 2
+  for f; do subs="${subs:+$subs,}{\"key\":\"$f\"}"; done
+  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Story"},"subtasks":[%s]}}' "$k" "$t" "$subs" > "$FJ/$k.json"
+}
+jfeat() { # jfeat <key> <story> <summary> <last verdict: approved|changes|-> <blocker…>
+  local k="$1" st="$2" t="$3" v="$4" b links="" c=""; shift 4
+  for b; do links="${links:+$links,}{\"id\":\"1\",\"type\":{\"name\":\"Blocks\"},\"inwardIssue\":{\"key\":\"$b\"}}"; done
+  para() { printf '{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"%s"}]}]}}' "$1"; }
+  case "$v" in
+    approved) c="$(para 'CHANGES REQUESTED — an earlier run'),$(para 'APPROVED — every dimension passes')" ;;
+    changes)  c="$(para 'APPROVED — an earlier run'),$(para 'CHANGES REQUESTED — two findings')" ;;
+    *)        c="$(para 'Task memory (jira-task-executor)')" ;;
+  esac
+  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Subtask"},"parent":{"key":"%s"},"issuelinks":[%s],"comment":{"comments":[%s]}}}' \
+    "$k" "$t" "$st" "$links" "$c" > "$FJ/$k.json"
+}
+jstory XX-40 "The story!" XX-41 XX-42 XX-43 XX-44
+jfeat XX-41 XX-40 "First piece" -
+jfeat XX-42 XX-40 "Second, after the first" - XX-41
+jfeat XX-43 XX-40 "Third piece" approved
+jfeat XX-44 XX-40 "Last piece" - XX-42 XX-43
+jstory XX-50 "A loop" XX-51 XX-52
+jfeat XX-51 XX-50 "One" - XX-52
+jfeat XX-52 XX-50 "Two" changes XX-51
+jstory XX-60 "Members story" XX-61 XX-62
+jfeat XX-61 XX-60 "App piece" -
+jfeat XX-62 XX-60 "Server piece" - XX-61
+
+mk7() { # mk7 <ns> [members] — $LAB/<ns>/main: a project on GitHub owner <ns> (members: app and server), WORKTREES_DIR $LAB/<ns>/wt
+  local ns="$1" r="$LAB/$1/remotes" n
+  mkdir -p "$r" "$LAB/$ns/wt"
+  for n in parent app server; do git config --global "url.$r/$n.git.insteadOf" "git@github.com:$ns/$n.git"; done
+  mkrepo "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
+  git clone -q "git@github.com:$ns/parent.git" "$LAB/$ns/main"; mkdir -p "$LAB/$ns/main/.jst"
+  printf 'PROJECT-KEY=XX\nDEFAULT_BASE_BRANCH=development\nWORKTREES_DIR=%s\nJIRA_ACCOUNT_URL=example.atlassian.net\n' "$LAB/$ns/wt" > "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
+  printf 'jira-sdlc-tools.local.env\n' > "$LAB/$ns/main/.jst/.gitignore"
+  if [ -n "${2:-}" ]; then
+    printf 'JST_MEMBERS = app server\n' >> "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
+    mkremote "$r" app; mkremote "$r" server
+    git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/app.git" app
+    git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/server.git" server
+  fi
+  git -C "$LAB/$ns/main" add .jst; git -C "$LAB/$ns/main" commit -qm jst; git -C "$LAB/$ns/main" push -q origin development
+}
+for port in sh ${PORTS:+ps}; do
+  ns="st-$port"; mk7 "$ns"; SM="$LAB/$ns/main"; WT="$LAB/$ns/wt"; WTN="<LAB>/$ns/wt"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
+  SB=feature/XX-40-the-story; ST="https://github.com/$ns/story"
+  pr() { setprn "$ns" parent "$1" "$2"; }   # pr <branch> <rows> — the root's PRs from <branch>
+  is "plan: usage — --role is required$sfx" "$(rp $port "$SM" plan XX-40)" "exit=2"
+  is "plan: usage — a key is required$sfx" "$(rp $port "$SM" plan --role reviewer)" "exit=2"
+  both4p() { is "$1$sfx" "$(rp $port "$SM" "${@:3}")" "$(printf '%b' "$2")"; }
+  both4p "plan: no story branch yet — every root ready, the rest blocked" \
+    "story=XX-40\nbranch=-\nXX-41 ready no branch yet: repos.sh cut XX-41\nXX-42 blocked by XX-41\nXX-43 ready no branch yet: repos.sh cut XX-43\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting no branch on origin yet: repos.sh cut XX-40\nexit=0" \
+    plan XX-40 --role reviewer
+  cr repos-plan no-branch rpc "$SM" plan XX-40 --role reviewer
+  both4p "cut: a feature waits for its story's branch" \
+    "error=the story XX-40 has no branch on origin yet — repos.sh cut XX-40 cuts it\nexit=1" cut XX-41 --role assigner
+  both4p "cut: the story's branch, from origin/development" \
+    "cut=XX-40\nbranch=$SB\nbase=development\nworktree=\nmembers=\nexit=0" cut XX-40 --role assigner
+  is "  …pushed, its parentbranch set$sfx" "$(git -C "$SM" ls-remote --heads origin "$SB" | wc -l | tr -d ' ') $(git -C "$SM" config "branch.$SB.parentbranch")" "1 development"
+  both4p "cut: the story again — no worktree while it collects" \
+    "error=XX-40 is collecting (0 of 4 features merged) — its worktree comes once every feature has merged\nexit=1" cut XX-40 --role assigner
+  both4p "cut: a blocked feature is refused" "error=XX-42 is blocked by XX-41 — cut it once they merge\nexit=1" cut XX-42 --role assigner
+  both4p "cut: a ready feature — branch from the story's, worktree" \
+    "cut=XX-41\nbranch=feature/XX-41-first-piece\nbase=$SB\nworktree=$WTN/worktree-XX-41\nmembers=\nexit=0" cut XX-41 --role assigner
+  is "  …its worktree is on it, cut from the story's tip, parentbranch the story's$sfx" \
+    "$(git -C "$WT/worktree-XX-41" branch --show-current) $(git -C "$WT/worktree-XX-41" rev-parse HEAD) $(git -C "$SM" config branch.feature/XX-41-first-piece.parentbranch)" \
+    "feature/XX-41-first-piece $(git -C "$SM" rev-parse "origin/$SB") $SB"
+  both4p "cut: again — idempotent, the same worktree" \
+    "cut=XX-41\nbranch=feature/XX-41-first-piece\nbase=$SB\nworktree=$WTN/worktree-XX-41\nmembers=\nexit=0" cut XX-41 --role assigner
+  rp $port "$SM" cut XX-43 --role assigner >/dev/null
+  pr feature/XX-41-first-piece "1\tMERGED\t$SB\t$ST/pull/1"
+  pr feature/XX-43-third-piece "3\tOPEN\t$SB\t$ST/pull/3"
+  both4p "plan: merged, ready, approved (open, last verdict APPROVED), blocked; the story collects" \
+    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 ready no branch yet: repos.sh cut XX-42\nXX-43 approved $ns/parent#3 open; the last verdict APPROVED\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting 1 of 4 features merged\nexit=0" \
+    plan XX-40 --role reviewer
+  cr repos-plan collecting rpc "$SM" plan XX-40 --role reviewer
+  pr feature/XX-43-third-piece "3\tOPEN\tdevelopment\t$ST/pull/3"
+  is "plan: a feature PR off the story's branch is in-progress, saying so$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-43')" \
+    "XX-43 in-progress $ns/parent#3 targets 'development', but its base is '$SB'"
+  echo "gh: HTTP 502" > "$FGH/prs/${ns}_parent@feature%XX-43-third-piece.error"
+  both4p "plan: gh failing is unknown, exit 4" \
+    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 ready no branch yet: repos.sh cut XX-42\nXX-43 unknown $ns/parent: gh: HTTP 502\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting 1 of 4 features merged\nexit=4" \
+    plan XX-40 --role reviewer
+  cr repos-plan unknown rpc "$SM" plan XX-40 --role reviewer
+  rm "$FGH/prs/${ns}_parent@feature%XX-43-third-piece.error"
+  rp $port "$SM" cut XX-42 --role assigner >/dev/null
+  pr feature/XX-42-second-after-the-first "2\tOPEN\t$SB\t$ST/pull/2"
+  is "plan: an open PR with no verdict is in-review$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-42')" "XX-42 in-review $ns/parent#2 open"
+  pr feature/XX-42-second-after-the-first "2\tMERGED\t$SB\t$ST/pull/2"; pr feature/XX-43-third-piece "3\tMERGED\t$SB\t$ST/pull/3"
+  is "plan: a branch with no PR is in-progress$sfx" "$(rp $port "$SM" cut XX-44 --role assigner >/dev/null; rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-44')" \
+    "XX-44 in-progress feature/XX-44-last-piece, no PR yet"
+  pr feature/XX-44-last-piece "4\tMERGED\t$SB\t$ST/pull/4"
+  both4p "plan: every feature merged — the story's QA" \
+    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 merged $ns/parent#2 merged into $SB\nXX-43 merged $ns/parent#3 merged into $SB\nXX-44 merged $ns/parent#4 merged into $SB\nXX-40 qa every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut XX-40)\nexit=0" \
+    plan XX-40 --role reviewer
+  cr repos-plan qa rpc "$SM" plan XX-40 --role reviewer
+  both4p "cut: a merged feature is refused" "error=XX-41 is merged into $SB — nothing to cut\nexit=1" cut XX-41 --role assigner
+  both4p "cut: the story's worktree, once every feature merged" \
+    "cut=XX-40\nbranch=$SB\nbase=development\nworktree=$WTN/worktree-XX-40\nmembers=\nexit=0" cut XX-40 --role assigner
+  pr "$SB" "9\tOPEN\tdevelopment\t$ST/pull/9"
+  is "plan: the story's PR open — landing$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 landing %s/parent#9 open\nexit=0' "$ns")"
+  cr repos-plan landing rpc "$SM" plan XX-40 --role reviewer
+  pr "$SB" "9\tMERGED\tdevelopment\t$ST/pull/9"
+  is "plan: its PR merged — merged$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 merged %s/parent#9 merged into development\nexit=0' "$ns")"
+  cr repos-plan merged rpc "$SM" plan XX-40 --role reviewer
+  both4p "cut: a merged story is refused" "error=XX-40 is merged — nothing to cut\nexit=1" cut XX-40 --role assigner
+  both4p "plan: a cycle blocks both, and says so" \
+    "story=XX-50\nbranch=-\nXX-51 blocked by XX-52 — a cycle: remove one of its links\nXX-52 blocked by XX-51 — a cycle: remove one of its links\nXX-50 collecting no branch on origin yet: repos.sh cut XX-50\nexit=0" \
+    plan XX-50 --role reviewer
+  cr repos-plan cycle rpc "$SM" plan XX-50 --role reviewer
+  both4p "plan: a feature is not a story" "error=XX-41 is a feature of XX-40 — plan the story: repos.sh plan XX-40\nexit=1" plan XX-41 --role reviewer
+  cr repos-plan feature rpc "$SM" plan XX-41 --role reviewer
+  both4p "plan: Jira can't read the story — unknown, exit 4" \
+    "error=Jira can't read XX-404: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): [\"Issue does not exist or you do not have permission to see it.\"]\nexit=4" \
+    plan XX-404 --role reviewer
+  cr repos-plan jira-error rpc "$SM" plan XX-404 --role reviewer
+done
+
+# The story base with members: the story's branch in the root and in app, a feature cut with app, its
+# member PRs targeting the story's branch, and the story growing into server.
+for port in sh ${PORTS:+ps}; do
+  ns="sm-$port"; mk7 "$ns" members; SM="$LAB/$ns/main"; WT="$LAB/$ns/wt"; WTN="<LAB>/$ns/wt"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
+  SB=feature/XX-60-members-story; F=feature/XX-61-app-piece
+  is "cut: a story with --add app — its branch in the root and in app$sfx" "$(rp $port "$SM" cut XX-60 --role assigner --add app)" \
+    "$(printf 'cut=XX-60\nbranch=%s\nbase=development\nworktree=\nmembers=app\nexit=0' "$SB")"
+  is "  …on app's origin, from app's base, and not on server's$sfx" \
+    "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" "$SB" | cut -f1) $(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" | wc -l | tr -d ' ')" \
+    "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" development | cut -f1) 0"
+  is "  …the main checkout's members didn't move$sfx" "$(git -C "$SM/app" branch --show-current)" development
+  is "cut: a feature — provisioned with the story's members$sfx" "$(rp $port "$SM" cut XX-61 --role assigner)" \
+    "$(printf 'cut=XX-61\nbranch=%s\nbase=%s\nworktree=%s\nmembers=app\nexit=0' "$F" "$SB" "$WTN/worktree-XX-61")"
+  W61="$WT/worktree-XX-61"
+  is "  …app is on the feature's branch, cut from its story branch, parentbranch the story's$sfx" \
+    "$(git -C "$W61/app" branch --show-current) $(git -C "$W61/app" config "branch.$F.parentbranch")" "$F $SB"
+  setprn "$ns" app "$F" "5\tOPEN\t$SB\thttps://github.com/$ns/app/pull/5"
+  is "gate: the feature's member PR targets the story's branch — review, not off its base$sfx" "$(rp $port "$W61" gate | sed -n '1,2p')" \
+    "$(printf 'phase=review\nreason=member PRs open: app')"
+  is "  …and with --base naming the story's branch, the same$sfx" "$(rp $port "$W61" gate --base "$SB" | sed -n 1p)" "phase=review"
+  echo w > "$W61/app/w.txt"; git -C "$W61/app" add w.txt; git -C "$W61/app" commit -qm "XX-61 work"
+  is "sync: merges the story's branch, not development$sfx" "$(rp $port "$W61" sync)" "$(printf 'synced=app\nexit=0')"
+  is "provision --add server: the story grows into server first$sfx" "$(rp $port "$W61" provision --add server)" \
+    "$(printf 'provisioned=app server\npinned=\nexit=0')"
+  is "  …server's origin has the story's branch (from its base) and the feature's$sfx" \
+    "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
+  setprn "$ns" app "$F" "5\tMERGED\t$SB\thttps://github.com/$ns/app/pull/5"
+  is "plan: member PRs merged, the landing still ahead — approved$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer)" \
+    "$(printf 'story=XX-60\nbranch=%s\nXX-61 approved member PRs merged (%s/app#5); land them into %s (repos.sh land)\nXX-62 blocked by XX-61\nXX-60 collecting 0 of 2 features merged\nexit=0' "$SB" "$ns" "$SB")"
+  [ "$port" = sh ] && cr repos-plan members-land rpc "$SM" plan XX-60 --role reviewer
+  setprn "$ns" parent "$F" "7\tOPEN\t$SB\thttps://github.com/$ns/parent/pull/7"
+  is "plan: …the landing PR open — still approved$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | grep '^XX-61')" \
+    "XX-61 approved member PRs merged ($ns/app#5); the landing PR $ns/parent#7 into $SB is open"
+  setprn "$ns" parent "$F" "7\tMERGED\t$SB\thttps://github.com/$ns/parent/pull/7"
+  is "plan: …the landing PR merged — merged, and its dependent ready$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | sed -n '3,4p')" \
+    "$(printf 'XX-61 merged %s/app#5, %s/parent#7 merged into %s\nXX-62 ready no branch yet: repos.sh cut XX-62' "$ns" "$ns" "$SB")"
+  is "cut: --add is for a story's branch only$sfx" "$(rp $port "$SM" cut XX-62 --role assigner --add server)" "exit=2"
 done
 
 unset GIT_CONFIG_GLOBAL
