@@ -7,7 +7,8 @@
 # rationale (skills/_shared/project-config.md § Credentials); keep the two in
 # step. In short: plain keys local over team; the credential group (the three
 # Jira role pairs and GITHUB_PAT_TOKEN) from ONE source — the project's own
-# .jst/ when it sets any key of it (then all seven), else the profile named by
+# .jst/ when it sets any key of it (then all seven; never the committed team
+# file, where a key of it is refused: JSW-71), else the profile named by
 # JST_CREDENTIALS, else the machine default, else an error. A profile lives in
 # %APPDATA%\jira-sdlc\profiles\<name>.env on Windows ($XDG_CONFIG_HOME or
 # ~/.config elsewhere) and is used only when its PROFILE_GITHUB_OWNERS covers
@@ -46,13 +47,18 @@ function Initialize-JstConfig {
     $script:JstCredVals = @{}
 }
 
-# Get-JstFileVal <file> <NAME-PATTERN> — the value of the last matching line, or $null.
+# Get-JstFileVal <file> <NAME-PATTERN> — the value of the last matching line, one
+# matching pair of surrounding quotes taken off ("x" or 'x', never a mixed pair),
+# or $null. The one quote rule (JSW-71), as _jst_file_val has it.
 function Get-JstFileVal {
     param([string]$File, [string]$Pattern)
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $null }
     $val = $null
     foreach ($line in Get-Content -LiteralPath $File) {
         if ($line -match "^\s*($Pattern)\s*=(.*)$") { $val = $Matches[$Matches.Count - 1].Trim() }
+    }
+    if ($val -and $val.Length -ge 2 -and (($val[0] -eq '"' -and $val[-1] -eq '"') -or ($val[0] -eq "'" -and $val[-1] -eq "'"))) {
+        $val = $val.Substring(1, $val.Length - 2)
     }
     if ($val) { return $val }
     return $null
@@ -224,6 +230,15 @@ function Resolve-JstCred {
     $script:JstCredVals = @{}
     $le = $script:JstLocalEnvName; $te = $script:JstTeamEnvName
     $cfgHome = Get-JstTilde (Get-JstConfigHome)
+
+    # 0. Never the committed team file (JSW-71): a key of the group there is refused.
+    $team = @($script:JstCredKeys | Where-Object { Get-JstFileVal "$($script:JstCfgDir)/$te" $_ })
+    if ($team.Count -gt 0) {
+        $script:JstCred.File = "$($script:JstCfgDir)/$te"
+        $script:JstCred.Where = ".jst/$te"
+        return (Set-JstCredFail "the committed team file .jst/$te sets credential key(s) ($($team -join ' ')) — refused: that file is shared and must hold no secret" `
+            "delete them from .jst/$te, put the credentials in .jst/$le or a credential profile (JST_CREDENTIALS), and rotate any token that was committed — see skills/_shared/project-config.md § Credentials")
+    }
 
     $set = @(); $missing = @(); $vals = @{}
     foreach ($k in $script:JstCredKeys) {
