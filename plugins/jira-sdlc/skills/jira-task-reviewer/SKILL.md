@@ -129,13 +129,17 @@ don't exist yet.
   `../_shared/jira-api-reference.md` §10 — resolve there rather than here if the
   two ever disagree).
 
-- **Resolve `<BASE_BRANCH>`** with §13's resolver, passing
-  `fields.parent.key` (empty for a top-level issue — the only case where the
-  env default is reachable):
+- **`<PARENT_KEY>`** is `fields.parent.key` when `fields.issuetype.subtask` is
+  `true`, else empty: a Story, Task or Bug's parent is its epic, never its
+  story or base (§10 *What a parent means*).
+
+- **Resolve `<BASE_BRANCH>`** with §13's resolver, passing `<PARENT_KEY>`
+  (empty for a top-level issue — the only case where the env default is
+  reachable):
 
   ```bash
   S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/pr_base.ps1 on Windows
-  OUT=$(bash "$S/pr_base.sh" --role reviewer --parent-key "<fields.parent.key, empty when none>"); RC=$?
+  OUT=$(bash "$S/pr_base.sh" --role reviewer --parent-key "<PARENT_KEY>"); RC=$?
   BASE_BRANCH=$(printf '%s\n' "$OUT" | sed -n 's/^base=//p')
   printf '%s\nBASE_BRANCH=%s (rc=%s)\n' "$OUT" "$BASE_BRANCH" "$RC"
   ```
@@ -152,8 +156,8 @@ don't exist yet.
 
   | `<RUN-KEY>` | means | walk |
   | -- | -- | -- |
-  | no `parent`, no `subtasks` | a single issue | phase check → 3 → 4 *(or 5)* → 6 → 7 |
-  | has a `parent` | a **feature** of the story `<fields.parent.key>`; `<BASE_BRANCH>` is the story's branch | read `../_shared/stories.md` § *Reviewing*; then as a single issue, plus that section's steps once the phase is `merged` |
+  | no `<PARENT_KEY>` (an epic's or none), no `subtasks` | a single issue | phase check → 3 → 4 *(or 5)* → 6 → 7 |
+  | a `<PARENT_KEY>` | a **feature** of the story `<PARENT_KEY>`; `<BASE_BRANCH>` is the story's branch | read `../_shared/stories.md` § *Reviewing*; then as a single issue, plus that section's steps once the phase is `merged` |
   | has `subtasks` | the **story** itself | read `../_shared/stories.md` § *Reviewing* and run `repos.sh plan <RUN-KEY> --role reviewer` first: `collecting` → report and stop as it says; `qa` → open the story's PRs as it says, then as a single issue; `landing` / `merged` → as a single issue |
 
 ### Reading PRs — `repos.sh`, never a hand-typed `gh pr list`

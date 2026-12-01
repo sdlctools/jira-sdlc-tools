@@ -13,9 +13,12 @@
 #                       is <PARENT-BRANCH> — not the base. Branch config lives
 #                       in the shared .git/config, so this works from any
 #                       worktree. Defaults to the current branch.
-#         --parent-key  the leaf's fields.parent.key from the issue fetch (§10).
-#                       Absent/empty means a top-level issue, which is the only
-#                       thing that makes the env default reachable.
+#         --parent-key  the leaf's fields.parent.key from the issue fetch (§10),
+#                       a sub-task's only. Absent/empty means a top-level issue,
+#                       which is the only thing that makes the env default
+#                       reachable. An Epic parent is the issue's epic, never its
+#                       base (JSW-75): source 3 first asks Jira whether the issue
+#                       is a sub-task, and when it isn't, drops the key.
 #         ISSUE-KEY     defaults to the key derived from --branch (or, absent
 #                       that, the current branch): feature/<KEY>-<slug> /
 #                       hotfix/<KEY>-<slug>, as statuscheck.sh and
@@ -100,6 +103,17 @@ PR_BASE=$(printf '%s' "$COMMENTS" \
 if [ -n "$PR_BASE" ]; then emit "$PR_BASE" jira-comment; exit 0; fi
 
 # --- 3. parent-branch search — a leaf that HAS a parent, i.e. a sub-task -----
+# Only a sub-task's parent is its story (§10): a Story, Task or Bug filed under an
+# Epic has the epic as its parent, which is never a base (JSW-75). Jira says which
+# the issue is; when it can't be read, the key stands (the search stops and asks).
+if [ -n "$PARENT_KEY" ]; then
+  SUBTASK=$(bash "$JIRA_SH" --role "$ROLE" issue view "$KEY" --fields issuetype 2>/dev/null \
+    | jq -r '.fields.issuetype.subtask | if . == null then empty else tostring end' 2>/dev/null)
+  if [ "$SUBTASK" = false ]; then
+    warn "pr_base: $KEY isn't a sub-task — $PARENT_KEY is its epic, not its base; resolving it as a top-level issue."
+    PARENT_KEY=""
+  fi
+fi
 # Normalize before counting, or one branch reads as several and looks "ambiguous":
 # strip BOTH markers `git branch -a` emits — `*` (checked out here) and `+`
 # (checked out in another linked worktree, the normal state of a parent branch

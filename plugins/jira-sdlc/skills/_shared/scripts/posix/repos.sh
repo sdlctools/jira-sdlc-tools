@@ -151,7 +151,7 @@
 #             exist) or merged (its root PR merged), or unknown. Only "Blocks"
 #             links between the story's own features are edges.
 #   cut       bring a story node to what plan says is due (JSW-72), from any
-#             checkout of the project. <KEY> a feature: cut its branch from
+#             checkout of the project. <KEY> a feature (a sub-task; a Story, Task or Bug under an Epic is no feature, JSW-75): cut its branch from
 #             origin/<story branch> (pushed), set its parentbranch, add its
 #             worktree (<WORKTREES_DIR>/worktree-<KEY>) and provision it with
 #             the members the story's branch is on; refused while plan says
@@ -1250,11 +1250,14 @@ EOF
 # A story is a Jira Story; its features are its Sub-tasks; "B depends on A" is a "Blocks" link,
 # A blocks B. Jira is read through jira.sh with --role (it has no default credential); PRs with the
 # one rule for reading them (pr_rows: --head, every state, an empty answer asked twice).
+# An issue's story is its parent only when the issue is a sub-task (STORY_OF_JQ, jira-api-reference.md
+# §10): a Story, Task or Bug under an Epic has the epic as its parent, its epic, never its story (JSW-75).
 
 JIRA_SH="$SC_DIR/jira.sh"
 VERDICT_JQ='[.fields.comment.comments[]? | [.body.content[0].content[]?.text // empty] | join("")
              | sub("^[#*_ ]+"; "") | select(startswith("APPROVED — ") or startswith("CHANGES REQUESTED — "))]
             | last // "" | if startswith("APPROVED") then "approved" elif . == "" then "-" else "changes" end'
+STORY_OF_JQ='if .fields.issuetype.subtask == true then .fields.parent.key // empty else empty end'
 
 jira_read() {   # jira_read <args…> — jira.sh as --role; its stderr's first line in $ERRF on failure
   bash "$JIRA_SH" --role "$OPT_ROLE" "$@" 2>"$ERRF"
@@ -1376,7 +1379,7 @@ plan_compute() {
   declare -A FBL FVD FST FRS
   js=$(jira_read issue view "$story" --fields summary,issuetype,parent,subtasks) \
     || { PLAN_ERR="Jira can't read $story: $(awk 'NF{print; exit}' "$ERRF")"; PLAN_RC=4; return; }
-  parent=$(printf '%s' "$js" | jq -r '.fields.parent.key // empty')
+  parent=$(printf '%s' "$js" | jq -r "$STORY_OF_JQ")
   [ -z "$parent" ] || { PLAN_ERR="$story is a feature of $parent — plan the story: repos.sh plan $parent"; PLAN_RC=1; return; }
   feats=$(printf '%s' "$js" | jq -r '.fields.subtasks[]?.key')
   for f in $feats; do
@@ -1493,9 +1496,9 @@ member_has() {
 v_cut() {
   local js summary parent set mem repo slug base role line state reason b sb heads wt members="" added="" a fbase
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  js=$(jira_read issue view "$OPT_KEY" --fields summary,parent) || { printf 'error=Jira can'"'"'t read %s: %s\n' "$OPT_KEY" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4; }
+  js=$(jira_read issue view "$OPT_KEY" --fields summary,issuetype,parent) || { printf 'error=Jira can'"'"'t read %s: %s\n' "$OPT_KEY" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4; }
   summary=$(printf '%s' "$js" | jq -r '.fields.summary // ""')
-  parent=$(printf '%s' "$js" | jq -r '.fields.parent.key // empty')
+  parent=$(printf '%s' "$js" | jq -r "$STORY_OF_JQ")
 
   mem=$(members_of "$set")
   if [ -n "$parent" ]; then   # a feature

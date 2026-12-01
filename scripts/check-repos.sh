@@ -1041,10 +1041,11 @@ if (Test-Path -LiteralPath $f) { [Console]::Out.Write((Get-Content -LiteralPath 
 exit 4
 FJPS
 export JST_JIRA_PS="$LAB/fake-jira.ps1"
-jstory() { # jstory <key> <summary> <feature…> — a story as issue view answers it
-  local k="$1" t="$2" f subs=""; shift 2
+jstory() { # jstory <key> <summary> <feature…> — a story as issue view answers it; EPIC=<key> files it under an epic
+  local k="$1" t="$2" f subs="" p=""; shift 2
   for f; do subs="${subs:+$subs,}{\"key\":\"$f\"}"; done
-  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Story"},"subtasks":[%s]}}' "$k" "$t" "$subs" > "$FJ/$k.json"
+  [ -z "${EPIC:-}" ] || p=",\"parent\":{\"key\":\"$EPIC\",\"fields\":{\"issuetype\":{\"name\":\"Epic\",\"subtask\":false,\"hierarchyLevel\":1}}}"
+  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Story","subtask":false,"hierarchyLevel":0}%s,"subtasks":[%s]}}' "$k" "$t" "$p" "$subs" > "$FJ/$k.json"
 }
 jfeat() { # jfeat <key> <story> <summary> <last verdict: approved|changes|-> <blocker…>
   local k="$1" st="$2" t="$3" v="$4" b links="" c=""; shift 4
@@ -1055,7 +1056,7 @@ jfeat() { # jfeat <key> <story> <summary> <last verdict: approved|changes|-> <bl
     changes)  c="$(para 'APPROVED — an earlier run'),$(para 'CHANGES REQUESTED — two findings')" ;;
     *)        c="$(para 'Task memory (jira-task-executor)')" ;;
   esac
-  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Subtask"},"parent":{"key":"%s"},"issuelinks":[%s],"comment":{"comments":[%s]}}}' \
+  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Subtask","subtask":true,"hierarchyLevel":-1},"parent":{"key":"%s"},"issuelinks":[%s],"comment":{"comments":[%s]}}}' \
     "$k" "$t" "$st" "$links" "$c" > "$FJ/$k.json"
 }
 jstory XX-40 "The story!" XX-41 XX-42 XX-43 XX-44
@@ -1067,6 +1068,9 @@ jstory XX-50 "A loop" XX-51 XX-52
 jfeat XX-51 XX-50 "One" - XX-52
 jfeat XX-52 XX-50 "Two" changes XX-51
 jstory XX-60 "Members story" XX-61 XX-62
+# A story under an Epic (JSW-75): the epic is its Jira parent, never its story.
+EPIC=XX-69 jstory XX-70 "Under an epic" XX-71
+jfeat XX-71 XX-70 "Its piece" -
 jfeat XX-61 XX-60 "App piece" -
 jfeat XX-62 XX-60 "Server piece" - XX-61
 
@@ -1159,6 +1163,16 @@ for port in sh ${PORTS:+ps}; do
     "error=Jira can't read XX-404: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): [\"Issue does not exist or you do not have permission to see it.\"]\nexit=4" \
     plan XX-404 --role reviewer
   cr repos-plan jira-error rpc "$SM" plan XX-404 --role reviewer
+  # JSW-75: an Epic parent is the story's epic, not a story of which it would be a feature.
+  both4p "plan: a story under an Epic is a story" \
+    "story=XX-70\nbranch=-\nXX-71 ready no branch yet: repos.sh cut XX-71\nXX-70 collecting no branch on origin yet: repos.sh cut XX-70\nexit=0" \
+    plan XX-70 --role reviewer
+  both4p "plan: its feature is still its feature, not the epic's" "error=XX-71 is a feature of XX-70 — plan the story: repos.sh plan XX-70\nexit=1" \
+    plan XX-71 --role reviewer
+  both4p "cut: a story under an Epic — its branch from development, not the epic's" \
+    "cut=XX-70\nbranch=feature/XX-70-under-an-epic\nbase=development\nworktree=\nmembers=\nexit=0" cut XX-70 --role assigner
+  both4p "cut: its feature — from the story's branch" \
+    "cut=XX-71\nbranch=feature/XX-71-its-piece\nbase=feature/XX-70-under-an-epic\nworktree=$WTN/worktree-XX-71\nmembers=\nexit=0" cut XX-71 --role assigner
 done
 
 # The story base with members: the story's branch in the root and in app, a feature cut with app, its

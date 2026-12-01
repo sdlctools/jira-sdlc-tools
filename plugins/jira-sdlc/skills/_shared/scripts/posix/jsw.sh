@@ -7,8 +7,8 @@
 # backlog and its ideas (JSW-54: the stage before it, and their questions), lists the station's teams and sets a
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
-# brief (JSW-59: read alone with `lead brief`) and standing instructions, and drives a project's jobs (JSW-62, JSW-63:
-# a kind or a prompt, a manager and its agents as app runs). It never reads the database, a run's stream file
+# brief (JSW-59: read alone with `lead brief`) and standing instructions, drives a project's jobs (JSW-62, JSW-63:
+# a kind or a prompt, a manager and its agents as app runs), and keeps its epics (JSW-76: links and done and left). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
@@ -103,6 +103,8 @@ usage: jsw.sh [--url URL] <command>
                                         app; a cycle or a started FEATURE refused); --remove drops it
   story KEY start FEATURE               a ready feature: its branch and worktree from the story's
                                         branch, its executor run in its own instance
+  epic …                                a project's epics (JSW-76): Jira's Epic and the app's things
+                                        linked to it, with done and left; see below
   recap [--since T] [--until T] [--session LABEL|ID] [--conversation ID] [--issue KEY]
         [--project SLUG] [--markdown]   what happened in a window, gathered by the app from its
                                         records (no model): events with their authors, runs,
@@ -180,6 +182,18 @@ conversation's, with no seat to take):
                                         answer is refused without it)
   idea question withdraw ID N [--reason R]
   idea question list [--status S]       every project's (open by default); --project keeps one's
+
+epic (Jira's Epic: its issues and stories are its children in Jira; the app links its ideas, backlog items,
+requests, jobs and refs to it; writes are the plan scope's, as the backlog's: the lead conversation's):
+  epic list                             --project SLUG (or JSW_PROJECT): every Epic, with done and left
+  epic show KEY                         the epic's page: each kind with its state, done and left per
+                                        kind and in all (an idea's open questions are decisions left)
+  epic add --summary S [--description-file F]
+                                        --project SLUG: a new Epic in Jira, made by the app as the
+                                        assigner (F: Markdown)
+  epic link KEY KIND TARGET             KIND idea|item|request|job (TARGET its id: one on another epic
+                                        moves) or ref (TARGET a doc path or a URL)
+  epic unlink KEY KIND TARGET           take it off the epic
 
 A FILE of `-` is stdin.
 EOF
@@ -1186,6 +1200,47 @@ cmd_story() {
   _out
 }
 
+# ─── epic (JSW-76) ──────────────────────────────────────────────────────────
+
+cmd_epic() {
+  local verb="${1-}"; shift || true
+  local project="" args=() p body v
+  while [ $# -gt 0 ]; do
+    case "$1" in --project) project="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  set -- ${args[@]+"${args[@]}"}
+  case "$verb" in
+    list) [ $# -eq 0 ] || usage; p=$(_project "$project") || exit $?; _call GET "/api/v1/projects/$p/epics/" ;;
+    show) [ $# -eq 1 ] || usage; _call GET "/api/v1/epics/$(_enc "$1")/" ;;
+    add)
+      body='{}'
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --summary) body=$(jq -c --arg v "$2" '. + {summary: $v}' <<<"$body") ;;
+          --description-file) v=$(_read_file "$2") || exit $?; body=$(jq -c --arg v "$v" '. + {description: $v}' <<<"$body") ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ -n "$(jq -r '.summary // empty' <<<"$body")" ] || die "$EX_USAGE" "epic add needs --summary"
+      p=$(_project "$project") || exit $?
+      _call POST "/api/v1/projects/$p/epics/" "$body" ;;
+    link|unlink)
+      [ $# -eq 3 ] || usage
+      case "$2" in
+        idea|item|request|job) _int "$2" "$3" ;;
+        ref) [ -n "$3" ] || die "$EX_USAGE" "a ref is a doc path or a URL" ;;
+        *) die "$EX_USAGE" "KIND is idea, item, request, job or ref (got '$2')" ;;
+      esac
+      local op=add; [ "$verb" = unlink ] && op=remove
+      _call POST "/api/v1/epics/$(_enc "$1")/links/" \
+        "$(jq -nc --arg k "$2" --arg t "$3" --arg o "$op" '{kind: $k, target: $t, op: $o}')" ;;
+    *) usage ;;
+  esac
+  _out
+}
+
 # ─── dispatch ───────────────────────────────────────────────────────────────
 
 while [ $# -gt 0 ]; do
@@ -1199,7 +1254,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|story|recap|lead|job) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|story|epic|recap|lead|job) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -1227,6 +1282,7 @@ case "$cmd" in
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;
   story)   cmd_story "$@" ;;
+  epic)    cmd_epic "$@" ;;
   recap)   cmd_recap "$@" ;;
   lead)    cmd_lead "$@" ;;
   job)     cmd_job "$@" ;;

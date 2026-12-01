@@ -1157,12 +1157,19 @@ function Get-Topo { param([string[]]$Keys, $Edges)   # @{Key; Cycle} in dependen
     return ,$out
 }
 
+# An issue's story is its parent only when the issue is a sub-task (repos.sh's STORY_OF_JQ, jira-api-reference.md
+# §10): a Story, Task or Bug under an Epic has the epic as its parent, its epic, never its story (JSW-75).
+function Get-StoryOf { param($Js)
+    if ($Js.fields.issuetype -and $Js.fields.issuetype.subtask -eq $true -and $Js.fields.parent) { return [string]$Js.fields.parent.key }
+    return ''
+}
+
 function Get-Plan { param([string]$Story)   # @{Lines; Rc; Err; Sb} — repos.sh's plan_compute
     $res = [pscustomobject]@{ Lines = @(); Rc = 0; Err = ''; Sb = '' }
     $j = Invoke-JiraRead issue view $Story --fields 'summary,issuetype,parent,subtasks'
     if (-not $j.Ok) { $res.Err = "Jira can't read ${Story}: $($j.Err)"; $res.Rc = 4; return $res }
     $js = $j.Out | ConvertFrom-Json
-    $parent = if ($js.fields.parent) { [string]$js.fields.parent.key } else { '' }
+    $parent = Get-StoryOf $js
     if ($parent) { $res.Err = "$Story is a feature of $parent — plan the story: repos.sh plan $parent"; $res.Rc = 1; return $res }
     $keys = @($js.fields.subtasks | Where-Object { $_ } | ForEach-Object { [string]$_.key })
     $fbl = @{}; $fvd = @{}; $fst = @{}; $frs = @{}; $edges = @()
@@ -1286,11 +1293,11 @@ function Use-LocalBranch { param([string]$B, [string]$From)   # '' or the error:
 
 function v_cut {
     Assert-ValidSet
-    $j = Invoke-JiraRead issue view $OptKey --fields 'summary,parent'
+    $j = Invoke-JiraRead issue view $OptKey --fields 'summary,issuetype,parent'
     if (-not $j.Ok) { Write-Output "error=Jira can't read ${OptKey}: $($j.Err)"; Exit-With 4 }
     $js = $j.Out | ConvertFrom-Json
     $summary = [string]$js.fields.summary
-    $parent = if ($js.fields.parent) { [string]$js.fields.parent.key } else { '' }
+    $parent = Get-StoryOf $js
     $mem = Get-Members @(Get-RepoSet)
     if ($parent) {   # a feature
         if ($OptAdd) { Stop-Usage "--add is for a story's branch: a feature takes its story's members (provision --add grows them)" }

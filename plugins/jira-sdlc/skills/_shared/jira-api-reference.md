@@ -407,6 +407,7 @@ jira --role assigner|executor|reviewer <command>
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key on stdout
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description (below)
+                  [--parent K | --no-parent]             set or clear its epic (§10, below)
   issue transition <KEY> --to "In Review"   transition by target status NAME (resolves the id, §4)
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)   (§11)
@@ -449,10 +450,12 @@ inline comment body** — comments always come from a file (§11); and `create`
 
 `issue edit` is `PUT /issue/<KEY>` carrying only the fields you pass, so each
 one alone leaves the other untouched — and a description is *replaced*, not
-appended to. Pass at least one of `--summary`, `--desc-file`, `--adf-file`
-(none, or both description flags, is exit `2`); the description flags take the
-same inputs as `create`'s (§11). Read back to confirm — `204` means accepted,
-not "looks how you meant":
+appended to. Pass at least one of `--summary`, `--desc-file`, `--adf-file`,
+`--parent`, `--no-parent` (none, both description flags, or both parent flags,
+is exit `2`); the description flags take the same inputs as `create`'s (§11).
+`--parent <EPIC-KEY>` files the issue under an epic and `--no-parent` takes it
+out (Jira's `parent` field, `null` to clear; §10 on what a parent means). Read
+back to confirm — `204` means accepted, not "looks how you meant":
 
 ```bash
 jira.sh --role assigner issue edit <KEY> --summary "New summary" --desc-file desc.txt
@@ -504,9 +507,19 @@ of truth**; the skills cite them by name rather than re-listing them:
 
 `subtasks` comes back as an array of `{"key": …, "fields": {"summary": …}}`,
 so both `fields.subtasks[].key` and the nested `.fields.summary` are available.
-`parent` and `comment` appear only when the issue actually has them (a leaf has
-no `parent`; a non-parent's `subtasks` is `[]`), so naming them is safe on any
-issue.
+`parent` and `comment` appear only when the issue actually has them (a
+non-parent's `subtasks` is `[]`), so naming them is safe on any issue.
+
+**What a parent means (JSW-75) — the one rule.** An issue's `fields.parent` is
+its **story** (or a multistep parent) only when the issue is a sub-task:
+`fields.issuetype.subtask` is `true` (hierarchy level -1). A Story, Task or Bug
+with a parent has it as its **epic** (an Epic, level 1): the issue is top-level
+work for every step of the flow, never a feature, and the epic is never its PR
+base. A Story under an Epic is still a story when it has sub-tasks. Every reader
+follows this: the executor's `PARENT_KEY` (step 1b), the reviewer's routing,
+`repos.sh plan`/`cut` (its `STORY_OF_JQ`) and `pr_base.sh`, which checks it again
+before it searches for a parent's branch. Both canonical lists below carry
+`issuetype` for it.
 
 ```bash
 # executor fetch (with comments):
@@ -681,9 +694,11 @@ and left Windows with no runnable resolution at all.
 bash pr_base.sh --role <role> [--branch <BRANCH>] [--parent-key <PARENT-KEY>] [ISSUE-KEY]
 ```
 
-`--parent-key` is not an env var: it's the leaf's `fields.parent.key` from the
-issue fetch (§10), and omitting it for a sub-task is what would wrongly let the
-env default through. `--branch` resolves the base for a branch other than the
+`--parent-key` is not an env var: it's a sub-task's `fields.parent.key` from
+the issue fetch (§10), and omitting it for a sub-task is what would wrongly let
+the env default through. An Epic parent isn't one: when `--parent-key` is set,
+source 3 first reads the issue's type, and for an issue that isn't a sub-task
+it drops the key with a stderr line and resolves it as top-level (JSW-75). `--branch` resolves the base for a branch other than the
 checked-out one; branch config lives in the shared `.git/config`, so this
 works from any worktree.
 `ISSUE-KEY` defaults to the key
@@ -828,6 +843,13 @@ jsw [--url URL] <command>
   story KEY read                             POST stories/KEY/read/ (sync): read the plan again
   story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan)
   story KEY start FEATURE                    POST stories/KEY/features/FEATURE/start/ (run): cut it, its executor run
+  epic list                                  GET projects/<slug>/epics/: every Epic, with done and left (JSW-76)
+  epic show KEY                              GET epics/KEY/: each kind with its state, done and left per kind and in all
+  epic add --summary S [--description-file F]
+                                             POST projects/<slug>/epics/ {summary, description?} (plan): a new Epic in
+                                             Jira, made by the app as the assigner
+  epic link|unlink KEY KIND TARGET           POST epics/KEY/links/ {kind, target, op: add|remove} (plan); KIND idea,
+                                             item, request, job (TARGET its id) or ref (a doc path or a URL)
   recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
                                              GET recap/ (as=markdown with --markdown: the text itself)
   lead instructions [--text]                 GET agent/lead/instructions/
@@ -849,6 +871,13 @@ jsw [--url URL] <command>
   job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
 ```
+
+- **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
+  issue is filed under it with `jira.sh issue edit --parent`, or by the assigner when the request names
+  `Epic: <KEY>`). The app links what Jira can't hold: ideas (their open questions count as decisions
+  left), backlog items, requests, jobs and refs, one epic per thing (linking it elsewhere moves it). A
+  request on an epic sends its assigner `Epic: <KEY>`; the items an epic's idea is promoted into, and
+  a request made of an epic's items, are on that epic. Writes are the `plan` scope's, as the backlog's.
 
 - **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
   records, with no model: the events with their authors (`mine` marks the session's
