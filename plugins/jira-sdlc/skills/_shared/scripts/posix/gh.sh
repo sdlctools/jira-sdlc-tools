@@ -67,14 +67,13 @@ command -v gh >/dev/null 2>&1 || {
   printf '%s\n' "jst-gh: gh (GitHub CLI) is not installed — https://cli.github.com" >&2; exit 127; }
 
 # One key, from the group's one source (never sourced: the files hold every
-# role's secrets), then one surrounding pair of quotes stripped.
+# role's secrets); _jst_config.sh has already taken off a pair of quotes.
 jst_config_init
 if ! jst_cred_resolve; then
   printf '%s\n' "jst-gh: $JST_CRED_ERR — $JST_CRED_FIX (gh runs only with this project's PAT, never gh's stored login)" >&2
   exit 4
 fi
 tok=$(jst_cred GITHUB_PAT_TOKEN || true)
-tok=${tok#\"}; tok=${tok%\"}; tok=${tok#\'}; tok=${tok%\'}
 if [ -z "$tok" ]; then
   printf '%s\n' "jst-gh: GITHUB_PAT_TOKEN is unset in $JST_CRED_WHERE — gh runs only with this project's PAT, never gh's stored login" >&2
   exit 4
