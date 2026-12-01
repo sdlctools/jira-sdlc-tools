@@ -136,8 +136,10 @@ app's, under its grant). When the feature's phase is `merged`, also:
 2. Cut each feature that became `ready`: `repos.sh cut <FEATURE> --role reviewer`, and name the new worktrees with the executor command for each. When
    `cut` refuses, relay its `error=` line instead.
 3. Story `qa` → `repos.sh cut <STORY-KEY> --role reviewer` (its worktree), and
-   tell the user: QA the story there (every feature's QA plan, together), then run
-   the reviewer from that worktree.
+   tell the user: QA the story there (every feature's QA plan, together: one
+   `/jira-sdlc:jira-task-qa` run per plan, its note `plan=<path>` and
+   `issue=<FEATURE-KEY>`, `qa-plan.md` §4), then run the reviewer from that worktree.
+   The web app does that cut and queues those runs by itself (JSW-73).
 
 **From the story's worktree** (`<RUN-KEY>` is the story): run `plan` first.
 
