@@ -222,9 +222,10 @@ context.
     `../_shared/jira-api-reference.md` §10 — resolve there rather than here if
     the two ever disagree — and it's sized to everything this skill reads,
     including `comment` (scanned in step 4). Pull out: summary, description,
-    current status (steps 3 and 11 branch on it) and `fields.parent.key` if
-    present — store it as `PARENT_KEY`, which step 10's base resolver and step
-    11's routing both read.
+    current status (steps 3 and 11 branch on it) and `fields.parent.key` when
+    `fields.issuetype.subtask` is `true` — store it as `PARENT_KEY`, which step
+    10's base resolver and step 11's routing both read. A Story, Task or Bug's
+    parent is its epic: `PARENT_KEY` stays empty, the issue runs top-level (§10).
 
     - Also check `fields.subtasks` (§10's canonical list names it explicitly,
       so the narrowed payload keeps it):
@@ -522,10 +523,10 @@ context.
     work is committed and pushed, so a hard stop here would be the worst place
     to take one):
     `jira.sh --role executor issue transition <KEY> --to "<STATUS_IN_REVIEW>"`.
-    How it later reaches `<STATUS_DONE>` depends on whether `<KEY>` has
-    a parent (check `fields.parent` from step 1):
+    How it later reaches `<STATUS_DONE>` depends on whether step 1 set
+    `PARENT_KEY`:
 
-    - **Has a parent (a story's feature)** → the reviewer, run from this
+    - **Set (a story's feature)** → the reviewer, run from this
       worktree, reviews its PRs into the story's branch; the human merges
       them there, and the reviewer (landing the member PRs first, with
       member repos) cuts the features that become ready. If the reviewer
@@ -533,7 +534,7 @@ context.
       executor must re-run `/jira-sdlc:jira-task-executor` (bare, from this
       same worktree) to fix it — that re-run reads the reviewer's findings
       at step 4 and updates the same PRs at step 10.
-    - **No parent (a single top-level issue)** → the reviewer, when run
+    - **Empty (a top-level issue, an epic's or not)** → the reviewer, when run
       on that issue, will review this PR targeting the
       base branch. `<STATUS_DONE>` is handled when the human merges the
       PR into the base branch — via GitHub-for-Jira's merge automation

@@ -282,6 +282,21 @@ always creating a brand-new top-level issue. **For a story, run the fetch and
 pull below, then follow `../_shared/stories.md` § *Creating it* in place of
 6A–6C** (`ASSIGNEE_EMAIL` as 6A gets it); its PR-target comments are part of it.
 
+**Under an epic** — only when the request names one (a line such as
+`Epic: <KEY>`). Check it before creating anything; a non-zero exit means it
+isn't an Epic of this project: stop and tell the user, nothing created.
+
+```bash
+bash "$S/jira.sh" --role assigner issue view <EPIC-KEY> --fields issuetype,project \
+  | jq -e --arg p "<PROJECT-KEY>" '.fields.issuetype.hierarchyLevel == 1 and .fields.project.key == $p' >/dev/null
+```
+
+Then the single issue, or the story, is created with `--parent <EPIC-KEY>`
+(never a story's features: their parent is the story). An Epic parent is the
+issue's epic, never its story or base — the branch, base and PR-target comment
+are a top-level issue's, as without one (`../_shared/jira-api-reference.md`
+§10). No epic named: none. Creating an epic isn't this skill's.
+
 Before any branch creation, refresh from the remote. Which of the two
 commands you need follows step 5C's `<BRANCH_FROM>`:
 
@@ -386,7 +401,8 @@ comment posted before reporting back.
 - **Project health check**: already verified by step 1's healthcheck.
 - **Create issue**:
   `jira.sh --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "..." --desc-file <file> --assignee "$ASSIGNEE_EMAIL"`
-  A story's features add `--type "Subtask"` and `--parent "<STORY-KEY>"`.
+  A story's features add `--type "Subtask"` and `--parent "<STORY-KEY>"`; a
+  named epic adds `--parent "<EPIC-KEY>"` to the issue or story (above).
   `create` **prints the new key on stdout** — capture it directly (`KEY=$(jira.sh … issue create …)`); there is no browse URL to parse, links are
   assembled (`../_shared/project-config.md` § *Issue browse links*). **Always pass
   `--assignee "$ASSIGNEE_EMAIL"`** on every create — the issue or story AND each
@@ -423,6 +439,7 @@ verbatim. Then list:
   `../_shared/project-config.md` § *Issue browse links*)
 - the scope decision (a single issue or a story) and why; for a story, each
   edge and `repos.sh plan`'s output (`../_shared/stories.md`)
+- the epic it is filed under, with its link, when the request named one
 - which base path 5C took and why
 - each branch created
 - each worktree path with the PR-target branch it's meant to merge into; for a
