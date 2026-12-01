@@ -107,6 +107,7 @@ hand passes none):
 | line | means | default |
 | -- | -- | -- |
 | `plan=<path from the worktree root>` | the plan | `docs/qa/<KEY>.md` at the root, then in each member |
+| `issue=<FEATURE-KEY>` | a story's final QA (`stories.md`): run in the story's worktree, the plan is this feature's, so its "Done when" criteria are this issue's, read in its place | `<KEY>`, the worktree's own issue |
 | `evidence=<absolute dir>` | where the evidence and `report.md` go | `${TMPDIR:-/tmp}/jira-task-qa/<KEY>-<UTC stamp>/` |
 | `previous=<absolute dir>` | a rerun after a revision: the previous QA run's evidence folder (its `report.md`) | none: a full run |
 | `since=<sha>` | the commit the previous run checked | none: a full run |

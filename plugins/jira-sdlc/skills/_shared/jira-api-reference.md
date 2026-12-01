@@ -791,7 +791,7 @@ one (JSW-56); the lifecycle's skills never do.
   (`lead-3 for admin`).
 - **Away mode** is what the user lets the lead do in their place: `whoami`'s
   `session.away` is the grant as it stands now, `{on, until, ended, boxes, in_force}`; `in_force` lists the boxes usable this moment (`merge`, `done`,
-  `wipe`, `approve`, `answer`, `permission`). Read it there before an action a box
+  `wipe`, `approve`, `answer`, `permission`, `land-story`: a story's landing into its base, JSW-73). Read it there before an action a box
   gates, never from memory: the user changes it in the app, and it ends by itself
   at `until`. The app enforces it and its refusal names the box.
 
@@ -822,7 +822,12 @@ jsw [--url URL] <command>
   backlog idea question add|answer|withdraw                                       …/ideas/ID/questions/ (…/N/answer/, …/N/withdraw/)
   backlog idea question list [--status S]    GET ideas/questions/ (every project's; --project keeps one's)
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N] [--follow]
-  merge KEY                                  POST issues/KEY/merge/ (merge by policy)
+  merge KEY                                  POST issues/KEY/merge/ (merge by policy; a story's landing into its base,
+                                             the land-story scope: JSW-73)
+  story KEY                                  GET stories/KEY/: the plan as last read, features, edges, steps
+  story KEY read                             POST stories/KEY/read/ (sync): read the plan again
+  story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan)
+  story KEY start FEATURE                    POST stories/KEY/features/FEATURE/start/ (run): cut it, its executor run
   recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
                                              GET recap/ (as=markdown with --markdown: the text itself)
   lead instructions [--text]                 GET agent/lead/instructions/

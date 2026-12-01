@@ -28,8 +28,8 @@ than composing your own. The sections named `§n` below are that file's.
   branch, `feature/<KEY>-<slug>` / `hotfix/<KEY>-<slug>`), never an argument.
 
 - **The note** is the block below (empty on a run by hand): `key=value` lines
-  (`plan=`, `evidence=`, `previous=`, `since=`, §4), each optional. Any other line is
-  free-form context for this run.
+  (`plan=`, `issue=`, `evidence=`, `previous=`, `since=`, §4), each optional. Any other
+  line is free-form context for this run.
 
   ```
   $ARGUMENTS
@@ -94,9 +94,12 @@ there is said in the report, not a stop. A stop is `QA INCOMPLETE 0/0: <the row 
 
 ## 2. The issue and the plan
 
+The issue is the note's `issue=` when it has one (a story's QA: one feature's plan, run
+in the story's worktree, §4), else `<KEY>`:
+
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/jira.sh" --role reviewer issue view <KEY> --fields 'summary,description,status,comment'
+bash "$S/jira.sh" --role reviewer issue view <the issue> --fields 'summary,description,status,comment'
 ```
 
 Take the summary and the description's **"Done when"** criteria (the acceptance

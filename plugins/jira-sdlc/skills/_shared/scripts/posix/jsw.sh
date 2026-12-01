@@ -93,7 +93,16 @@ usage: jsw.sh [--url URL] <command>
   backlog idea question add|answer|withdraw|list …
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id]
          [--include sync] [--limit N] [--follow [--timeout D]]
-  merge KEY                             merge by policy, through the app's landing queue
+  merge KEY                             merge by policy, through the app's landing queue; a story
+                                        (JSW-73): its landing into its base, the land-story scope
+  story KEY                             a story (JSW-73): its plan as last read (each feature's state,
+                                        the story's), its features, edges, steps, worktree, landing
+  story KEY read                        read its plan again (repos.sh plan, a step the app runs)
+  story KEY depends FEATURE ON [--remove]
+                                        FEATURE depends on ON (Jira's Blocks link, written by the
+                                        app; a cycle or a started FEATURE refused); --remove drops it
+  story KEY start FEATURE               a ready feature: its branch and worktree from the story's
+                                        branch, its executor run in its own instance
   recap [--since T] [--until T] [--session LABEL|ID] [--conversation ID] [--issue KEY]
         [--project SLUG] [--markdown]   what happened in a window, gathered by the app from its
                                         records (no model): events with their authors, runs,
@@ -1157,6 +1166,26 @@ cmd_merge() {
   _out
 }
 
+# ─── story (JSW-73) ─────────────────────────────────────────────────────────
+
+cmd_story() {
+  [ $# -ge 1 ] || usage
+  local key="$1" verb="${2-}" k
+  k=$(_enc "$key")
+  case "$verb" in
+    "") [ $# -eq 1 ] || usage; _call GET "/api/v1/stories/$k/" ;;
+    read) [ $# -eq 2 ] || usage; _call POST "/api/v1/stories/$k/read/" '{}' ;;
+    start) [ $# -eq 3 ] || usage; _call POST "/api/v1/stories/$k/features/$(_enc "$3")/start/" '{}' ;;
+    depends)
+      local op=add
+      [ $# -eq 4 ] || { [ $# -eq 5 ] && [ "$5" = --remove ] && op=remove; } || usage
+      _call POST "/api/v1/stories/$k/edges/" \
+        "$(jq -nc --arg f "$3" --arg d "$4" --arg o "$op" '{feature: $f, depends_on: $d, op: $o}')" ;;
+    *) usage ;;
+  esac
+  _out
+}
+
 # ─── dispatch ───────────────────────────────────────────────────────────────
 
 while [ $# -gt 0 ]; do
@@ -1170,7 +1199,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|recap|lead|job) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|story|recap|lead|job) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -1197,6 +1226,7 @@ case "$cmd" in
   backlog) cmd_backlog "$@" ;;
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;
+  story)   cmd_story "$@" ;;
   recap)   cmd_recap "$@" ;;
   lead)    cmd_lead "$@" ;;
   job)     cmd_job "$@" ;;
