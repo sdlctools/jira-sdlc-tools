@@ -11,7 +11,9 @@
 # `Issue approved by <name> at <UTC>`, <name> the approver's as the app records it (a staff user's, or `lead-3 for
 # admin` for the lead under its away box, JSW-55: spaces included), read back up to ` at <UTC>`. Errors: a reason on stderr and a
 # semantic exit code: 1 transport, 2 usage, 3 auth (401), 4 not found (404), 5 validation (400), 6 forbidden (403),
-# 7 unexpected, 8 no such transition. Below, a fake curl answers as Jira does.
+# 7 unexpected, 8 no such transition. `issue edit <KEY> --parent <EPIC>` / `--no-parent` (JSW-75): set or clear an
+# issue's epic (Jira's parent field; for a Story, Task or Bug it is its epic, never its story), nothing on stdout; both
+# at once is a usage error. Below, a fake curl answers as Jira does.
 
 === raw-get
 {"issues":[],"isLast":true}
@@ -30,6 +32,16 @@ exit=0
 
 === comment-add
 exit=0
+
+=== epic-set
+exit=0
+
+=== epic-clear
+exit=0
+
+=== epic-both
+stderr: jira: give --parent OR --no-parent, not both.
+exit=2
 
 === auth
 stderr: jira: HTTP 401 — unauthorized — token stale/invalid for role 'assigner': Client must be authenticated to access this resource.
