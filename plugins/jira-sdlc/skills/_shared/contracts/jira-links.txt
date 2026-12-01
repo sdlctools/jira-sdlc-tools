@@ -1,0 +1,33 @@
+# contract: jira-links
+# kind: script
+# source: skills/_shared/scripts/posix/jira.sh (issue link)
+# parser: core/stories.py (parse_links)
+# checked-by: scripts/check-contracts.sh
+# what: `jira.sh --role <role> issue link list <KEY>`: a story's "depends on" edges (JSW-72), Jira's "Blocks" links,
+# as one JSON line: `key`, `blocks` (the issues KEY blocks: they depend on it) and `blocked_by` (the issues KEY depends
+# on), each sorted; other link types are left out. `issue link add <KEY> --blocks|--blocked-by <OTHER>` writes an edge
+# (nothing when it exists already) and `issue link remove` deletes one: nothing on stdout, exit 0; removing a link that
+# isn't there is exit 4, as Jira's own not-found. Errors as `jira`'s: a reason on stderr, its semantic exit code. The
+# app writes edges with these from the story page (the follow-up issue). Below, a fake curl answers as Jira does.
+
+=== list
+{"key":"XX-2","blocks":["XX-3"],"blocked_by":["XX-1"]}
+exit=0
+
+=== add
+exit=0
+
+=== remove
+exit=0
+
+=== remove-none
+stderr: jira: no "Blocks" link: XX-2 doesn't block XX-9
+exit=4
+
+=== self
+stderr: jira: an issue can't block itself (XX-2).
+exit=2
+
+=== not-found
+stderr: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): ["Issue does not exist or you do not have permission to see it."]
+exit=4

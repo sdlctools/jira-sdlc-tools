@@ -413,8 +413,20 @@ jira --role assigner|executor|reviewer <command>
   issue comment list <KEY>                  raw JSON on stdout
   issue attach    <KEY> <FILE>                  upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link (below); nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when there is none)
+  issue link list   <KEY>                   {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]   escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 ```
+
+**Links — a story's "depends on" edges** (JSW-72, `stories.md`): "B depends on
+A" is Jira's `Blocks` link, A blocks B, written
+`jira.sh --role assigner issue link add <B> --blocked-by <A>` (or
+`issue link add <A> --blocks <B>`). Jira's `POST /issueLink` names the blocker
+`inwardIssue` and the blocked issue `outwardIssue` — the verb hides that, so
+never hand-write the link with `raw`. `list` prints one JSON line, the issues
+`<KEY>` blocks and the issues blocking it, each sorted (other link types are
+left out); its shape is the `jira-links` contract with the web app.
 
 Note the shape shifts from the old CLI: the key is **positional everywhere**
 (no `--key`); reads are **always JSON** (no `--json` flag); `transition` takes
@@ -488,7 +500,7 @@ of truth**; the skills cite them by name rather than re-listing them:
 | canonical list | `--fields` value | used by |
 | -- | -- | -- |
 | **fetch-with-comments** | `summary,description,issuetype,status,parent,subtasks,comment` | `jira-task-executor` step 1 — it scans `fields.comment.comments` for the assigner's assignment report + `Task memory` notes (step 4) |
-| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it shrinks the parent + every per-sub-task fetch |
+| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it keeps the fetch small (a story's verdicts are `repos.sh plan`'s to read) |
 
 `subtasks` comes back as an array of `{"key": …, "fields": {"summary": …}}`,
 so both `fields.subtasks[].key` and the nested `.fields.summary` are available.
@@ -573,7 +585,7 @@ posting, match on it when reading:
   the marker returns only memory notes.
 - `Assignment report` — the assigner's end-of-run report (step 7): issue keys
   and links, the scope decision, the base path taken, and the branch/worktree
-  layout. Posted on the **top-level** issue, so a sub-task's own comments won't
+  layout. Posted on the **top-level** issue (a story), so a feature's own comments won't
   carry it — the executor reads it for the planning context behind the issue
   it's picking up.
 
@@ -608,6 +620,14 @@ git push -u origin feature/<ISSUE-KEY>-<slugified-summary>
 
 Slugify the title: lowercase, spaces → hyphens, strip punctuation.
 `"Fix null pointer on login!"` → `fix-null-pointer-on-login`.
+
+**A story's branches** (`stories.md`): the story's is
+`feature/<STORY-KEY>-<slug>`, from `<DEFAULT_BASE_BRANCH>`; each feature's is
+`feature/<FEATURE-KEY>-<slug>`, cut **from the story's branch** (never from
+another feature's) when `repos.sh plan` says it is ready, and its PRs target
+the story's branch. With member repos each has the same name in the workspace
+and in every member it touches. `repos.sh cut <KEY>` makes them, slugging the
+summary by this rule, and sets `parentbranch` as the assigner does.
 
 ### No-assigner provisioning (issue with no branch/worktree yet)
 
@@ -648,8 +668,9 @@ an ad-hoc `Bug`), provision it manually **before** invoking the executor:
 Every leaf issue's PR needs a base branch. The assigner records it in two
 places — one local (`git config branch.<branch>.parentbranch`), one durable (a
 `PR target branch: …` Jira comment that survives a fresh clone). The resolver
-checks both, then — for a sub-task, whose real base is its parent's branch and
-never the env default — recovers by searching for that parent branch.
+checks both, then — for a sub-task (a story's feature), whose real base is its
+parent's branch and never the env default — recovers by searching for that
+parent branch.
 
 **It is a script, not a snippet to copy.** `_shared/scripts/posix/pr_base.sh`
 and its `win/pr_base.ps1` twin are the implementation; this section documents
@@ -663,10 +684,9 @@ bash pr_base.sh --role <role> [--branch <BRANCH>] [--parent-key <PARENT-KEY>] [I
 `--parent-key` is not an env var: it's the leaf's `fields.parent.key` from the
 issue fetch (§10), and omitting it for a sub-task is what would wrongly let the
 env default through. `--branch` resolves the base for a branch other than the
-checked-out one — `jira-task-reviewer` needs it, because it resolves
-`<PARENT-BRANCH>`'s base while standing in a sub-task's worktree, where the
-current branch is the sub-task's; branch config lives in the shared
-`.git/config`, so this works from any worktree. `ISSUE-KEY` defaults to the key
+checked-out one; branch config lives in the shared `.git/config`, so this
+works from any worktree.
+`ISSUE-KEY` defaults to the key
 derived from `--branch`, or from the current branch when that is absent. It
 prints exactly two lines and exits non-zero when unresolved:
 

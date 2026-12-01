@@ -177,6 +177,11 @@ case "$method $path" in
   "PUT /issue/XX-1")         say 204 '' ;;
   "POST /issue/XX-1/comment") say 201 '{"id":"11"}' ;;
   "GET /search/jql")         say 200 '{"issues":[],"isLast":true}' ;;
+  "GET /issue/XX-2")         say 200 '{"key":"XX-2","fields":{"issuelinks":[{"id":"10","type":{"name":"Blocks"},"inwardIssue":{"key":"XX-1"}},{"id":"11","type":{"name":"Blocks"},"outwardIssue":{"key":"XX-3"}},{"id":"12","type":{"name":"Relates"},"outwardIssue":{"key":"XX-7"}}]}}' ;;
+  "GET /issue/XX-3")         say 200 '{"key":"XX-3","fields":{"issuelinks":[{"id":"11","type":{"name":"Blocks"},"inwardIssue":{"key":"XX-2"}}]}}' ;;
+  "GET /issue/XX-9")         say 200 '{"key":"XX-9","fields":{"issuelinks":[]}}' ;;
+  "POST /issueLink")         say 201 '' ;;
+  "DELETE /issueLink/11")    say 204 '' ;;
   *"/XX-401"*)               say 401 '{"message":"Client must be authenticated to access this resource."}' ;;
   *"/XX-403"*)               say 403 '{"errorMessages":["You do not have permission to edit this issue."]}' ;;
   "PUT /issue/XX-400")       say 400 '{"errors":{"summary":"Field summary cannot be empty."}}' ;;
@@ -197,6 +202,16 @@ contract_run jira auth jira issue view XX-401
 contract_run jira not-found jira issue view XX-404
 contract_run jira validation jira issue edit XX-400 --summary " "
 contract_run jira forbidden jira issue edit XX-403 --summary "x"
+contract_run jira-links list jira issue link list XX-2
+contract_run jira-links add jira issue link add XX-9 --blocked-by XX-2
+contract_run jira-links remove jira issue link remove XX-2 --blocks XX-3
+contract_run jira-links remove-none jira issue link remove XX-2 --blocks XX-9
+contract_run jira-links self jira issue link add XX-2 --blocked-by XX-2
+contract_run jira-links not-found jira issue link list XX-404
+# The link verbs (JSW-72) write through the same credential path (JSW-71): their writes reached the fake curl.
+grep -q '^POST /issueLink$' "$FAKE_CURL_LOG" && grep -q '^DELETE /issueLink/11$' "$FAKE_CURL_LOG" \
+  && ok "jira.sh link: add and remove reached the fake curl, the credential on stdin" \
+  || no "jira.sh link: the fake curl saw: $(tr '\n' ' ' < "$FAKE_CURL_LOG")"
 # The attachment upload, jira.sh's other curl call (no contract case: the app doesn't attach), the same way.
 out=$(jira issue attach XX-1 "$LAB/comment.txt" 2>&1; echo "rc=$?")
 [ "$out" = "rc=0" ] && ok "jira.sh attach: the credential on stdin, none in curl's argv" || no "jira.sh attach: $out"

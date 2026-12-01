@@ -12,12 +12,18 @@ project: it resolves the project root itself, including from inside a member. It
 `gh` calls go through `gh.sh`, which runs each one with the project's `GITHUB_PAT_TOKEN` and logs nothing in (JST-331).
 
 ```text
-bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>] [--check] [--multistep]
+bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>] [--check]
                      [--add <paths>] [--title <t>] [--body-file <f>] [--against <branch>…]
+bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 ```
 
 `--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to
-`DEFAULT_BASE_BRANCH`. A member's base is always its own: its `.gitmodules` `branch`, else `DEFAULT_BASE_BRANCH`.
+`DEFAULT_BASE_BRANCH`. A member's base is its own: its `.gitmodules` `branch`, else `DEFAULT_BASE_BRANCH` — except
+for a story's feature (JSW-72): when `--base` names an issue branch (`feature/<KEY>-…`, a story's), or there is no
+`--base` and the root's `branch.<branch>.parentbranch` names one (a feature's worktree, as `cut` leaves it), that
+branch is the base of **every** repo in the set, since a story's branch has the same name in the workspace and each
+member it touches. So a feature's member PRs target the story's branch, and `gate`, `sync`, `open-prs` and `land`
+need nothing else to work on it.
 
 ## Verbs
 
@@ -38,6 +44,8 @@ bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>] [--check] [-
 | `push` | `pushed=` (members first, `.` = the root, last) | 0; 1 + `error=` |
 | `open-prs` | TSV `repo slug pr action url`, `action` = `created` or `exists` | 0; 1 + `error=` |
 | `remove-check` | TSV `repo result detail` (`ok`, `dirty`, `unpushed`, `unknown`), then `safe=yes\|no` | 0 safe; 1 not |
+| `plan <STORY> --role <r>` | `story=`, `branch=`, then `<KEY> <state> <reason>` per feature in dependency order, then the story's own line ([below](#plan-and-cut)) | 0; 1 + `error=` for a feature's key; 4 when a line is `unknown` (or `error=` when Jira can't read the story) |
+| `cut <KEY> --role <r> [--add <paths>]` | `cut=`, `branch=`, `base=`, `worktree=`, `members=` — a ready feature's branch and worktree, a story's branch, or the story's worktree once every feature merged ([below](#plan-and-cut)) | 0; 1 + `error=` when refused |
 
 Usage errors print to stderr only, and exit 2.
 
@@ -53,9 +61,9 @@ Usage errors print to stderr only, and exit 2.
 | `merged` | The root's PR is MERGED (in a single repo, the issue's PR) |
 | `stop` | Anything else; `reason=` says what ([Troubleshooting](./troubleshooting.md#when-a-run-stops)) |
 
-`root=` is the root's PR state (`none`, `open`, `merged`), and the multistep track reads it directly. `members=` is
-`n/a` (no members), `none`, `open`, `merged` or `mixed`. `--multistep` (the issue has Jira sub-tasks) gives `stop` as
-soon as a member takes part, with a PR or with commits pushed; a workspace-only multistep issue reads as a single repo.
+`root=` is the root's PR state (`none`, `open`, `merged`). `members=` is `n/a` (no members), `none`, `open`, `merged`
+or `mixed`. (The old `--multistep` flag is gone: a story's feature is gated like any issue, against the story's
+branch.)
 
 `conflict` comes from the same dry run as `conflicts`, against the base only. It never replaces `none`, `merged` or
 `stop`. Two results are not a pause: `gitlink` (the landing fixes it), and a conflict between two open issue branches,
@@ -118,6 +126,30 @@ Two landings that move the same member pointer conflict on GitHub, though `git m
 is `gitlink`, it merges the base in, keeps for each pointer the commit that contains both sides, commits, and prints
 `base_merged=<paths>`. No question, no human. Anything else is left as it is (a real conflict is the gate's pause).
 
+### `plan` and `cut`
+
+A story (JSW-72) is a Jira `Story` whose features are its `Subtask`s, ordered by `Blocks` links ("B depends on A": A
+blocks B). The process is in [`skills/_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md);
+these two verbs are its machinery, and need `--role` because they read Jira (through `jira.sh`, which has no default
+credential).
+
+`plan` is the one place readiness is computed. Per feature: its "Blocks" links to the story's other features (links
+to issues outside the story are no edges), its branch among the root's origin heads, its PRs from that branch in every
+repo (the one rule for reading PRs, expected base the story's branch) and the reviewer's last verdict in its Jira
+comments. A feature is `blocked` (by the unmerged features it depends on; a cycle says so), `ready`, `in-progress`,
+`in-review`, `approved`, `merged` (its root PR, the landing PR with members) or `unknown`; the story `collecting`,
+`qa`, `landing`, `merged` or `unknown`. Lines come in dependency order, ties by issue number.
+
+`cut` brings a node to what `plan` says is due, from the main checkout or any worktree, never moving the checkout it
+runs in: a ready (or in-progress) feature gets its branch from the latest `origin/<story branch>` (pushed), its
+`parentbranch`, its worktree `<WORKTREES_DIR>/worktree-<KEY>` and `provision --add` with the members the story's branch
+is on; a story with no branch gets one from `origin/<--base or DEFAULT_BASE_BRANCH>`, and with `--add` in those members
+too, pushed to each one's origin from its own base without a checkout; a story in `qa` or `landing` gets its worktree.
+It refuses a blocked or merged feature, a story still collecting, and `--add` anywhere but a new story's branch.
+
+`provision --add` on a feature grows the story into a member that lacks its branch: it pushes the story's branch there
+from the member's own base first, then cuts the feature's from it.
+
 ## Which repos a verb touches
 
 - **single** (no `JST_MEMBERS`): the root only. `provision` and `sync` do nothing; `push` always pushes; `open-prs`
@@ -130,10 +162,10 @@ is `gitlink`, it merges the base in, keeps for each pointer the commit that cont
 
 ## What the web app reads
 
-The jira-sdlc web app runs `gate`, `conflicts`, `sync`, `push` and `remove-check` and parses what they print
+The jira-sdlc web app runs `gate`, `conflicts`, `sync`, `push`, `remove-check` and `plan` and parses what they print
 (`resolutions` and `since` are the reviewer's). Each verb's output, its error and exit-code forms included, is a
 contract file in [`skills/_shared/contracts/`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/README.md) (`repos-gate.txt`,
-`repos-conflicts.txt`, `repos-sync.txt`, `repos-remove-check.txt`, `repos-resolutions.txt`): `check-repos.sh`
+`repos-conflicts.txt`, `repos-sync.txt`, `repos-remove-check.txt`, `repos-resolutions.txt`, `repos-plan.txt`): `check-repos.sh`
 compares the real output with it, and the web app's tests parse it. A change to an output is a change to both
 members, made in one issue, with its contract file.
 
@@ -141,11 +173,16 @@ members, made in one issue, with its contract file.
 
 - **Tests:** `bash scripts/check-repos.sh [--ports]` (which also checks the contract files above), plus
   `scripts/check-ensure-local-env.sh` for the credentials rule.
-  Both build throwaway repos with local bare remotes, behind GitHub-shaped URLs (`url.*.insteadOf`), and a fake `gh`.
+  Both build throwaway repos with local bare remotes, behind GitHub-shaped URLs (`url.*.insteadOf`), and a fake `gh`;
+  `plan` and `cut` also get a fake Jira (a fake `curl` under `jira.sh`, and for the win port a fake `jira.ps1` that
+  `JST_JIRA_PS` names: `jira.ps1` speaks HTTPS to Atlassian's host, which nothing local can stand in for).
+
   Run them after any change to `repos.sh`, the strategies, `_jst_root` or statuscheck.
+
 - **Two ports, one contract.** Edit `posix/` and `win/` together, and diff them under `STATUSCHECK_FORCE_OS=windows`
   (AGENTS.md). In PowerShell, an in-process function that calls `exit` ends the whole script and drops output still
   being captured, so the PowerShell verbs compute first and exit only at the top.
+
 - **A new layout is a new strategy:** `strategies/<name>.sh` (and `.ps1`), defining `s_<verb>` for every verb, usually
   by delegating to the shared `v_<verb>` functions. Only the strategy selection in `repos.sh` changes; the skills
   don't.

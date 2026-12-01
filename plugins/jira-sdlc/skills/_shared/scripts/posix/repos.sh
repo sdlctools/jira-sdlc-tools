@@ -9,8 +9,20 @@
 # https://kantorv.github.io/jira-sdlc-tools/docs/submodules/repos-sh
 #
 # Usage: bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>]
-#                              [--check] [--multistep] [--add <path>]
-#                              [--title <t>] [--body-file <f>]
+#                              [--check] [--add <path>] [--title <t>]
+#                              [--body-file <f>]
+#        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
+#
+# A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
+# Jira's "Blocks" links (B depends on A: A blocks B). Each feature's branch is
+# cut from the story's branch, and its PRs target it; the story lands into its
+# own base once every feature has merged. The base of every verb follows one
+# rule: --base, when it names an issue branch (feature/<KEY>-…, hotfix/<KEY>-…,
+# a story's), is the base of every repo in the set — the story's branch has the
+# same name in the workspace and in each member it touches — and so is the
+# root's branch.<--branch>.parentbranch when there is no --base and it names
+# one (a feature's worktree, as cut leaves it). Otherwise the root's base is
+# --base (default DEFAULT_BASE_BRANCH) and each member's is its own.
 #   strategy  which strategy applies — key=value lines:
 #               strategy=single|submodules
 #               root=<project root>
@@ -32,9 +44,8 @@
 #             root, members), then the prs table. phase is one of: none,
 #             review, land, review-landing, conflict, merged, stop (reason
 #             says why). --base is the root PR's expected base (default
-#             DEFAULT_BASE_BRANCH); a member's is its own base. --multistep:
-#             the issue has Jira sub-tasks — phase=stop once a member takes
-#             part (a PR, or commits pushed); workspace-only reads as one repo.
+#             DEFAULT_BASE_BRANCH); a member's is its own base (the story's
+#             branch for a feature: the rule above).
 #             conflict replaces review, land and review-landing (each would
 #             start a review or a merge) when --branch conflicts with its base
 #             in the root or in a member whose PR is open — the conflicts
@@ -106,7 +117,9 @@
 #             --add <paths> (space- or comma-separated) first creates the issue
 #             branch in each of those members from origin/<base> and pushes it:
 #             the assigner's in-scope members, or the executor's scope growth.
-#             Every listed path must be a member. Idempotent.
+#             Every listed path must be a member. A feature's member whose
+#             origin lacks the story's branch gets it first, from the member's
+#             own base (the story grows into that member). Idempotent.
 #   sync      merge origin/<base> into each member on the issue branch. Stops
 #             at a conflict (conflict=, files=; exit 1) and leaves it for the
 #             user. The root's own merge is the skill's (its .jst/ recovery).
@@ -120,6 +133,35 @@
 #             --title and
 #             --body-file are the model's; with members, a PR-set section is
 #             appended and kept current in every open PR of the set.
+#   plan      a story's features and what each can do now (JSW-72): the one
+#             place readiness is computed — the skills and the web app read it,
+#             nobody recomputes the graph. <KEY> is the story; --role is the
+#             Jira credential to read it with. key=value lines story= and
+#             branch= (the story's branch on the root's origin, - when none),
+#             then one line per feature in dependency order, then the story's:
+#             `<KEY> <state> <reason>`. A feature is blocked (reason: by the
+#             unmerged features it depends on), ready (no branch yet, nothing
+#             in its way), in-progress (a branch, no PR), in-review (a PR open),
+#             approved (the reviewer's last verdict on it APPROVED, or its member
+#             PRs merged with the workspace pointer still to land), merged (into
+#             the story's branch: its root PR, or with members its landing PR) or
+#             unknown (Jira or gh couldn't say). The story is collecting
+#             (features still open), qa (every feature merged, no PR into its
+#             base yet: QA it in its worktree), landing (its PRs into its base
+#             exist) or merged (its root PR merged), or unknown. Only "Blocks"
+#             links between the story's own features are edges.
+#   cut       bring a story node to what plan says is due (JSW-72), from any
+#             checkout of the project. <KEY> a feature: cut its branch from
+#             origin/<story branch> (pushed), set its parentbranch, add its
+#             worktree (<WORKTREES_DIR>/worktree-<KEY>) and provision it with
+#             the members the story's branch is on; refused while plan says
+#             blocked, and once merged. <KEY> a story without a branch: cut and
+#             push it from origin/<--base, default DEFAULT_BASE_BRANCH> in the
+#             root, and in each --add member from that member's own base (no
+#             checkout needed). <KEY> a story whose features have all merged
+#             (qa, landing): add its worktree, the final QA's and the landing's.
+#             key=value lines cut, branch, base, worktree (empty when none is
+#             due) and members; error=<reason> and exit 1 when refused.
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -141,15 +183,19 @@
 # Exit 2 — usage error (message on stderr, nothing on stdout), or JST_MEMBERS
 #          is invalid: stdout then ends with an `error=<reason>` line, which
 #          statuscheck's repo_strategy row relays.
+# Exit 1 — also: cut refused (error=), or plan was given a feature, not its
+#          story (error=).
 # Exit 4 — prs couldn't look up at least one repo, conflicts or
-#          resolutions couldn't read at least one row (an `error` row), or
-#          since couldn't read the branch (verdict=error):
-#          unknown, never none.
+#          resolutions couldn't read at least one row (an `error` row),
+#          since couldn't read the branch (verdict=error), or plan couldn't
+#          read a feature or the story (an `unknown` line; error= when Jira
+#          couldn't read the story at all): unknown, never none.
 #
 # win/repos.ps1 is the twin: same arguments, output and exit codes.
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
 # contract: repos-gate (contracts/repos-gate.txt): gate: read by jira-sdlc-web core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved).
+# contract: repos-plan (contracts/repos-plan.txt): plan: read by jira-sdlc-web core/stories.py (parse_plan).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
@@ -161,14 +207,15 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
-OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_MULTISTEP="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
+OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
+OPT_ROLE="" OPT_KEY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -180,7 +227,8 @@ while [ $# -gt 0 ]; do
     --base)      OPT_BASE="${2:-}"; shift 2 ;;
     --base=*)    OPT_BASE="${1#--base=}"; shift ;;
     --check)     OPT_CHECK=1; shift ;;
-    --multistep) OPT_MULTISTEP=1; shift ;;
+    --role)      OPT_ROLE="${2:-}"; shift 2 ;;
+    --role=*)    OPT_ROLE="${1#--role=}"; shift ;;
     --repo)      OPT_REPO="${2:-}"; shift 2 ;;
     --repo=*)    OPT_REPO="${1#--repo=}"; shift ;;
     --commit)    OPT_COMMIT="${2:-}"; shift 2 ;;
@@ -191,9 +239,18 @@ while [ $# -gt 0 ]; do
     --title=*)   OPT_TITLE="${1#--title=}"; shift ;;
     --body-file) OPT_BODY="${2:-}"; shift 2 ;;
     --body-file=*) OPT_BODY="${1#--body-file=}"; shift ;;
-    *) die_usage "unknown argument '$1'" ;;
+    -*) die_usage "unknown argument '$1'" ;;
+    *) case "$VERB" in plan|cut) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;; esac
+       die_usage "unknown argument '$1'" ;;
   esac
 done
+case "$VERB" in
+  plan|cut)
+    printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs an issue key (got '$OPT_KEY')"
+    [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan and cut only" ;;
+esac
+[ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
 OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || true)
 [ -z "$OPT_AGAINST" ] || [ "$VERB" = conflicts ] || die_usage "--against is for conflicts only"
@@ -281,9 +338,24 @@ GH_SH="$SC_DIR/gh.sh"
 ERRF=$(mktemp "${TMPDIR:-/tmp}/repos-err.XXXXXX"); trap 'rm -f "$ERRF"' EXIT
 ROOT_BASE="${OPT_BASE:-$BASE_BRANCH}"
 
+# is_issue_branch <b> — <prefix>/<KEY>-<slug> (jira-api-reference §12): an issue's branch, a story's included.
+is_issue_branch() { printf '%s' "$1" | grep -Eq '^(feature|hotfix)/[A-Za-z][A-Za-z0-9]*-[0-9]+(-|$)'; }
+
+# set_bases — the story base rule (the header): STORY_BASE, the base of every repo in the set, from
+# --base when it names an issue branch, else from the root's parentbranch for --branch when that does.
+STORY_BASE=""
+set_bases() {
+  local pb
+  if [ -n "$OPT_BASE" ]; then is_issue_branch "$OPT_BASE" && STORY_BASE=$OPT_BASE; return 0; fi
+  pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null || true)
+  if is_issue_branch "$pb"; then STORY_BASE=$pb; ROOT_BASE=$pb; fi
+  return 0
+}
+
 need_branch() {
   [ -n "$OPT_BRANCH" ] || OPT_BRANCH=$(git -C "$ROOT" branch --show-current 2>/dev/null || true)
   [ -n "$OPT_BRANCH" ] || die_usage "no branch: the root is on a detached HEAD — pass --branch <b>"
+  set_bases
 }
 
 # repo_set — "repo\tslug\tbase\trole" per repo, root first (from s_list). An
@@ -291,7 +363,8 @@ need_branch() {
 repo_set() {
   local out
   out=$(s_list) || { printf '%s\n' "$out"; exit 2; }
-  printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" '{ b = ($2 == "root" && rb != "") ? rb : $5; print $1 "\t" $4 "\t" b "\t" $2 }'
+  printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
+    '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }'
 }
 
 urlenc() { printf '%s' "$1" | sed 's#/#%2F#g'; }   # a branch name inside an API path
@@ -702,7 +775,7 @@ gate_go() {
 }
 
 v_gate() {
-  local prsout rc set repo slug base role eff word root="none" root_n="" stop="" open_m="" merged_m="" n_part=0 tp m_part=""
+  local prsout rc set repo slug base role eff word root="none" root_n="" stop="" open_m="" merged_m="" n_part=0 tp
   need_branch
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   prsout=$(v_prs); rc=$?
@@ -731,7 +804,7 @@ v_gate() {
       none)
         tp=$(takes_part "$slug" "$base")
         case "$tp" in
-          pushed) m_part=1; stop="${stop:-$repo has commits on $OPT_BRANCH ahead of $base, but no PR — pushed, no PR}" ;;
+          pushed) stop="${stop:-$repo has commits on $OPT_BRANCH ahead of $base, but no PR — pushed, no PR}" ;;
           error*) [ -n "$stop" ] || { stop="could not tell whether $repo takes part: ${tp#error } — unknown is not none"; GATE_EXTRA="unknown=prs"; } ;;
         esac ;;
     esac
@@ -744,13 +817,6 @@ EOF
     elif [ -n "$open_m" ];   then members=open
     elif [ -n "$merged_m" ]; then members=merged
     else members=none; fi
-  fi
-  # A multistep issue across members needs per-member parent PRs before it can
-  # land — a third level not built yet. Workspace-only multistep is a single
-  # repo's, so only a member taking part stops it.
-  if [ -n "$OPT_MULTISTEP" ] && { [ "$n_part" -gt 0 ] || [ -n "$m_part" ]; }; then
-    GATE_EXTRA=""
-    gate_out stop "multistep issues (Jira sub-tasks) across member repos aren't supported yet — review the sub-task PRs by hand" "$root" "$members"
   fi
   [ -n "$stop" ] && gate_out stop "$stop" "$root" "$members"
   if [ "$n_part" -eq 0 ]; then   # the root is the only repo with work: today's single-step check
@@ -925,7 +991,20 @@ on_branch() { [ "$(git -C "$1" branch --show-current 2>/dev/null)" = "$OPT_BRANC
 
 members_of() { printf '%s\n' "$1" | awk -F'\t' '$4 == "member"'; }   # members_of <repo_set>
 
+# own_base <member> — the member's own base (list's base column), whatever the story rule says.
+own_base() { s_list | awk -F'\t' -v r="$1" 'NR > 1 && $1 == r { print $5; exit }'; }
+
+# story_into_member <member> <story-branch> — push the story's branch to the member's origin, cut from the
+# member's own base: no checkout moves.
+story_into_member() {
+  local own; own=$(own_base "$1")
+  git -C "$ROOT/$1" fetch -q origin "$own" 2>"$ERRF" || fail "$1: can't fetch origin/$own: $(awk 'NF{print; exit}' "$ERRF")"
+  git -C "$ROOT/$1" push -q origin "refs/remotes/origin/$own:refs/heads/$2" 2>"$ERRF" \
+    || fail "$1: can't push the story's branch $2: $(awk 'NF{print; exit}' "$ERRF")"
+}
+
 v_provision() {
+
   local set mem repo slug base role on pinned="" provisioned="" name a
   need_branch
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
@@ -942,6 +1021,9 @@ v_provision() {
     [ -n "$repo" ] || continue
     if case " $OPT_ADD " in *" $repo "*) true ;; *) false ;; esac \
        && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$OPT_BRANCH" >/dev/null 2>&1; then
+      if [ -n "$STORY_BASE" ] && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$base" >/dev/null 2>&1; then
+        story_into_member "$repo" "$base"   # the story grows into this member: its branch, from the member's own base
+      fi
       git -C "$ROOT/$repo" fetch -q origin "$base" 2>"$ERRF" || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
       git -C "$ROOT/$repo" switch -q -c "$OPT_BRANCH" "origin/$base" 2>"$ERRF" || fail "$repo: can't create $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF")"
       git -C "$ROOT/$repo" push -q -u origin "$OPT_BRANCH" 2>"$ERRF" || fail "$repo: created $OPT_BRANCH, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
@@ -1162,6 +1244,340 @@ $set
 EOF
   printf 'safe=%s\n' "$safe"
   [ "$safe" = yes ]; exit $?
+}
+
+# --- stories: plan and cut (JSW-72) --------------------------------------------------
+# A story is a Jira Story; its features are its Sub-tasks; "B depends on A" is a "Blocks" link,
+# A blocks B. Jira is read through jira.sh with --role (it has no default credential); PRs with the
+# one rule for reading them (pr_rows: --head, every state, an empty answer asked twice).
+
+JIRA_SH="$SC_DIR/jira.sh"
+VERDICT_JQ='[.fields.comment.comments[]? | [.body.content[0].content[]?.text // empty] | join("")
+             | sub("^[#*_ ]+"; "") | select(startswith("APPROVED — ") or startswith("CHANGES REQUESTED — "))]
+            | last // "" | if startswith("APPROVED") then "approved" elif . == "" then "-" else "changes" end'
+
+jira_read() {   # jira_read <args…> — jira.sh as --role; its stderr's first line in $ERRF on failure
+  bash "$JIRA_SH" --role "$OPT_ROLE" "$@" 2>"$ERRF"
+}
+
+# slugify <text> — jira-api-reference §12: lowercase, spaces → hyphens, punctuation stripped.
+slugify() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9 -]+//g; s/[ -]+/-/g; s/^-//; s/-$//'
+}
+
+# origin_branch <heads> <KEY> — the issue's branch among ls-remote's heads; empty when none, "several" when ambiguous.
+origin_branch() {
+  local m
+  m=$(printf '%s\n' "$1" | awk -F'\t' -v k="$2" '{ b = $2; sub("^refs/heads/", "", b) }
+       b ~ ("^(feature|hotfix)/" k "-") || b == "feature/" k || b == "hotfix/" k { print b }')
+  case "$(printf '%s' "$m" | grep -c .)" in 0) ;; 1) printf '%s' "$m" ;; *) printf 'several' ;; esac
+}
+
+# repo_effective <repo> <slug> <branch> <base> — effective()'s word for one repo's PRs from <branch>,
+# with the repo and slug columns prs prints; "unknown <reason>" when gh failed.
+repo_effective() {
+  local rows
+  rows=$(pr_rows "$2" "$3") || { echo "unknown $2: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+  effective "$(printf '%s\n' "$rows" | awk -F'\t' -v r="$1" -v s="$2" 'NF { print r "\t" s "\t" $0 }')" "$4"
+}
+
+# feature_prs <branch> <story-branch> <verdict> — "<state>\t<reason>" for a feature with a branch, from
+# its PRs into the story's branch in every repo of the set.
+feature_prs() {
+  local set repo slug base role eff root=none rn="" rs="" open="" merged="" what
+  set=$(repo_set) || return 1
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
+    eff=$(repo_effective "$repo" "$slug" "$1" "$2")
+    case "$eff" in
+      unknown*) printf 'unknown\t%s\n' "${eff#unknown }"; return ;;
+      stop*)    printf 'in-progress\t%s\n' "${eff#stop }"; return ;;
+    esac
+    if [ "$role" = root ]; then root=${eff%% *}; rn=${eff#* }; rs=$slug; continue; fi
+    case "$eff" in
+      OPEN*)   open="${open:+$open, }$slug#${eff#OPEN }" ;;
+      MERGED*) merged="${merged:+$merged, }$slug#${eff#MERGED }" ;;
+    esac
+  done <<EOF
+$set
+EOF
+  if [ "$root" = MERGED ]; then
+    printf 'merged\t%s merged into %s\n' "${merged:+$merged, }$rs#$rn" "$2"; return
+  fi
+  if [ -z "$open" ] && [ -n "$merged" ]; then
+    if [ "$root" = OPEN ]; then printf 'approved\tmember PRs merged (%s); the landing PR %s#%s into %s is open\n' "$merged" "$rs" "$rn" "$2"
+    else printf 'approved\tmember PRs merged (%s); land them into %s (repos.sh land)\n' "$merged" "$2"; fi
+    return
+  fi
+  if [ -n "$open" ]; then what="$open open"
+  elif [ "$root" = OPEN ]; then what="$rs#$rn open"
+  else printf 'in-progress\t%s, no PR yet\n' "$1"; return; fi
+  case "$3" in
+    approved) printf 'approved\t%s; the last verdict APPROVED\n' "$what" ;;
+    changes)  printf 'in-review\t%s; the last verdict CHANGES REQUESTED\n' "$what" ;;
+    *)        printf 'in-review\t%s\n' "$what" ;;
+  esac
+}
+
+# story_prs <story-branch> — "<word>\t<reason>" for the story's own PRs into its base: none, open
+# (some PR, none merged in the root), merged (the root's), unknown.
+story_prs() {
+  local set repo slug base role eff seen="" rbase
+  rbase=$(git -C "$ROOT" config "branch.$1.parentbranch" 2>/dev/null || true); rbase=${rbase:-$BASE_BRANCH}
+  set=$(repo_set) || return 1
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$role" = root ] && base=$rbase
+    [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
+    eff=$(repo_effective "$repo" "$slug" "$1" "$base")
+    case "$eff" in
+      unknown*) printf 'unknown\t%s\n' "${eff#unknown }"; return ;;
+      none) ;;
+      stop*) seen="${seen:+$seen; }${eff#stop }" ;;
+      MERGED*) [ "$role" = root ] && { printf 'merged\t%s#%s merged into %s\n' "$slug" "${eff#MERGED }" "$base"; return; }
+               seen="${seen:+$seen; }$slug#${eff#MERGED } merged" ;;
+      OPEN*) seen="${seen:+$seen; }$slug#${eff#OPEN } open" ;;
+    esac
+  done <<EOF
+$set
+EOF
+  if [ -n "$seen" ]; then printf 'open\t%s\n' "$seen"; else printf 'none\t-\n'; fi
+}
+
+# topo <keys> <edges> — the keys in dependency order (Kahn), ties by issue number; a cycle's keys
+# last, each line "<key>\t<in a cycle: yes|no>". <edges>: "blocker blocked" lines.
+topo() {
+  awk -v keys="$1" '
+    function num(k) { sub(/^.*-/, "", k); return k + 0 }
+    BEGIN { n = split(keys, K, " "); for (i = 1; i <= n; i++) { indeg[K[i]] = 0; left[K[i]] = 1 } }
+    NF == 2 && ($1 in indeg) && ($2 in indeg) && !(($1 SUBSEP $2) in e) { e[$1, $2] = 1; indeg[$2]++ }
+    END {
+      while (1) {
+        best = ""; for (k in left) if (indeg[k] == 0 && (best == "" || num(k) < num(best))) best = k
+        if (best == "") break
+        print best "\tno"; delete left[best]
+        for (k in left) if ((best SUBSEP k) in e) indeg[k]--
+      }
+      m = 0; for (k in left) R[++m] = k
+      for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (num(R[j]) < num(R[i])) { t = R[i]; R[i] = R[j]; R[j] = t }
+      for (i = 1; i <= m; i++) print R[i] "\tyes"
+    }' <<EOF
+$2
+EOF
+}
+
+# plan_compute — STORY's plan into PLAN_OUT (the lines plan prints) and PLAN_RC (0, or 4 when a line is
+# unknown); a refusal sets PLAN_ERR and PLAN_RC 1 (not a story) or 4 (Jira can't read it).
+PLAN_OUT="" PLAN_RC=0 PLAN_ERR="" PLAN_SB=""
+plan_compute() {
+  local story="$1" js parent feats f fj blockers verdict edges="" keys="" heads sb order line k cyc
+  local state reason unmerged n=0 m=0 sp
+  declare -A FBL FVD FST FRS
+  js=$(jira_read issue view "$story" --fields summary,issuetype,parent,subtasks) \
+    || { PLAN_ERR="Jira can't read $story: $(awk 'NF{print; exit}' "$ERRF")"; PLAN_RC=4; return; }
+  parent=$(printf '%s' "$js" | jq -r '.fields.parent.key // empty')
+  [ -z "$parent" ] || { PLAN_ERR="$story is a feature of $parent — plan the story: repos.sh plan $parent"; PLAN_RC=1; return; }
+  feats=$(printf '%s' "$js" | jq -r '.fields.subtasks[]?.key')
+  for f in $feats; do
+    keys="${keys:+$keys }$f"
+    if ! fj=$(jira_read issue view "$f" --fields status,issuelinks,comment); then
+      FST[$f]=unknown; FRS[$f]="Jira can't read it: $(awk 'NF{print; exit}' "$ERRF")"; continue
+    fi
+    blockers=$(printf '%s' "$fj" | jq -r '[.fields.issuelinks[]? | select(.type.name == "Blocks") | .inwardIssue.key // empty] | join(" ")')
+    FBL[$f]=$blockers; FVD[$f]=$(printf '%s' "$fj" | jq -r "$VERDICT_JQ")
+    for k in $blockers; do edges="$edges$k $f
+"; done
+  done
+  heads=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") \
+    || { PLAN_ERR="can't read the branches on origin: $(awk 'NF{print; exit}' "$ERRF")"; PLAN_RC=4; return; }
+  sb=$(origin_branch "$heads" "$story")
+  [ "$sb" != several ] || { PLAN_ERR="$story has several branches on origin — keep one"; PLAN_RC=1; return; }
+  PLAN_SB=$sb
+  order=$(topo "$keys" "$edges")
+  # States from PRs first: a blocker's state decides its dependents'.
+  while IFS=$'\t' read -r f cyc; do
+    [ -n "$f" ] && [ -z "${FST[$f]:-}" ] || continue
+    k=$(origin_branch "$heads" "$f")
+    if [ "$k" = several ]; then FST[$f]=unknown; FRS[$f]="several branches on origin"; continue; fi
+    [ -n "$k" ] || continue
+    if [ -z "$sb" ]; then FST[$f]=in-progress; FRS[$f]="$k, but the story has no branch on origin"; continue; fi
+    line=$(feature_prs "$k" "$sb" "${FVD[$f]:--}")
+    FST[$f]=${line%%	*}; FRS[$f]=${line#*	}
+  done <<EOF
+$order
+EOF
+  PLAN_OUT="story=$story
+branch=${sb:--}
+"
+  while IFS=$'\t' read -r f cyc; do
+    [ -n "$f" ] || continue
+    n=$((n + 1))
+    if [ -z "${FST[$f]:-}" ]; then
+      unmerged=""
+      for k in ${FBL[$f]:-}; do
+        case " $keys " in *" $k "*) [ "${FST[$k]:-}" = merged ] || unmerged="${unmerged:+$unmerged }$k" ;; esac
+      done
+      if [ -n "$unmerged" ]; then
+        FST[$f]=blocked; FRS[$f]="by $unmerged"
+        [ "$cyc" = yes ] && FRS[$f]="${FRS[$f]} — a cycle: remove one of its links"
+      else
+        FST[$f]=ready; FRS[$f]="no branch yet: repos.sh cut $f"
+      fi
+    fi
+    [ "${FST[$f]}" = merged ] && m=$((m + 1))
+    [ "${FST[$f]}" = unknown ] && PLAN_RC=4
+    PLAN_OUT="$PLAN_OUT$f ${FST[$f]} ${FRS[$f]}
+"
+  done <<EOF
+$order
+EOF
+  if [ -z "$sb" ]; then
+    state=collecting; reason="no branch on origin yet: repos.sh cut $story"
+  else
+    sp=$(story_prs "$sb")
+    case "${sp%%	*}" in
+      unknown) state=unknown; reason=${sp#*	}; PLAN_RC=4 ;;
+      merged)  state=merged; reason=${sp#*	} ;;
+      *)
+        if [ "$n" -eq 0 ]; then state=collecting; reason="no features yet"
+        elif [ "$m" -lt "$n" ]; then state=collecting; reason="$m of $n features merged"
+        elif [ "${sp%%	*}" = open ]; then state=landing; reason=${sp#*	}
+        else state=qa; reason="every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut $story)"; fi ;;
+    esac
+  fi
+  PLAN_OUT="$PLAN_OUT$story $state $reason
+"
+}
+
+v_plan() {
+  local set
+  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
+  plan_compute "$OPT_KEY"
+  [ -z "$PLAN_ERR" ] || { printf 'error=%s\n' "$PLAN_ERR"; exit "$PLAN_RC"; }
+  printf '%s' "$PLAN_OUT"
+  exit "$PLAN_RC"
+}
+
+# cut_worktree <branch> <KEY> — the worktree holding <branch>, added at <WORKTREES_DIR>/worktree-<KEY> when none does.
+cut_worktree() {
+  local wt dir
+  wt=$(git -C "$ROOT" worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree / { w = substr($0, 10) } $0 == "branch " b { print w; exit }')
+  if [ -n "$wt" ]; then printf '%s' "$wt"; return; fi
+  dir=$(cfg WORKTREES_DIR || true)
+  case "$dir" in /*) ;; *) fail "WORKTREES_DIR is unset or not an absolute path (.jst/jira-sdlc-tools.env) — nowhere to add the worktree" ;; esac
+  [ -d "$dir" ] || fail "WORKTREES_DIR ($dir) doesn't exist — create it, then cut again"
+  git -C "$ROOT" worktree add -q "$dir/worktree-$2" "$1" 2>"$ERRF" || fail "git worktree add failed: $(awk 'NF{print; exit}' "$ERRF")"
+  printf '%s' "$dir/worktree-$2"
+}
+
+# cut_provision <worktree> [<members>] — repos.sh provision there (with --add); prints its provisioned= value.
+cut_provision() {
+  local out
+  # A fresh worktree has no .jst/ when the project keeps it untracked: provide it as the executor's first step does.
+  out=$(cd "$1" && bash "$SC_DIR/ensure_local_env.sh" 2>&1) || fail "ensure_local_env in $1: $(printf '%s\n' "$out" | awk 'NF{print; exit}')"
+  out=$(cd "$1" && bash "$SC_DIR/repos.sh" provision ${2:+--add "$2"} 2>&1) || fail "provision in $1: $(printf '%s\n' "$out" | sed -n 's/^error=//p' | head -1)"
+  printf '%s\n' "$out" | sed -n 's/^provisioned=//p'
+}
+
+# member_has <member> <branch> — the member's origin has <branch>, read without a checkout.
+member_has() {
+  local name url
+  name=$(submodules | awk -F'\t' -v p="$1" '$2 == p { print $1; exit }')
+  url=$(git config -f "$ROOT/.gitmodules" --get "submodule.$name.url" 2>/dev/null || true)
+  url=$(resolve_url "$(git -C "$ROOT" config --get remote.origin.url 2>/dev/null)" "$url")
+
+  $TMOUT_CMD git ls-remote --exit-code --heads "$url" "$2" >/dev/null 2>&1
+}
+
+v_cut() {
+  local js summary parent set mem repo slug base role line state reason b sb heads wt members="" added="" a fbase
+  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
+  js=$(jira_read issue view "$OPT_KEY" --fields summary,parent) || { printf 'error=Jira can'"'"'t read %s: %s\n' "$OPT_KEY" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4; }
+  summary=$(printf '%s' "$js" | jq -r '.fields.summary // ""')
+  parent=$(printf '%s' "$js" | jq -r '.fields.parent.key // empty')
+
+  mem=$(members_of "$set")
+  if [ -n "$parent" ]; then   # a feature
+    [ -z "$OPT_ADD" ] || die_usage "--add is for a story's branch: a feature takes its story's members (provision --add grows them)"
+    plan_compute "$parent"
+    [ -z "$PLAN_ERR" ] || fail "$PLAN_ERR"
+    sb=$PLAN_SB
+    [ -n "$sb" ] || fail "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it"
+    line=$(printf '%s' "$PLAN_OUT" | awk -v k="$OPT_KEY" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }')
+    state=${line%% *}; reason=${line#* }
+    case "$state" in
+      blocked) fail "$OPT_KEY is blocked $reason — cut it once they merge" ;;
+      merged)  fail "$OPT_KEY is merged into $sb — nothing to cut" ;;
+      unknown) fail "plan can't read $OPT_KEY: $reason" ;;
+      "")      fail "$OPT_KEY isn't a feature of $parent in Jira" ;;
+    esac
+    heads=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") || fail "can't read the branches on origin: $(awk 'NF{print; exit}' "$ERRF")"
+    b=$(origin_branch "$heads" "$OPT_KEY")
+    if [ -z "$b" ]; then
+      b="${sb%%/*}/$OPT_KEY-$(slugify "$summary")"
+      git -C "$ROOT" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" || fail "can't fetch origin/$sb: $(awk 'NF{print; exit}' "$ERRF")"
+      git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null || git -C "$ROOT" branch -q --no-track "$b" "refs/remotes/origin/$sb" 2>"$ERRF" \
+        || fail "can't create $b: $(awk 'NF{print; exit}' "$ERRF")"
+      git -C "$ROOT" push -q -u origin "$b" 2>"$ERRF" || fail "created $b, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
+    elif ! git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
+      git -C "$ROOT" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>/dev/null
+      git -C "$ROOT" branch -q --track "$b" "refs/remotes/origin/$b" 2>"$ERRF" || fail "can't create $b: $(awk 'NF{print; exit}' "$ERRF")"
+    fi
+    git -C "$ROOT" config "branch.$b.parentbranch" "$sb"
+    while IFS=$'\t' read -r repo slug base role; do
+      [ -n "$repo" ] || continue
+      member_has "$repo" "$sb" && members="${members:+$members }$repo"
+    done <<EOF
+$mem
+EOF
+    wt=$(cut_worktree "$b" "$OPT_KEY")
+    [ -z "$mem" ] || members=$(cut_provision "$wt" "$members")
+    printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$b" "$sb" "$wt" "$members"
+    exit 0
+  fi
+  # a story
+  heads=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") || fail "can't read the branches on origin: $(awk 'NF{print; exit}' "$ERRF")"
+  sb=$(origin_branch "$heads" "$OPT_KEY")
+  [ "$sb" != several ] || fail "$OPT_KEY has several branches on origin — keep one"
+  if [ -z "$sb" ]; then
+    fbase=${OPT_BASE:-$BASE_BRANCH}
+    [ -n "$fbase" ] || fail "no base: DEFAULT_BASE_BRANCH is unset — pass --base <b>"
+    OPT_ADD=$(printf '%s' "$OPT_ADD" | tr ',' ' ')
+    for a in $OPT_ADD; do
+      printf '%s\n' "$mem" | awk -F'\t' -v p="$a" '$1 == p { f = 1 } END { exit !f }' || fail "--add $a: not a member (JST_MEMBERS lists the members)"
+      [ "$(git -C "$ROOT/$a" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$a" ] || fail "--add $a: not checked out here — cut the story from the main checkout"
+    done
+    sb="feature/$OPT_KEY-$(slugify "$summary")"
+    git -C "$ROOT" fetch -q origin "+refs/heads/$fbase:refs/remotes/origin/$fbase" 2>"$ERRF" || fail "can't fetch origin/$fbase: $(awk 'NF{print; exit}' "$ERRF")"
+    git -C "$ROOT" rev-parse -q --verify "refs/heads/$sb" >/dev/null || git -C "$ROOT" branch -q --no-track "$sb" "refs/remotes/origin/$fbase" 2>"$ERRF" \
+      || fail "can't create $sb: $(awk 'NF{print; exit}' "$ERRF")"
+    git -C "$ROOT" push -q -u origin "$sb" 2>"$ERRF" || fail "created $sb, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
+    git -C "$ROOT" config "branch.$sb.parentbranch" "$fbase"
+    for a in $OPT_ADD; do story_into_member "$a" "$sb"; added="${added:+$added }$a"; done
+    printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$added"
+    exit 0
+  fi
+  [ -z "$OPT_ADD" ] || fail "$OPT_KEY already has its branch ($sb) — a feature's executor grows the story into a member (provision --add)"
+  plan_compute "$OPT_KEY"
+  [ -z "$PLAN_ERR" ] || fail "$PLAN_ERR"
+  line=$(printf '%s' "$PLAN_OUT" | awk -v k="$OPT_KEY" '$1 == k { sub(/^[^ ]+ /, ""); print }' | tail -1)
+  state=${line%% *}; reason=${line#* }
+  case "$state" in
+    qa|landing) ;;
+    merged) fail "$OPT_KEY is merged — nothing to cut" ;;
+    *) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
+  esac
+  if ! git -C "$ROOT" rev-parse -q --verify "refs/heads/$sb" >/dev/null; then
+    git -C "$ROOT" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>/dev/null
+    git -C "$ROOT" branch -q --track "$sb" "refs/remotes/origin/$sb" 2>"$ERRF" || fail "can't create $sb: $(awk 'NF{print; exit}' "$ERRF")"
+  fi
+  fbase=$(git -C "$ROOT" config "branch.$sb.parentbranch" 2>/dev/null || true)
+  [ -n "$fbase" ] || { fbase=$BASE_BRANCH; git -C "$ROOT" config "branch.$sb.parentbranch" "$fbase"; }
+  wt=$(cut_worktree "$sb" "$OPT_KEY")
+  [ -z "$mem" ] || members=$(cut_provision "$wt" "")
+  printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$wt" "$members"
+  exit 0
 }
 
 "s_${VERB//-/_}"

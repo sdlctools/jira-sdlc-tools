@@ -1,0 +1,100 @@
+# contract: repos-plan
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (plan)
+# parser: core/stories.py (parse_plan)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh plan <STORY> --role <role>` (JSW-72): a story's features and what each can do now, the one place
+# readiness is computed. Two key=value lines, `story=` and `branch=` (the story's branch on the root's origin, `-` when
+# none), then one line per feature in dependency order, then the story's own line, each `<KEY> <state> <reason>` (the
+# reason is the rest of the line, free text). A feature is blocked (`by <keys>`: the features it depends on that
+# haven't merged), ready (no branch yet, nothing in its way: `repos.sh cut <KEY>` cuts it), in-progress (a branch, no
+# PR into the story's branch), in-review (a PR open), approved (open with the reviewer's last verdict APPROVED, or its
+# member PRs merged with the workspace pointer still to land), merged (into the story's branch: its root PR, the
+# landing PR with members) or unknown (Jira or gh couldn't say: exit 4). The story's line is collecting (features still
+# open), qa (every feature merged, no PR into its base yet: its final QA), landing (its PRs into its base exist), merged
+# or unknown. `error=<reason>`: the key is a feature (exit 1) or Jira couldn't read the story (exit 4). A story's edges
+# are Jira's "Blocks" links between its own features (`contracts/jira-links.txt`).
+
+=== no-branch
+story=XX-40
+branch=-
+XX-41 ready no branch yet: repos.sh cut XX-41
+XX-42 blocked by XX-41
+XX-43 ready no branch yet: repos.sh cut XX-43
+XX-44 blocked by XX-42 XX-43
+XX-40 collecting no branch on origin yet: repos.sh cut XX-40
+exit=0
+
+=== collecting
+story=XX-40
+branch=feature/XX-40-the-story
+XX-41 merged st-sh/parent#1 merged into feature/XX-40-the-story
+XX-42 ready no branch yet: repos.sh cut XX-42
+XX-43 approved st-sh/parent#3 open; the last verdict APPROVED
+XX-44 blocked by XX-42 XX-43
+XX-40 collecting 1 of 4 features merged
+exit=0
+
+=== unknown
+story=XX-40
+branch=feature/XX-40-the-story
+XX-41 merged st-sh/parent#1 merged into feature/XX-40-the-story
+XX-42 ready no branch yet: repos.sh cut XX-42
+XX-43 unknown st-sh/parent: gh: HTTP 502
+XX-44 blocked by XX-42 XX-43
+XX-40 collecting 1 of 4 features merged
+exit=4
+
+=== qa
+story=XX-40
+branch=feature/XX-40-the-story
+XX-41 merged st-sh/parent#1 merged into feature/XX-40-the-story
+XX-42 merged st-sh/parent#2 merged into feature/XX-40-the-story
+XX-43 merged st-sh/parent#3 merged into feature/XX-40-the-story
+XX-44 merged st-sh/parent#4 merged into feature/XX-40-the-story
+XX-40 qa every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut XX-40)
+exit=0
+
+=== landing
+story=XX-40
+branch=feature/XX-40-the-story
+XX-41 merged st-sh/parent#1 merged into feature/XX-40-the-story
+XX-42 merged st-sh/parent#2 merged into feature/XX-40-the-story
+XX-43 merged st-sh/parent#3 merged into feature/XX-40-the-story
+XX-44 merged st-sh/parent#4 merged into feature/XX-40-the-story
+XX-40 landing st-sh/parent#9 open
+exit=0
+
+=== merged
+story=XX-40
+branch=feature/XX-40-the-story
+XX-41 merged st-sh/parent#1 merged into feature/XX-40-the-story
+XX-42 merged st-sh/parent#2 merged into feature/XX-40-the-story
+XX-43 merged st-sh/parent#3 merged into feature/XX-40-the-story
+XX-44 merged st-sh/parent#4 merged into feature/XX-40-the-story
+XX-40 merged st-sh/parent#9 merged into development
+exit=0
+
+=== cycle
+story=XX-50
+branch=-
+XX-51 blocked by XX-52 — a cycle: remove one of its links
+XX-52 blocked by XX-51 — a cycle: remove one of its links
+XX-50 collecting no branch on origin yet: repos.sh cut XX-50
+exit=0
+
+=== members-land
+story=XX-60
+branch=feature/XX-60-members-story
+XX-61 approved member PRs merged (sm-sh/app#5); land them into feature/XX-60-members-story (repos.sh land)
+XX-62 blocked by XX-61
+XX-60 collecting 0 of 2 features merged
+exit=0
+
+=== feature
+error=XX-41 is a feature of XX-40 — plan the story: repos.sh plan XX-40
+exit=1
+
+=== jira-error
+error=Jira can't read XX-404: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): ["Issue does not exist or you do not have permission to see it."]
+exit=4
