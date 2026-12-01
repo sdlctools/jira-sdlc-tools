@@ -70,6 +70,9 @@ usage: jsw.sh [--url URL] <command>
                                         queue a run in the issue's instance; --revise resumes
                                         the latest run's session with the note
   run show RUN                          a run, its outcome, report, PRs, cost and asks
+  run resume RUN [--now]                resume a run stopped on the usage limit, in its session:
+                                        after the reset; --now at once, and the user's word that
+                                        the window is open (every run waiting for it goes too)
   runs cost RUN…                        each run's own cost and its share of the usage window
   wait RUN… [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
@@ -134,6 +137,8 @@ a job's manager run has, with its token):
                                         block until the job's plan is proposed, its agents ended,
                                         it ended (done, stopped, cancelled), or any change
   job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on
+  job resume [JOB]                      Resume now on a job paused on the usage limit: its held
+                                        nodes go now, a stopped node's session resumes (JSW-65)
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -365,6 +370,7 @@ cmd_run() {
   local kind="${1-}"; shift || true
   case "$kind" in
     show) [ $# -eq 1 ] || usage; _int RUN "$1"; _call GET "/api/v1/runs/$1/"; _out; return ;;
+    resume) cmd_run_resume "$@"; return ;;
     executor|reviewer) : ;;
     *) usage ;;
   esac
@@ -949,6 +955,27 @@ _job_woke() {   # UNTIL STATE → the wake reason, or nothing
   esac
 }
 
+# run resume RUN [--now] (JSW-65): the run's project from its detail, then the project's resume route. Without --now
+# it waits for the reset (refused when its resume is queued already); --now resumes at once, recorded as the user's
+# word that the usage window is open, under who this session is.
+cmd_run_resume() {
+  local id="" now=false slug
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --now) now=true; shift ;;
+      -*) usage ;;
+      *) [ -z "$id" ] || usage; id="$1"; shift ;;
+    esac
+  done
+  [ -n "$id" ] || usage
+  _int RUN "$id"
+  _call GET "/api/v1/runs/$id/"
+  slug=$(jq -r '.project // empty' "$RESP_FILE")
+  [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
+  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(jq -nc --argjson n "$now" '{now: $n}')"
+  _out
+}
+
 cmd_job() {
   local verb="${1-}"; shift || true
   local project="" args=() slug id
@@ -1060,6 +1087,10 @@ cmd_job() {
       [ $# -le 1 ] || usage
       id=$(_job_id "${1-}") || exit $?
       _call POST "/api/v1/jobs/$id/$verb/" '{}'; _out ;;
+    resume)  # JSW-65: always now (a node's own resume waits for the reset by itself)
+      [ $# -le 1 ] || usage
+      id=$(_job_id "${1-}") || exit $?
+      _call POST "/api/v1/jobs/$id/resume/" '{"now": true}'; _out ;;
     wait) cmd_job_wait "$@" ;;
     *) usage ;;
   esac

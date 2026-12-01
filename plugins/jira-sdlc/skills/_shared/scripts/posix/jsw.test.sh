@@ -52,6 +52,9 @@ RUNS = {
     11: {"id": 11, "kind": "reviewer", "status": "running", "issue_key": "JSW-1", "outcome": "", "revisable": False,
          "session_id": "s-11", "own_cost_usd": None, "session_cost_usd": None, "tokens_cost_usd": None,
          "cache_missed": None, "followup": None, "report": "", "prs": [], "asks": [QUESTION, PERMISSION]},
+    # JSW-65: a run stopped on the usage limit, its resume queued for the reset (run 22).
+    12: {"id": 12, "kind": "agent", "status": "failed", "outcome": "limit_stopped", "project": "p", "job": 5,
+         "queued_resume": 22, "limit": {"window": "five_hour", "resets_at": "2026-12-01T00:50:00Z"}},
 }
 EVENTS = []
 
@@ -188,6 +191,11 @@ class H(BaseHTTPRequestHandler):
                                    "instance": int(mm[1]), "profile": body.get("profile")})
         if p == "/api/v1/projects/p/runs/10/revise/":
             return self.send(201, {"id": 21, "kind": "executor", "status": "queued", "revises": 10, "note": body.get("note")})
+        if p == "/api/v1/projects/p/runs/12/resume/" and m == "POST":  # JSW-65
+            if body.get("now") is not True:
+                return self.send(409, {"error": "run 12's resume (run 22) is already queued for the reset; --now resumes now"})
+            return self.send(201, {"id": 22, "kind": "agent", "status": "queued", "revises": 12, "not_before": None,
+                                   "limit_resume": True, "sent": body})
         if mm := re.fullmatch(r"/api/v1/runs/(\d+)/", p):
             run = RUNS.get(int(mm[1]))
             return self.send(200, run) if run else self.send(404, {"error": f"no run {mm[1]}"})
@@ -423,6 +431,18 @@ run backlog add --project p --title t --what-file "$TMP/no-such"; rc "a what-fil
 run run show 10; rc "run show -> 0" 0 $?
 eq "run show is the run's detail" "done." "$(jq -r .report "$OUT")"
 run run show 99; rc "run show of no run -> 4" 4 $?
+# JSW-65: run resume RUN [--now], through the run's own project.
+run run resume 12 --now; rc "run resume --now -> 0" 0 $?
+eq "it resumes on the run's project, now" 'POST /api/v1/projects/p/runs/12/resume/ {"now":true}' \
+  "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+eq "the answer is the resume" 22 "$(jq .id "$OUT")"
+run run resume 12; rc "run resume, its resume already queued -> 5" 5 $?
+eq "without --now it waits for the reset" '{"now":false}' "$(last -c .body)"
+has "the refusal says --now" "--now resumes now" "$(cat "$ERR")"
+run run resume 99 --now; rc "run resume of no run -> 4" 4 $?
+run run resume; rc "run resume without a run -> 2" 2 $?
+run run resume 12 --later; rc "run resume with an unknown flag -> 2" 2 $?
+run run resume x; rc "run resume of a run that isn't a number -> 2" 2 $?
 run runs cost 10 11; rc "runs cost -> 0" 0 $?
 eq "own cost and its window share (K = 0.5)" '[2.5,5]' "$(jq -c '[.runs[0].own_cost_usd, .runs[0].window_share_pct]' "$OUT")"
 eq "an unmeasured run is null, not zero" '[null,null]' "$(jq -c '[.runs[1].own_cost_usd, .runs[1].window_share_pct]' "$OUT")"
@@ -710,6 +730,11 @@ mkdir -p "$TMP/notes/backlog"; printf '# Review\n"quoted" $HOME\n' > "$TMP/notes
 eq "it sends the file's absolute path and its text, byte for byte" "[\"$(cd "$TMP/notes/backlog" && pwd -P)/r.md\",\"# Review\\n\\\"quoted\\\" \$HOME\\n\"]" "$(last -c '[.body.path, .body.text]')"
 run job report 5 "$TMP/nope.md"; rc "a report that isn't there -> 2" 2 $?
 run job cancel 5; eq "job cancel" "POST /api/v1/jobs/5/cancel/" "$(last -r '.method + " " + .path')"
+run job resume 5; rc "job resume -> 0" 0 $?
+eq "job resume is now" 'POST /api/v1/jobs/5/resume/ {"now":true}' "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+JSW_JOB=5 J job resume >"$OUT" 2>"$ERR"; rc "job resume, JSW_JOB -> 0" 0 $?
+run job resume 6; rc "job resume refused -> 5" 5 $?
+run job resume 5 6; rc "job resume of two jobs -> 2" 2 $?
 run job retry 5; eq "job retry" "POST /api/v1/jobs/5/retry/" "$(last -r '.method + " " + .path')"
 # A job's manager run: its own token (JSW_TOKEN), from its own session only.
 ( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-job JSW_JOB=5; J job plan --propose "$TMP/plan.json" >"$OUT" 2>"$ERR" )
