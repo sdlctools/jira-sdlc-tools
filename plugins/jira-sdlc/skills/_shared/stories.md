@@ -92,7 +92,8 @@ suggestion the user accepts or not.
 6A–6C; `<A>` is `--assignee "$ASSIGNEE_EMAIL"` on every create, every body from
 a file):
 
-1. The story: `jira.sh --role assigner issue create --project <PROJECT-KEY> --type Story --summary … --desc-file … <A>` → `<STORY-KEY>`. Its description carries the request, the
+1. The story: `jira.sh --role assigner issue create --project <PROJECT-KEY> --type Story --summary … --desc-file … <A>` (plus `--parent <EPIC-KEY>` when the
+   request names an epic, assigner step 6) → `<STORY-KEY>`. Its description carries the request, the
    acceptance criteria and the plan (features, edges, what runs in parallel).
 2. Its branch, in the workspace and each in-scope member (5D), from the main
    checkout: `repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]`.

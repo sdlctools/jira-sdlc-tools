@@ -53,6 +53,8 @@ usage: jira.sh --role assigner|executor|reviewer <command>
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
+                  [--parent K | --no-parent]             set or clear its parent (an Epic, for a
+                                                         Story/Task/Bug: its epic)
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
@@ -385,18 +387,21 @@ case "$group" in
 
       edit)
         # Only the fields you pass are sent, so the rest of the issue is untouched.
-        [ $# -ge 1 ] || usage; key="$1"; shift; summary=""; desc_file=""; adf_file=""
+        [ $# -ge 1 ] || usage; key="$1"; shift; summary=""; desc_file=""; adf_file=""; parent=""; no_parent=0
         while [ $# -gt 0 ]; do
-          [ $# -ge 2 ] || usage   # every flag here takes a value
+          case "$1" in --no-parent) no_parent=1; shift; continue ;; esac
+          [ $# -ge 2 ] || usage   # every other flag takes a value
           case "$1" in
             --summary)   summary="$2";   shift 2 ;;
             --desc-file) desc_file="$2"; shift 2 ;;
             --adf-file)  adf_file="$2";  shift 2 ;;
+            --parent)    parent="$2";    shift 2 ;;
             *) usage ;;
           esac
         done
-        { [ -n "$summary" ] || [ -n "$desc_file" ] || [ -n "$adf_file" ]; } || usage
+        { [ -n "$summary" ] || [ -n "$desc_file" ] || [ -n "$adf_file" ] || [ -n "$parent" ] || [ "$no_parent" = 1 ]; } || usage
         [ -n "$desc_file" ] && [ -n "$adf_file" ] && die "$EX_USAGE" "give --desc-file OR --adf-file, not both."
+        [ -n "$parent" ] && [ "$no_parent" = 1 ] && die "$EX_USAGE" "give --parent OR --no-parent, not both."
         for f in "$desc_file" "$adf_file"; do [ -z "$f" ] || [ -f "$f" ] || die "$EX_ERR" "file not found: $f"; done
         # -s: an empty file is "no output", which plain `jq -e` passes as success.
         [ -z "$adf_file" ] || jq -se 'length == 1 and (.[0] | type == "object")' "$adf_file" >/dev/null 2>&1 \
@@ -404,6 +409,9 @@ case "$group" in
         _ready
         fields='{}'
         [ -n "$summary" ] && fields=$(jq --arg s "$summary" '. + {summary:$s}' <<<"$fields")
+        # An issue's epic (JSW-75): Jira's parent field. null clears it (live-verified on Jira Cloud).
+        [ -n "$parent" ] && fields=$(jq --arg k "$parent" '. + {parent:{key:$k}}' <<<"$fields")
+        [ "$no_parent" = 1 ] && fields=$(jq '. + {parent:null}' <<<"$fields")
         if [ -n "$desc_file" ]; then
           doc=$(_text_to_adf_doc "$desc_file")
           fields=$(jq --argjson d "$doc" '. + {description:$d}' <<<"$fields")

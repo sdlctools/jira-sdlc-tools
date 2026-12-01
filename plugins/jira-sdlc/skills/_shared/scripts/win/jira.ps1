@@ -50,6 +50,8 @@ usage: jira.sh --role assigner|executor|reviewer <command>
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
+                  [--parent K | --no-parent]             set or clear its parent (an Epic, for a
+                                                         Story/Task/Bug: its epic)
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
@@ -504,18 +506,21 @@ switch ($group) {
             'edit' {
                 # Only the fields you pass are sent, so the rest of the issue is untouched.
                 if ($rest2.Count -lt 1) { Usage }
-                $key = $rest2[0]; $summary = ''; $descFile = ''; $adfFile = ''; $k = 1
+                $key = $rest2[0]; $summary = ''; $descFile = ''; $adfFile = ''; $parent = ''; $noParent = $false; $k = 1
                 while ($k -lt $rest2.Count) {
-                    if ($k + 1 -ge $rest2.Count) { Usage }   # every flag here takes a value
+                    if ($rest2[$k] -eq '--no-parent') { $noParent = $true; $k += 1; continue }
+                    if ($k + 1 -ge $rest2.Count) { Usage }   # every other flag takes a value
                     switch ($rest2[$k]) {
                         '--summary'   { $summary  = $rest2[$k + 1]; $k += 2 }
                         '--desc-file' { $descFile = $rest2[$k + 1]; $k += 2 }
                         '--adf-file'  { $adfFile  = $rest2[$k + 1]; $k += 2 }
+                        '--parent'    { $parent   = $rest2[$k + 1]; $k += 2 }
                         default       { Usage }
                     }
                 }
-                if (-not ($summary -or $descFile -or $adfFile)) { Usage }
+                if (-not ($summary -or $descFile -or $adfFile -or $parent -or $noParent)) { Usage }
                 if ($descFile -and $adfFile) { Die $EX_USAGE 'give --desc-file OR --adf-file, not both.' }
+                if ($parent -and $noParent) { Die $EX_USAGE 'give --parent OR --no-parent, not both.' }
                 foreach ($f in @($descFile, $adfFile)) {
                     if ($f -and -not (Test-Path -LiteralPath $f -PathType Leaf)) { Die $EX_ERR "file not found: $f" }
                 }
@@ -529,6 +534,9 @@ switch ($group) {
                 Invoke-Ready
                 $parts = @()
                 if ($summary) { $parts += '"summary":' + (JsonStr $summary) }
+                # An issue's epic (JSW-75): Jira's parent field. null clears it (live-verified on Jira Cloud).
+                if ($parent)   { $parts += '"parent":{"key":' + (JsonStr $parent) + '}' }
+                if ($noParent) { $parts += '"parent":null' }
                 if     ($descFile) { $parts += '"description":' + (ConvertTo-AdfDoc $descFile) }
                 elseif ($adfFile)  { $parts += '"description":' + $adf }
                 exit (Op-IssueEdit $key ('{"fields":{' + ($parts -join ',') + '}}'))

@@ -106,6 +106,29 @@ if ($comments -and $comments -match 'PR target branch: ([^"\s]+)') {
 if ($PrBase) { Emit $PrBase 'jira-comment'; exit 0 }
 
 # --- 3. parent-branch search — a leaf that HAS a parent, i.e. a sub-task -----
+# Only a sub-task's parent is its story (§10): a Story, Task or Bug filed under an
+# Epic has the epic as its parent, which is never a base (JSW-75). Jira says which
+# the issue is; when it can't be read, the key stands (the search stops and asks).
+if ($ParentKey) {
+    $subtask = ''
+    $tmp    = [System.IO.Path]::GetTempFileName()
+    $tmpErr = [System.IO.Path]::GetTempFileName()
+    try {
+        $p = Start-Process -FilePath $psExe -PassThru -Wait -NoNewWindow `
+            -ArgumentList @('-NoProfile', '-File', $jiraPs, '--role', $Role, 'issue', 'view', $Key, '--fields', 'issuetype') `
+            -RedirectStandardOutput $tmp -RedirectStandardError $tmpErr
+        if ($p.ExitCode -eq 0) {
+            $type = (Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json).fields.issuetype
+            if ($type -and $null -ne $type.subtask) { $subtask = ([string]$type.subtask).ToLower() }
+        }
+    } catch { $subtask = '' } finally {
+        Remove-Item -LiteralPath $tmp, $tmpErr -Force -ErrorAction SilentlyContinue
+    }
+    if ($subtask -eq 'false') {
+        Warn "pr_base: $Key isn't a sub-task — $ParentKey is its epic, not its base; resolving it as a top-level issue."
+        $ParentKey = ''
+    }
+}
 # Normalize before counting, or one branch reads as several and looks "ambiguous":
 # strip BOTH markers `git branch -a` emits — `*` (checked out here) and `+`
 # (checked out in another linked worktree, the normal state of a parent branch
