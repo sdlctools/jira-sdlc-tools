@@ -1,0 +1,132 @@
+# contract: repos-story
+# kind: script
+# planned: step 2 of skills/_shared/stories-spec.md §17 (collect, decide, act)
+# source: skills/_shared/scripts/posix/repos.sh (story)
+# parser: core/machine.py (parse_story)
+# checked-by: scripts/check-machine.sh
+# what: `repos.sh story <STORY> --role <role>` (stories-spec.md §9): a story, its features, what it waits for and its
+# open findings, from one Jira search (the story and its sub-tasks with their links, paged to isLast), the story's
+# comments and one GraphQL query and fetch per repo. Key=value lines, in this order: story, branch (- when none),
+# state (layer 2 until the QA gate is passed: planned, collecting, refresh, qa, failed, stopped; then the story's own
+# branch's layer-1 state, as `repos.sh next` prints it), action, who, code (stopped's, else -), qa (JST_QA: off,
+# reported, required), round (the QA rounds run so far), rounds (JST_STORY_QA_ROUNDS), findings (how many are open);
+# then one `waiting=<KEY> <reason>` line per feature the story waits on that no rule will move (Done in Jira with
+# nothing merged, a closed PR, a dependency outside the story), and one `finding=<comment id> <its first line>` per
+# open finding, oldest first; then the features as TSV after their header, `key kind state action who code by reason`,
+# in dependency order: kind is feature, refresh (a refresh feature, §8) or fixes (a fixes feature, §9), state, action,
+# who and code as `repos.sh next` prints them for that feature, by the features it waits for (comma-separated, else
+# -), reason one line for a person, never parsed. A feature taken out of the story (deleted, or converted to a
+# standalone issue) is no longer listed; a feature that depended on it names it in its reason and waiting= line.
+# Exit 0: a complete read, whatever the states. Exit 4: unknown (the read wasn't complete: state=unknown, no write on
+# this story). Exit 1: refused, error=<reason> (the key is not a Story with sub-tasks: `repos.sh next` reads it).
+# Exit 2: usage, on stderr.
+
+=== collecting
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=1
+finding=10231 Finding: the settings page shows no hint for an empty list
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
+XX-43	feature	in-review	review	model	-	-	app#13 open, no jsw/review success on its head
+XX-44	feature	blocked	-	-	-	XX-42,XX-43	waits for XX-42 and XX-43
+exit=0
+
+=== waiting
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=0
+waiting=XX-42 Done in Jira, nothing merged
+waiting=XX-44 depends on XX-50, which is not in the story
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-42	feature	stopped	decide	user	done-not-merged	-	Done in Jira, nothing merged: take it out of the story, or reopen it
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
+XX-44	feature	blocked	-	-	-	XX-50	depends on XX-50, which is not in the story: remove the link in Jira
+exit=0
+
+=== refresh-feature
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-45	refresh	conflict	resolve	model	-	-	Refresh: development into the story conflicts in app: core/models.py
+exit=0
+
+=== failed
+story=XX-40
+branch=feature/XX-40-the-story
+state=failed
+action=confirm-fixes
+who=user
+code=-
+qa=required
+round=1
+rounds=3
+findings=2
+finding=10231 Finding: the settings page shows no hint for an empty list
+finding=10240 Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
+exit=0
+
+=== qa-passed
+story=XX-40
+branch=feature/XX-40-the-story
+state=in-review
+action=review
+who=model
+code=-
+qa=required
+round=2
+rounds=3
+findings=0
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
+XX-46	fixes	merged	-	-	-	-	merged into feature/XX-40-the-story (app#15)
+exit=0
+
+=== unknown
+story=XX-40
+branch=feature/XX-40-the-story
+state=unknown
+action=retry
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=0
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-43	feature	unknown	retry	-	-	-	Jira: the search returned no final isLast page
+exit=4
+
+=== not-a-story
+error=XX-5 is not a Story with sub-tasks: repos.sh next XX-5 reads it
+exit=1
