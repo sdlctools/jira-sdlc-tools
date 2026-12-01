@@ -164,9 +164,10 @@ for a in "$@"; do
 done
 while [ $# -gt 0 ]; do
   case "$1" in -o) out=$2; shift 2 ;; -X) method=$2; shift 2 ;; -K) [ "$2" = - ] && cfg=$(cat); shift 2 ;;
-    -H|-w|--data|--max-time|-F) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+    --data) body=$2; shift 2 ;; -H|-w|--max-time|-F) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
 done
 printf '%s\n' "$method ${url#*/rest/api/3}" >> "${FAKE_CURL_LOG:-/dev/null}"
+[ -z "${body:-}" ] || printf '%s %s\n' "$method ${url#*/rest/api/3}" "$(printf '%s' "$body" | jq -c .)" >> "${FAKE_CURL_BODIES:-/dev/null}"
 path=${url#*/rest/api/3}; path=${path%%\?*}
 say() { printf '%s' "$2" > "$out"; printf '%s' "$1"; }
 [ "$cfg" = 'user = "ASSIGNER@example.invalid:dummy"' ] || { say 401 '{"message":"fake curl: no credential on stdin"}'; exit 0; }
@@ -202,6 +203,14 @@ contract_run jira auth jira issue view XX-401
 contract_run jira not-found jira issue view XX-404
 contract_run jira validation jira issue edit XX-400 --summary " "
 contract_run jira forbidden jira issue edit XX-403 --summary "x"
+# An issue's epic (JSW-75): the parent field set, or cleared with null; nothing else in the body.
+export FAKE_CURL_BODIES="$LAB/curl-bodies.log"; : > "$FAKE_CURL_BODIES"
+contract_run jira epic-set jira issue edit XX-1 --parent XX-70
+contract_run jira epic-clear jira issue edit XX-1 --no-parent
+contract_run jira epic-both jira issue edit XX-1 --parent XX-70 --no-parent
+[ "$(cat "$FAKE_CURL_BODIES")" = "$(printf '%s\n' 'PUT /issue/XX-1 {"fields":{"parent":{"key":"XX-70"}}}' 'PUT /issue/XX-1 {"fields":{"parent":null}}')" ] \
+  && ok "jira.sh epic: --parent sets the parent field, --no-parent sends null, and nothing else" \
+  || no "jira.sh epic: the fake curl got: $(tr '\n' ' ' < "$FAKE_CURL_BODIES")"
 contract_run jira-links list jira issue link list XX-2
 contract_run jira-links add jira issue link add XX-9 --blocked-by XX-2
 contract_run jira-links remove jira issue link remove XX-2 --blocks XX-3
