@@ -1,0 +1,260 @@
+# contract: repos-next
+# kind: script
+# planned: step 2 of skills/_shared/stories-spec.md §17 (collect, decide, act)
+# source: skills/_shared/scripts/posix/repos.sh (next)
+# parser: core/machine.py (parse_next)
+# checked-by: scripts/check-machine.sh
+# what: `repos.sh next <KEY> --role <role>` (stories-spec.md §5, §6, §12): one issue's state and its next action, for
+# every kind of issue, read in full every time (one Jira search, one GraphQL query and one fetch per repo, an Actions
+# read per head a CI gate rules on). Key=value lines, in this order: key, kind (single, feature or story), story (a
+# feature's story, else -), branch (- when none), base, state, action, who, code, from, refresh (eager or at-gates),
+# behind (yes, no or -), blocked_by (the features it waits for, comma-separated, else -), notice (ready-for-done, else
+# -), reason (one line for a person, never parsed); then the repos as TSV after their header, `repo slug pr state base
+# head review ci`: head is the PR's head commit (12 hex), review the jsw/review status on it (success, failure, none,
+# invalid), ci the CI gate's reading (green, pending, red, - when no CI is declared for it).
+# state: layer 1 (§6): ready, in-progress, in-review, approved, merging, landing, merged, conflict, stopped, unknown,
+# and blocked for a feature; a story shows layer 2 (§9: planned, collecting, refresh, qa, failed, stopped) until its
+# QA gate is passed, then its own branch's layer-1 state. Precedence when several apply: unknown > stopped > blocked >
+# conflict > the layer-1 state. A story's merge into development is its Land (user.sh land). action: cut, execute, review, merge, land, resolve, refresh, qa, confirm-fixes,
+# decide, retry or -; who: script, model, user or -. from: the state a conflict came from (else -). code: why it
+# stopped (else -): closed-pr, off-base, several-open, commits-no-pr, half-merged, merged-not-in-base, foreign-commit,
+# refresh-broke-gates, record-invalid, reopened-after-merge, done-not-merged.
+# Exit 0: a complete read (every state below the precedence's top three). Exit 3: blocked (the executor's guard: don't
+# start). Exit 5: stopped. Exit 4: unknown (Jira or GitHub couldn't answer completely: no write on this issue). Exit 1:
+# refused, error=<reason> (Jira has no such issue, or a sub-task whose parent isn't a Story). Exit 2: usage, on stderr.
+
+=== single-in-review
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=in-review
+action=review
+who=model
+code=-
+from=-
+refresh=at-gates
+behind=no
+blocked_by=-
+notice=-
+reason=PRs open, no jsw/review success on their current heads
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	11	OPEN	development	0123456789ab	none	green
+exit=0
+
+=== single-approved
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=approved
+action=merge
+who=user
+code=-
+from=-
+refresh=at-gates
+behind=yes
+blocked_by=-
+notice=-
+reason=a jsw/review success covers every head: merge app#11, then land
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	11	OPEN	development	0123456789ab	success	green
+exit=0
+
+=== landing
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=landing
+action=land
+who=script
+code=-
+from=-
+refresh=at-gates
+behind=no
+blocked_by=-
+notice=-
+reason=every member PR merged (app): the workspace's pointers to land
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	11	MERGED	development	0123456789ab	success	green
+exit=0
+
+=== merged
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=merged
+action=-
+who=-
+code=-
+from=-
+refresh=at-gates
+behind=-
+blocked_by=-
+notice=ready-for-done
+reason=merged, and reachable from origin/development: ready for Done
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	4	MERGED	development	89abcdef0123	success	green
+app	acme/app	11	MERGED	development	0123456789ab	success	green
+exit=0
+
+=== feature-ready
+key=XX-42
+kind=feature
+story=XX-40
+branch=-
+base=feature/XX-40-the-story
+state=ready
+action=cut
+who=script
+code=-
+from=-
+refresh=eager
+behind=-
+blocked_by=-
+notice=-
+reason=every feature it depends on has merged: cut it from the story branch
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	-	none	-	-	-	-
+exit=0
+
+=== feature-blocked
+key=XX-44
+kind=feature
+story=XX-40
+branch=feature/XX-44-the-last
+base=feature/XX-40-the-story
+state=blocked
+action=-
+who=-
+code=-
+from=-
+refresh=eager
+behind=-
+blocked_by=XX-42,XX-43
+notice=-
+reason=waits for XX-42 and XX-43 to merge into the story branch
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	-	none	-	-	-	-
+exit=3
+
+=== conflict
+key=XX-43
+kind=feature
+story=XX-40
+branch=feature/XX-43-the-other
+base=feature/XX-40-the-story
+state=conflict
+action=resolve
+who=model
+code=-
+from=in-review
+refresh=eager
+behind=yes
+blocked_by=-
+notice=-
+reason=refreshing from feature/XX-40-the-story conflicts in app: README.md
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	13	OPEN	feature/XX-40-the-story	456789abcdef	none	green
+exit=0
+
+=== stopped
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=stopped
+action=decide
+who=user
+code=half-merged
+from=-
+refresh=at-gates
+behind=no
+blocked_by=-
+notice=-
+reason=app#11 merged, server#7 open and its head moved since the approval
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	11	MERGED	development	0123456789ab	success	green
+server	acme/server	7	OPEN	development	fedcba987654	none	pending
+exit=5
+
+=== unknown
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=unknown
+action=retry
+who=-
+code=-
+from=-
+refresh=at-gates
+behind=-
+blocked_by=-
+notice=-
+reason=GitHub: acme/app answered with errors (partial data): read again
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	-	error	-	-	-	-
+exit=4
+
+=== story-collecting
+key=XX-40
+kind=story
+story=-
+branch=feature/XX-40-the-story
+base=development
+state=collecting
+action=-
+who=-
+code=-
+from=-
+refresh=at-gates
+behind=yes
+blocked_by=-
+notice=-
+reason=1 of 4 features merged: repos.sh story XX-40 lists them
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	-	none	-	-	-	-
+exit=0
+
+=== story-approved
+key=XX-40
+kind=story
+story=-
+branch=feature/XX-40-the-story
+base=development
+state=approved
+action=merge
+who=user
+code=-
+from=-
+refresh=at-gates
+behind=no
+blocked_by=-
+notice=-
+reason=QA passed and a jsw/review success covers the story's heads: land it into development (user.sh land)
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	-	none	-	-	-	-
+app	acme/app	20	OPEN	development	abcdef012345	success	green
+exit=0
+
+=== not-an-issue
+error=Jira has no issue XX-404
+exit=1

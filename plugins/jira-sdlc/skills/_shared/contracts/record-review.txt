@@ -1,0 +1,59 @@
+# contract: record-review
+# kind: record
+# planned: step 3a of skills/_shared/stories-spec.md §17 (the review record end to end)
+# source: skills/_shared/scripts/posix/repos.sh (record review)
+# parser: core/machine.py (parse_record)
+# checked-by: scripts/check-machine.sh
+# shape: ^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$
+# what: the `jsw/review` commit status (stories-spec.md §10): the reviewer's verdict on the exact commit, posted by
+# `repos.sh record review <approved|changes-requested>` on each repo's head commit of the set, same context; read back
+# as `Commit.status { context(name: "jsw/review") }` in the per-repo GraphQL query, never through statusCheckRollup.
+# The newest status per context and commit wins. state: success (approved) or failure (changes requested).
+# description: `v1 <verdict> · reviewer · run <run>`, run being `app:<run id>` (an app run) or `session:<Claude Code
+# session id>` (headless); after a verified clean refresh the script re-posts the approval on the new head, adding
+# ` · kept over a clean refresh of <the old head, 12 hex>`. Valid only when the context and the version (v1) are
+# known, the state agrees with the verdict, and the creator is the project's bot account; in an app run the app also
+# checks that `app:<id>` is a reviewer run it started for that issue. Anything else reads invalid: the machine's
+# `stopped code=record-invalid`. The review report itself stays a Jira comment, never parsed.
+
+=== approved reads=approved
+context=jsw/review
+state=success
+description=v1 approved · reviewer · run app:412
+creator=bot
+
+=== changes-requested reads=changes-requested
+context=jsw/review
+state=failure
+description=v1 changes requested · reviewer · run app:412
+creator=bot
+
+=== headless reads=approved
+context=jsw/review
+state=success
+description=v1 approved · reviewer · run session:4f1c2a9e-0b7d-4c3e-9a51-6d2f8e0b1c47
+creator=bot
+
+=== kept-over-refresh reads=approved
+context=jsw/review
+state=success
+description=v1 approved · reviewer · run app:412 · kept over a clean refresh of 0123456789ab
+creator=bot
+
+=== not-the-bot reads=invalid
+context=jsw/review
+state=success
+description=v1 approved · reviewer · run app:412
+creator=other
+
+=== state-disagrees reads=invalid
+context=jsw/review
+state=success
+description=v1 changes requested · reviewer · run app:412
+creator=bot
+
+=== unknown-version reads=invalid
+context=jsw/review
+state=success
+description=v2 approved · reviewer · run app:412
+creator=bot
