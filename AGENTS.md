@@ -72,25 +72,13 @@ reasoning, caveats, and how we plan to test them live in
   `jira-task-reviewer` 415 → 714 lines while its word count moved by
   *five*, and the long lines it replaced had hidden a real overage for
   years. ~5,000 words is roughly the old ~500 lines at this repo's wrap
-  width. `jira-task-reviewer` is a recorded exception at 6,500 — it is
-  the only skill carrying two tracks plus a phase machine, and no
-  realistic trim clears the target — so it reports `WARN (accepted)`.
-  JST-310 raised it from 6,100 to 6,350 for the *Reading PRs* rule (read
-  `current_pr`, confirm any other `[]` before concluding "no PR"): its
-  absence let the reviewer exit on an open PR, so correctness won over
-  words — then to 6,500 to leave ~150 words of headroom for updates. JST-322
-  then moved the reviewer's PR reading and phase checks into `repos.sh`
-  (`gate`, `prs`), taking it from 6,348 to 6,124 words while adding the
-  submodules flow, and the allowance ratcheted down to 6,250. The headless
-  runs then added two rules the reviewer was getting wrong (never source a
-  project's secrets to run tests; no Done offer before the set lands), so the
-  owner raised it to 6,400: a rule the model misses is worth more than the
-  words. JSW-32 added the gate's `conflict` phase (the reviewer stops on a paused
-  issue) and the landing's gitlink step (`land` on `review-landing` too), which
-  took it to 6,396, so the allowance went to 6,500: the pause has to be in the
-  phase table, or a run reviews an issue that can't merge. Prefer
-  `skills/_shared/` for anything that isn't a rule.
-  `jst-install` is the second exception, at 5,200 (JST-322): it walks four
+  width. `jira-task-reviewer` was a recorded exception, up to 6,500, while it
+  carried two tracks (single-step and multistep) plus a phase machine; JSW-72's
+  stories made it one track — a story's feature is reviewed as a single issue
+  whose base is the story's branch, the story-specific steps live in
+  `skills/_shared/stories.md` — which took it to ~4,200 words, and the
+  exception went. Prefer `skills/_shared/` for anything that isn't a rule.
+  `jst-install` is the one exception, at 5,200 (JST-322): it walks four
   setup sections, and the member-repos step (2e) took it 21 words past the
   target.
   An exception is a number, not a pass: exceed it and the plain WARN
@@ -226,7 +214,7 @@ assuming you're done:
   step 1 Discovery & healthcheck `STATUSCHECK_RERUN` override, and step 8),
   `jira-task-executor` (step 11), `jira-task-reviewer` (its Discovery &
   healthcheck `STATUSCHECK_RERUN` override — and *only* that),
-  `skills/_shared/templates/review-report.md` (ten, in the outcome
+  `skills/_shared/templates/review-report.md` (seven, in the outcome
   catalogue's `Next step` blocks, which is where the reviewer's re-run
   instructions actually live), `jst-install` (its `STATUSCHECK_RERUN`
   overrides in the *Verification* section and step 4a, the remedy-default
@@ -563,8 +551,9 @@ once you `source venv/bin/activate`. Bumping it means updating the version
 `docs/parallel-instances/python.md`, which quotes the script verbatim.
 
 Beyond that, "testing" a skill means tracing through which assignment
-scenario (single-step vs. multistep, parent vs. sub-task), which review
-dimension, or which track or re-run scenario your change touches (see README → Core
+scenario (a single issue or a story; a story's feature or the story itself,
+`skills/_shared/stories.md`), which review dimension, or which phase or re-run
+scenario your change touches (see README → Core
 concepts), and re-reading that skill's logic end to end for the scenario
 you changed. These files *are* the behavior, not a description of it —
 there's no separate implementation to run against them.

@@ -49,9 +49,9 @@ Three skills, three jobs:
 
 | Skill | Runs | Does |
 | -- | -- | -- |
-| `jira-task-assigner` | Once, on a task description | Plans: creates the Jira issue(s), decides single-step vs. multistep, creates branches and `git worktree`s, decides how each piece should land in git. Never writes code. |
+| `jira-task-assigner` | Once, on a task description | Plans: creates the Jira issue(s), asks whether a request that splits is a single issue or a story (features with "depends on" edges), creates branches and `git worktree`s for what can start now. Never writes code. |
 | `jira-task-executor` | Once per leaf issue, inside its worktree | Implements: branch/worktree setup, Jira status transition, investigation, implementation, tests, commit, push, PR. |
-| `jira-task-reviewer` | Once, on the parent issue | Reviews: iterates over each In Review sub-task PR, approves or requests changes per-PR (continuing past rejections), posts findings to Jira, and reviews the aggregate parent PR. Never merges anything — all merges are manual. |
+| `jira-task-reviewer` | Inside the issue's worktree, once its PRs are up | Reviews: approves or requests changes per PR (continuing past rejections), posts findings to Jira, lands member PRs; for a story's feature, then reports the story and cuts the features it unblocks; from the story's worktree, reviews the story's one landing. Never merges anything — all merges are manual. |
 
 Between the executor and the reviewer, an optional QA run:
 
@@ -94,7 +94,7 @@ hand from [Configuration](#configuration) — then:
 # optional, when the executor's report names a QA plan (Chrome with Claude in Chrome):
 claude -p --chrome --allowedTools 'mcp__claude-in-chrome__*' '/jira-sdlc:jira-task-qa'
 
-# once the sub-task PRs are up, cd into the parent worktree:
+# once its PRs are up, in the same worktree:
 /jira-sdlc:jira-task-reviewer
 ```
 
@@ -106,36 +106,39 @@ those steps, and what to configure before you rely on it.
 ```mermaid
 flowchart TB
     U[Feature request] --> A["/jira-sdlc:jira-task-assigner"]
-    A --> J1[Parent issue + sub-tasks in Jira]
-    A --> W1[Worktree: sub-task 1]
-    A --> W2[Worktree: sub-task 2]
-    A --> W3[Worktree: sub-task N]
+    A --> J1[Story + features + depends-on links in Jira]
+    A --> SB[(Story branch)]
+    A --> W1[Worktree: feature 1]
+    A --> W2[Worktree: feature 2]
 
     W1 --> E1["/jira-sdlc:jira-task-executor"]
     W2 --> E2["/jira-sdlc:jira-task-executor"]
+    E1 --> R1["/jira-sdlc:jira-task-reviewer"]
+    E2 --> R2["/jira-sdlc:jira-task-reviewer"]
+    R1 -->|human merges| SB
+    R2 -->|human merges| SB
+    R1 -->|cuts feature 3 once 1 merged| W3[Worktree: feature 3]
     W3 --> E3["/jira-sdlc:jira-task-executor"]
+    E3 --> R3["/jira-sdlc:jira-task-reviewer"]
+    R3 -->|human merges| SB
 
-    E1 --> PB[(Parent branch)]
-    E2 --> PB
-    E3 --> PB
-
-    PB --> R["/jira-sdlc:jira-task-reviewer"]
-    R -->|approve each PR| PB
-    R -->|review + open aggregate PR| BASE[(Base branch)]
+    SB -->|every feature merged| WS[Story worktree: final QA]
+    WS --> RS["/jira-sdlc:jira-task-reviewer"]
+    RS -->|opens + reviews the story PRs| BASE[(Base branch)]
     BASE -->|human merges manually| DONE([Released])
 ```
 
-The diagram shows the multistep path — one worktree and dedicated branch
-per sub-task, all merging into the parent branch. A single-step task is
-just the top-level issue and its worktree (PR targets the base branch
-directly).
+The diagram shows a story: feature 3 depends on feature 1, so it gets its
+branch and worktree — cut from the story's branch — only once feature 1 has
+merged there; feature 2 runs in parallel. A single issue is just the issue
+and its worktree, its PR targeting the base branch directly.
 
 Nothing here gets passed by hand. Two mechanisms carry state between the
 three skills:
 
 - **`git config branch.<branch>.parentbranch`** — set by the assigner on
-  every branch it creates, read by the executor (to find its PR base) and
-  the reviewer (to find the parent branch's own base). Local to a clone.
+  every branch it creates (`repos.sh cut` too), read by the executor (to find
+  its PR base) and the reviewer. Local to a clone.
 - **Jira comments** — `"PR target branch: ..."` posted by the assigner as
   a durable fallback for the same information. These survive a fresh clone
   or a different machine, which the git config alone doesn't.
@@ -146,7 +149,7 @@ the Jira comment if it's missing.
 ## Core concepts
 
 **Worktrees are the parallelism mechanism.** Each leaf issue (a
-self-contained single task, or one sub-task of a split) gets its own
+self-contained single task, or one feature of a story) gets its own
 `git worktree`, so multiple executors — separate terminals, or separate
 subagents — can implement different pieces at the same time without
 switching branches out from under each other in a single checkout.
@@ -163,46 +166,49 @@ per worktree, automatically, fail-soft.
 **What the assigner creates.** The assigner runs from a long-lived branch,
 normally your base branch — invoke it from an existing feature/hotfix branch
 and it stops, telling you to checkout the base branch first (it doesn't append
-sub-tasks to an existing parent). It always provisions one top-level issue
-(`Task`/`Story`/`Bug`) with a matching branch and a `git worktree`, then:
+features to an existing story). When the request splits into logically
+different pieces, it proposes a story and asks you: one issue, or a story with
+these features in this order. Then:
 
-- **Single-step** — the top-level issue is the only issue. The executor
-  runs in that worktree on a dedicated branch whose PR targets the base
-  branch directly.
-- **Multistep** — the top-level issue becomes the parent. Each sub-task
-  gets its own dedicated branch, worktree, and PR into the parent branch.
-  The parent branch (and its worktree) is the merge target for the
-  sub-tasks' PRs.
+- **A single issue** (`Task`/`Bug`) — one branch and worktree; the executor
+  runs there, and the PR targets the base branch directly.
+- **A story** (a Jira `Story`) — its features are `Subtask`s, and "B depends
+  on A" is a Jira `Blocks` link (A blocks B). The story owns a branch; each
+  feature gets its own branch, worktree and PRs into the story's branch, cut
+  from it when the feature is ready — at once for a feature with no edge, after
+  the features it depends on have merged for the rest. The story gets a worktree
+  only when every feature has merged: its final QA runs there, and the story
+  lands into the base branch once. `repos.sh plan` computes each feature's state
+  and `repos.sh cut` cuts what's due
+  ([stories](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md)).
+  This replaces the old "multistep": one without edges is a story whose
+  features all run in parallel. Works with member repos.
 
 **Emergency hotfixes.** Branches are `feature/` off the base branch by
 default. When you *explicitly* ask for an emergency production fix, the
-assigner instead cuts a single-step `hotfix/` branch from
+assigner instead cuts a single-issue `hotfix/` branch from
 `origin/<PRODUCTION_BRANCH>` and points its PR at production
 ([SDLC.md](https://kantorv.github.io/jira-sdlc-tools/docs/sdlc) §4) — urgency wording alone won't trigger it, and it
 confirms with you before creating anything. The cut comes from the fetched
 remote ref, so you can invoke it from either the base branch or the production
 branch; production is never required to be checked out.
 
-**Every sub-task gets a dedicated branch.** Each sub-task has its own
-branch, worktree, and PR into the parent branch — regardless of size. A
+**Every feature gets a dedicated branch.** Each feature has its own
+branch, worktree, and PRs into the story's branch — regardless of size. A
 one-line fix and a multi-file feature both go through the same
 branch → worktree → PR → review → manual merge path. There's no "small
-enough to commit straight to the parent" shortcut.
+enough to commit straight to the story" shortcut, and no stacking one
+feature's branch on another's: a feature that depends on another starts from
+the story's branch after the other has merged.
 
-This keeps the flow uniform (every leaf follows the same steps), makes
-every sub-task individually reviewable, and means every change lands
-through an explicit PR rather than an implicit commit on the parent
-branch.
-
-**Picking `Task` vs. `Story` for the top-level issue.** When the user
-hasn't told you which to use, the assigner decides by complexity: a
-`Story` for larger, multi-faceted requests that deliver end-to-end user
-value; a `Task` for smaller, localized, or strictly technical chores. A
-`Bug` is always used for a defect or regression.
+**Picking the issue type.** `Story` means a story (the container above); a
+single issue is a `Task`, or a `Bug` for a defect or regression, whatever its
+size.
 
 **Jira shape assumed.** Two-level hierarchy with no `Epic` level:
 `Story`, `Task`, and `Bug` are the top-level types (peers), with
-`Sub-task` underneath.
+`Sub-task` underneath (a story's features), and the standard `Blocks` link
+type for the order between features.
 
 **Jira status flow across the three skills.** Each skill drives the issue's
 Kanban status explicitly with the four status names from
@@ -215,7 +221,7 @@ relying on opaque GitHub-for-Jira transition rules:
   when it starts work (step 3), then to `<STATUS_IN_REVIEW>` once its PR is
   open (step 11). Each transition is skipped when the issue already reads
   that status — the normal case on a re-run after a rejection.
-- `jira-task-reviewer` transitions a rejected sub-task back to
+- `jira-task-reviewer` transitions a rejected issue back to
   `<STATUS_IN_PROGRESS>` (step 3d, `REQUEST_CHANGES` path) so the executor
   can pick it up again. It never transitions anything to `<STATUS_DONE>` on
   its own: when a run approved something, its last step (step 7) asks you
@@ -369,6 +375,7 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │       ├── jira-api-reference.md    # direct REST API — verified curl examples
         │       ├── project-config.md        # ← reference: describes each .env variable
         │       ├── qa-plan.md               # the QA plan, the QA report and its markers (executor, QA, reviewer)
+        │       ├── stories.md               # stories: features, their depends-on order, plan and cut (assigner, executor, reviewer)
         │       ├── stack/                   # the stack contract, writing guide, patterns, example, survey method
         │       ├── templates/
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue
@@ -468,21 +475,22 @@ page: backend endpoint, frontend button, feature-flag config."*
 ```
 
 The assigner investigates the codebase, asks anything genuinely
-ambiguous, decides this splits into independent pieces (multistep), and
-creates:
+ambiguous, and finds three logically different pieces: the button calls the
+endpoint, so it depends on it; the flag config doesn't. It asks: a single
+issue, or a story with these features in this order? You pick the story, and
+it creates:
 
-- `PROJ-401` (parent Story) on `feature/PROJ-401-csv-export`, with its
-  own worktree `worktree-PROJ-401`
-- `PROJ-402` (backend endpoint) → worktree + branch
-- `PROJ-403` (frontend button) → worktree + branch
-- `PROJ-404` (feature-flag config) → worktree + branch
+- `PROJ-401` (the Story) on `feature/PROJ-401-csv-export` — no worktree yet
+- `PROJ-402` (backend endpoint) → branch from the story's + worktree
+- `PROJ-403` (frontend button), depends on `PROJ-402` → no branch yet
+- `PROJ-404` (feature-flag config) → branch + worktree
 
-It reports the keys, branches, and worktree paths in chat, and posts the
-same as a Jira comment on `PROJ-401`.
+It reports the keys, the edge, `repos.sh plan`'s output, branches and
+worktree paths in chat, and posts the same as a Jira comment on `PROJ-401`.
 
-**2. Implement each piece — in parallel:**
+**2. Implement what's ready — in parallel:**
 
-In three terminals (or three subagents, one per worktree):
+In two terminals (or two subagents, one per worktree):
 
 ```
 cd /home/you/src/myapp-worktrees/worktree-PROJ-402 && claude
@@ -490,23 +498,19 @@ cd /home/you/src/myapp-worktrees/worktree-PROJ-402 && claude
 ```
 
 No key argument — it's derived from that worktree's own branch
-(`feature/PROJ-402-...`). ...and the same for `PROJ-403` and `PROJ-404`.
-Each executor implements, tests, commits, pushes, and opens a PR into
+(`feature/PROJ-402-...`). ...and the same for `PROJ-404`. Each executor
+implements, tests, commits, pushes, and opens a PR into
 `feature/PROJ-401-csv-export`, then reports the PR link.
 
-**3. Review and merge the set:**
-
-cd into the parent worktree (`worktree-PROJ-401`), then:
+**3. Review each feature, in its own worktree:**
 
 ```
 /jira-sdlc:jira-task-reviewer
 ```
 
-The reviewer only processes sub-tasks whose Jira status is `<STATUS_IN_REVIEW>`
-(e.g. "In Review") — if a sub-task is still in progress, it is skipped for
-now. For each In Review sub-task, it checks if it has already reviewed that
-PR (skipping if yes), reads the full diff, and evaluates it against six
-criteria. Both verdicts are posted as review comments via
+The reviewer checks whether it has already reviewed the PR (skipping if
+yes), reads the full diff, and evaluates it against its criteria. Both
+verdicts are posted as review comments via
 `gh pr review --comment --body-file` with a body prefix (`APPROVED — …`
 / `CHANGES REQUESTED — …`) — the executor and reviewer share one `gh`
 account, and GitHub blocks self-approve and self-request-changes, so
@@ -515,24 +519,22 @@ merge manually on GitHub. On reject, the reviewer moves the issue back to
 `<STATUS_IN_PROGRESS>` (the actual gate), posts findings, and continues
 the loop so the full state is known.
 
-Once the loop finishes, the report tells you which sub-tasks are approved
-(waiting for your manual merge) and which are rejected (need fixes). You
-merge the approved ones on GitHub, fix and re-run the reviewer for the
-rejected ones, and repeat until all sub-task PRs are merged into the parent
-branch. Only then does the reviewer find (or create) the aggregate parent
-PR, review that too, and approve it — still leaving the merge to you.
+You merge `PROJ-402`'s approved PR into the story's branch; re-run the
+reviewer in its worktree, and it reports the story's state (`repos.sh plan`)
+and cuts `PROJ-403` — its branch from the story's branch as it is now, with
+`PROJ-402` in it — and its worktree, for the next executor.
 
-**4. Merge the release:**
+**4. Land the story:**
 
-You merge `feature/PROJ-401-csv-export → development` manually on
-GitHub — always a human step. GitHub-for-Jira auto-transitions all related
-issues to Done on merge. No reviewer re-run is needed once the parent PR is
-merged — GitHub-for-Jira already handled the Done transitions, and the
-reviewer has no post-merge action to take.
+Once every feature has merged, the reviewer cuts the story's worktree
+(`worktree-PROJ-401`): QA the whole there, then run the reviewer from it. It
+opens the story's PR into `development`, reviews the whole, and leaves the
+merge to you — always a human step. GitHub-for-Jira auto-transitions the
+related issues to Done on merge.
 
-**Single-step issues** (no sub-tasks) skip the aggregate cycle: the
-reviewer reviews the one PR directly, posts its final report, and no
-re-run is needed. GitHub-for-Jira handles Done on merge.
+**A single issue** skips the story: the reviewer reviews its PR directly,
+posts its final report, and no re-run is needed. GitHub-for-Jira handles
+Done on merge.
 
 ## Re-run behavior
 
@@ -541,60 +543,63 @@ mid-flight is safe by design:
 
 - **Assigner**, run again from the base branch → a fresh planning pass
   that provisions a brand-new top-level issue. It aborts if invoked from
-  an existing feature/hotfix branch — it doesn't append sub-tasks to an
-  existing parent, so checkout the base branch first.
+  an existing feature/hotfix branch — it doesn't append features to an
+  existing story, so checkout the base branch first.
 - **Executor**, run again on an issue with an existing branch → resumes
   it rather than creating a second branch for the same issue.
-- **Reviewer** — on the multistep track, *both* "no parent PR yet" and
-  "parent PR open" split on the **sub-task statuses**, because neither state
-  means what it looks like on its own. Every sub-task Done → the sub-task
-  PRs are already merged and only the aggregate parent PR is outstanding, so
-  the run goes straight to it (creating it first if it doesn't exist). Any
-  sub-task not yet Done → the work is still in flight, so the run does a
-  full sub-task review pass and leaves the parent PR to a later run. Parent
-  PR merged → reports the merged state and exits; there's nothing left to
-  do (GitHub-for-Jira already transitioned the issues to Done). Re-reviewing
-  a PR it already approved is skipped unless you ask for it in the run's
-  free-form notes.
+- **Reviewer** — reads the PR set's phase (`repos.sh gate`) first, and for a
+  story's feature or the story itself, the story's state (`repos.sh plan`):
+  a merged PR is reported and the run exits; a story that is still collecting
+  is reported from its worktree with no review; features already cut aren't
+  cut again. Re-reviewing a PR it already approved is skipped unless you ask
+  for it in the run's free-form notes.
 
 ## Safety model
 
 Deliberately never automated, regardless of how routine a run looks:
 
-- **Merging the parent branch into its base.** Always a manual step for
-  a human — the reviewer only ever prepares and approves that PR.
+- **Merging a PR** — a feature's into the story's branch, a story's or an
+  issue's into its base. Always a manual step for a human (or the web app's
+  landing queue, under its grant) — the reviewer only ever prepares and
+  approves the PRs.
 - **`jira.sh issue delete <KEY> --yes`.** The skills hand back
   a ready-to-paste command instead of running it, even for throwaway
   issues created in the same session.
 - **Resolving an ambiguous branch match.** Zero or multiple branches
   matching a key means the skill asks, rather than guessing which one
   you meant.
-- **Conflict resolution.** A merge conflict — sub-task into parent, or
-  parent into base — stops the relevant skill for you to resolve by hand.
-- **Continuing past a rejected PR.** One `REQUEST_CHANGES` moves that
-  sub-task back to `<STATUS_IN_PROGRESS>` and continues reviewing the
-  rest. The full state is reported at the end.
+- **Conflict resolution.** A merge conflict — a feature into its story, or
+  an issue into its base — stops the relevant skill for you to resolve by
+  hand (or for the executor's resolve mode, when a run asks for it).
+- **Continuing past a rejected PR.** One `REQUEST_CHANGES` moves the
+  issue back to `<STATUS_IN_PROGRESS>` and continues reviewing the rest of
+  its PRs. The full state is reported at the end.
 
 ## Known limitations
 
 - Built around **GitHub + GitHub-for-Jira** specifically — branch-to-issue
   linking relies on that integration. Adapting to GitLab/Bitbucket means
   replacing that mechanism, not just swapping CLI commands.
+
 - Assumes **no `Epic` type** and doesn't create or group under Epics —
   `Story`, `Task`, and `Bug` (peers) are the top-level types it creates.
+
 - The assigner runs **only from a long-lived branch** — your base branch,
   or the production branch when you're asking for an emergency hotfix.
   Invoked from an existing feature/hotfix branch, it stops and tells you to
-  checkout the base branch first — it doesn't append sub-tasks to an existing
-  parent (that case is TBD per the skill).
-- The reviewer works through sub-task PRs **sequentially, by design** —
-  one review at a time, with per-PR GH approval (or rejection) and a
-  summary on the parent. For a large sub-task count this means later
-  PRs wait on earlier ones being reviewed first.
+  checkout the base branch first — it doesn't append features to an existing
+  story (that case is TBD per the skill).
+
+- A story's **order has one edge kind**, "depends on" (Jira's `Blocks`): no
+  "land after" or "build in parallel against a contract". Its blocked features
+  are cut only once the features they depend on have merged into the story's
+  branch, so a long chain is as slow as its links.
+
 - An AI code review is not a substitute for the human judgment still
   required at the one step that's never automated (the final merge) —
   treat the automated review as a strong first pass, not a replacement
   for your own team's standards.
+
 - Worktrees give each issue its own **source tree**, not its own
   **running app instance**. Anything the app touches outside its source
   (a database, cache, storage, queue, or port) is shared across worktrees
@@ -694,7 +699,8 @@ policy `docs/SDLC.md` describes, not the other way around.
 
 Issues and PRs welcome. If you're proposing a change to one of the three
 `SKILL.md` files, please describe which step of the assigner's planning
-flow (single-step vs. multistep), or
+flow (a single issue or a story), or
+
 which review/execution step, it affects — the control flow between the
 three skills is easy to get subtly wrong at the seams (git-config vs.
 Jira-comment fallback, phase detection, In Review filter, idempotency), so a

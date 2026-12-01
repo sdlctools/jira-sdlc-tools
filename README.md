@@ -243,18 +243,19 @@ The three skills, one per stage of the lifecycle:
 
 - **[`jira-task-assigner`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-assigner/SKILL.md)** — turns a feature/task/bug description into
   Jira issues with matching git branches and worktrees. Investigates the
-  codebase, asks clarifying questions, decides whether the request is one
-  self-contained task or a multistep split into parallel sub-tasks, and
-  gives every leaf issue its own branch and worktree so parallel work can
-  start immediately.
+  codebase, asks clarifying questions, and asks whether a request that splits
+  is one issue or a story: features in an order of "depends on" edges, each
+  with its own branch and worktree cut from the story's branch once the
+  features it depends on have merged, so parallel work starts immediately.
 - **[`jira-task-executor`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-executor/SKILL.md)** — implements the issue implied by the current
   worktree's branch, end to end: status transition, investigation,
   implementation, tests, commit, push, and PR. No issue-key argument —
   run it from inside the issue's own worktree.
-- **[`jira-task-reviewer`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)** — run from the parent issue's worktree.
-  Reviews each sub-task PR into the parent branch (approve or request
-  changes), posts findings to Jira, and reviews the parent PR into the
-  base branch once the sub-task PRs are merged. Never merges anything
+- **[`jira-task-reviewer`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)** — run from the issue's own worktree.
+  Reviews its PRs (approve or request changes), posts findings to Jira and
+  lands merged member PRs; for a story's feature it then reports the story and
+  cuts the features it unblocks, and from the story's worktree it opens and
+  reviews the story's one landing into the base branch. Never merges anything
   itself.
 
 Plus one that runs before all three, once per project:

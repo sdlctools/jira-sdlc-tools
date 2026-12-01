@@ -1,0 +1,154 @@
+# Stories — features, their order, one landing
+
+Reference for `jira-task-assigner`, `jira-task-executor` and `jira-task-reviewer`
+(JSW-72). Each skill reads it only when its run meets a story; the parts below
+are marked with the skill that needs them. Stories replace the old "multistep"
+mode: a multistep plan is a story without edges.
+
+## What a story is
+
+- **A Jira `Story`** (the container) whose **features are its `Subtask`s**. A
+  piece of work that is one cohesive change stays a single `Task`/`Bug`; a
+  `Story` always means this container.
+- **One kind of edge, "depends on"**: B depends on A ⇔ Jira's `Blocks` link,
+  A blocks B (`jira.sh issue link add <B> --blocked-by <A>`). B waits until A
+  is fully done and **merged into the story's branch**. Features with no edge
+  between them run in parallel, even when they touch the same files.
+- **Branches** (`jira-api-reference.md` §12): the story owns
+  `feature/<STORY-KEY>-<slug>`, cut from `<DEFAULT_BASE_BRANCH>` in the
+  workspace and in every member repo it touches. Each feature's branch,
+  `feature/<FEATURE-KEY>-<slug>`, is cut **from the story's branch, when the
+  feature is ready** (never up front, never stacked on another feature's
+  branch), and every PR of the feature targets the story's branch, in each repo.
+- **Worktrees**: each feature gets its own when it's cut. The story gets one only
+  when every feature has merged: the final QA of everything together runs there,
+  and the story's one landing into `<DEFAULT_BASE_BRANCH>` starts there.
+- **Members** (a workspace with submodules): the story's branch exists in each
+  in-scope member, and a feature's branches in the same members. A feature that
+  needs another member grows the story into it (`repos.sh provision --add`).
+  Hotfixes stay single issues, and with members they stay unsupported.
+
+## The two scripts — never recompute the graph
+
+```bash
+S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
+bash "$S/repos.sh" plan <STORY-KEY> --role <your role>   # every feature's state, then the story's
+bash "$S/repos.sh" cut  <KEY> --role <your role>          # bring a node to what plan says is due
+```
+
+`plan` prints `story=`, `branch=` (the story's branch, `-` when none), then one
+`<KEY> <state> <reason>` line per feature in dependency order, then the story's
+own line. It is the one place readiness is computed — read it, quote it, never
+re-derive it from Jira links yourself.
+
+| feature state | means | next |
+| -- | -- | -- |
+| `blocked` | a feature it depends on hasn't merged (`by …` names them) | wait; a cycle says so: remove a link |
+| `ready` | no branch yet, nothing in its way | `repos.sh cut <FEATURE>` |
+| `in-progress` | a branch, no PR into the story's branch (or one off it: the reason says) | the executor, in its worktree |
+| `in-review` | a PR open | the reviewer, in the feature's worktree |
+| `approved` | the reviewer's last verdict APPROVED, PR still open — or member PRs merged with the workspace pointer still to land | the user merges; the reviewer lands |
+| `merged` | in the story's branch (its root PR, or with members its landing PR) | its dependents become `ready` |
+| `unknown` | Jira or gh couldn't say (exit 4) | say so; never read it as none |
+
+| story state | means | next |
+| -- | -- | -- |
+| `collecting` | features still open | cut what's ready, run what's cut |
+| `qa` | every feature merged, no PR into the story's base yet | `repos.sh cut <STORY>` (its worktree), QA there, then the reviewer from there |
+| `landing` | the story's PRs into its base exist | the reviewer from the story's worktree |
+| `merged` | the story's root PR merged | done |
+
+`cut` on a **feature** cuts its branch from the latest `origin/<story branch>`,
+pushes it, sets its `parentbranch`, adds `<WORKTREES_DIR>/worktree-<KEY>` and
+provisions it with the story's members; it refuses a `blocked` or `merged` one.
+On a **story without a branch** it cuts and pushes the story's branch
+(`--add "<members>"` cuts it in those members too, from each one's own base). On
+a **story in `qa` or `landing`** it adds the story's worktree. It prints `cut=`,
+`branch=`, `base=`, `worktree=` (empty when none is due) and `members=`;
+`error=` and exit 1 when refused — relay that line. Run it from the main checkout
+or any worktree of the project: it never moves the checkout it runs in.
+
+## Planning a story (`jira-task-assigner`)
+
+**When to propose one.** After investigating, if the request splits into
+*logically different* pieces, propose a story — including pieces that must run
+in sequence: an edge expresses the order, so sequenced work is no longer
+squeezed into one issue. Show the proposal and ask one question
+(`AskUserQuestion`; headless, the question ends the run and the reply comes as a
+revision): **a single issue, or a story with these features in this order**. The
+proposal lists each feature (what it changes, which repos), each edge
+(`B depends on A`, and why B needs A's code), and which features run in
+parallel. A single cohesive change is never split to look like a story.
+
+**Edges.** Add one only when B needs A's result to start. Don't add or propose
+one because two features *might* touch the same files: parallel features meet
+in the story's branch, and a conflict there goes through the existing conflict
+handling (the executor's resolve mode, or the user on the merge screen). Only
+when an overlap is **certain** from the issues themselves (both add a database
+migration, both add strings to the same catalog) may you propose waiting — as a
+suggestion the user accepts or not.
+
+**Creating it**, once the user chose a story (step 6 of the assigner, in place of
+6A–6C; `<A>` is `--assignee "$ASSIGNEE_EMAIL"` on every create, every body from
+a file):
+
+1. The story: `jira.sh --role assigner issue create --project <PROJECT-KEY> --type Story --summary … --desc-file … <A>` → `<STORY-KEY>`. Its description carries the request, the
+   acceptance criteria and the plan (features, edges, what runs in parallel).
+2. Its branch, in the workspace and each in-scope member (5D), from the main
+   checkout: `repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]`.
+   No worktree yet — none is due.
+3. Each feature: `issue create … --type Subtask --parent <STORY-KEY> …` →
+   `<FEATURE-KEY>`, its description its own scope and acceptance criteria.
+4. Each edge: `jira.sh --role assigner issue link add <B> --blocked-by <A>`.
+   Then `repos.sh plan <STORY-KEY> --role assigner` must list every feature and
+   show the order you meant — a `blocked … a cycle` line is a mistake to fix now.
+5. A `PR target branch:` comment on every feature, blocked ones included — the
+   story's branch is its base: `PR target branch: <story branch>. Worktree: <WORKTREES_DIR>/worktree-<FEATURE-KEY>.` — and on the story:
+   `PR target branch: <DEFAULT_BASE_BRANCH>. Story branch: <story branch>.`
+6. Cut every feature `plan` calls `ready`: `repos.sh cut <FEATURE-KEY> --role assigner`. The blocked ones get their branch and worktree later, from the
+   story's branch as it is then, when `plan` says they're ready (the reviewer
+   cuts them as their blockers land, or anyone runs `cut`).
+
+The report (assigner step 7) lists the story, each feature with its link, the
+edges, `plan`'s output, each worktree cut, and which features wait for which.
+
+## A feature (`jira-task-executor`)
+
+A feature is a leaf issue whose base is the story's branch. At step 1b, with a
+`PARENT_KEY`, run `repos.sh plan <PARENT_KEY> --role executor` and find this
+issue's line: **`blocked` → stop**, quoting the line (its branch was cut by hand
+ahead of its blockers; building on code that lacks them is what the order
+prevents). Any other state → carry on. Step 2 then merges the latest
+`origin/<story branch>` (the worktree's `parentbranch`), and `repos.sh sync`
+does the same in each member; the PRs target the story's branch in every repo
+(`pr_base.sh` reads it from `parentbranch`).
+
+## Reviewing (`jira-task-reviewer`)
+
+**From a feature's worktree** the feature is reviewed as a single-step issue
+whose `<BASE_BRANCH>` is the story's branch: the same phase check (`gate --base <story branch>`), review, landing (`repos.sh land --base <story branch>` moves
+the workspace's member pointers on the feature's branch, and its landing PR
+targets the story's branch) and outcomes. Every Jira comment lands on the
+feature — `plan` reads its last verdict there. Merging stays the user's (or the
+app's, under its grant). When the feature's phase is `merged`, also:
+
+1. Run `plan <STORY-KEY>` and put its lines in the report (`### Story`).
+2. Cut each feature that became `ready`: `repos.sh cut <FEATURE> --role reviewer`, and name the new worktrees with the executor command for each. When
+   `cut` refuses, relay its `error=` line instead.
+3. Story `qa` → `repos.sh cut <STORY-KEY> --role reviewer` (its worktree), and
+   tell the user: QA the story there (every feature's QA plan, together), then run
+   the reviewer from that worktree.
+
+**From the story's worktree** (`<RUN-KEY>` is the story): run `plan` first.
+
+- `collecting` → report `plan`'s lines, cut what's `ready`, and stop: features
+  are reviewed from their own worktrees.
+- `qa` → the story's PRs don't exist yet: open them with
+  `repos.sh open-prs --title "<STORY-KEY>: <summary>" --body-file <file> --base <BASE_BRANCH>` (a single repo gets one PR; with members, each member
+  with commits gets one, and the workspace's pointers ride the landing PR, as for
+  a single issue). The body links the story and lists its features. Then go on
+  as `landing`.
+- `landing`, `merged` → the single-step track on the story's branch, against its
+  base. The review is of the whole: integration across the features, anything
+  that only shows when they combine, and the story's QA report (dimension 8) when
+  there is one — each feature's own diff was reviewed already.

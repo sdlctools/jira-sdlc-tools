@@ -31,7 +31,11 @@ These are `gate`'s `stop` reasons, and what each one asks of you:
 | `several OPEN PRs in <repo>` | Duplicate PRs | Close the extra one |
 | `the root PR #<n> is open while member PRs are still open` | The landing PR exists too early | Close it; landing reopens it once the members merge |
 | `PRs unknown for: <repos> — gh failed` | A `gh` call failed (network, auth) | Re-run; check `gh_auth` |
-| `multistep issues … across member repos aren't supported yet` | The issue has Jira sub-tasks, and a member takes part (a PR, or commits pushed) | Restructure as single-step, or review by hand |
+| `cut`: `<KEY> is blocked by <keys> — cut it once they merge` | A story's feature depends on features not yet merged into the story's branch | Wait; the reviewer cuts it when they land (`repos.sh plan <STORY>` shows the order) |
+| `cut`: `the story <KEY> has no branch on origin yet` | The story was never cut, or its branch was deleted | `repos.sh cut <STORY> --role <r> [--add <members>]` from the main checkout |
+| `cut`: `<STORY> is collecting (…) — its worktree comes once every feature has merged` | The story's own worktree was asked for early | Run the features; `plan` says what's open |
+| `plan`: `… blocked by <keys> — a cycle: remove one of its links` | Two features depend on each other, directly or through others | `jira.sh issue link remove <B> --blocked-by <A>` for the edge that's wrong |
+
 | `conflicts unknown for <repo>: <why> — unknown is not none` | The conflict check couldn't read a repo: a fetch failed, or a member isn't checked out | Re-run; `repos.sh provision` for a member that isn't checked out |
 
 ### When an issue is paused: `phase=conflict`

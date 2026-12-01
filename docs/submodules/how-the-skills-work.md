@@ -19,14 +19,16 @@ Run from the workspace's main checkout, as always.
    project's docs list. **Repos are not pieces:** a change that has to land in one repo before another is still one
    issue.
 3. **Scope (step 5D):** it decides which members the issue changes, and includes a member when unsure. An empty issue
-   branch costs nothing; a missing one costs the executor a `provision --add` mid-run. Members are supported on
-   **single-step planned** work only; with a member in scope, multistep or hotfix stops with a clear message.
+   branch costs nothing; a missing one costs the executor a `provision --add` mid-run. For a story, the members any
+   of its features changes. A hotfix with a member in scope stops with a clear message.
 4. **Branches:** the issue branch is created in the workspace, as always, and the worktree added. Then, in that
    worktree, `repos.sh provision` always runs, because `git worktree add` leaves every member folder empty and the
    executor's healthcheck fails on an unchecked-out member. It checks out every member at its recorded commit. With
    members in scope, `--add "<members>"` also cuts each one's issue branch from that member's base, pushes it, and puts
-   the worktree's copy of the member on it. A workspace-only issue gets plain `provision`, and so does each sub-task
-   worktree. The main checkout's members never move.
+   the worktree's copy of the member on it. A workspace-only issue gets plain `provision`. A story instead gets its
+   branch through `repos.sh cut <STORY> --add "<members>"` (pushed to each member's origin, no checkout), and each
+   ready feature its branch and worktree through `repos.sh cut <FEATURE>`, which provisions it with the story's
+   members. The main checkout's members never move.
 5. **The report** lists each member's branch and the likely merge order.
 
 ## The executor
@@ -35,16 +37,22 @@ Run from the issue's worktree, with no arguments, as always.
 
 1. **`repos.sh provision`**, before the project's hook: every member whose issue branch exists on its origin is put
    on that branch, with its `parentbranch` recorded *inside the worktree's copy of the member*. The rest stay
-   *pinned* at the commit the workspace records. The hook receives the members in `JST_MEMBERS`. On a sub-task, a
-   member on the issue branch stops the run (multistep across members); a workspace-only sub-task carries on.
+   *pinned* at the commit the workspace records. The hook receives the members in `JST_MEMBERS`. On a story's feature,
+   each member's base is the story's branch, so `sync` merges it and the PRs target it.
+
 2. **Bring current:** the workspace's own merge as always, then `repos.sh sync` for the members. A conflict stops the
    run, naming the repo and files.
+
 3. **Implement:** a member's files change in its folder. A pinned member isn't part of the issue yet:
    `repos.sh provision --add <path>` brings it in (scope growth), and the report says so.
+
 4. **Test** each repo it changed, with that repo's own documented commands.
+
 5. **Commit** in each member it changed. It **never stages a member's folder in the workspace**: that records a move
    of the member's pointer, and moving pointers is landing's job.
+
 6. **`repos.sh push`:** the members first, the workspace last, under the push-order guard.
+
 7. **PRs:** `repos.sh prs` finds what's already open in every repo; a fix summary goes to each open PR (`-R <slug>`);
    then `repos.sh open-prs`, every time, opens the missing ones. There's one PR per member with commits; the workspace
    gets none at this point, since its own commits ride the landing PR. A **workspace-only** issue, where no member
@@ -52,6 +60,7 @@ Run from the issue's worktree, with no arguments, as always.
    land. Every PR's body ends with a **PR set** section
    listing the whole set, refreshed whenever the set changes. The body the executor writes says which repo merges
    first, and why.
+
 8. **In Review** once every repo it committed in has a PR.
 
 ## The reviewer

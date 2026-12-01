@@ -88,7 +88,7 @@ current OS.
 
 **Who runs it, and when.** `jira-task-executor` does, in its step 1 — once per
 worktree, at the moment someone is about to work in it. Deliberately *not* the
-assigner: a multistep assigner run creates N worktrees in one unattended pass
+assigner: an assigner run planning a story creates several worktrees in one unattended pass
 and would stand up N running environments at once. It runs **automatically,
 with no confirmation prompt** — that automatic execution is the whole point,
 and it's a tracked, reviewed file in your own repo. `statuscheck` only reports

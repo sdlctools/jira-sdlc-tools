@@ -115,9 +115,10 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 ## Limits and what's next
 
-- **Multistep issues across members** need per-member parent branches and PRs before landing, a third level. Every
-  skill stops on that combination instead of guessing. Workspace-only multistep works: with no member taking part,
-  the sub-tasks and the parent are single-repo PRs in the workspace.
+- **Stories across members** (JSW-72) replaced multistep, which every skill used to refuse with members: the story's
+  branch exists in the workspace and in each member it touches, and the base rule in
+  [`repos.sh`](./repos-sh.md#plan-and-cut) makes a feature's member PRs target it, so a feature lands into the story's
+  branch exactly as an issue lands into `development`, and the story lands into `development` once.
 - **Hotfixes across members** need each member's production branch as the PR base, which isn't modelled (members
   have a base only).
 - **Other layouts** (git-ignored clones, manifests) would each be one more `strategies/` file
@@ -156,4 +157,5 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 - a rejected issue fixed by the executor, then approved and landed
 - a plain task description taken through assigner → executor → reviewer → landing → Done with no hand steps but the
   merges
-- single-repo single-step and multistep runs, unchanged
+- single-repo single-step and multistep runs, unchanged (multistep is now a story: `check-repos.sh` section 7 covers
+  stories with and without members)
