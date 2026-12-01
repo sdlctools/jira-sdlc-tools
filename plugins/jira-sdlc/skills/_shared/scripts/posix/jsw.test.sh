@@ -243,6 +243,19 @@ class H(BaseHTTPRequestHandler):
             return self.send(201, {"ok": True, "method": m, "path": p, "body": body})
         if p.startswith("/api/v1/stories/"):
             return self.send(404, {"error": "JSW-1 isn't a story here"})
+        if p == "/api/v1/projects/p/epics/":  # JSW-76: a project's epics
+            if m == "GET":
+                return self.send(200, {"epics": [{"key": "JSW-70", "total": {"done": 2, "left": 3, "unknown": 0}}],
+                                       "count": 1})
+            return self.send(201, {"key": "JSW-71", "read": True, "body": body})
+        if p.startswith("/api/v1/epics/JSW-70/"):
+            if p.endswith("/links/") and (body or {}).get("target") == "9":
+                return self.send(409, {"error": "idea 9 is on JSW-70 already"})
+            if m == "GET":
+                return self.send(200, {"key": "JSW-70", "total": {"done": 2, "left": 3, "unknown": 0}})
+            return self.send(201, {"ok": True, "method": m, "path": p, "body": body})
+        if p.startswith("/api/v1/epics/"):
+            return self.send(404, {"error": "JSW-1 isn't an Epic of this project"})
         if p == "/api/v1/recap/":   # JSW-56
             if q.get("session") == "nobody":
                 return self.send(404, {"error": "no session nobody"})
@@ -658,6 +671,30 @@ run story JSW-9 depends JSW-11; rc "depends without ON -> 2" 2 $?
 run story JSW-9 depends JSW-11 JSW-12 --everything; rc "an unknown option -> 2" 2 $?
 run story JSW-9 frobnicate; rc "an unknown story verb -> 2" 2 $?
 run story; rc "story without KEY -> 2" 2 $?
+
+# 10c. epics (JSW-76) -----------------------------------------------------------
+run epic list --project p; rc "epic list -> 0" 0 $?
+eq "it reads the project's epics" '"GET /api/v1/projects/p/epics/"' "$(last -c '"\(.method) \(.path)"')"
+eq "and prints them" "3" "$(jq -r '.epics[0].total.left' "$OUT")"
+run epic show JSW-70; rc "epic show -> 0" 0 $?
+eq "show reads the epic's page" '"GET /api/v1/epics/JSW-70/"' "$(last -c '"\(.method) \(.path)"')"
+printf '# Teams\nThe topic.\n' > "$TMP/epic.md"
+run epic add --project p --summary Teams --description-file "$TMP/epic.md"; rc "epic add -> 0" 0 $?
+eq "add sends the summary and the description" '{"summary":"Teams","description":"# Teams\nThe topic."}' "$(last -c .body)"
+run epic link JSW-70 idea 4; rc "epic link -> 0" 0 $?
+eq "link adds a typed link" '{"kind":"idea","target":"4","op":"add"}' "$(last -c .body)"
+run epic link JSW-70 ref https://example.com/design; rc "a ref's link -> 0" 0 $?
+eq "a ref's target is its text" '"https://example.com/design"' "$(last -c .body.target)"
+run epic unlink JSW-70 job 3; rc "epic unlink -> 0" 0 $?
+eq "unlink removes it" '{"kind":"job","target":"3","op":"remove"}' "$(last -c .body)"
+run epic link JSW-70 idea 9; rc "a refused link -> 5" 5 $?
+has "it says why" "on JSW-70 already" "$(cat "$ERR")"
+run epic show JSW-1; rc "not an epic -> 4" 4 $?
+run epic link JSW-70 doc x; rc "an unknown kind -> 2" 2 $?
+run epic link JSW-70 item one; rc "a thing's target is its id -> 2" 2 $?
+run epic add --project p; rc "add without --summary -> 2" 2 $?
+run epic link JSW-70 idea; rc "link without TARGET -> 2" 2 $?
+run epic frobnicate; rc "an unknown epic verb -> 2" 2 $?
 
 # 11. the recap and the lead's start (JSW-56) --------------------------------
 export CLAUDE_CODE_SESSION_ID=conv-A   # the lead's conversation (2b), logged in again

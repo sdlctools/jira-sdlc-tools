@@ -182,6 +182,7 @@ case "$method $path" in
   "GET /issue/XX-3")         say 200 '{"key":"XX-3","fields":{"issuelinks":[{"id":"11","type":{"name":"Blocks"},"inwardIssue":{"key":"XX-2"}}]}}' ;;
   "GET /issue/XX-9")         say 200 '{"key":"XX-9","fields":{"issuelinks":[]}}' ;;
   "POST /issueLink")         say 201 '' ;;
+  "POST /issue")             say 201 '{"id":"10071","key":"XX-71","self":"https://example.invalid/rest/api/3/issue/10071"}' ;;
   "DELETE /issueLink/11")    say 204 '' ;;
   *"/XX-401"*)               say 401 '{"message":"Client must be authenticated to access this resource."}' ;;
   *"/XX-403"*)               say 403 '{"errorMessages":["You do not have permission to edit this issue."]}' ;;
@@ -211,6 +212,8 @@ contract_run jira epic-both jira issue edit XX-1 --parent XX-70 --no-parent
 [ "$(cat "$FAKE_CURL_BODIES")" = "$(printf '%s\n' 'PUT /issue/XX-1 {"fields":{"parent":{"key":"XX-70"}}}' 'PUT /issue/XX-1 {"fields":{"parent":null}}')" ] \
   && ok "jira.sh epic: --parent sets the parent field, --no-parent sends null, and nothing else" \
   || no "jira.sh epic: the fake curl got: $(tr '\n' ' ' < "$FAKE_CURL_BODIES")"
+# JSW-76: a new Epic, as the app makes it (stdout: the key alone, which core/epics.py reads).
+contract_run jira issue-create jira issue create --project XX --type Epic --summary "Teams" --adf-file "$LAB/doc.json"
 contract_run jira-links list jira issue link list XX-2
 contract_run jira-links add jira issue link add XX-9 --blocked-by XX-2
 contract_run jira-links remove jira issue link remove XX-2 --blocks XX-3
