@@ -234,6 +234,15 @@ class H(BaseHTTPRequestHandler):
             return self.send(201 if m == "POST" else 200, {"ok": True, "method": m, "path": p, "body": body})
         if re.fullmatch(r"/api/v1/issues/[^/]+/merge/", p):
             return self.send(404, "<h1>Not Found</h1>", "text/html")
+        if p.startswith("/api/v1/stories/JSW-9/"):  # JSW-73: a story and its steps
+            if p.endswith("/edges/") and (body or {}).get("depends_on") == "JSW-10":
+                return self.send(409, {"error": "JSW-11 → JSW-10 would close a cycle"})
+            if m == "GET":
+                return self.send(200, {"key": "JSW-9", "state": "collecting",
+                                       "features": [{"key": "JSW-10", "state": "ready"}]})
+            return self.send(201, {"ok": True, "method": m, "path": p, "body": body})
+        if p.startswith("/api/v1/stories/"):
+            return self.send(404, {"error": "JSW-1 isn't a story here"})
         if p == "/api/v1/recap/":   # JSW-56
             if q.get("session") == "nobody":
                 return self.send(404, {"error": "no session nobody"})
@@ -629,6 +638,26 @@ eq "it prints each new event on a line" "instance.state" "$(jq -r .type "$OUT")"
 # 10. merge (JSW-44) ----------------------------------------------------------
 run merge JSW-1; rc "merge before JSW-44 -> 5" 5 $?
 has "it says merge by policy isn't here yet" "JSW-44" "$(cat "$ERR")"
+
+# 10b. a story (JSW-73) ---------------------------------------------------------
+run story JSW-9; rc "story KEY -> 0" 0 $?
+eq "it reads GET stories/KEY/" '"GET /api/v1/stories/JSW-9/"' "$(last -c '"\(.method) \(.path)"')"
+eq "and prints the story" "ready" "$(jq -r '.features[0].state' "$OUT")"
+run story JSW-9 read; rc "story read -> 0" 0 $?
+eq "read queues a plan read" '"POST /api/v1/stories/JSW-9/read/"' "$(last -c '"\(.method) \(.path)"')"
+run story JSW-9 start JSW-10; rc "story start -> 0" 0 $?
+eq "start names the feature" '"POST /api/v1/stories/JSW-9/features/JSW-10/start/"' "$(last -c '"\(.method) \(.path)"')"
+run story JSW-9 depends JSW-11 JSW-12; rc "story depends -> 0" 0 $?
+eq "depends adds the edge" '{"feature":"JSW-11","depends_on":"JSW-12","op":"add"}' "$(last -c .body)"
+run story JSW-9 depends JSW-11 JSW-12 --remove; rc "story depends --remove -> 0" 0 $?
+eq "--remove removes it" '"remove"' "$(last -c .body.op)"
+run story JSW-9 depends JSW-11 JSW-10; rc "a refused edge -> 5" 5 $?
+has "it says why" "cycle" "$(cat "$ERR")"
+run story JSW-1; rc "not a story -> 4" 4 $?
+run story JSW-9 depends JSW-11; rc "depends without ON -> 2" 2 $?
+run story JSW-9 depends JSW-11 JSW-12 --everything; rc "an unknown option -> 2" 2 $?
+run story JSW-9 frobnicate; rc "an unknown story verb -> 2" 2 $?
+run story; rc "story without KEY -> 2" 2 $?
 
 # 11. the recap and the lead's start (JSW-56) --------------------------------
 export CLAUDE_CODE_SESSION_ID=conv-A   # the lead's conversation (2b), logged in again
