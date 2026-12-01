@@ -414,10 +414,11 @@ so it lands on the feature, never on the story.
 Pick **exactly one** run-level outcome from the catalogue in
 `../_shared/templates/review-report.md` — chosen by the phase (decided in step
 4, or detected by the phase check or step 5): the `S-*` blocks, or the `R-*`
-ones when the set spans member repos. For a feature or the story, add the
-template's `### Story` section: `repos.sh plan`'s lines, and what this run cut
-(`../_shared/stories.md` § *Reviewing* — on a feature's `merged`, the features
-that became ready and, at `qa`, the story's worktree).
+ones when the set spans member repos. Add the template's `### Story` section
+whenever this run read `repos.sh plan` — every run from the story's worktree,
+and a feature's run once its phase is `merged`: `plan`'s lines, and what this
+run cut (`../_shared/stories.md` § *Reviewing*). A feature still in review has
+none.
 
 ## 7. Offer to close what was approved
 

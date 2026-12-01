@@ -527,16 +527,14 @@ context.
 
     - **Has a parent (a story's feature)** → the reviewer, run from this
       worktree, reviews its PRs into the story's branch; the human merges
-      them there, and the reviewer lands it and cuts the features that
-      become ready. If the reviewer rejects it, the feature moves to
-      `<STATUS_IN_PROGRESS>` and the executor must re-run
-      `/jira-sdlc:jira-task-executor` (bare, from this same worktree) to
-      fix it — that re-run reads the reviewer's findings at step 4 and
-      updates the same PRs at step 10.
-
-    - **No parent (a single top-level issue)** → the reviewer
-
-      (when run on that issue) will review this PR targeting the
+      them there, and the reviewer (landing the member PRs first, with
+      member repos) cuts the features that become ready. If the reviewer
+      rejects it, the feature moves to `<STATUS_IN_PROGRESS>` and the
+      executor must re-run `/jira-sdlc:jira-task-executor` (bare, from this
+      same worktree) to fix it — that re-run reads the reviewer's findings
+      at step 4 and updates the same PRs at step 10.
+    - **No parent (a single top-level issue)** → the reviewer, when run
+      on that issue, will review this PR targeting the
       base branch. `<STATUS_DONE>` is handled when the human merges the
       PR into the base branch — via GitHub-for-Jira's merge automation
       if connected, or a manual `jira.sh --role executor issue transition <KEY> --to "<STATUS_DONE>"`

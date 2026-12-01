@@ -141,13 +141,17 @@ app's, under its grant). When the feature's phase is `merged`, also:
 
 **From the story's worktree** (`<RUN-KEY>` is the story): run `plan` first.
 
-- `collecting` → report `plan`'s lines, cut what's `ready`, and stop: features
-  are reviewed from their own worktrees.
+- `collecting` → no review and no verdict: report `plan`'s lines and what you
+  cut (every feature `ready` now), in chat and as a plain Jira comment on the
+  story (no `APPROVED`/`CHANGES REQUESTED` line, no outcome block), and stop:
+  features are reviewed from their own worktrees.
+
 - `qa` → the story's PRs don't exist yet: open them with
   `repos.sh open-prs --title "<STORY-KEY>: <summary>" --body-file <file> --base <BASE_BRANCH>` (a single repo gets one PR; with members, each member
   with commits gets one, and the workspace's pointers ride the landing PR, as for
   a single issue). The body links the story and lists its features. Then go on
   as `landing`.
+
 - `landing`, `merged` → the single-step track on the story's branch, against its
   base. The review is of the whole: integration across the features, anything
   that only shows when they combine, and the story's QA report (dimension 8) when

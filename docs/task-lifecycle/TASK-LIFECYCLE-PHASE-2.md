@@ -7,8 +7,14 @@ sidebar_label: Phase 2 · Implement
 # Task Lifecycle — Phase 2: Implement
 
 Phase 2 of the task lifecycle, run by the **`jira-task-executor`** skill.
-Triggered **once per leaf issue**, from inside its own worktree. Multiple
-executors run in parallel against the worktrees the assigner set up.
+Triggered **once per leaf issue** — a single issue, or one feature of a story
+— from inside its own worktree. Multiple executors run in parallel against
+the worktrees that exist: the ones the assigner set up, and a story's
+features that `repos.sh cut` provisioned later, once what they depend on had
+merged into the story's branch
+([`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md)).
+A feature is a leaf whose base is the story's branch: its PRs target that
+branch, in every repo it touches.
 
 The diagram surfaces the two systems the executor drives as their own
 swimlanes — **GIT** (repo and PR state: merging the parent branch current,
@@ -58,8 +64,12 @@ sequenceDiagram
         end
         Executor->>JIRA: Step 1b — fetch issue <KEY-A><br/>(summary, description, issuetype, status, parent, subtasks, comment)
         JIRA-->>Executor: issue (summary, AC, parent family, prior comments)
-        Note right of Executor: subtasks non-empty → <KEY-A> is a multistep PARENT, not an<br/>implementation surface → confirm with the user before continuing
-        Executor->>GIT: Step 2 — bring worktree branch current<br/>(merge origin/<parent-branch>, or the local ref when it was never pushed)
+        Note right of Executor: subtasks non-empty → <KEY-A> is a STORY, not an implementation<br/>surface (its features are) → confirm with the user before continuing
+        opt Step 1b — <KEY-A> has a parent: a feature of the story <PARENT_KEY>
+            Executor->>Executor: repos.sh plan <PARENT_KEY> --role executor<br/>(every feature's state, read from Jira links and GitHub)
+            Note right of Executor: this feature's line reads blocked → STOP, quoting the line<br/>(a feature it depends on hasn't merged into the story's branch yet) ·<br/>any other state → carry on
+        end
+        Executor->>GIT: Step 2 — bring worktree branch current<br/>(merge origin/<parent-branch> — a feature's is the story's branch —<br/>or the local ref when it was never pushed · repos.sh sync for members)
         GIT-->>Executor: working branch ready
         Note right of Executor: merge conflict → stop & ask · unset parentbranch → skip merge, flag possibly-stale
         Executor->>JIRA: Step 3 — transition → In Progress<br/>(skipped when the issue already reads it — the normal state<br/>on a re-run after a reject, and asking anyway exits 8)
@@ -84,21 +94,20 @@ sequenceDiagram
         Executor->>Executor: Step 7d — write the QA plan, docs/qa/<KEY-A>.md (exact steps, a coverage row per criterion)<br/>or nothing when no browser shows the change (the report says why)
         Executor->>GIT: Step 8 — commit (staged explicitly) • Step 9 — push -u origin
         GIT-->>Executor: branch pushed
-        Executor->>Executor: Step 10 — read the healthcheck's current_pr row<br/>(never a fresh gh pr list — a filter that misses returns [], not an error)
-        Note right of Executor: the open PR and its URL, or none ·<br/>a current_pr WARN (several open, open off parent_branch, gh error) → stop & ask
-        alt an open PR already exists (the re-run after a reject)
-            Executor->>GIT: gh pr comment — what this run fixed<br/>(no second PR, the base is not re-resolved,<br/>and the URL is the one current_pr listed)
-        else no PR yet
-            Executor->>Executor: pr_base.sh --role executor --parent-key <PARENT_KEY><br/>git config → Jira "PR target branch:" comment →<br/>parent-branch search → env default (top-level issues only)
-            Note right of Executor: source=unresolved → stop & ask · source=branch-search → proceed,<br/>naming the branch in the report · source=env-default → proceed, say so ·<br/>prefix and base disagreeing — a hotfix/ off production, or a feature/ on it<br/>(top-level only — a sub-task is exempt) → stop & ask
-            Executor->>GIT: gh pr create --base PR_BASE<br/>(body links https://<JIRA_ACCOUNT_URL>/browse/<KEY-A>)
-            GIT-->>Executor: PR URL
-            Note right of Executor: gh fails here (repo permissions · network) → report the error and still<br/>hand back the compare URL so the user can open the PR by hand
+        Executor->>GIT: Step 10 — repos.sh prs --branch <branch><br/>(every repo at once — not the healthcheck's current_pr, which sees the root only,<br/>and never a hand-typed gh pr list: a filter that misses returns [], not an error)
+        GIT-->>Executor: one row per PR, with its repo's slug<br/>(a row in state error is unknown, never none → stop, naming the repo)
+        opt an open PR already exists (the re-run after a reject)
+            Executor->>GIT: gh pr comment on each OPEN PR — what this run fixed in its repo<br/>(step 9's push already updated it — no second PR)
         end
+        Executor->>Executor: pr_base.sh --role executor --parent-key <PARENT_KEY><br/>git config → Jira "PR target branch:" comment →<br/>parent-branch search (a feature) → env default (top-level issues only)
+        Note right of Executor: source=unresolved → stop & ask · source=branch-search → proceed,<br/>naming the branch in the report · source=env-default → proceed, say so ·<br/>prefix and base disagreeing — a hotfix/ off production, or a feature/ on it<br/>(top-level only — a feature is exempt, its base is the story's branch) → stop & ask
+        Executor->>GIT: repos.sh open-prs --title --body-file --base PR_BASE — every run<br/>(creates the missing PRs, leaves the open ones alone, keeps the PR-set section current ·<br/>body links https://<JIRA_ACCOUNT_URL>/browse/<KEY-A>)
+        GIT-->>Executor: one row per PR — created | exists, with its URL
+        Note right of Executor: error= (repo permissions · network) → report the error and still<br/>hand back the compare URL per repo so the user can open the PR by hand
         Executor->>JIRA: Step 11 — transition → In Review<br/>(likewise skipped when already there — by now the work is<br/>committed and pushed, so a hard stop here would be the worst place to take one)
         Executor->>JIRA: Step 12 — post the one run-report comment (PR URL, branch, status, QA line)
         Executor-->>User: Step 12 — report (PR URL, branch, status, "QA plan: path" or "QA: none, because …")
-        Note right of Executor: Done is never set here — a sub-task waits for its PR to be merged<br/>into the parent branch, a single-step issue for the merge into the base.<br/>A reject sends the issue back to In Progress and this whole flow re-runs
+        Note right of Executor: Done is never set here — a single issue waits for the merge into its base,<br/>a feature for its merge into the story's branch, after which the reviewer<br/>cuts the features it unblocks. A reject sends the issue back to In Progress<br/>and this whole flow re-runs
         deactivate Executor
     and additional leaf (same flow, in parallel)
         User->>Executor: cd worktree-<KEY-B>, invoke /jira-task-executor (no key arg)
@@ -137,8 +146,9 @@ sequenceDiagram
   issue fetch that carries the parent family *and prior comments*, the *In
   Progress* and *In Review* transitions, any `Task memory` comments posted
   along the way, and the final run-report comment). Everything else stays
-  off both lanes: the pre-flight scripts, the bootstrap hook, `pr_base.sh`,
-  investigating, implementing and testing are the executor's own
+  off both lanes: the pre-flight scripts, the bootstrap hook, `pr_base.sh`, a
+  feature's `repos.sh plan` (it reads Jira links and GitHub PRs, and writes
+  neither), investigating, implementing and testing are the executor's own
   **self-calls**, while the two questions it asks — step 5's clarify and
   step 7a's install-a-runner — go to **User**.
 - **The bootstrap hook (step 1a)** — a worktree is a source tree, not a
@@ -152,7 +162,9 @@ sequenceDiagram
   which is why it is drawn as an `opt`.
 - **Parallel lanes** — the `par / and / end` block encodes the
   worktree-level parallelism the assigner's phase 1 setup makes
-  possible. **Every leaf has its own worktree** and can run concurrently.
+  possible. **Every leaf has its own worktree** and can run concurrently —
+  for a story, every feature that has been cut: the ones with no edge from the
+  start, the others as what they depend on merges.
 - **Two of the executor's questions are drawn as round-trips, because the
   run continues down either arm** — step 5, when the description or
   acceptance criteria leaves an implementation choice that would change the
@@ -163,7 +175,7 @@ sequenceDiagram
   round-trip, the same way phase 1 draws its clarify loop and hotfix gate.
   The skill's other user-facing questions are drawn as **notes** rather than
   round-trips, because they gate the run instead of branching it: step 1b's
-  confirmation when `<KEY>` turns out to have sub-tasks, and the stop-and-ask
+  confirmation when `<KEY>` turns out to be a story, and the stop-and-ask
   guards at step 2 (merge conflict), step 7c (a test that still fails when
   re-run individually) and step 10 (`source=unresolved`, or a prefix
   disagreeing with the resolved base).
@@ -185,28 +197,35 @@ sequenceDiagram
   committed with the change, and the run report names it on a line of its own
   (`QA plan: <path>`, or `QA: none, because <reason>`). See [QA](QA.md).
 - **Uniform path** — the healthcheck confirms the worktree, then the
-  executor brings its branch current, commits, pushes, opens (or updates) a
-  PR (GIT), transitions to *In Review* (JIRA), and posts its run-report
-  comment (JIRA). The PR is the thing phase 3 reviews.
-- **Step 10 has two arms, and the second one is the re-run** — the executor
-  reads the healthcheck's `current_pr` row (`gh pr list --head <branch> --state all`,
-  run once at Discovery and never re-queried by hand) *before* anything else at
-  step 10. An **existing open PR** means this is the re-run after a
-  rejection: step 9's push has already updated that PR, so the executor
-  posts a `gh pr comment` saying what it fixed — for the reviewer's next
-  pass — and creates nothing. It also does **not** re-resolve the base: an
-  open PR's base is not this run's decision. Only the **no-PR-yet** arm
-  resolves a base, and it does so with `pr_base.sh`, which tries git config
-  → the Jira `PR target branch:` comment → a parent-branch search → the env
-  default (top-level issues only, never a sub-task). `source=unresolved`
-  stops the run and asks, as does a prefix that disagrees with the resolved
-  base — a `hotfix/` branch not targeting the production branch, or a
-  `feature/` branch that is. That check is **top-level-only** (a sub-task is
-  exempt — its base is its parent's branch), and the first case is the one
-  that actually happens: a hotfix that fell through to `env-default`, where
-  retargeting a production fix at staging neither ships it nor gets it
-  versioned. The two sources that *do* proceed
-  still owe the report a sentence: `branch-search` names the branch it
+  executor brings its branch current, commits, pushes, opens (or updates) its
+  PRs (GIT), transitions to *In Review* (JIRA), and posts its run-report
+  comment (JIRA). The PRs are the thing phase 3 reviews. A single issue and a
+  story's feature walk the same steps; what differs is the base — a feature's
+  is the story's branch, which step 2 merges in and every one of its PRs
+  targets, in each repo.
+- **Step 10 reads every repo's PRs, then always runs `open-prs`** — a single
+  repo has one PR; with member repos, each member the run committed in gets
+  its own (the workspace's own commits, if any, ride the landing PR the
+  reviewer opens later). The executor first reads the existing PRs with
+  `repos.sh prs --branch <branch>`, covering every repo at once — not the
+  healthcheck's `current_pr` row, which sees the root repo only, and never a
+  hand-typed `gh pr list`, because `gh` answers a filter that misses with
+  `[]` rather than an error. An **open PR** means this is the re-run after a
+  rejection: step 9's push has already updated it, so the executor posts a
+  `gh pr comment` saying what it fixed in that repo — for the reviewer's next
+  pass. Then it resolves the base with `pr_base.sh`, which tries git config →
+  the Jira `PR target branch:` comment → a parent-branch search (a feature,
+  whose base is its story's branch) → the env default (top-level issues only,
+  never a feature), and runs `repos.sh open-prs` **every time**: it creates
+  the missing PRs, leaves the open ones alone, and keeps the PR-set section
+  current in all of them. `source=unresolved` stops the run and asks, as does
+  a prefix that disagrees with the resolved base — a `hotfix/` branch not
+  targeting the production branch, or a `feature/` branch that is. That check
+  is **top-level-only** (a feature is exempt — its base is the story's
+  branch), and the first case is the one that actually happens: a hotfix that
+  fell through to `env-default`, where retargeting a production fix at
+  staging neither ships it nor gets it versioned. The two sources that *do*
+  proceed still owe the report a sentence: `branch-search` names the branch it
   recovered, `env-default` says that it fell through to the default.
 - **Status transitions the executor owns** — to *In Progress* on start,
   to *In Review* on PR open (both JIRA). Each is **skipped when the issue
@@ -252,9 +271,14 @@ sequenceDiagram
   `<KEY>`'s own linked worktree, and `SKILL.md`'s step 2 leans on that
   ("Discovery already guaranteed you're on `<KEY>`'s own issue branch"). One
   ownership question survives into step 1b: if the fetched issue has
-  **sub-tasks**, `<KEY>` is a multistep parent — a merge target, not an
-  implementation surface — and the executor asks the user to confirm rather
-  than silently implementing on it. Two more guards can stop the run
+  **sub-tasks**, `<KEY>` is a story — its features are the implementation
+  surface, and its own worktree exists for the final QA and the landing — so
+  the executor asks the user to confirm rather than silently implementing on
+  it and bypassing the features' PRs and their order. And a **feature** runs
+  `repos.sh plan <PARENT_KEY>` first: if its own line reads `blocked`, its
+  branch was cut by hand ahead of what it depends on, and the run stops,
+  quoting the line — building on code that lacks its blockers is what the
+  order exists to prevent. Two more guards can stop the run
   *before it commits anything*: a merge conflict while bringing the branch
   current (GIT), and a test that still fails when re-run individually after
   the suite run (both leave the run stopped, with no commit/push/PR). Step
@@ -262,10 +286,12 @@ sequenceDiagram
   resolved base — but by then the commit and the push have already landed,
   so what is missing there is the PR, not the work.
 - **Phase 2 never sets Done** — step 11 transitions to *In Review* and
-  stops there. A sub-task reaches `<STATUS_DONE>` when its PR is merged into
-  the parent branch, a single-step issue when its PR is merged into the base
-  branch — by GitHub-for-Jira's merge automation where that is connected, or
-  by hand. The other exit is a rejection, which sends the issue back to *In
+  stops there. A single issue reaches `<STATUS_DONE>` when its PR is merged
+  into the base branch — by GitHub-for-Jira's merge automation where that is
+  connected, or by hand. A feature's PRs merge into the story's branch: the
+  reviewer, run again from the feature's worktree after that merge, lands it
+  (with member repos) and cuts the features it unblocks; the story itself is
+  Done only when its own landing merges. The other exit is a rejection, which sends the issue back to *In
   Progress* and re-runs this whole flow: step 4 reads the reviewer's
   `CHANGES REQUESTED —` findings as the specification for that pass, and
   step 10's first arm updates the PR that already exists.
@@ -273,5 +299,5 @@ sequenceDiagram
 ## Related
 
 - [Phase 1 — Plan](TASK-LIFECYCLE-PHASE-1.md)
-- [Phase 3 — Review & aggregate approval](TASK-LIFECYCLE-PHASE-3.md)
+- [Phase 3 — Review & landing](TASK-LIFECYCLE-PHASE-3.md)
 - [jira-task-executor SKILL.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-executor/SKILL.md)

@@ -49,7 +49,7 @@ Issue: <RUN-KEY> (<BRANCH> → <BASE_BRANCH>)
 - GitHub: <APPROVED / CHANGES REQUESTED comment on PR #<n>, or "—" if none posted this emission>
 - Jira: <note posted on <KEY>; whether status moved to <STATUS_IN_PROGRESS>>
 
-### Story            (a feature or the story only — step 6, run-level)
+### Story            (only when the run read repos.sh plan — step 6, run-level)
 <repos.sh plan's lines, verbatim>
 <what this run cut: each feature now ready, with its worktree and the executor
 command for it; at qa, the story's worktree and "QA it there, then run the

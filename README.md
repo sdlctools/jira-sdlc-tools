@@ -178,7 +178,7 @@ flowchart LR
 </a>
 </td>
 <td align="center" valign="top" width="33%">
-<strong>Phase 3 · Review &amp; aggregate approval</strong><br>
+<strong>Phase 3 · Review &amp; landing</strong><br>
 <code>jira-task-reviewer</code><br>
 <a href="https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/task-lifecycle/TASK-LIFECYCLE-PHASE-3.md">Full diagram &amp; notes →</a><br><br>
 <a href="https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/task-lifecycle/TASK-LIFECYCLE-PHASE-3.md">
