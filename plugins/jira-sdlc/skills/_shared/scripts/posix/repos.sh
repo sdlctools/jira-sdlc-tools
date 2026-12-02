@@ -12,6 +12,8 @@
 #                              [--check] [--add <path>] [--title <t>]
 #                              [--body-file <f>]
 #        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
+#        bash repos.sh next|story|advance <KEY> --role <role>
+#        bash repos.sh lease take|clear|show [--holder <h>]
 #
 # A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
 # Jira's "Blocks" links (B depends on A: A blocks B). Each feature's branch is
@@ -162,6 +164,23 @@
 #             (qa, landing): add its worktree, the final QA's and the landing's.
 #             key=value lines cut, branch, base, worktree (empty when none is
 #             due) and members; error=<reason> and exit 1 when refused.
+#   next      the story machine (stories-spec.md §5, §6, §12; machine/): one issue's state and next
+#             action, for every kind of issue (a single issue, a story's feature, a story), read in full
+#             every time — one Jira search, one fetch and one GraphQL query per repo, an Actions read per
+#             open head a declared CI gate rules on. key=value lines (key, kind, story, branch, base,
+#             state, action, who, code, from, refresh, behind, blocked_by, notice, reason), then the repos
+#             as TSV (repo slug pr state base head review ci). Exit 0 a complete read, 3 blocked (the
+#             executor's guard: don't start), 5 stopped, 4 unknown (no write on it), 1 refused (error=).
+#             contracts/repos-next.txt is the format.
+#   story     a story, its features (TSV, dependency order), what it waits for (waiting=) and its open
+#             findings (finding=): contracts/repos-story.txt. Exit 0, 4 unknown, 1 not a story.
+#   advance   collect, decide, then under the story's lock (refs/jsw/lock/<STORY> on origin) every due
+#             who=script action this step of the build has: cut the story's branch, cut a ready feature
+#             (branch, worktree, members), cut the story's worktree for QA (from origin's story branch),
+#             correct a feature's parentbranch cache from Jira. did= / remains= / state= lines
+#             (machine/act.sh). Never in a worktree a run has leased.
+#   lease     a run's lease on the worktree it works in: take (refused while another run holds a
+#             fresh one), clear, show. advance honours it (machine/lock.sh).
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -191,11 +210,14 @@
 #          read a feature or the story (an `unknown` line; error= when Jira
 #          couldn't read the story at all): unknown, never none.
 #
-# win/repos.ps1 is the twin: same arguments, output and exit codes.
+# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance and lease are POSIX
+# only, stories-spec.md §13: it refuses them, exit 2).
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
 # contract: repos-gate (contracts/repos-gate.txt): gate: read by jira-sdlc-web core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved).
 # contract: repos-plan (contracts/repos-plan.txt): plan: read by jira-sdlc-web core/stories.py (parse_plan).
+# contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next).
+# contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
@@ -207,15 +229,15 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
-OPT_ROLE="" OPT_KEY=""
+OPT_ROLE="" OPT_KEY="" OPT_HOLDER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -239,17 +261,22 @@ while [ $# -gt 0 ]; do
     --title=*)   OPT_TITLE="${1#--title=}"; shift ;;
     --body-file) OPT_BODY="${2:-}"; shift 2 ;;
     --body-file=*) OPT_BODY="${1#--body-file=}"; shift ;;
+    --holder)    OPT_HOLDER="${2:-}"; shift 2 ;;
+    --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
     -*) die_usage "unknown argument '$1'" ;;
-    *) case "$VERB" in plan|cut) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;; esac
+    *) case "$VERB" in plan|cut|next|story|advance|lease) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;; esac
        die_usage "unknown argument '$1'" ;;
   esac
 done
 case "$VERB" in
-  plan|cut)
+  plan|cut|next|story|advance)
     printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs an issue key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan and cut only" ;;
+  lease)
+    case "$OPT_KEY" in take|clear|show) ;; *) die_usage "lease needs take, clear or show (got '$OPT_KEY')" ;; esac ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story and advance only" ;;
 esac
+[ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
 [ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
 OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || true)
@@ -335,7 +362,10 @@ if [ -n "$MEMBERS_CFG" ]; then STRATEGY=submodules; else STRATEGY=single; fi
 PRS_HEADER=$(printf 'repo\tslug\tpr\tstate\tbase\turl')
 TMOUT_CMD=""; command -v timeout >/dev/null 2>&1 && TMOUT_CMD="timeout 30"
 GH_SH="$SC_DIR/gh.sh"
-ERRF=$(mktemp "${TMPDIR:-/tmp}/repos-err.XXXXXX"); trap 'rm -f "$ERRF"' EXIT
+ERRF=$(mktemp "${TMPDIR:-/tmp}/repos-err.XXXXXX")
+MC_DIR=""
+# A lock this run took is released however it ends (machine/lock.sh); scratch files go too.
+trap 'command -v mlock_release >/dev/null && mlock_release; rm -rf "$ERRF" ${MC_DIR:+"$MC_DIR"}' EXIT
 ROOT_BASE="${OPT_BASE:-$BASE_BRANCH}"
 
 # is_issue_branch <b> — <prefix>/<KEY>-<slug> (jira-api-reference §12): an issue's branch, a story's included.
@@ -1582,5 +1612,10 @@ EOF
   printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$wt" "$members"
   exit 0
 }
+
+# --- the story machine (stories-spec.md): next, story, advance, lease ---------------------------------
+. "$SC_DIR/machine/collect.sh"
+. "$SC_DIR/machine/lock.sh"
+. "$SC_DIR/machine/act.sh"
 
 "s_${VERB//-/_}"

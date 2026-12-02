@@ -16,8 +16,8 @@ that means and how a planned contract is checked):
 
 | Contract | What | Built in |
 | -- | -- | -- |
-| [repos-next](contracts/repos-next.txt) | `repos.sh next <KEY>`: one issue's state and next action (§6, §12) | step 2 |
-| [repos-story](contracts/repos-story.txt) | `repos.sh story <KEY>`: a story's state, its features, its waits and findings (§9) | step 2 |
+| [repos-next](contracts/repos-next.txt) | `repos.sh next <KEY>`: one issue's state and next action (§6, §12) | step 2 (JSW-86): live |
+| [repos-story](contracts/repos-story.txt) | `repos.sh story <KEY>`: a story's state, its features, its waits and findings (§9) | step 2 (JSW-86): live |
 | [record-review](contracts/record-review.txt) | the `jsw/review` commit status (§10) | step 3a |
 | [record-land](contracts/record-land.txt) | the `jsw/land` commit status (§10, §13) | step 3b |
 | [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d |

@@ -405,13 +405,17 @@ jira --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key on stdout
+                  [--create-key K]          idempotent: the issue labelled jsw-key-K, when one exists, is
+                                            printed instead of a second one being made (below)
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description (below)
                   [--parent K | --no-parent]             set or clear its epic (§10, below)
   issue transition <KEY> --to "In Review"   transition by target status NAME (resolves the id, §4)
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)   (§11)
-  issue comment list <KEY>                  raw JSON on stdout
+  issue comment list <KEY>                  raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b] [--reconcile id,id]
+                                            every page to isLast: {"issues":[…],"isLast":true} (below)
   issue attach    <KEY> <FILE>                  upload a file attachment
   issue delete     <KEY> [--with-subtasks]
   issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link (below); nothing when it exists
@@ -429,6 +433,17 @@ never hand-write the link with `raw`. `list` prints one JSON line, the issues
 `<KEY>` blocks and the issues blocking it, each sorted (other link types are
 left out); its shape is the `jira-links` contract with the web app.
 
+**Reads that are complete or nothing** (JSW-86, the story machine's rule: `stories-spec.md` §12). `issue search`
+reads `/search/jql` page after page (`nextPageToken`) until a page says `isLast: true`: a page with no `isLast`, or
+one saying more follow with no token, is incomplete, and a short page is never the end. `comment list` checks
+Jira's `total` and reads more pages (`startAt`) when one page didn't hold them all; one page that did prints exactly
+as Jira sent it. Either one incomplete exits **9**, never a partial answer. `--reconcile` passes ids the caller just
+wrote, as `reconcileIssues`, so the search reflects them (Jira's search is eventually consistent).
+
+**A key on a create** (`--create-key K`): a script that may run again (a crash, a re-run) passes a key of its own
+(a plan's hash and ordinal, a story's QA round); `create` first searches for the label `jsw-key-K` and prints that
+issue's key when it exists, else creates the issue with that label. The search must be complete (exit 9 otherwise).
+
 Note the shape shifts from the old CLI: the key is **positional everywhere**
 (no `--key`); reads are **always JSON** (no `--json` flag); `transition` takes
 the **target status name** via `--to` (not `--status … --yes`); there is **no
@@ -443,7 +458,7 @@ inline comment body** — comments always come from a file (§11); and `create`
   **`create`** prints just the new key. Errors go to **stderr**.
 - Exit codes: `0` ok · `1` transport · `2` usage · `3` auth (401) · `4`
   not-found/permission (404) · `5` validation (400) · `6` forbidden (403) ·
-  `7` unexpected · `8` no such transition. A non-zero exit from a skill's
+  `7` unexpected · `8` no such transition · `9` incomplete (a paged read Jira didn't answer to its end). A non-zero exit from a skill's
   `jira` call is a stop condition — relay the stderr line, don't retry blindly.
 
 ### Editing an issue's summary / description

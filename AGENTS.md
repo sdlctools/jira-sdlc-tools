@@ -289,8 +289,16 @@ bash scripts/check-instance.sh
 # its skill. Run it after touching anything a contract names (validator.yml runs
 # it on every PR); a change on purpose edits the contract file in the same PR,
 # since the web app's tests read it. CONTRACT_DUMP=<dir> writes what each script
-# prints now. --no-delegate skips the two checks it runs (a few seconds).
+# prints now. --no-delegate skips the three checks it runs (a few seconds).
 bash scripts/check-contracts.sh [--no-delegate]
+
+# the story machine (JSW-86): repos.sh next, story, advance and lease, and jira.sh's paged reads. decide.jq on its
+# fixtures (scripts/fixtures/machine/decide.json: one per row of both state tables, every stopped code and partial
+# read), the repos-next and repos-story contract cases from the real script, and scenarios on real git with
+# stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it
+# all again under Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Run it after touching repos.sh,
+# machine/, jira.sh's search or comment list, or the fakes.
+bash scripts/check-machine.sh [--bash32]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),

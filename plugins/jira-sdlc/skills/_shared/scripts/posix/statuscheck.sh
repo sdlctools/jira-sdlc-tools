@@ -291,6 +291,29 @@ else
   row platform INFO "os=$OS$OS_FORCED — POSIX path: skills run the bash scripts in _shared/scripts/posix/"
 fi
 
+# --- the story machine's requirements (stories-spec.md §13) ----------------------
+# git >= 2.38 (merge-tree --write-tree: repos.sh's conflicts and gate, and the machine's dry runs) and jq (jira.sh,
+# repos.sh, the machine's decide), each its own row. The machine is POSIX only for now (Q6): on Windows the rows
+# say so and check nothing.
+if [ "$OS" = windows ]; then
+  row git_version INFO "not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)"
+  row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
+else
+  GIT_V=$(git version 2>/dev/null | awk '{ print $3 }')
+  GIT_MAJ=${GIT_V%%.*}; GIT_MIN=${GIT_V#*.}; GIT_MIN=${GIT_MIN%%.*}
+  case "$GIT_MAJ$GIT_MIN" in ''|*[!0-9]*) GIT_MAJ=0; GIT_MIN=0 ;; esac
+  if [ "$GIT_MAJ" -gt 2 ] || { [ "$GIT_MAJ" -eq 2 ] && [ "$GIT_MIN" -ge 38 ]; }; then
+    row git_version OK "git $GIT_V (2.38 or later: merge-tree --write-tree, for conflicts and the story machine)"
+  else
+    row git_version WARN "git ${GIT_V:-unknown} is older than 2.38: repos.sh conflicts, gate's conflict check and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
+  fi
+  if command -v jq >/dev/null 2>&1; then
+    row jq OK "$(jq --version 2>/dev/null) (jira.sh, repos.sh and the story machine parse JSON with it)"
+  else
+    row jq FAIL "jq is not installed: jira.sh, repos.sh and the story machine parse JSON with it" "install jq (https://jqlang.org), then $RERUN."
+  fi
+fi
+
 # --- project config ------------------------------------------------------
 # Both settings files live in <repo-root>/.jst/ — the only location read.
 CFG_ROOT="${WT_ROOT:-$PWD}"
