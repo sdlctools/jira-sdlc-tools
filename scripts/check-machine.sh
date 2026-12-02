@@ -680,6 +680,20 @@ push_change parent "$B19" own.txt own >/dev/null; ctl pr acme/parent 74 "$B19" d
 DEV=$(tip parent development); ctl merge acme/app 73 >/dev/null
 is "the root's PR merged before its members' pointers: stopped half-merged; the lander lands nothing, the base untouched" \
   "$(nx XX-19 state code) $(field "$(lab XX-19)" result) $(tip parent development)" "stopped half-merged nothing $DEV"
+# JSW-98: the review under a lander chain, on the root's own work (JSW-88's own landing, jira-sdlc#85), read with its
+# creator: GitHub's combined status carries none, and the fake's doesn't either, so the old read failed this.
+mkset XX-21 "Own work too" 75; B21=feature/XX-21-own-work-too
+O21=$(push_change parent "$B21" XX-21-own.txt own); ctl pr acme/parent 76 "$B21" development
+ctl status "$O21" jsw/review success "v1 approved · reviewer · run app:503"; ctl merge acme/app 75 >/dev/null
+is "JSW-98: the root's own work approved, the lander on top of it: merging, the user's" \
+  "$(field "$(lab XX-21)" result) $(nx XX-21) $(rpo "$MAIN" next XX-21 --role reviewer | awk -F'\t' '$1 == "." { print $7 }')" \
+  "landed merging merge user success"
+is "  …the lander chain covers that work, which isn't on the base: its review is read, not taken as the base's" \
+  "$(git --git-dir "$R/parent.git" rev-parse "$(tip parent "$B21")^1") $(git --git-dir "$R/parent.git" merge-base --is-ancestor "$O21" development && echo on-base || echo off-base)" \
+  "$O21 off-base"
+is "  …land --check on that lander commit: the bot's jsw/land, landed" "$(field "$(rpo "$MAIN" land --check --commit "$(tip parent "$B21")")" record)" landed
+ctl status "$O21" jsw/review success "v1 approved · reviewer · run app:503" other-account
+is "  …a look-alike (another account's approval) under it instead: stopped, record-invalid" "$(nx XX-21 state action who code)" "stopped decide user record-invalid"
 
 # 3. A story with members lands: its member PR merged, its pointers go on the story's landing PR, which merges last.
 mkworld wsl app
