@@ -4,8 +4,11 @@
 Three entry points, one state directory ($FAKE_STATE):
 
   machine_fakes.py gh <gh arguments…>     what `gh` answers: `api graphql -f query=…` (the machine's one query per
-                                          repo), `api repos/<slug>/actions/runs?head_sha=…` (CI); anything else
-                                          is an error, so an unexpected call shows.
+                                          repo), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
+                                          repos/<slug>/statuses/<sha> -f …` (record review's post: the status as
+                                          GitHub answers it, kept hidden from reads while the repo's `stale`
+                                          switch is on, as GitHub can answer the old one right after a write);
+                                          anything else is an error, so an unexpected call shows.
   machine_fakes.py curl <curl arguments…> what Jira's REST API answers through jira.sh's curl: /search/jql (paged
                                           by nextPageToken to isLast), /issue/<K>/comment (paged by startAt),
                                           POST /issue (a create, its labels kept).
@@ -62,7 +65,7 @@ def status_of(st, sha, context):
     """The newest status per (commit, context), as GitHub answers `status { context(name:) }`."""
     if not sha:
         return None
-    rows = [s for s in st["statuses"].get(sha, []) if s["context"] == context]
+    rows = [s for s in st["statuses"].get(sha, []) if s["context"] == context and not s.get("hidden")]
     if not rows:
         return None
     s = rows[-1]
@@ -129,6 +132,26 @@ def gh_main(args):
         if rc:
             print(f"gh: {answer['errors'][0]['message']}", file=sys.stderr)
         return rc
+    if args[:3] == ["api", "-X", "POST"] and re.fullmatch(r"repos/[^/]+/[^/]+/statuses/[0-9a-f]{40}", args[3] if len(args) > 3 else ""):
+        parts = args[3].split("/")
+        slug, sha = f"{parts[1]}/{parts[2]}", parts[4]
+        fields = dict(a.split("=", 1) for a in args[4:] if "=" in a)
+        log(f"gh {slug} status {fields.get('context', '?')}")
+        st = gh_state()
+        repo = st["repos"].get(slug)
+        if repo is None or not git(repo["git"], "rev-parse", "-q", "--verify", f"{sha}^{{commit}}"):
+            print('{"message":"No commit found for SHA: %s","status":"422"}' % sha)
+            print(f"gh: No commit found for SHA: {sha} (HTTP 422)", file=sys.stderr)
+            return 1
+        st["posted"] = st.get("posted", 0) + 1
+        row = {"context": fields["context"], "state": fields["state"], "description": fields["description"],
+               "creator": st["viewer"], "created": "2026-12-02T00:01:%02dZ" % st["posted"], "id": 9000 + st["posted"],
+               "hidden": bool(repo.get("stale"))}
+        st["statuses"].setdefault(sha, []).append(row)
+        save("gh.json", st)
+        print(json.dumps({"id": row["id"], "state": row["state"], "context": row["context"], "description": row["description"],
+                          "created_at": row["created"], "creator": {"login": row["creator"]}}))
+        return 0
     if len(args) >= 2 and args[0] == "api" and "/actions/runs?" in args[1]:
         path, _, q = args[1].partition("?")
         slug = "/".join(path.split("/")[1:3])
@@ -273,7 +296,7 @@ def merge_in_bare(bare, head, base, message):
 
 def ctl(args):
     cmd, a = args[0], args[1:]
-    if cmd in ("repo", "pr", "prset", "merge", "close", "status", "run", "set", "viewer"):
+    if cmd in ("repo", "pr", "prset", "merge", "close", "status", "run", "set", "viewer", "reveal"):
         st = gh_state()
         if cmd == "repo":                      # repo <slug> <bare>
             st["repos"].setdefault(a[0], {"prs": []})["git"] = a[1]
@@ -303,14 +326,20 @@ def ctl(args):
             p = next(p for p in st["repos"][a[0]]["prs"] if p["number"] == int(a[1]))
             p["state"] = "CLOSED"
         elif cmd == "status":                  # status <sha> <context> <state> <description> [creator]
+            st["posted"] = st.get("posted", 0) + 1   # one clock for every status: a later one reads newer
             st["statuses"].setdefault(a[0], []).append({"context": a[1], "state": a[2], "description": a[3],
-                                                        "creator": a[4] if len(a) > 4 else st["viewer"]})
+                                                        "creator": a[4] if len(a) > 4 else st["viewer"],
+                                                        "created": "2026-12-02T00:01:%02dZ" % st["posted"]})
         elif cmd == "run":                     # run <slug> <sha> <workflow file> <status> [conclusion]
             st["runs"].setdefault(f"{a[0]}@{a[1]}", []).append(
                 {"name": a[2].replace(".yml", ""), "path": f".github/workflows/{a[2]}", "event": "pull_request",
                  "status": a[3], "conclusion": a[4] if len(a) > 4 else None, "run_number": 1, "run_attempt": 1,
                  "created_at": "2026-12-02T00:00:00Z"})
-        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref
+        elif cmd == "reveal":                  # reveal: every posted status reads now (GitHub caught up)
+            for rows in st["statuses"].values():
+                for r in rows:
+                    r.pop("hidden", None)
+        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref, stale
             if a[2]:
                 st["repos"][a[0]][a[1]] = a[2]
             else:
