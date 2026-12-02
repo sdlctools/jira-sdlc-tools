@@ -78,6 +78,7 @@ while [ "$i" -lt "$n" ]; do
   facts=$(jq -c --arg b "$base" '.bases[$b]' "$FIXTURES/decide.json" | jq -c "$(jq -r .prelude "$FIXTURES/decide.json") $patch" 2>&1) || { no "$name: its patch fails: $facts"; continue; }
   got=$(printf '%s' "$facts" | jq -c -f "$P/machine/decide.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
   printf '%s\n' "$got" >> "$LAB/answers.jsonl"
+  printf '%s\n' "$facts" > "$LAB/case-$i.json"; printf '%s\n' "$name" >> "$LAB/case-names"
   want=$(printf '%s' "$c" | jq -c .expect)
   # Each expected field, read where the case says: the issue's answer, or (at:) a feature's in the story read.
   diffs=$(jq -rn --argjson g "$got" --argjson w "$want" --arg at "$(printf '%s' "$c" | jq -r '.at // ""')" '
@@ -88,6 +89,39 @@ done
 # Invariant 10: nothing moves an issue to Done — no answer to any fixture has a Done action.
 dones=$(jq -r '.. | objects | .action? // empty' "$LAB/answers.jsonl" | grep -ci 'done')
 [ "$dones" = 0 ] && ok "invariant 10: no answer to the $n fixtures has a Done action" || no "invariant 10: $dones Done actions"
+
+# --- 2b. the declaration against decide.jq (JSW-103: the oracle until every case matches) --------------------------
+echo "2b. the declaration (facts.jq, rules/*.json, eval.jq, answer.jq) against decide.jq, on every fixture"
+same=0; i=0
+while [ "$i" -lt "$n" ]; do
+  i=$((i + 1)); name=$(sed -n "${i}p" "$LAB/case-names"); f="$LAB/case-$i.json"
+  [ -f "$f" ] || continue
+  d=""
+  for v in decision next story; do
+    old=$(jq -c -f "$P/machine/decide.jq" --arg view "$v" "$f" 2>&1)
+    new=$(jq -c -f "$P/machine/answer.jq" --arg view "$v" "$f" 2>&1) || { d="$d $v: answer.jq fails: $(printf '%s' "$new" | head -c 300)"; continue; }
+    [ "$(jq -n --argjson a "$old" --argjson b "$new" '$a == $b')" = true ] || d="$d $v differs"
+  done
+  if [ -z "$d" ]; then same=$((same + 1)); else no "$name:$d"; fi
+done
+[ "$same" = "$n" ] && ok "all $n fixtures: the same whole answer (decision, next, story) as decide.jq" || no "$same of $n fixtures give decide.jq's answer"
+
+# --- 2c. one fixture per rule, checked complete -----------------------------------------------------------------
+# A rule no fixture chooses is a rule whose place in its list no test pins: the answer's path (the rules that made it,
+# through each `use`, for the issue and for every feature in a story's read) over all the fixtures must name them all.
+echo "2c. every rule is chosen by at least one fixture"
+i=0; : > "$LAB/chosen"
+while [ "$i" -lt "$n" ]; do
+  i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
+  jq -r -f "$P/machine/answer.jq" --arg view rules "$f" >> "$LAB/chosen" 2>/dev/null || no "$(sed -n "${i}p" "$LAB/case-names"): the rules view fails"
+done
+for r in "$P"/machine/rules/*.json; do
+  jq -r --arg f "$(basename "$r" .json)" '.lists[] as $l | $l.rules[] | "\($f)/\($l.id)/\(.id)"' "$r"
+done > "$LAB/declared" 2>/dev/null
+[ -s "$LAB/declared" ] || no "no rules declared in machine/rules/*.json"
+unchosen=$(sort -u "$LAB/chosen" | comm -13 - <(sort -u "$LAB/declared"))
+[ -s "$LAB/declared" ] && [ -z "$unchosen" ] && ok "every one of the $(wc -l < "$LAB/declared" | tr -d ' ') rules is chosen by a fixture" \
+  || { [ -s "$LAB/declared" ] && no "chosen by no fixture: $(printf '%s' "$unchosen" | paste -sd' ' -)"; }
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
