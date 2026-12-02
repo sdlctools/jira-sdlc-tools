@@ -1023,8 +1023,10 @@ jsw [--url URL] <command>
     verbs (`job show|plan|agent|report|wait`, `run show`, `backlog add`), with plain
     words and quoted strings (no `$`, backslash, backtick or `#`), no option before
     the verb and no `--url` (and `jsw.sh` refuses `--url` to another host while
-    `JSW_TOKEN` is set), fed at most one `<<'EOF'` … `EOF`: that is how it hands
-    the plan, a brief and the report. What the app can't see: Claude Code's own
+    `JSW_TOKEN` is set), every file operand `-` (`--propose`, `--edits`,
+    `--brief-file`, `--what-file`, `--why-file` and `job report`'s FILE: a path would
+    carry any file it can read into the app), fed at most one `<<'EOF'` … `EOF`:
+    that is how it hands the plan, a brief, an item's text and the report. What the app can't see: Claude Code's own
     read-only commands (`ls`, `cat`, `git log`) run without asking it, and so would a
     `permissions.allow` rule in a Claude Code settings file.
 
