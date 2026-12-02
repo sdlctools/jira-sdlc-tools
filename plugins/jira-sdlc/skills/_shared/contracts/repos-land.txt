@@ -19,9 +19,11 @@
 # `repos.sh land --check --commit <sha> [--base <b>]`: is <sha> (in the root) a lander commit, by the rule? Its
 # subject `<KEY>: land …`; one parent and nothing changed but member pointers, or two (the root branch, then a commit
 # on origin/<--base>: only the base is ever merged in) whose merge conflicts on member pointers only and differs from
-# it in member pointers only; each pointer it moves against its first parent moves forward to the merge commit of a
-# PR of KEY merged into that member's base (its own, or --base) and still on it (GitHub's word: the commit's PRs), or
-# (two parents) to the base's own pointer. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
+# it in member pointers only, every pointer containing the second parent's (none left behind the base: no rollback);
+# each pointer it moves against its first parent moves forward to the merge commit of a PR of KEY merged into that
+# member's base for the set (the story's branch when --base is one, else the member's own base) and still on it
+# (GitHub's word: the commit's PRs), or (two parents) to the base's own pointer. The subject names the key only: the
+# PRs decide. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
 # first commit down its first parents that isn't a lander commit: what a review must cover; base when that commit is on
 # origin/<--base, default DEFAULT_BASE_BRANCH: nothing of the root's own; - when it isn't one), then `repo gitlink pr
 # result` per pointer of each lander commit in the chain, then check= (lander: …, or not-lander: why). Exit 0 a lander

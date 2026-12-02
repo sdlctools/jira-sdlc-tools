@@ -30,9 +30,11 @@ def lander_moves_ok($F; $c):
   and ([($c.moves // {}) | to_entries[] | .key as $m | .value as $s
         | ((($c.base // []) | index($m)) != null)
           or ([$F.repos[] | select(.repo == $m and .ok) | . as $r | .prs[]
-               # invariant 3: merged into that member's base for the set, and still on it
+               # invariant 3: merged into that member's base for the set (the story's branch for a feature's landing,
+               # else the member's own base), and still on it: the same rule as land --check's
                | select(.state == "MERGED" and .merge_oid == $s and .key == $c.key and (.cross | not)
-                        and (.base == $r.base or .base == $r.own_base) and .reach == "yes")] | length > 0)] | all);
+                        and (if (($c.want // "-") | test("^(feature|hotfix)/")) then .base == $c.want else .base == $r.own_base end)
+                        and .reach == "yes")] | length > 0)] | all);
 # A PR whose head is a chain of lander commits is covered by the review of the commit under them (invariant 4), or
 # needs none when that commit is on its base already (no work of the root's own).
 def record_of($r; $rev):   # a jsw/review status, by the validity rules (§10): success, failure or invalid
@@ -168,7 +170,7 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
        elif ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length) and ($landed | not)
             and ($rootopen | length) == 0 and (($RV.eff.state // "") == "MERGED") then
          {state: "stopped", code: "half-merged",
-          reason: "\(prlabel($RV.r; $RV.eff)) merged before its members' pointers landed: no landing PR is left to carry them; land them by hand (./stack land --push in the main checkout) once you've checked the pair"}
+          reason: "\(prlabel($RV.r; $RV.eff)) merged before its members' pointers landed: no landing PR is left to carry them; the user decides: land them through a new landing PR (a branch off the base with each pointer at its PR's merge commit), so its checks run before they reach the base"}
        # Every member PR merged, a pointer not on the landing PR's branch (nor on the base) yet: the lander's turn.
        elif ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length)
             and ((($landed | not) and (($staged | not) or ($rootopen | length) == 0)) or $reland) then

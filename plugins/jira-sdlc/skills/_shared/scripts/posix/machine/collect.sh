@@ -312,13 +312,16 @@ EOF
     for c in $(git -C "$dir" rev-list --first-parent "refs/remotes/origin/$sb" "^refs/remotes/origin/$obase" 2>/dev/null); do
       case "$covered" in *" $c "*) continue ;; esac
       p1=$(git -C "$dir" rev-parse -q --verify "$c^1" 2>/dev/null); p2=$(git -C "$dir" rev-parse -q --verify "$c^2" 2>/dev/null)
-      if [ -n "$p2" ] && git -C "$dir" merge-base --is-ancestor "$p2" "refs/remotes/origin/$obase" 2>/dev/null; then
-        mt=$(git -C "$dir" merge-tree --write-tree "$p1" "$p2" 2>/dev/null | head -1)
-        [ "$mt" = "$(git -C "$dir" rev-parse "$c^{tree}")" ] && continue
+      # A clean refresh: git merges the two with no conflict at all (a pointer conflict merge-tree resolves to "ours"
+      # is a rollback, not a refresh: JSW-88 review), and the commit's tree is that merge.
+      if [ -n "$p2" ] && git -C "$dir" merge-base --is-ancestor "$p2" "refs/remotes/origin/$obase" 2>/dev/null \
+         && mt=$(git -C "$dir" merge-tree --write-tree "$p1" "$p2" 2>/dev/null); then
+        [ "$(printf '%s\n' "$mt" | head -1)" = "$(git -C "$dir" rev-parse "$c^{tree}")" ] && continue
       fi
-      # A lander commit pushed onto the story's branch is no foreign commit (invariant 2): its shape here, the
-      # pointers checked against the members' PRs by decide.
-      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" - || echo null)" \
+      # A lander commit on the story's branch is no foreign commit (invariant 2): the story's own landing (its pointers
+      # moved to its member PRs' merge commits into development, the base merged in on a re-land), by the same rule
+      # land --check applies (land_shape, development the base); decide checks its pointers against the members' PRs.
+      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" "$obase" || echo null)" \
                   '. + [if $s == null then {sha: $c} else $s end]')
     done
   fi

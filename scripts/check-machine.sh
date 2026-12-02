@@ -700,6 +700,67 @@ is "  …advance lands it on the story's landing PR: merging" "$(printf '%s\n' "
 ctl merge acme/parent 30 >/dev/null
 is "  …the landing PR merged: the story is merged" "$(nx XX-40 state)" merged
 
+# --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
+# relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base
+# (development) merged in, the tree git's merge with <member>'s pointer set as asked. `containing` is what the lander
+# itself writes (the pointer that contains both sides); `ours` keeps the branch's pointer (a rollback).
+relander() {
+  local d="$LAB/rl" p1 p2 a b keep; rm -rf "$d"; git clone -q "$R/parent.git" "$d"; git -C "$d" checkout -q -B t "origin/$1"
+  p1=$(git -C "$d" rev-parse HEAD); p2=$(git -C "$d" rev-parse origin/development)
+  git -C "$d" read-tree "$(git -C "$d" merge-tree --write-tree --no-messages "$p1" "$p2" | head -1)"
+  a=$(git -C "$d" rev-parse "$p1:$3"); b=$(git -C "$d" rev-parse "$p2:$3")
+  case "$4" in ours) keep=$a ;; theirs) keep=$b ;;
+    containing) if git --git-dir "$R/$3.git" merge-base --is-ancestor "$a" "$b"; then keep=$b; else keep=$a; fi ;;
+    *) keep=$4 ;; esac   # a sha: the pointer the lander sets (its PR's merge commit)
+  git -C "$d" update-index --cacheinfo "160000,$keep,$3"
+  c=$(git -C "$d" commit-tree "$(git -C "$d" write-tree)" -p "$p1" -p "$p2" -m "$2")
+  git -C "$d" push -q -f origin "$c:refs/heads/$1"; echo "$c"; rm -rf "$d"; }
+# C. A hand merge titled like the lander's, keeping the branch's old pointer: it would roll back another landing.
+mkworld wr app server
+mkset XX-9 "Mine" 61; B9=feature/XX-9-mine
+ctl issue XX-12 Task "Theirs"; git --git-dir "$R/parent.git" branch -f feature/XX-12-theirs development
+push_change server feature/XX-12-theirs s.txt theirs >/dev/null; ctl pr acme/server 7 feature/XX-12-theirs development
+ctl status "$(tip server feature/XX-12-theirs)" jsw/review success "v1 approved · reviewer · run app:502"
+ctl merge acme/app 61 >/dev/null; lab XX-9 >/dev/null
+ctl merge acme/server 7 >/dev/null; land_merge XX-12      # XX-12 moved server on development
+LT9=$(tip parent "$B9")   # the lander's commit
+RB=$(relander "$B9" "XX-9: land server" server ours)
+is "C: a hand merge titled like the lander's keeping an old pointer: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$RB" | tail -1 | sed 's/[0-9a-f]\{12\}/<sha>/g')" \
+  "check=not-lander: it leaves server at <sha>, behind its second parent's <sha>: a lander commit never moves a pointer back"
+is "  …so it covers nothing: the landing PR isn't merging" "$(nx XX-9 state)" stopped
+git --git-dir "$R/parent.git" update-ref "refs/heads/$B9" "$LT9"
+RL=$(relander "$B9" "XX-9: land server" server containing)
+is "  …the same merge with the pointer that contains both (the lander's own): a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$RL" | tail -1)" "check=lander: 2 lander commit(s) of XX-9"
+# The rule's PR base, for a story's feature: its member PR merged into the story's branch, not the member's own base.
+ctl issue XX-20 Task "Off the story"; git --git-dir "$R/parent.git" branch feature/XX-20-off-the-story development
+push_change app feature/XX-20-off-the-story f.txt f >/dev/null; ctl pr acme/app 80 feature/XX-20-off-the-story development
+M80=$(ctl merge acme/app 80)
+d="$LAB/os"; rm -rf "$d"; git clone -q "$R/parent.git" "$d"; git -C "$d" checkout -q feature/XX-20-off-the-story
+git -C "$d" update-index --cacheinfo "160000,$M80,app"; git -C "$d" commit -qm "XX-20: land app"; git -C "$d" push -q origin HEAD; rm -rf "$d"
+is "  …a story feature's pointer to a PR merged into the member's own base, not the story's branch: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$(tip parent feature/XX-20-off-the-story)" --base feature/XX-99-the-story | tail -1)" \
+  "check=not-lander: app#80 merged into development, not the story's branch feature/XX-99-the-story"
+# B (second part). On a story's branch the lander's own re-land is no foreign commit. Another landing moved app's
+# pointer on development before the story's member PR merged; the lander then merges development in and sets app to
+# the story PR's merge commit, which contains both sides (the reviewer's S5). Built here as the lander builds it: the
+# story reads refresh in that state until refresh exists (JSW-89), so the lander itself doesn't run yet.
+mkworld wsf app
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+OTHER=$(push_change app development other.txt "another issue's app work"); pointer development app "$OTHER"
+ctl pr acme/app 20 "$SB" development; M20=$(ctl merge acme/app 20)
+STORY_TIP=$(tip parent "$SB")
+RL=$(relander "$SB" "XX-40: land app" app "$M20")
+is "B: a story branch carrying the lander's re-land commit: no foreign-commit" "$(nx XX-40 code)" "-"
+git --git-dir "$R/parent.git" update-ref "refs/heads/$SB" "$STORY_TIP"
+RB=$(relander "$SB" "XX-40: land app" app ours)
+is "  …a merge titled like the lander's keeping app's old pointer: foreign-commit" "$(nx XX-40 code)" foreign-commit
+
 use ws
 
 # jira.sh: the paged reads and the keyed create.

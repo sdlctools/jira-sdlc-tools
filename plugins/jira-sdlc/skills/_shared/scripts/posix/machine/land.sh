@@ -93,16 +93,30 @@ EOF
 $(git -C "$ROOT" diff --raw --no-abbrev --no-renames "$p1" "$c" 2>/dev/null)
 EOF
   [ -n "$LS_MOVES" ] || [ "$LS_PARENTS" = 2 ] || { LS_ERR="it moves no member pointer"; return 1; }
+  # Merging the base in, the lander keeps, per pointer, the commit that contains both sides: no pointer may stay
+  # behind the base's (a hand merge keeping the branch's old pointer would roll another landing back: JSW-88 review).
+  if [ "$LS_PARENTS" = 2 ]; then
+    for path in $members; do
+      a=$(land_ptr "$p2" "$path"); b=$(land_ptr "$c" "$path")
+      [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || continue
+      if ! git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null; then
+        git -C "$ROOT/$path" fetch -q origin 2>/dev/null
+        git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null \
+          || { LS_ERR="it leaves $path at ${b:0:12}, behind its second parent's ${a:0:12}: a lander commit never moves a pointer back"; return 1; }
+      fi
+    done
+  fi
   return 0
 }
 
 # land_shape_json <commit> <base> — land_shape as JSON (collect's facts): {sha, key, moves: {member: sha}, base:
-# [members]}, or nothing when it isn't one.
+# [members], want: <base>} (want: what a moved pointer's PR must have merged into, decide's lander_moves_ok: the story's
+# branch when <base> is one, else each member's own base), or nothing when it isn't one.
 land_shape_json() {
   land_shape "$1" "$2" || return 1
-  printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" '
+  printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" --arg w "${2:--}" '
     split("\n") | map(select(length > 0) | split("\t"))
-    | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]]}'
+    | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]], want: $w}'
 }
 
 # land_chain_json <commit> <base> — the lander commits from <commit> down its first parents, then the first one that
@@ -173,8 +187,12 @@ v_land_check() {
         printf '%s\t%s\t%s#%s\tmerged from %s, not a branch of %s\n' "$m" "${sha:0:12}" "$m" "$n" "$head" "$key" >> "$ERRF.rows"; why=${why:-"$m#$n isn't $key's"}; rc=1
       # Invariant 3: a pointer names a commit on its member's base: the PR merged into it (the member's own base, or
       # the set's when that is a story's branch), and its merge commit is still there.
+      # A story's feature lands into the story's branch: its member PRs merged there, never into the member's own base.
+      elif is_issue_branch "$ROOT_BASE" && [ "$base" != "$ROOT_BASE" ]; then
+        printf '%s\t%s\t%s#%s\tmerged into %s, not the story'"'"'s branch %s\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$ROOT_BASE" >> "$ERRF.rows"
+        why=${why:-"$m#$n merged into $base, not the story's branch $ROOT_BASE"}; rc=1
       elif mbase=$(s_list | awk -F'\t' -v r="$m" 'NR > 1 && $1 == r { print $5 }') \
-           && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
+           && ! is_issue_branch "$ROOT_BASE" && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
         printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s base (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mbase" >> "$ERRF.rows"
         why=${why:-"$m#$n merged into $base, not $m's base"}; rc=1
       elif ! { git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null

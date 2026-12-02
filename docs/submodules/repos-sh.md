@@ -141,9 +141,11 @@ a crash between the member merges and the pointers is finished by the next `adva
 
 `land --check --commit <sha>` is its rule: the commit's subject is `<KEY>: land …`; with one parent it changes nothing
 but member pointers, with two (the branch, then its base) nothing that differs from their merge but member pointers;
-each pointer it moves goes forward, to the merge commit of a PR of `<KEY>` merged into that member's base and still on
-it (or, merging the base in, to the base's own pointer); a second parent must be on the base, and merging the two may
-conflict on member pointers only. That is why a lander commit needs no review, and why a landing PR whose head is one is
+each pointer it moves goes forward, to the merge commit of a PR of `<KEY>` merged into that member's base for the set
+(the story's branch for a feature, else the member's own base) and still on it (or, merging the base in, to the base's
+own pointer); a second parent must be on the base, merging the two may conflict on member pointers only, and no
+pointer may stay behind the second parent's (a merge keeping an old pointer would roll another landing back). These
+are checked against the commit's own parents, which is what the lander had when it wrote it. That is why a lander commit needs no review, and why a landing PR whose head is one is
 covered by the review of the commit under it (`covers=`). A hand-made pointer commit (`./stack land`'s) is refused.
 
 ### `plan` and `cut`
