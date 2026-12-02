@@ -936,6 +936,74 @@
    }
   },
   {
+   "name": "D12 is nothing merged (JSW-99): Done in Jira before the landing — every member PR merged, the pointers not landed: landing, the lander runs",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\"app\"; 11; \"landed\"; \"no\") | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "landing",
+    "action": "land",
+    "who": "script",
+    "code": "-",
+    "exit": 0,
+    "reason": "every member PR merged (app and server): the workspace's pointers to land (repos.sh land XX-5) (Jira moved it to Done before the landing)"
+   }
+  },
+  {
+   "name": "D12 is nothing merged (JSW-99): Done in Jira with one member PR merged, the other open: merging, with the remark",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\"server\"; 7) | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "merging",
+    "action": "merge",
+    "who": "user",
+    "code": "-",
+    "reason": "app#11 merged: merge server#7, then land (Jira moved it to Done before the landing)"
+   }
+  },
+  {
+   "name": "D12 is nothing merged (JSW-99): Done in Jira and landed: merged, no notice",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "merged",
+    "notice": "-",
+    "reason": "merged, and reachable from origin/development"
+   }
+  },
+  {
+   "name": "D12 is nothing merged (JSW-99): Done in Jira with members, nothing merged, nothing open: still done-not-merged",
+   "base": "members",
+   "patch": "mbr | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "code": "done-not-merged",
+    "exit": 5
+   }
+  },
+  {
+   "name": "D12 is nothing merged (JSW-99): a feature Done in Jira, its PR merged into the story's branch, the pointer not landed: landing",
+   "base": "story",
+   "patch": "J(\"XX-43\"; \"done\"; true) | merged_f(\"XX-43\"; 14) | set(\"app\"; 14; \"landed\"; \"no\")",
+   "expect": {
+    "state": "landing",
+    "action": "land",
+    "code": "-",
+    "reason": "every member PR merged (app): the workspace's pointers to land (repos.sh land XX-43) (Jira moved it to Done before the landing)"
+   },
+   "at": "XX-43"
+  },
+  {
+   "name": "D12 is nothing merged (JSW-99): a feature Done in Jira, its PR merged and landed: merged, the story doesn't wait on it",
+   "base": "story",
+   "patch": "J(\"XX-43\"; \"done\"; true) | merged_f(\"XX-43\"; 14)",
+   "expect": {
+    "state": "merged",
+    "code": "-",
+    "reason": "merged into feature/XX-40-the-story (app#14)"
+   },
+   "at": "XX-43"
+  },
+  {
    "name": "stopped: foreign-commit on the story's branch (invariant 2)",
    "base": "story",
    "patch": "(R(\".\") | .foreign) = [\"abc\"]",

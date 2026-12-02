@@ -714,6 +714,21 @@ is "  …advance lands it on the story's landing PR: merging" "$(printf '%s\n' "
 ctl merge acme/parent 30 >/dev/null
 is "  …the landing PR merged: the story is merged" "$(nx XX-40 state)" merged
 
+# Done in Jira before the landing (JSW-99): a merge automation moves the issue to Done as its member PR merges. D12
+# is nothing merged, so the lander still runs, and the landing ends merged with no notice. Its own world: its landing
+# moves development's pointer, which the cases above pin.
+mkworld wd app
+mkset XX-30 "Done early" 68; B30=feature/XX-30-done-early
+M68=$(ctl merge acme/app 68); ctl jstatus XX-30 Done
+is "Done in Jira, the member PR merged, the pointer not landed: landing, the lander's (not done-not-merged)" \
+  "$(nx XX-30 state action who code)" "landing land script -"
+is "  …its reason says Jira moved early" "$(field "$(rpo "$MAIN" next XX-30 --role reviewer)" reason)" \
+  "every member PR merged (app): the workspace's pointers to land (repos.sh land XX-30) (Jira moved it to Done before the landing)"
+is "  …repos.sh land lands it: the pointer its PR's merge commit" \
+  "$(field "$(lab XX-30)" result) $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$B30")" app | awk '{ print $3 }')" "landed $M68"
+ctl merge acme/parent "$(landpr XX-30)" >/dev/null
+is "  …the landing PR merged: merged, no ready-for-Done notice (it's Done already)" "$(nx XX-30 state notice)" "merged -"
+
 # --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
 # relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base
 # (development) merged in, the tree git's merge with <member>'s pointer set as asked. `containing` is what the lander

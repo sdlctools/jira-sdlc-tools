@@ -234,18 +234,23 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
              | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length) > 0
        then "yes" else "no" end) as $behind
     # precedence: unknown > stopped > (blocked: layer 2) > conflict > layer 1
+    # D12's done-not-merged is Done in Jira with nothing of the set merged and nothing open (a feature given up on).
+    # Once a PR of the set has merged, Done is early, not a stop (JSW-99: a merge automation moved it while the
+    # pointers waited for the lander): the layer-1 state stands, and its reason says so.
     | (if $GLOBAL_UNKNOWN != null then {state: "unknown", action: "retry", who: "-", code: "-", reason: $GLOBAL_UNKNOWN}
        elif $unk != null then {state: "unknown", action: "retry", who: "-", code: "-", reason: $unk}
        elif $stop != null then {state: "stopped", action: "decide", who: "user", code: $stop.code, reason: $stop.reason}
        elif $l1.state == "stopped" then $l1 + {action: "decide", who: "user"}
-       elif $done and $l1.state != "merged" and ($open | length) == 0 then
+       elif $done and $l1.state != "merged" and ($open | length) == 0 and ($merged | length) == 0 then
          {state: "stopped", action: "decide", who: "user", code: "done-not-merged",
           reason: "Done in Jira, nothing merged: take it out of the story, or reopen it"}
        elif ($conflicts | length) > 0 and ($l1.state == "in-progress" or $l1.state == "in-review" or $l1.state == "approved") then
          {state: "conflict", action: "resolve", who: "model", code: "-", from: $l1.state,
           reason: (if $kind == "refresh" then "\($summary) conflicts in \($conflicts | join("; "))"
                    else "refreshing from \($P[0].exp) conflicts in \($conflicts | join("; "))" end)}
-       else $l1 end) as $s
+       else $l1 end)
+    | (if $done and ($merged | length) > 0 and .state != "merged" and .state != "unknown"
+       then .reason += " (Jira moved it to Done before the landing)" else . end) as $s
     | {key: $k, state: $s.state, action: $s.action, who: $s.who, code: ($s.code // "-"), from: ($s.from // "-"),
        reason: $s.reason, branch: $branch, done: $done,
        # what the lander moves (machine/land.sh), onto the root's branch the member PRs merged into
