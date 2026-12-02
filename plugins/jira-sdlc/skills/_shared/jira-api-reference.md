@@ -891,7 +891,8 @@ jsw [--url URL] <command>
                                              the long-poll on the job's own events, GET events/?subject=Job:JOB&wait=
   job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
-  job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment)
+  job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment; the
+                                             user's, or the lead's under its away Wipe box or a wipe grant)
 ```
 
 - **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
@@ -1005,21 +1006,35 @@ jsw [--url URL] <command>
     checkout, notes-only; `worktree`, a dedicated worktree made at the start (branch
     `job/<id>`); `instance`, that worktree with its own running instance of the
     stack. The step mover starts nothing until it is made; a make that fails stops
-    the job (`job retry` makes it again). When the job ends it is released (an
-    instance is stopped, the worktree kept) until the user wipes it from the job
-    page or with `job wipe` (refused while the job runs). `job show`'s `environment` says where and in what state
-    (`making`, `ready`, `failed`, `released`, `wiped`). The **manager** is the same
-    everywhere: `Read`, `Grep`, `Glob`, `jsw` and AskUserQuestion; no Write or Edit,
-    and the app refuses any other shell command without a card. It hands the plan,
-    a brief and the report on `jsw`'s stdin, as a quoted here-document: the app
-    allows `bash <the plugin's jsw.sh> …` by that absolute path, plain (no second
-    command, redirection or substitution), with at most one `<<'EOF'` … `EOF`.
-    **Agents** get `Read`, `Grep`, `Glob` (and the project's read-only rules); in a
-    dedicated environment, the extended boxes ticked at the start (`--tools`, none
-    by default) add: `shell`, Claude Code's read-only commands (any other is a
-    card); `web`, `WebFetch` and `WebSearch`; `write`, `Write`, `Edit` and `Bash`.
-    A run given `write` takes its environment's one checkout slot, so two never
-    write there at once. `--tools` in the main checkout is refused (`5`).
+    the job (`job retry` makes it again). As the job ends it is released once (an
+    instance is stopped, the worktree kept). `job show`'s `environment` says where
+    and in what state (`making`, `ready`, `failed`, `released`, `wiped`).
+
+    **Wipe** (`job wipe`, or the job page) is the user's; the lead's only when the
+    user said so, under its away mode's Wipe box or the user's `wipe` grant on the
+    project; never another agent's or a job's run's (`5`). It is refused while the
+    job runs, and fails, removing nothing, while the worktree holds uncommitted work
+    or a commit on no remote (`repos.sh remove-check`, as an issue's worktree).
+
+    The **manager** is the same everywhere: `Read`, `Grep`, `Glob`, `jsw` and
+    AskUserQuestion, and no other built-in tool is offered (`--tools`); any other
+    call is refused by the app without a card. The app allows `jsw` only as
+    `bash <the plugin's jsw.sh> <verb> …` by that absolute path, for the manager's
+    verbs (`job show|plan|agent|report|wait`, `run show`, `backlog add`), with plain
+    words and quoted strings (no `$`, backslash, backtick or `#`), no option before
+    the verb and no `--url` (and `jsw.sh` refuses `--url` to another host while
+    `JSW_TOKEN` is set), fed at most one `<<'EOF'` … `EOF`: that is how it hands
+    the plan, a brief and the report. What the app can't see: Claude Code's own
+    read-only commands (`ls`, `cat`, `git log`) run without asking it, and so would a
+    `permissions.allow` rule in a Claude Code settings file.
+
+    **Agents** get `Read`, `Grep`, `Glob` (and the project's `WebFetch`, `WebSearch`
+    and `Skill` rules); in a dedicated environment, the extended boxes ticked at the
+    start (`--tools`, none by default) add: `shell`, Claude Code's read-only
+    commands (any other is a card); `web`, `WebFetch` and `WebSearch`; `write`,
+    `Write`, `Edit` and `Bash`. Monitor runs commands: no agent gets it. A run given
+    `write` takes its environment's one checkout slot, so two never write there at
+    once. `--tools` in the main checkout is refused (`5`).
 
   - **What it runs** (JSW-63): a job starts from a **kind** (`--kind NAME`) or a
     **prompt** (`--prompt-file F`, `-` for stdin). A kind is a skill the user added

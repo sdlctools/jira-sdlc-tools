@@ -11,7 +11,8 @@
 # a kind or a prompt, a manager and its agents as app runs), and keeps its epics (JSW-76: links and done and left). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
-# The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
+# The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command (refused for another host while
+#            JSW_TOKEN is set: that token goes only to JSW_URL, JSW-101).
 # Identity:  `jsw login --code <start code>` trades a start code (Settings → Agents; the
 #            lead's from Settings → Lead) for the agent session's bearer token, kept 0600 in
 #            ${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json
@@ -244,6 +245,12 @@ _ready() {   # [nohandshake]
   command -v jq   >/dev/null 2>&1 || die "$EX_ERR" "jq is required but not installed."
   URL="${URL%/}"
   case "$URL" in http://*|https://*) : ;; *) die "$EX_USAGE" "JSW_URL must be an http(s) URL (got '$URL')" ;; esac
+  # JSW-101: a token handed in JSW_TOKEN (a job's manager run's) goes only to the app that handed it, JSW_URL: --url
+  # can't send it to another host.
+  local own="${JSW_URL:-http://127.0.0.1:8590}"
+  if [ -n "${JSW_TOKEN:-}" ] && [ "$URL" != "${own%/}" ]; then
+    die "$EX_USAGE" "JSW_TOKEN goes only to JSW_URL (${own%/}), never to --url $URL"
+  fi
   RESP_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-resp.XXXXXX")
   HDR_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-hdr.XXXXXX")    # mktemp: 0600, so the token never sits in argv
   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-body.XXXXXX")

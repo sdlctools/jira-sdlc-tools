@@ -817,6 +817,15 @@ rc "the manager run's token from its session -> 0" 0 $?
 eq "with its token and its session" '["Bearer tok-job","sess-job"]' "$(last -c '[.auth, .conversation]')"
 ( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-other; J job show 5 >/dev/null 2>"$ERR" )
 rc "the job token from another session -> 3" 3 $?
+# JSW-101: the job token goes to the app the run was given (JSW_URL), never to a host --url names: refused before any
+# request (2, not 6: nothing is sent to 127.0.0.1:9).
+for u in "--url http://127.0.0.1:9" "--url=http://127.0.0.1:9" "--url https://evil.example"; do
+  ( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-job; J $u job show 5 >/dev/null 2>"$ERR" )
+  rc "JSW_TOKEN with $u -> 2" 2 $?
+done
+has "it says why" "JSW_TOKEN goes only to JSW_URL" "$(cat "$ERR")"
+( export JSW_TOKEN=tok-job CLAUDE_CODE_SESSION_ID=sess-job; J --url "$BASE/" job show 5 >/dev/null 2>"$ERR" )
+rc "JSW_TOKEN with --url naming JSW_URL itself -> 0" 0 $?
 # job wait: at once when the job is where --until asks, else on its own events.
 stub config '{"job": "plan_ready"}'
 run job wait 5 --until plan; rc "job wait --until plan, already proposed -> 0" 0 $?
