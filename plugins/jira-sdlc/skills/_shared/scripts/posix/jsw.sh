@@ -134,18 +134,21 @@ a job's manager run has, with its token):
                                         isn't given (its arguments, who drives, its team, its
                                         environment); a prompt is the job's instruction ('-' = stdin;
                                         no --args); terminal: this conversation drives it (signed in),
-                                        the app runs its agents. --environment (JSW-101): where its
-                                        runs work, the main checkout (notes-only) or a dedicated
-                                        worktree or instance made at its start; --tools: its agents'
-                                        extended boxes, a dedicated environment's only
+                                        the app runs its agents. The plan scope: the lead's (JSW-100).
+                                        --environment (JSW-101): where its runs work, the main
+                                        checkout (notes-only) or a dedicated worktree or instance
+                                        made at its start; --tools: its agents' extended boxes, a
+                                        dedicated environment's only
   job list                              --project SLUG (or JSW_PROJECT)
   job show [JOB]                        the job: its plan as proposed and as run, each node's runs,
                                         its steps, cost, the report
   job plan [JOB] --propose FILE         the manager's plan: FILE ('-' = stdin) a JSON list of {id,
                                         title, size, brief, role}
-  job plan [JOB] --run [--edits FILE]   run the plan (a terminal job's, once the user agrees):
-                                        FILE a JSON list of {op: merge|drop|add|edit, …}
-  job plan [JOB] --revise --note TEXT   the plan step again, with the user's note
+  job plan [JOB] --run [--edits FILE]   run the plan: the plan card's Run, the lead's (plan scope),
+                                        never from the job's own conversation: a conversation doesn't
+                                        run the plan it proposed (JSW-100); FILE a JSON list of
+                                        {op: merge|drop|add|edit, …}
+  job plan [JOB] --revise --note TEXT   the plan step again, with the user's note (as --run)
   job agent start [JOB] --node ID [--brief-file F]
                                         a node's agent, in the job's run step only ('-' = stdin)
   job report [JOB] FILE|-               the report: '-' its text on stdin, kept by the app (a
@@ -153,16 +156,23 @@ a job's manager run has, with its token):
   job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
                                         block until the job's plan is proposed, its agents ended,
                                         it ended (done, stopped, cancelled), or any change
-  job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on
+  job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on (plan scope)
   job resume [JOB]                      Resume now on a job paused on the usage limit: its held
-                                        nodes go now, a stopped node's session resumes (JSW-65)
+                                        nodes go now, a stopped node's session resumes (JSW-65; plan
+                                        scope)
   job wipe [JOB]                        an ended job's dedicated environment torn down, its worktree
-                                        and branch removed, whatever they hold (JSW-101)
+                                        and branch removed, refused while it holds uncommitted or
+                                        unpushed work (JSW-101): the user's; the lead's only under
+                                        the away Wipe box or a wipe grant; never another agent's
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
   add --title T [--what W | --what-file F] [--why W | --why-file F] [--urgency now|soon|later]
       [--impact high|medium|low] [--source S] [--ref R]… [--run N]
+                                        the backlog scope (JSW-100): the lead's, a manager's whose start
+                                        code ticked it, a job's manager run's; never a station's, nor
+                                        an executor's or a reviewer's run; the item records who added
+                                        it (added_by), from the token
   show ID · triage ID
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
