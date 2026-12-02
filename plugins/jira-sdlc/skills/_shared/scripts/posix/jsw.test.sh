@@ -765,6 +765,10 @@ eq "it POSTs the prompt as written" '{"prompt":"Find why the sync stalls.\nRead 
 (J job start --project p --prompt-file - <"$TMP/prompt.md" >"$OUT" 2>"$ERR"); rc "a prompt from stdin -> 0" 0 $?
 run job start --project p --prompt-file "$TMP/prompt.md" --args x; rc "a prompt takes no --args -> 2" 2 $?
 run job start --project p --prompt-file "$TMP/nope.md"; rc "a prompt file that isn't there -> 2" 2 $?
+run job start --project p --kind x --environment instance --tools shell,write; rc "job start --environment --tools -> 0" 0 $?
+eq "it sends the environment and the boxes (JSW-101)" '{"kind":"x","environment":"instance","tools":["shell","write"]}' "$(last -c .body)"
+run job start --project p --kind x --environment laptop; rc "a bad --environment -> 2" 2 $?
+run job start --project p --kind x --tools shell,sudo; rc "a bad --tools -> 2" 2 $?
 (cd "$TMP" && J job start --project p --kind x --drive terminal >"$OUT" 2>"$ERR"); rc "a terminal job -> 0" 0 $?
 eq "a terminal job sends where its conversation runs" "\"$(cd "$TMP" && pwd)\"" "$(last -c .body.cwd)"
 run job list --project p; rc "job list -> 0" 0 $?
@@ -795,7 +799,12 @@ mkdir -p "$TMP/notes/backlog"; printf '# Review\n"quoted" $HOME\n' > "$TMP/notes
 (cd "$TMP/notes" && J job report 5 backlog/r.md >"$OUT" 2>"$ERR"); rc "job report -> 0" 0 $?
 eq "it sends the file's absolute path and its text, byte for byte" "[\"$(cd "$TMP/notes/backlog" && pwd -P)/r.md\",\"# Review\\n\\\"quoted\\\" \$HOME\\n\"]" "$(last -c '[.body.path, .body.text]')"
 run job report 5 "$TMP/nope.md"; rc "a report that isn't there -> 2" 2 $?
+printf "# Review\n'quoted' \$HOME\n" > "$TMP/report.md"
+(J job report 5 - <"$TMP/report.md" >"$OUT" 2>"$ERR"); rc "job report - (stdin) -> 0" 0 $?
+eq "it sends the text alone, byte for byte (JSW-101)" "$(jq -c '{text: .}' -Rs <"$TMP/report.md")" "$(last -c .body)"
+(J job plan 5 --propose - <"$TMP/plan.json" >"$OUT" 2>"$ERR"); rc "a plan from stdin -> 0" 0 $?
 run job cancel 5; eq "job cancel" "POST /api/v1/jobs/5/cancel/" "$(last -r '.method + " " + .path')"
+run job wipe 5; eq "job wipe (JSW-101)" "POST /api/v1/jobs/5/environment/wipe/" "$(last -r '.method + " " + .path')"
 run job resume 5; rc "job resume -> 0" 0 $?
 eq "job resume is now" 'POST /api/v1/jobs/5/resume/ {"now":true}' "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
 JSW_JOB=5 J job resume >"$OUT" 2>"$ERR"; rc "job resume, JSW_JOB -> 0" 0 $?
