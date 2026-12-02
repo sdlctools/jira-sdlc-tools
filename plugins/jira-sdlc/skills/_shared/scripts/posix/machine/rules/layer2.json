@@ -1,0 +1,73 @@
+{
+  "id": "layer2",
+  "about": "Layer 2 (stories-spec.md §9): the story, the only place that knows children, order, findings and story QA. Its facts include its features' layer-1 answers (each feature's l1, given) and its own branch's (own, given). Four lists, in order: feature (once per feature: blocked over its layer-1 state), feature-answer (once per feature: what `next` says of a feature on its own: the eager refresh), l2 (the story until its QA gate: a rule that uses own passes the gate) and story (the composition: after the gate, the story's own branch said as a story's). The facts are machine/facts.jq's (story_named), evaluated by machine/eval.jq; the format is contracts/machine-rules.txt.",
+  "version": 1,
+  "states": [
+    {"id": "blocked",    "parent": "feature", "entry": ["announce"], "exit": [], "exit_code": 3, "means": "a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists"},
+    {"id": "planned",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "the Story and its features exist in Jira, no story branch"},
+    {"id": "collecting", "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "features still open (including refresh and fixes features)"},
+    {"id": "refresh",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "every feature merged, `development` not yet in"},
+    {"id": "qa",         "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings"},
+    {"id": "failed",     "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a QA round failed"},
+    {"id": "stopped",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 5, "means": "the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing"},
+    {"id": "unknown",    "parent": "story",   "entry": [],           "exit": [], "exit_code": 4, "means": "Jira or GitHub couldn't answer completely, for the story or a feature"}
+  ],
+  "actions": [
+    {"id": "announce",      "owner": "app",    "policy": "the app's: show the move, once per entry"},
+    {"id": "cut",           "owner": "plugin", "policy": "script, idempotent (repos.sh advance): the story's branch, or its QA worktree"},
+    {"id": "refresh",       "owner": "plugin", "policy": "script (repos.sh advance): the story from development (R4); a feature from its story's branch"},
+    {"id": "qa",            "owner": "app",    "policy": "start the QA runs once per round"},
+    {"id": "confirm-fixes", "owner": "app",    "policy": "the user's (or an away box): a card, once per round"},
+    {"id": "review",        "owner": "app",    "policy": "start the reviewer run once per head"},
+    {"id": "decide",        "owner": "app",    "policy": "the user's: a card, once per code"},
+    {"id": "retry",         "owner": "plugin", "policy": "read again; never writes"},
+    {"id": "-",             "owner": "-",      "policy": "nothing to do"}
+  ],
+  "lists": [
+    {"id": "feature", "each": "features", "combine": "all", "about": "a feature: blocked over its layer-1 state (l1)", "rules": [
+      {"id": "unknown",          "use": "l1",         "when": {"layer": "l1", "is": "unknown"}},
+      {"id": "stopped",          "use": "l1",         "when": {"layer": "l1", "is": "stopped"}},
+      {"id": "merged",           "use": "l1",         "when": {"layer": "l1", "is": "merged"}, "reason": "merged_into"},
+      {"id": "outside",          "target": "blocked", "when": "deps.outside", "reason": "blocked_outside"},
+      {"id": "no-story-branch",  "target": "blocked", "when": {"not": "story.branch"}, "reason": "blocked_no_branch"},
+      {"id": "waits",            "target": "blocked", "when": "deps.waiting", "reason": "waits"},
+      {"id": "ready",            "use": "l1",         "when": {"layer": "l1", "is": "ready"}, "reason": "deps_merged"},
+      {"id": "lifecycle",        "use": "l1",         "when": true}
+    ]},
+    {"id": "feature-answer", "each": "features", "combine": "all", "about": "a feature asked about on its own (repos.sh next): its base is its story's branch, refreshed eagerly", "rules": [
+      {"id": "eager-refresh", "use": "feature", "when": {"all": [{"any": [{"layer": "feature", "is": "in-review"}, {"layer": "feature", "is": "approved"}]}, "branch.behind"]}, "action": "refresh", "who": "script", "append": "behind_story"},
+      {"id": "blocked",       "use": "feature", "when": {"all": [{"layer": "feature", "is": "blocked"}, {"not": "deps.outside"}, "story.branch"]}, "append": "into_story"},
+      {"id": "ready",         "use": "feature", "when": {"layer": "feature", "is": "ready"}, "append": "cut_from_story"},
+      {"id": "as-read",       "use": "feature", "when": true}
+    ]},
+    {"id": "l2", "about": "the story until its QA gate; a rule that uses own passes the gate", "rules": [
+      {"id": "unknown",          "target": "unknown",    "when": {"not": "read.complete"}, "action": "retry", "reason": "unknown"},
+      {"id": "feature-unknown",  "target": "unknown",    "when": "features.any_unknown", "action": "retry", "reason": "features_unknown"},
+      {"id": "own-unknown",      "use": "own",           "when": {"layer": "own", "is": "unknown"}},
+      {"id": "planned",          "target": "planned",    "when": {"not": "story.branch"}, "action": "cut", "who": "script", "reason": "planned"},
+      {"id": "foreign-commit",   "target": "stopped",    "when": "story.foreign", "action": "decide", "who": "user", "code": "foreign-commit", "reason": "foreign"},
+      {"id": "own-merged",       "use": "own",           "when": {"layer": "own", "is": "merged"}},
+      {"id": "done-not-merged",  "target": "stopped",    "when": {"all": ["issue.done", "own.none_merged", "own.none_open"]}, "code": "done-not-merged", "reason": "done_not_merged"},
+      {"id": "no-features",      "target": "collecting", "when": "features.none", "reason": "no_features"},
+      {"id": "collecting",       "target": "collecting", "when": {"not": "features.all_merged"}, "reason": "collecting"},
+      {"id": "refresh",          "target": "refresh",    "when": "story.behind", "action": "refresh", "who": "script", "reason": "refresh"},
+      {"id": "qa-invalid",       "target": "stopped",    "when": "qa.any_invalid", "action": "decide", "who": "user", "code": "record-invalid", "reason": "qa_invalid"},
+      {"id": "qa-off",           "use": "own",           "when": "qa.off"},
+      {"id": "qa-passed",        "use": "own",           "when": "qa.all_passed"},
+      {"id": "qa-incomplete",    "target": "stopped",    "when": "qa.any_incomplete", "action": "decide", "who": "user", "code": "qa-incomplete", "reason": "qa_incomplete"},
+      {"id": "qa-reported",      "use": "own",           "when": {"all": ["qa.any_failed", "qa.reported"]}},
+      {"id": "qa-rounds",        "target": "stopped",    "when": {"all": ["qa.any_failed", "qa.rounds_spent"]}, "action": "decide", "who": "user", "code": "qa-rounds", "reason": "qa_rounds"},
+      {"id": "qa-failed",        "target": "failed",     "when": "qa.any_failed", "action": "confirm-fixes", "who": "user", "reason": "failed"},
+      {"id": "own-prs-open",     "use": "own",           "when": "own.has_prs"},
+      {"id": "qa",               "target": "qa",         "when": "story.worktree", "action": "qa", "who": "model", "reason": "qa"},
+      {"id": "qa-cut",           "target": "qa",         "when": true, "action": "cut", "who": "script", "reason": "qa_cut"}
+    ]},
+    {"id": "story", "about": "the composition: layer 2 until the gate, then the story's own branch by layer 1, said as a story's", "rules": [
+      {"id": "review-whole", "use": "l2", "when": {"all": [{"layer": "l2", "via": "own"}, {"layer": "own", "is": "in-progress"}, "own.none_merged", "own.none_open"]}, "action": "review", "who": "model", "reason": "review_whole"},
+      {"id": "approved",     "use": "l2", "when": {"all": [{"layer": "l2", "via": "own"}, {"layer": "own", "is": "approved"}]}, "reason": "approved_story"},
+      {"id": "as-l2",        "use": "l2", "when": true}
+    ]}
+  ],
+  "annotations": [],
+  "result": "story"
+}

@@ -536,6 +536,18 @@
    }
   },
   {
+   "name": "L1: merging → in-progress — a member PR merged, changes requested on the other: the executor's turn",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 7)",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model",
+    "code": "-",
+    "reason": "app#11 merged; changes requested on server#7: the executor's turn"
+   }
+  },
+  {
    "name": "L1: landing → merged — the pointers landed",
    "base": "members",
    "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
@@ -1247,6 +1259,29 @@
    "at": "story"
   },
   {
+   "name": "L2: collecting — no features yet",
+   "base": "story",
+   "at": "story",
+   "patch": ".jira.issues |= map(select(.subtask | not))",
+   "expect": {
+    "state": "collecting",
+    "action": "-",
+    "reason": "no features yet",
+    "layer": 2
+   }
+  },
+  {
+   "name": "unknown: a feature's read incomplete — the story reads unknown, naming it",
+   "base": "story",
+   "patch": "merged_f(\"XX-41\"; 12) | set(\"app\"; 12; \"reach\"; \"unknown\")",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "reason": "XX-41: app#12's merge commit can't be checked against origin/feature/XX-40-the-story: read again",
+    "exit": 4
+   }
+  },
+  {
    "name": "L2: collecting → collecting — a feature lands, its dependent ready",
    "base": "story",
    "patch": "merged_f(\"XX-41\"; 12)",
@@ -1382,6 +1417,30 @@
     "layer": 1
    },
    "at": "story"
+  },
+  {
+   "name": "L2: qa → branch — the story's own PRs already open, no QA record (before 3d): its own layer 1",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\")",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model",
+    "layer": 1
+   }
+  },
+  {
+   "name": "L2: after the gate, the story's own read incomplete: unknown, by layer 1",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | qa(\"success\"; \"v1 passed · round 1 · run app:415\") | storypr(20; \"OPEN\") | set(\"app\"; 20; \"last_oid\"; \"h99\")",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "layer": 1,
+    "reason": "app#20's head isn't its last commit yet (GitHub is still updating it): read again"
+   }
   },
   {
    "name": "L2: a jsw/qa record the bot didn't post: stopped",

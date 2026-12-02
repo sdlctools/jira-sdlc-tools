@@ -1,0 +1,69 @@
+{
+  "id": "layer1",
+  "about": "Layer 1 (stories-spec.md §6): one branch's PR set across the repos, the same rules for a single issue, each feature and a story's own branch after its QA gate; it never asks what kind of issue it serves. Three lists, in order: stops (the per-repo stops, once per repo, the first repo's), l1 (the lifecycle), top (the precedence over both: unknown > stopped > done-not-merged > conflict > the lifecycle). The facts are machine/facts.jq's (unit_named), evaluated by machine/eval.jq; the format is contracts/machine-rules.txt.",
+  "version": 1,
+  "states": [
+    {"id": "ready",       "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "nothing in its way, no branch yet"},
+    {"id": "in-progress", "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a branch, no PR; or changes requested; or CI red on an approval"},
+    {"id": "in-review",   "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "PRs open, no `jsw/review` success covering the current commits"},
+    {"id": "approved",    "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a `jsw/review` success covers the current commits (or a verified clean refresh of them)"},
+    {"id": "merging",     "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "some PRs of the set merged, the others approved: merge the rest, in order"},
+    {"id": "landing",     "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "with members: member PRs merged, the workspace pointers not yet moved"},
+    {"id": "merged",      "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "the PR merged **and** its merge commit reachable from the base's current tip; \"ready for Done\" notice"},
+    {"id": "conflict",    "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a refresh found a real conflict; remembers the state it came from (`from=`)"},
+    {"id": "stopped",     "parent": null, "entry": ["announce"], "exit": [], "exit_code": 5, "means": "a case no rule covers; `code=` says which"},
+    {"id": "unknown",     "parent": null, "entry": [],           "exit": [], "exit_code": 4, "means": "Jira or GitHub couldn't answer completely: retry; never read as \"none\"; no writes"}
+  ],
+  "actions": [
+    {"id": "announce", "owner": "app",    "policy": "the app's: show the move, once per entry"},
+    {"id": "cut",      "owner": "plugin", "policy": "script, idempotent (repos.sh advance)"},
+    {"id": "execute",  "owner": "app",    "policy": "start the executor run once per head"},
+    {"id": "review",   "owner": "app",    "policy": "start the reviewer run once per head"},
+    {"id": "merge",    "owner": "app",    "policy": "the user's (or a grant's): notify once per head; never automatic"},
+    {"id": "land",     "owner": "plugin", "policy": "script, idempotent (repos.sh land KEY)"},
+    {"id": "resolve",  "owner": "app",    "policy": "start the resolver once per conflict"},
+    {"id": "decide",   "owner": "app",    "policy": "the user's: a card, once per code"},
+    {"id": "retry",    "owner": "plugin", "policy": "read again; never writes"},
+    {"id": "-",        "owner": "-",      "policy": "nothing to do"}
+  ],
+  "lists": [
+    {"id": "stops", "each": "repos", "combine": "first", "about": "one repo's PRs for the key: the first repo with a stop decides its code", "rules": [
+      {"id": "several-open",         "target": "stopped", "when": "repo.several_open",        "code": "several-open",         "reason": "several_open"},
+      {"id": "off-base-open",        "target": "stopped", "when": "repo.open_off_base",       "code": "off-base",             "reason": "open_off_base"},
+      {"id": "reopened-after-merge", "target": "stopped", "when": "repo.reopened",            "code": "reopened-after-merge", "reason": "reopened"},
+      {"id": "merged-not-in-base",   "target": "stopped", "when": "repo.merged_unreachable",  "code": "merged-not-in-base",   "reason": "merged_unreachable"},
+      {"id": "off-base-merged",      "target": "stopped", "when": "repo.merged_off_base",     "code": "off-base",             "reason": "merged_off_base"},
+      {"id": "closed-pr",            "target": "stopped", "when": "repo.closed_only",         "code": "closed-pr",            "reason": "closed_only"},
+      {"id": "record-invalid",       "target": "stopped", "when": "repo.record_invalid",      "code": "record-invalid",       "reason": "record_invalid"}
+    ]},
+    {"id": "l1", "about": "the lifecycle of the set", "rules": [
+      {"id": "ready",             "target": "ready",       "when": {"all": ["set.no_pr", {"not": "set.has_branch"}]}, "action": "cut", "who": "script", "reason": "ready"},
+      {"id": "no-pr",             "target": "in-progress", "when": "set.no_pr", "action": "execute", "who": "model", "reason": "no_pr"},
+      {"id": "half-merged-root",  "target": "stopped",     "when": {"all": ["mem.any", "mem.all_merged", {"not": "set.landed"}, {"not": "root.open"}, "root.merged"]}, "action": "decide", "who": "user", "code": "half-merged", "reason": "half_merged_root"},
+      {"id": "landing",           "target": "landing",     "when": {"all": ["mem.any", "mem.all_merged", {"any": [{"all": [{"not": "set.landed"}, {"any": [{"not": "set.staged"}, {"not": "root.open"}]}]}, "set.reland"]}]}, "action": "land", "who": "script", "reason": "landing"},
+      {"id": "commits-no-pr",     "target": "stopped",     "when": "set.bare", "action": "decide", "who": "user", "code": "commits-no-pr", "reason": "commits_no_pr"},
+      {"id": "merged-ready",      "target": "merged",      "when": {"all": ["set.all_merged", "set.landed", {"not": "issue.done"}]}, "reason": "merged", "notice": "ready-for-done"},
+      {"id": "merged",            "target": "merged",      "when": {"all": ["set.all_merged", "set.landed"]}, "reason": "merged"},
+      {"id": "merged-changes",    "target": "in-progress", "when": {"all": ["set.any_merged", "review.any_failure"]}, "action": "execute", "who": "model", "reason": "merged_changes"},
+      {"id": "merging-red",       "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success", "ci.red"]}, "action": "execute", "who": "model", "reason": "merging"},
+      {"id": "merging",           "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success"]}, "action": "merge", "who": "user", "reason": "merging"},
+      {"id": "half-merged-moved", "target": "stopped",     "when": "set.any_merged", "action": "decide", "who": "user", "code": "half-merged", "reason": "half_merged_moved"},
+      {"id": "changes",           "target": "in-progress", "when": "review.any_failure", "action": "execute", "who": "model", "reason": "changes"},
+      {"id": "approved-red",      "target": "in-progress", "when": {"all": ["review.all_success", "ci.red"]}, "action": "execute", "who": "model", "reason": "approved_red"},
+      {"id": "approved",          "target": "approved",    "when": "review.all_success", "action": "merge", "who": "user", "reason": "approved"},
+      {"id": "in-review",         "target": "in-review",   "when": true, "action": "review", "who": "model", "reason": "in_review"}
+    ]},
+    {"id": "top", "about": "the precedence: unknown > stopped > done-not-merged > conflict > the lifecycle", "rules": [
+      {"id": "unknown",         "target": "unknown",  "when": {"not": "read.complete"}, "action": "retry", "reason": "unknown"},
+      {"id": "stop",            "use": "stops",       "when": {"layer": "stops", "is": "stopped"}, "action": "decide", "who": "user"},
+      {"id": "l1-stopped",      "use": "l1",          "when": {"layer": "l1", "is": "stopped"}},
+      {"id": "done-not-merged", "target": "stopped",  "when": {"all": ["issue.done", {"not": {"layer": "l1", "is": "merged"}}, {"not": "set.any_open"}, {"not": "set.any_merged"}]}, "action": "decide", "who": "user", "code": "done-not-merged", "reason": "done_not_merged"},
+      {"id": "conflict",        "target": "conflict", "when": {"all": ["conflict.any", {"any": [{"layer": "l1", "is": "in-progress"}, {"layer": "l1", "is": "in-review"}, {"layer": "l1", "is": "approved"}]}]}, "action": "resolve", "who": "model", "from": "$l1.state", "reason": "conflict"},
+      {"id": "lifecycle",       "use": "l1",          "when": true}
+    ]}
+  ],
+  "annotations": [
+    {"id": "done-early", "when": {"all": ["issue.done", "set.any_merged"]}, "unless_state": ["merged", "unknown"], "append": "done_early"}
+  ],
+  "result": "top"
+}
