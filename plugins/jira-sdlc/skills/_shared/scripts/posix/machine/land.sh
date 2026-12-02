@@ -35,14 +35,18 @@ LAND_ROUNDS=3
 # land_ptr <commit> <path> — the member pointer <commit> records at <path> (empty when none).
 land_ptr() { git -C "$ROOT" ls-tree "$1" -- "$2" 2>/dev/null | awk '$1 == "160000" { print $3 }'; }
 
-# land_shape_contains <member> <a> <b> — does <b> contain <a>, in the member's checkout? 0 yes, 1 no (both commits are
-# here, so git's answer is complete), 2 unknown (one is missing and the fetch that would bring it failed: LS_ERR).
+# land_shape_contains <member> <a> <b> — does <b> contain <a>, in the member's checkout? 0 yes, proven (git says <a> is
+# an ancestor); 1 no: git says it isn't (exit 1: both commits here, a complete answer), or a commit is still missing
+# after a fetch that worked (its origin hasn't it: never shown to contain, JSW-102 review 474); 2 unknown: a commit is
+# missing and the fetch that would bring it failed (LS_ERR). Every other exit of git is "no": only a proof is "yes".
 land_shape_contains() {
-  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
-  git -C "$ROOT/$1" cat-file -e "$2^{commit}" 2>/dev/null && git -C "$ROOT/$1" cat-file -e "$3^{commit}" 2>/dev/null && return 1
+  local rc
+  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null; rc=$?
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; esac   # else 128 and the like: a commit isn't here
   $TMOUT_CMD git -C "$ROOT/$1" fetch -q origin 2>/dev/null \
     || { LS_ERR="$1: a commit isn't here and its fetch failed, so whether ${3:0:12} contains ${2:0:12} can't be read"; return 2; }
-  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
+  return 1
 }
 
 # land_shape <commit> <base> — is <commit> shaped like a lander commit? 0 yes: LS_KEY, LS_PARENTS, and LS_MOVES
@@ -96,8 +100,9 @@ EOF
     case "$meta" in ":160000 160000 "*) ;; *) LS_ERR="it adds or removes the member $path"; return 1 ;; esac
     land_shape_contains "$path" "$a" "$b"
     case $? in
-      1) LS_ERR="it moves $path from ${a:0:12} to ${b:0:12}, which doesn't contain it"; return 1 ;;
+      0) ;;
       2) return 2 ;;
+      *) LS_ERR="it moves $path from ${a:0:12} to ${b:0:12}, which doesn't contain it"; return 1 ;;
     esac
     via=pr; [ "$LS_PARENTS" = 2 ] && [ "$b" = "$(land_ptr "$p2" "$path")" ] && via=base
     LS_MOVES="${LS_MOVES}$path	$b	$via
@@ -114,8 +119,9 @@ EOF
       [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || continue
       land_shape_contains "$path" "$a" "$b"
       case $? in
-        1) LS_ERR="it leaves $path at ${b:0:12}, behind its second parent's ${a:0:12}: a lander commit never moves a pointer back"; return 1 ;;
+        0) ;;
         2) return 2 ;;
+        *) LS_ERR="it leaves $path at ${b:0:12}, behind its second parent's ${a:0:12}: a lander commit never moves a pointer back"; return 1 ;;
       esac
     done
   fi

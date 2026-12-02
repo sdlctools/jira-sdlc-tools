@@ -781,6 +781,31 @@ is "  …a pointer whose commit the checkout can't fetch: unknown (whether it mo
 mv "$R/app.away" "$R/app.git"
 is "  …fetched again: a verdict (app#90 merged as another commit)" "$(rpo "$MAIN" land --check --commit "$H53" | tail -1)" \
   "check=not-lander: app ${D53:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
+# A commit still missing after a fetch that worked (git's 128) is never "contains" (JSW-102 review 474): only a proven
+# ancestry is. Its test: a pointer moved from a commit app's origin doesn't have.
+wicommit() { # wicommit <parent> <app-sha> <message> [<parent2>] — a root commit on <parent> moving app, pushed to its own branch
+  local i="$LAB/t.idx" c; rm -f "$i"
+  GIT_INDEX_FILE="$i" git -C "$MAIN" read-tree "${4:-$1}"; GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --cacheinfo "160000,$2,app"
+  c=$(git -C "$MAIN" commit-tree "$(GIT_INDEX_FILE="$i" git -C "$MAIN" write-tree)" -p "$1" ${4:+-p "$4"} -m "$3")
+  git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$c:refs/heads/t-${c:0:12}"; echo "$c"; }
+git -C "$MAIN" fetch -q origin
+GONE=1111111111111111111111111111111111111111
+APPROVED=$(wicommit "$(tip parent development)" "$GONE" "work that records a member commit nobody pushed")
+H60=$(wicommit "$APPROVED" "$M90" "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${GONE:0:12}" "${M90:0:12}")")
+is "  …a pointer moved from a commit app's origin doesn't have: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H60" | tail -1 | cut -d: -f1)" "check=not-lander"
+# The other caller, the same hole: merging the base in, no pointer may stay behind the base's. The base records a member
+# commit app's origin doesn't have; the re-land keeps a real PR's merge commit: that can't be shown to contain it.
+mkset XX-51 "Second" 92; M92=$(ctl merge acme/app 92); git -C "$MAIN/app" fetch -q origin
+git -C "$MAIN" fetch -q origin; DEV=$(tip parent development)
+P1=$(wicommit "$DEV" "$(git -C "$MAIN" ls-tree "$DEV" app | awk '{ print $3 }')" "plain work, no lander's")   # ends the chain
+P2=$(wicommit "$P1" "$GONE" "the base records a member commit nobody pushed")
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$P2"   # on origin/development: a second parent may be
+H61=$(wicommit "$P1" "$M92" "$(printf 'XX-51: land app\n\n- app: %s → %s (app#92, merged)' "$(git -C "$MAIN" ls-tree "$P1" app | awk '{ print substr($3, 1, 12) }')" "${M92:0:12}")" "$P2")
+is "  …a re-land keeping a pointer that can't be shown to contain the base's: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H61" | tail -1 | sed 's/[0-9a-f]\{12\}/<sha>/g')" \
+  "check=not-lander: it leaves app at <sha>, behind its second parent's <sha>: a lander commit never moves a pointer back"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
 
 # --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
 # relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base
