@@ -270,7 +270,10 @@ stateDiagram-v2
 `stopped` codes include: `closed-pr`, `off-base`, `several-open`, `commits-no-pr`, `half-merged`,
 `merged-not-in-base` (a deleted or force-pushed base), `foreign-commit` (a commit on a story branch that is not a
 covered merge, a lander commit or a verified refresh), `refresh-broke-gates`, `record-invalid`,
-`reopened-after-merge`, `done-not-merged` (Done in Jira, nothing merged: §9).
+`reopened-after-merge`, `done-not-merged` (Done in Jira, nothing of the set merged and nothing open: §9). Done in Jira
+once a PR of the set has merged is no stop (JSW-99): a merge automation or a person moved it before the landing, so
+the layer-1 state stands (`merging`, `landing`: the lander still runs) and its reason adds "Jira moved it to Done
+before the landing"; once landed it reads `merged`, with no "ready for Done" notice.
 
 **Precedence** when several apply: `unknown` > `stopped` > `blocked` > `conflict` > the layer-1 state.
 
@@ -429,12 +432,15 @@ story, because the story still waits for it.)
 - **There is no "dropped" feature** (D12). A feature is finished only when its PR is merged; Jira's Done never
   finishes it. A feature the user decides not to build is **taken out of the story by the user, in Jira** (delete
   the sub-task, or convert it to a standalone issue). Until then:
-  - the feature shows `stopped code=done-not-merged` when it is Done in Jira with nothing merged (or `closed-pr` when
-    its PR was closed), and the story stays `collecting`, its wait naming the feature and why ("waiting for B: Done
-    in Jira, nothing merged"), in the skills' output and on the story page;
+  - the feature shows `stopped code=done-not-merged` when it is Done in Jira with nothing merged and nothing open (or
+    `closed-pr` when its PR was closed), and the story stays `collecting`, its wait naming the feature and why
+    ("waiting for B: Done in Jira, nothing merged"), in the skills' output and on the story page;
   - a feature that depends on it stays `blocked`, naming it; once it is taken out of the story, a dependency on an
     issue outside the story stays `blocked` ("C depends on B, which is not in the story") until the user removes
     the link in Jira. The machine never decides by itself that a feature can start without what it depends on.
+  - D12 means nothing merged: a feature Done in Jira whose PR has merged into the story's branch was built, and Done
+    came early (§6). It reads its layer-1 state (`landing` until its pointers are on the story's branch, then
+    `merged`), and the story doesn't wait on it.
 - No `.jst/` key, no label, no resolution and no user command for this: it is the user's, by hand, and the machine
   only has to make the wait visible.
 
