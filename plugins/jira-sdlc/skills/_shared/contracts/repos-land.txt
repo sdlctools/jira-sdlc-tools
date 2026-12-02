@@ -1,0 +1,129 @@
+# contract: repos-land
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (land, machine/land.sh)
+# parser: core/landing.py (parse_land, run_lander, lander_covers)
+# checked-by: scripts/check-machine.sh (and scripts/check-repos.sh: single)
+# what: the lander (stories-spec.md §13, JSW-88) and its rule.
+# `repos.sh land <KEY> --role <role>`: once every member PR of KEY's set has merged (next: state=landing), it moves the
+# workspace's member pointers to their merge commits in plumbing (no worktree, no checkout): one commit on the root's
+# issue branch, the head of its landing PR (opened when there is none; the root's own PR when it has one), pushed with
+# a lease, `jsw/land` posted on it (contracts/record-land.txt). The root's branch behind its base with a pointer both
+# sides moved (another landing): the commit merges the base in, each pointer the commit containing both (a re-land).
+# The root's PR merged already: refused, never onto the base. A push refused: read again, landed again (three rounds). One
+# landing at a time per project (refs/jsw/lock/landing). Key=value lines: result (landed, nothing, refused, unknown),
+# key, branch (where it landed, - when it didn't), commit (the lander commit, -), members (the pointers moved,
+# space-separated, -), pr (the landing PR's URL, -), record (the jsw/land description, landed only), reason (one line
+# for a person, never parsed). Exit 0: landed, or nothing to do (not landing: the issue's state and reason; a single
+# repo: its PR's merge is the landing). Exit 1: refused (the lock held, a push or a PR that failed, a pointer neither
+# side of which contains the other). Exit 4: unknown (a read that wasn't complete: nothing written). Exit 2: usage.
+# `repos.sh land --check --commit <sha> [--base <b>]`: is <sha> (in the root) a lander commit, by the rule? Its
+# subject `<KEY>: land …`; one parent and nothing changed but member pointers, or two (the root branch, then a commit
+# on origin/<--base>: only the base is ever merged in) whose merge conflicts on member pointers only and differs from
+# it in member pointers only, every pointer containing the second parent's (none left behind the base: no rollback);
+# each pointer it moves against its first parent moves forward to the merge commit of a PR of KEY merged into that
+# member's base for the set (the story's branch when --base is one, else the member's own base) and still on it
+# (GitHub's word: the commit's PRs), or (two parents) to the base's own pointer. The subject names the key only: the
+# PRs decide. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
+# first commit down its first parents that isn't a lander commit: what a review must cover; base when that commit is on
+# origin/<--base, default DEFAULT_BASE_BRANCH: nothing of the root's own; - when it isn't one), then `repo gitlink pr
+# result` per pointer of each lander commit in the chain, then check= (lander: …, or not-lander: why). Exit 0 a lander
+# commit, 1 not one, 4 unknown (check=unknown: …).
+
+=== landed
+result=landed
+key=XX-5
+branch=feature/XX-5-the-fix
+commit=76e57dab03e4da06211c93cc25312962a2b6e275
+members=app
+pr=https://github.com/acme/parent/pull/4
+record=v1 landed · XX-5 · app
+reason=moved app on feature/XX-5-the-fix
+exit=0
+
+=== relanded
+result=landed
+key=XX-11
+branch=feature/XX-11-first-of-two
+commit=eeef4ba985938aa2e2ba2e6c6a2a297fc3af9fb3
+members=app
+pr=https://github.com/acme/parent/pull/102
+record=v1 landed · XX-11 · app
+reason=moved app on feature/XX-11-first-of-two (development merged in: another landing had moved a pointer too)
+exit=0
+
+=== nothing
+result=nothing
+key=XX-5
+branch=-
+commit=-
+members=-
+pr=-
+reason=XX-5 is approved, not landing: a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last
+exit=0
+
+=== single
+result=nothing
+key=XX-7
+branch=-
+commit=-
+members=-
+pr=-
+reason=a single repo: its PR's merge is the landing
+exit=0
+
+=== refused
+result=refused
+key=XX-13
+branch=-
+commit=-
+members=-
+pr=-
+reason=landing is locked by someone@elsewhere pid 1 (refs/jsw/lock/landing): another writer is on it; try again once it's done
+exit=1
+
+=== unknown
+result=unknown
+key=XX-5
+branch=-
+commit=-
+members=-
+pr=-
+reason=GitHub: acme/app answered with errors (partial data): Something went wrong while executing your query.: read again (an unknown read changes nothing)
+exit=4
+
+=== check-lander
+commit=76e57dab03e4da06211c93cc25312962a2b6e275
+record=landed
+covers=8b48c758838e308a94d22d07ba7113f8cfa850e3
+repo	gitlink	pr	result
+app	1b255199106d	app#11	ok: feature/XX-5-the-fix merged into development
+check=lander: 1 lander commit(s) of XX-5
+exit=0
+
+=== check-base
+commit=320b4bb3b67122ae2fa7e3f262d6dabc5e4d338d
+record=landed
+covers=base
+repo	gitlink	pr	result
+app	d7d381a75e30	app#61	ok: feature/XX-9-both-members merged into development
+server	3ed88ae3e236	server#62	ok: feature/XX-9-both-members merged into development
+check=lander: 1 lander commit(s) of XX-9
+exit=0
+
+=== check-two-parents
+commit=eeef4ba985938aa2e2ba2e6c6a2a297fc3af9fb3
+record=landed
+covers=base
+repo	gitlink	pr	result
+app	75ab4ee04fbf	-	ok: the base's pointer
+app	69c4050a2eaf	app#65	ok: feature/XX-11-first-of-two merged into development
+check=lander: 2 lander commit(s) of XX-11
+exit=0
+
+=== check-hand
+commit=f9b8d0b1c23e837c8874bf782384c10bb948b522
+record=none
+covers=-
+repo	gitlink	pr	result
+check=not-lander: its subject isn't '<KEY>: land <members>'
+exit=1

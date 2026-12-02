@@ -36,7 +36,7 @@ rounds=3
 findings=1
 finding=10231 Finding: the settings page shows no hint for an empty list
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
 XX-43	feature	in-review	review	model	-	-	app#13 open, no jsw/review success on its head
 XX-44	feature	blocked	-	-	-	XX-42,XX-43	waits for XX-42 and XX-43
@@ -56,9 +56,9 @@ findings=0
 waiting=XX-42 Done in Jira, nothing merged
 waiting=XX-44 depends on XX-50, which is not in the story
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-42	feature	stopped	decide	user	done-not-merged	-	Done in Jira, nothing merged: take it out of the story, or reopen it
-XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
 XX-44	feature	blocked	-	-	-	XX-50	depends on XX-50, which is not in the story: remove the link in Jira
 exit=0
 
@@ -74,8 +74,8 @@ round=0
 rounds=3
 findings=0
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
-XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
 XX-45	refresh	conflict	resolve	model	-	-	Refresh: development into the story conflicts in parent: app; app: core/models.py
 exit=0
 
@@ -92,9 +92,9 @@ rounds=3
 findings=1
 finding=10240 Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
-XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
-XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14, parent#24)
 exit=0
 
 === qa-passed
@@ -109,10 +109,10 @@ round=2
 rounds=3
 findings=0
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
-XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13)
-XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14)
-XX-46	fixes	merged	-	-	-	-	merged into feature/XX-40-the-story (app#15)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14, parent#24)
+XX-46	fixes	merged	-	-	-	-	merged into feature/XX-40-the-story (app#15, parent#103)
 exit=0
 
 === unknown
@@ -128,7 +128,7 @@ rounds=3
 findings=1
 finding=10231 Finding: the settings page shows no hint for an empty list
 key	kind	state	action	who	code	by	reason
-XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12)
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
 XX-43	feature	unknown	retry	-	-	-	app#13's head isn't its last commit yet (GitHub is still updating it): read again
 XX-44	feature	blocked	-	-	-	XX-42,XX-43	waits for XX-42 and XX-43

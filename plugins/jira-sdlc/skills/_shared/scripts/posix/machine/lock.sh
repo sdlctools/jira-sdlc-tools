@@ -15,17 +15,32 @@
 #
 # Requires git and nothing else. bash 3.2-safe.
 
-MLOCK_HELD="" MLOCK_SHA=""
+MLOCK_HELD="" MLOCK_SHA="" MLOCK_MORE=""   # the first lock taken, its commit; MLOCK_MORE: "<name> <sha>" lines after it
 
 mlock_now() { date +%s; }
 mlock_holder() { printf '%s' "${JSW_HOLDER:-$(id -un 2>/dev/null || echo someone)@$(hostname 2>/dev/null || echo host) pid $$}"; }
 mlock_ttl() { local t; t=$(cfg JST_LOCK_TTL || true); case "$t" in ''|*[!0-9]*) t=600 ;; esac; printf '%s' "$t"; }
 lease_ttl() { local t; t=$(cfg JST_LEASE_TTL || true); case "$t" in ''|*[!0-9]*) t=21600 ;; esac; printf '%s' "$t"; }
 
-# mlock_take <name> — take refs/jsw/lock/<name> on the root's origin. 0 when taken (MLOCK_HELD, MLOCK_SHA);
-# 1 when someone else holds a fresh lock (MLOCK_ERR says who and since when), or the push failed.
+# mlock_take <name> — take refs/jsw/lock/<name> on the root's origin. 0 when taken (MLOCK_HELD, MLOCK_SHA for the
+# first one; a second, the lander's `landing` while advance holds the story's, goes on MLOCK_MORE); 1 when someone else
+# holds a fresh lock (MLOCK_ERR says who and since when), or the push failed.
 MLOCK_ERR=""
 mlock_take() {
+  local name="$1" ref="refs/jsw/lock/$1" tree c old since holder age msg
+  if [ "$MLOCK_HELD" = "$name" ] || printf '%s' "$MLOCK_MORE" | grep -q "^$name "; then return 0; fi   # ours already
+  if [ -n "$MLOCK_HELD" ]; then
+    mlock_one "$name" || return 1
+    MLOCK_MORE="${MLOCK_MORE}$name $MLOCK_C
+"; return 0
+  fi
+  mlock_one "$name" || return 1
+  MLOCK_HELD=$name; MLOCK_SHA=$MLOCK_C
+}
+
+# mlock_one <name> — the atomic create (or the stale takeover) of one lock; its commit in MLOCK_C.
+MLOCK_C=""
+mlock_one() {
   local name="$1" ref="refs/jsw/lock/$1" tree c old since holder age msg
   tree=$(git -C "$ROOT" mktree </dev/null) || { MLOCK_ERR="git mktree failed"; return 1; }
   msg="jsw lock $name
@@ -33,7 +48,7 @@ holder=$(mlock_holder)
 since=$(mlock_now)"
   c=$(printf '%s\n' "$msg" | git -C "$ROOT" commit-tree "$tree") || { MLOCK_ERR="git commit-tree failed"; return 1; }
   if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:" origin "$c:$ref" 2>"$ERRF"; then
-    MLOCK_HELD=$name; MLOCK_SHA=$c; return 0
+    MLOCK_C=$c; return 0
   fi
   # Held already: whose, and since when?
   old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null | awk '{ print $1; exit }')
@@ -49,20 +64,40 @@ since=$(mlock_now)"
   fi
   if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>"$ERRF"; then
     printf 'repos: took over a stale lock on %s (%s, %ss old, JST_LOCK_TTL=%s)\n' "$name" "${holder:-someone}" "$age" "$(mlock_ttl)" >&2
-    MLOCK_HELD=$name; MLOCK_SHA=$c; return 0
+    MLOCK_C=$c; return 0
   fi
   MLOCK_ERR="$name: the stale lock moved while it was being taken over: try again"
   return 1
 }
 
-# mlock_release — keep what this process posted (the ledger, below), then delete the lock, only while it is
-# still the one this process took.
+# mlock_drop <name> <sha> — delete one lock, only while it is still the one this process took.
+mlock_drop() {
+  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/$1:$2" origin ":refs/jsw/lock/$1" 2>/dev/null \
+    || printf 'repos: the lock on %s was no longer ours to release\n' "$1" >&2
+}
+
+# mlock_release_one <name> — release a lock taken after the first (the lander's `landing`), the first kept.
+mlock_release_one() {
+  local line
+  line=$(printf '%s' "$MLOCK_MORE" | grep "^$1 " | head -1)
+  [ -n "$line" ] || return 0
+  mlock_drop "$1" "${line#* }"
+  MLOCK_MORE=$(printf '%s' "$MLOCK_MORE" | grep -v "^$1 "; true)
+  [ -z "$MLOCK_MORE" ] || MLOCK_MORE="$MLOCK_MORE
+"
+}
+
+# mlock_release — keep what this process posted (the ledger, below, under the first lock's name), then delete every
+# lock this process took, each only while it is still ours.
 mlock_release() {
+  local n s
   [ -n "$MLOCK_HELD" ] || return 0
   [ -z "$MLOCK_POSTED" ] || mledger_write "$MLOCK_HELD"
-  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/$MLOCK_HELD:$MLOCK_SHA" origin ":refs/jsw/lock/$MLOCK_HELD" 2>/dev/null \
-    || printf 'repos: the lock on %s was no longer ours to release\n' "$MLOCK_HELD" >&2
-  MLOCK_HELD="" MLOCK_SHA="" MLOCK_POSTED=""
+  while read -r n s; do [ -n "$n" ] && mlock_drop "$n" "$s"; done <<EOF
+$MLOCK_MORE
+EOF
+  mlock_drop "$MLOCK_HELD" "$MLOCK_SHA"
+  MLOCK_HELD="" MLOCK_SHA="" MLOCK_POSTED="" MLOCK_MORE=""
 }
 
 # The ledger (stories-spec.md §10, reads after writes): refs/jsw/posted/<name> on the root's origin, a commit (the

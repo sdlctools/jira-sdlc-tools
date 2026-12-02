@@ -20,8 +20,9 @@ assigner  → the issue, plus the issue branch in the workspace and in every mem
 executor  → one commit and one PR per member it changed (each PR lists the whole set)
 reviewer  → reviews each member PR, checks the interfaces between them, states the merge order
 you       → merge the member PRs, in that order
-lander    → "lands" them: moves each member's pointer in the workspace to its merged commit
-            (until the lander exists: by hand, repos.sh land; the reviewer no longer does)
+lander    → "lands" them: moves each member's pointer in the workspace to its merged commit, on the
+            workspace's landing PR (repos.sh land: the web app's landing queue, or repos.sh advance)
+you       → merge the landing PR, last
 ```
 
 The branch name is the same everywhere: `feature/PROJ-42-…` in the app and in the server are one issue's two halves.

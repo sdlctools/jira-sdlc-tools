@@ -51,7 +51,7 @@ Three skills, three jobs:
 | -- | -- | -- |
 | `jira-task-assigner` | Once, on a task description | Plans: creates the Jira issue(s), asks whether a request that splits is a single issue or a story (features with "depends on" edges), creates branches and `git worktree`s for what can start now. Never writes code. |
 | `jira-task-executor` | Once per leaf issue, inside its worktree | Implements: branch/worktree setup, Jira status transition, investigation, implementation, tests, commit, push, PR. |
-| `jira-task-reviewer` | Inside the issue's worktree, once its PRs are up | Reviews: approves or requests changes per PR (continuing past rejections), posts findings to Jira, lands member PRs; for a story's feature, then reports the story and cuts the features it unblocks; from the story's worktree, reviews the story's one landing. Never merges anything — all merges are manual. |
+| `jira-task-reviewer` | Inside the issue's worktree, once its PRs are up | Reviews: approves or requests changes per PR (continuing past rejections), posts findings to Jira, records its verdict (`jsw/review`), never lands (the lander, `repos.sh land`, moves member pointers); for a story's feature, then reports the story and cuts the features it unblocks; from the story's worktree, reviews the story's one landing. Never merges anything — all merges are manual. |
 
 Between the executor and the reviewer, an optional QA run:
 

@@ -54,10 +54,11 @@ Run from the issue's worktree, with no arguments, as always.
 6. **`repos.sh push`:** the members first, the workspace last, under the push-order guard.
 
 7. **PRs:** `repos.sh prs` finds what's already open in every repo; a fix summary goes to each open PR (`-R <slug>`);
-   then `repos.sh open-prs`, every time, opens the missing ones. There's one PR per member with commits; the workspace
-   gets none at this point, since its own commits ride the landing PR. A **workspace-only** issue, where no member
-   takes part (no commits ahead of its base, no PR), is the exception: the workspace gets its own PR, as a single repo does, and there's nothing to
-   land. Every PR's body ends with a **PR set** section
+   then `repos.sh open-prs`, every time, opens the missing ones. There's one PR per member with commits, and one for
+   the workspace when it has commits of its own: it is part of the set, reviewed with it, and merges **last**, once the
+   lander has put the members' pointers on it (it is the issue's landing PR). A **workspace-only** issue, where no
+   member takes part (no commits ahead of its base, no PR), has the workspace's PR alone, as a single repo does, and
+   there's nothing to land. Every PR's body ends with a **PR set** section
    listing the whole set, refreshed whenever the set changes. The body the executor writes says which repo merges
    first, and why.
 
@@ -73,9 +74,8 @@ Run from the issue's worktree, as always.
    | `phase` | The reviewer |
    | -- | -- |
    | `none` | Reports "no PR yet" and exits |
-   | `review` | Reviews each open PR (step 3) |
-   | `land` | Runs `repos.sh land`, then reviews the landing PR (5L) |
-   | `review-landing` | Reviews the landing PR (5L) |
+   | `review` | Reviews each open PR (step 3), the workspace's own included |
+   | `land`, `review-landing` | Reports that landing is the lander's, not the reviewer's, and exits (step 5) |
    | `merged` | Reports the issue complete |
    | `stop` | Relays the reason and asks, never treating it as "no PR" ([stop reasons](./troubleshooting.md#when-a-run-stops)) |
 
@@ -88,23 +88,26 @@ Run from the issue's worktree, as always.
 
 4. **Outcomes:**
 
-   - every member PR approved → **R-MEMBERS-APPROVED**, which tells you the order to merge them in, then to re-run
+   - every PR approved → **R-MEMBERS-APPROVED**, which tells you the order to merge them in; the verdict is recorded
+     as the `jsw/review` commit status on each head (`repos.sh record review`)
    - any rejected → **M-SOME-BLOCKED**, and the issue goes back to In Progress
-   - no Done offer at this point: the set hasn't landed
+   - no Done offer: Done is yours, once the set has landed
 
-5. **Landing (5L)**, on the re-run after you merge them:
-
-   - `repos.sh land` moves each member's pointer to the commit its PR merged as, commits, pushes, and opens the
-     **landing PR** into the workspace's base.
-   - `repos.sh land --check` confirms every pointer is on its member's base.
-   - Then **R-LANDING-READY**, and only now does the reviewer offer to move the issue to Done.
+5. **Landing is never the reviewer's** (JSW-87, JSW-88). After the member PRs merge, **the lander**
+   (`repos.sh land <KEY>`, [the lander](./repos-sh.md#the-lander)) moves each member's pointer to the commit its PR merged as,
+   in one commit on the workspace's issue branch (no checkout), posts `jsw/land` on it, and opens the **landing PR**
+   (the workspace's own PR, when it has one). That commit needs no review: `repos.sh land --check` proves it by its
+   rule. The web app's landing queue runs the lander as part of the one merge decision (member PRs, the lander, the
+   landing PR last); headless, `repos.sh advance <KEY>` runs it.
 
 6. **Never sources secrets** to run a project's tests; it reports what it couldn't run instead.
 
 ## What you do
 
-1. **Merge the member PRs** in the order the reviewer gives (any merge method), then re-run the reviewer.
-2. **Merge the landing PR.** The issue is done.
-3. **Remove the worktree** when you're finished with it: run `repos.sh remove-check` inside it, then
+1. **Merge the member PRs** in the order the reviewer gives (any merge method), or let the web app's landing queue
+   merge the set.
+2. **Land:** the landing queue runs the lander; by hand, `repos.sh land <KEY> --role reviewer` (or `repos.sh advance <KEY>`) from any checkout of the project.
+3. **Merge the landing PR**, last, once its checks are green. The issue is done: moving it to Done is yours.
+4. **Remove the worktree** when you're finished with it: run `repos.sh remove-check` inside it, then
    `git worktree remove --force` (git refuses without `--force` when a worktree holds submodules). A squash-merged
    branch reads `safe`.

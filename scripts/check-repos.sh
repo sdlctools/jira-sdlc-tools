@@ -380,8 +380,8 @@ rows "a member not checked out" "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | FA
 setmembers "$M" "app nope"
 rows "invalid JST_MEMBERS" "$GHA\n| repo_strategy | FAIL | JST_MEMBERS lists 'nope', which isn't a top-level submodule in .gitmodules |"
 
-# --- 4. prs, gate and land ---------------------------------------------------------
-echo "repos.sh — prs, gate and land (fake gh, real git)"
+# --- 4. prs and gate (and land's refusals) ---------------------------------------------
+echo "repos.sh — prs, gate and land's refusals (fake gh, real git)"
 
 # Members with GitHub-shaped origins that really fetch from local bare repos:
 # url.*.insteadOf in a lab-only global config. The fake gh reads its answers
@@ -522,20 +522,31 @@ cr repos-gate none rpc "$W" gate
 setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
 both4 "gate: review (a member PR open)" "$W" "$(G review "member PRs open: app" none open)\n$(T "$NP" "$OA" "$NS")" gate
 cr repos-gate review rpc "$W" gate
-setpr app "$B" "11\tMERGED\tdevelopment\t$U/app/pull/11"
-both4 "gate: land (every member PR merged, no root PR)" "$W" \
-  "$(G land "every member PR is merged (app); no root PR yet — land it" none merged)\n$(T "$NP" "$MA" "$NS")" gate
+# With every member PR merged, the gate reads where the merge commits' pointers are (JSW-88): app#11 really merged.
+MRG="$LAB/mrg"; git clone -q git@github.com:acme/app.git "$MRG"; git -C "$MRG" merge -q --no-ff "origin/$B" -m "Merge pull request #11"
+git -C "$MRG" push -q origin development; MC11=$(git -C "$MRG" rev-parse HEAD); rm -rf "$MRG"
+ptr_on() { # ptr_on <root branch> <sha> — the root's <branch> on origin records app at <sha> (a scratch clone)
+  local d="$LAB/ptr"; rm -rf "$d"; git clone -q git@github.com:acme/parent.git "$d"; git -C "$d" checkout -q "$1"
+  git -C "$d" update-index --cacheinfo "160000,$2,app"; git -C "$d" commit -qm "XX-5: land app"; git -C "$d" push -q origin "$1"; rm -rf "$d"; }
+setpr app "$B" "11\tMERGED\tdevelopment\t$U/app/pull/11"; printf '%s\n' "$MC11" > "$FGH/merge/acme_app#11"
+both4 "gate: land (every member PR merged, its pointer nowhere yet: the lander's)" "$W" \
+  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" none merged)\n$(T "$NP" "$MA" "$NS")" gate
 cr repos-gate land rpc "$W" gate
 setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
 OP=".\tacme/parent\t99\tOPEN\tdevelopment\t$U/parent/pull/99"
-both4 "gate: review-landing" "$W" "$(G review-landing "root PR #99 open; every member PR is merged (app)" open merged)\n$(T "$OP" "$MA" "$NS")" gate
+both4 "gate: land, the root's PR open, the pointers not on its branch yet" "$W" \
+  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" open merged)\n$(T "$OP" "$MA" "$NS")" gate
+ptr_on "$B" "$MC11"
+both4 "gate: review-landing (the lander put the pointers on the root PR's branch: merge it last)" "$W" \
+  "$(G review-landing "every member PR is merged (app) and its pointer is on the root PR #99's branch — merge it last" open merged)\n$(T "$OP" "$MA" "$NS")" gate
 cr repos-gate review-landing rpc "$W" gate
-setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"
-both4 "gate: merged" "$W" "$(G merged "root PR #99 merged" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
+setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on development "$MC11"
+both4 "gate: merged (the pointers on the base)" "$W" "$(G merged "every member PR is merged (app) and its pointer landed on development" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
 cr repos-gate merged rpc "$W" gate
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
-both4 "gate: stop — the root PR is open while a member's is" "$W" \
-  "$(G stop "the root PR #99 is open while member PRs are still open (app) — it lands only after they merge" open open)\n$(T "$OP" "$OA" "$NS")" gate
+both4 "gate: review — the root's own PR open beside a member's merges last (item 168)" "$W" \
+  "$(G review "member PRs open: app; the root PR #99 merges last, after the lander" open open)\n$(T "$OP" "$OA" "$NS")" gate
+cr repos-gate review-root-open rpc "$W" gate
 clearfgh; setpr app "$B" "11\tCLOSED\tdevelopment\t$U/app/pull/11"
 both4 "gate: stop — closed without merging" "$W" \
   "$(G stop "acme/app#11 was closed without merging — abandoned on purpose? Ask before reviewing or replacing it" none none)\n$(T "$NP" "app\tacme/app\t11\tCLOSED\tdevelopment\t$U/app/pull/11" "$NS")" gate
@@ -568,56 +579,14 @@ both4 "single: gate stop when the PR is off --base" "$SO" \
   "$(G stop "acme/solo#5 targets 'development', but its base is 'main'" none n/a)\n$(T ".\tacme/solo\t5\tOPEN\tdevelopment\t$U/solo/pull/5")" gate --branch "$SB" --base main
 setpr solo "$SB" "5\tMERGED\tdevelopment\t$U/solo/pull/5"
 both4 "single: gate merged" "$SO" "$(G merged "PR #5 merged" merged n/a)\n$(T ".\tacme/solo\t5\tMERGED\tdevelopment\t$U/solo/pull/5")" gate --branch "$SB"
-both4 "single: land has nothing to land" "$SO" "landed=\nreason=nothing to land — the set has no member gitlinks\nexit=0" land --branch "$SB" --title "XX-7: solo"
-
-# land — a real squash merge, then the landing commit, push and PR
-clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
-HEAD0=$(git -C "$W" rev-parse HEAD)
-LT="XX-5: the issue summary"
-for port in sh ${PORTS:+ps}; do  # a usage error, so stderr is the output — and nothing is looked up
-  sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  if [ "$port" = sh ]; then OUT=$( (cd "$W" && PATH="$LAB/bin4:$PATH" bash "$REPOS_SH" land 2>&1; echo "exit=$?") )
-  else OUT=$( (cd "$W" && PATH="$LAB/bin4:$PATH" pwsh -NoProfile -File "$REPOS_PS" land 2>&1; echo "exit=$?") ); fi
-  is "land needs --title$sfx" "$OUT" "$(printf 'repos: land needs --title\nexit=2')"
-done
-is "  …the root's HEAD didn't move, and no PR was looked up" "$(git -C "$W" rev-parse HEAD) $(cat "$FGH/calls" 2>/dev/null)" "$HEAD0 "
-both4 "land refuses while a member PR is open, and changes nothing" "$W" \
-  "error=acme/app#11 is still open — merge it first; nothing changed\nexit=1" land --title "$LT"
-is "  …the root's HEAD didn't move" "$(git -C "$W" rev-parse HEAD)" "$HEAD0"
-both4 "land refuses off the issue branch" "$L" \
-  "error=run land from the issue worktree, on $B (the root is on 'development')\nexit=1" land --branch "$B" --title "$LT"
-# "Squash-merge" the member PR on its remote and delete the branch, as GitHub would.
-SQ="$LAB/sq"; git clone -q git@github.com:acme/app.git "$SQ"; git -C "$SQ" merge -q --squash "origin/$B" >/dev/null 2>&1
-git -C "$SQ" commit -qm "XX-5 change (#11)"; git -C "$SQ" push -q origin development; git -C "$SQ" push -q origin --delete "$B"
-SQUASH=$(git -C "$SQ" rev-parse HEAD)
-setpr app "$B" "11\tMERGED\tdevelopment\t$U/app/pull/11"; printf '%s\n' "$SQUASH" > "$FGH/merge/acme_app#11"
-for port in sh ${PORTS:+ps}; do
-  sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  # each port lands from the same starting point
-  git -C "$W" reset -q --hard "$HEAD0"; git -C "$W" -c push.recurseSubmodules=no push -q -f origin "$B"
-  git -C "$W/app" checkout -q "$B" 2>/dev/null || true
-  rm -f "$FGH/prs/$(K parent "$B")" "$FGH/created" "$FGH/edited"
-  OUT=$(rp "$port" "$W" land --title "$LT")
-  NEWHEAD=$(git -C "$W" rev-parse HEAD)
-  is "land: lands the squash commit and opens the root PR$sfx" "$OUT" \
-    "$(printf 'landed=app\ncommit=%s\npr=%s\nexit=0' "$NEWHEAD" "$U/parent/pull/99")"
-  is "  …the gitlink is the merged commit, not the feature one$sfx" "$(git -C "$W" ls-tree HEAD app | awk '{print $3}')" "$SQUASH"
-  is "  …the commit is pushed$sfx" "$(git -C "$W" ls-remote origin "refs/heads/$B" | cut -f1)" "$NEWHEAD"
-  is "  …the PR went to the root's base$sfx" "$(cat "$FGH/created")" "acme/parent development $B $LT"
-  grep -q "^Jira: https://example.atlassian.net/browse/XX-5$" "$FGH/created.body" \
-    && ok "  …its body links the issue$sfx" || no "  …its body links the issue$sfx: $(cat "$FGH/created.body")"
-  is "land again: reuses the open PR, no second commit$sfx" "$(rp "$port" "$W" land --title "XX-5: another title")" \
-    "$(printf 'landed=app\ncommit=%s\npr=%s\nexit=0' "$NEWHEAD" "$U/parent/pull/99")"
-  is "  …still one root PR, its title untouched$sfx" "$(wc -l < "$FGH/created" | tr -d ' ') $(cat "$FGH/edited" 2>/dev/null)" "1 "
-done
-CH='repo\tgitlink\tbase\tresult'
-both4 "land --check: every gitlink on its base" "$W" \
-  "$CH\napp\t${SQUASH:0:12}\tdevelopment\tok\nserver\t$(git -C "$W" ls-tree HEAD server | awk '{print substr($3,1,12)}')\tdevelopment\tok\nexit=0" land --check
-# A gitlink to the orphaned feature commit — what a landing without MS-LA-1 would push.
-git -C "$W/app" checkout -q "$FEATURE"; git -C "$W" add app; git -C "$W" commit -qm "bad gitlink"
-git -C "$W" -c push.recurseSubmodules=no push -q origin "$B"
-both4 "land --check: a gitlink off its member's base fails" "$W" \
-  "$CH\napp\t${FEATURE:0:12}\tdevelopment\tnot on origin/development\nserver\t$(git -C "$W" ls-tree HEAD server | awk '{print substr($3,1,12)}')\tdevelopment\tok\nexit=1" land --check
+# land — the lander (JSW-88) is POSIX only, and a single repo has nothing to land; its scenarios are
+# scripts/check-machine.sh's (stateful fakes of GitHub and Jira).
+is "single: land has nothing to land" "$(rp sh "$SO" land XX-7 --role reviewer)" \
+  "$(printf 'result=nothing\nkey=XX-7\nbranch=-\ncommit=-\nmembers=-\npr=-\nreason=a single repo: its PR'"'"'s merge is the landing\nexit=0')"
+cr repos-land single rpc "$SO" land XX-7 --role reviewer
+[ -n "${PORTS:-}" ] && is "land (win): POSIX only, refused" "$( (cd "$W" && pwsh -NoProfile -File "$REPOS_PS" land XX-5 --role reviewer 2>&1; echo "exit=$?") | tail -1)" "exit=2"
+is "land: a key is required" "$( (cd "$W" && bash "$REPOS_SH" land --role reviewer 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land needs an issue key (got '') exit=2"
+is "land --check: a commit is required" "$( (cd "$W" && bash "$REPOS_SH" land --check 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land --check needs --commit <sha>: the commit to check exit=2"
 # --- 5. the executor's verbs: provision, sync, push, open-prs ----------------------
 echo "repos.sh — provision, sync, push and open-prs (fake gh, real git)"
 
@@ -742,19 +711,19 @@ for port in sh ${PORTS:+ps}; do
     "$(printf 'phase=review\nreason=PR #5 open\nroot=open\nmembers=none')"
 done
 # The other side: a member whose PR already merged (a merge commit, so nothing is ahead)
-# still takes part — the root's work waits for land, and open-prs opens nothing.
+# still takes part — and the root's own work gets its own PR (JSW-88), merged last, after the lander.
 for port in sh ${PORTS:+ps}; do
   ns="mm-$port"; mk5 "$ns"; WM="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
   rp $port "$WM" provision >/dev/null
   echo a > "$WM/app/a.txt"; git -C "$WM/app" add a.txt; git -C "$WM/app" commit -qm "XX-8 app"; rp $port "$WM" push >/dev/null
   git -C "$WM/app" push -q origin "HEAD:development"   # merged: the base now holds it
   echo w > "$WM/w.txt"; git -C "$WM" add w.txt; git -C "$WM" commit -qm "XX-8 root"; git -C "$WM" push -q origin "$E"
-  clearfgh; rm -rf "$FGH/body" "$FGH/created"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
+  clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 99 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
   printf '11\tMERGED\tdevelopment\thttps://github.com/%s/app/pull/11\n' "$ns" > "$FGH/prs/${ns}_app@${E//\//%}"
-  is "a member's merged PR: open-prs leaves the root to land$sfx" \
+  is "a member's merged PR: the root's own commits still get their PR$sfx" \
     "$(rp $port "$WM" open-prs --title "XX-8: x" --body-file "$LAB/$ns/body.md" --base development)" \
-    "$(printf 'repo\tslug\tpr\taction\turl\nexit=0')"
-  [ -f "$FGH/created" ] && no "  …but a PR was created$sfx: $(cat "$FGH/created")" || ok "  …no PR created$sfx"
+    "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t99\tcreated\thttps://github.com/%s/parent/pull/99\nexit=0' "$ns" "$ns")"
+  is "  …into the root's base$sfx" "$(cat "$FGH/created" 2>/dev/null)" "$ns/parent development $E XX-8: x"
 done
 # remove-check: is a worktree safe to delete? Squash merges leave commits on no remote.
 for port in sh ${PORTS:+ps}; do
@@ -803,8 +772,8 @@ for port in sh ${PORTS:+ps}; do
   grep -q 'jst:pr-set' "$FGH/body/acme_solo#3" && no "single: a PR-set section was added$sfx" || ok "  …no PR-set section on a single repo$sfx"
 done
 
-# --- 6. conflicts, the gate's pause, the landing's gitlink step (JSW-32) -------------
-echo "repos.sh — conflicts, gate's phase=conflict and land's gitlink step (fake gh, real git)"
+# --- 6. conflicts, the gate's pause, the gitlink re-land (JSW-32, JSW-88) -------------
+echo "repos.sh — conflicts, gate's phase=conflict and the gitlink re-land (fake gh, real git)"
 
 REAL_GIT=$(command -v git)
 mkdir -p "$LAB/oldgit"   # a git too old for merge-tree --write-tree: only `git version` lies
@@ -996,22 +965,12 @@ for port in sh ${PORTS:+ps}; do
   is "conflicts: a pointer that contains the other side's is gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
-  is "gate: gitlink is no pause (land fixes it)$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=review-landing"
+  is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
   is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"
-  is "gate: …and pause the landing$sfx" "$(rp $port "$WL" gate --branch feature/XX-15-diverged | sed -n '1,2p')" \
-    "$(printf 'phase=conflict\nreason=conflicts with origin/development in the root: app')"
-  # land: the landing commit moves app to MC, then the gitlink step merges the base in, no human.
-  rm -f "$FGH/created"; echo 43 > "$FGH/next"
-  OUT=$(rp $port "$WL" land --title "XX-13: land")
-  NEWHEAD=$(git -C "$WL" rev-parse HEAD)
-  is "land: the gitlink step merges the base in and says so$sfx" "$OUT" \
-    "$(printf 'landed=app\nbase_merged=app\ncommit=%s\npr=https://github.com/%s/parent/pull/43\nexit=0' "$NEWHEAD" "$ns")"
-  is "  …a merge of origin/development$sfx" "$(git -C "$WL" rev-parse HEAD^2)" "$(git -C "$WL" rev-parse origin/development)"
-  is "  …app keeps the commit that contains both sides$sfx" "$(git -C "$WL" ls-tree HEAD app | awk '{print $3}') $(git -C "$WL/app" rev-parse HEAD)" "$MC $MC"
-  is "  …pushed$sfx" "$(git -C "$WL" ls-remote origin "refs/heads/$LB" | cut -f1)" "$NEWHEAD"
-  is "  …and the root now merges clean$sfx" "$(rp $port "$WL" conflicts | grep '^\.')" "$(printf '.\torigin/development\tclean\t-\t-\t-')"
-  is "  …land --check still passes$sfx" "$(rp $port "$WL" land --check | tail -1)" "exit=0"
+  is "gate: …on a root PR whose member merged, the lander's: it moves the pointer to the merge commit, which contains both$sfx" \
+    "$(rp $port "$WL" gate --branch feature/XX-15-diverged | sed -n '1,2p')" \
+    "$(printf 'phase=land\nreason=every member PR is merged (app); the workspace'"'"'s pointers to land: repos.sh land XX-15')"
   if [ "$port" = sh ]; then OUT=$(cd "$WL" && bash "$REPOS_SH" gate --against x 2>&1; echo "exit=$?")
   else OUT=$(cd "$WL" && pwsh -NoProfile -File "$REPOS_PS" gate --against x 2>&1; echo "exit=$?"); fi
   is "usage: --against belongs to conflicts$sfx" "$OUT" \

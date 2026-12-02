@@ -16,7 +16,9 @@
 #   list      tab-separated rows, header first:
 #             repo role initialized slug base branch dirty ahead
 #   prs       tab-separated PR rows: repo slug pr state base url
-#   gate      phase, reason, root, members — then the prs table (phase
+#   gate      phase, reason, root, members — then the prs table (with
+#             members: review, land, review-landing, merged as repos.sh says
+#             since JSW-88; phase
 #             conflict pauses review, land and review-landing; with it a
 #             sensitive= line, and unknown=prs|conflicts with a stop that
 #             couldn't read the state)
@@ -28,9 +30,7 @@
 #   since     does an approval at --commit still cover origin/--branch in
 #             --repo? verdict= (approved, resolution-review, full, error),
 #             reason=, then commit kind (resolution, base-merge, merge, commit)
-#   land      land the merged member PRs, opening the root PR as --title
-#             (and merge the base in when only member pointers conflict:
-#             base_merged=); --check verifies the gitlinks
+#   land      the lander (JSW-88): POSIX only, like the rest of the story machine
 #   provision put members whose issue branch is on origin onto it (--add: scope growth)
 #   sync      merge origin/<base> into each member on the issue branch
 #   push      push every repo with work its origin lacks, members first
@@ -45,7 +45,7 @@
 # checks set JST_JIRA_PS to a fake (jira.ps1 talks HTTPS to Atlassian's fixed
 # host, which nothing on a test machine can stand in for); nothing else does.
 #
-# Exit 0 — ok. Exit 1 — land refused or failed, or --check failed. Exit 2 —
+# Exit 0 — ok. Exit 1 — a refusal (error=). Exit 2 —
 # usage error (stderr only), or JST_MEMBERS is invalid (stdout ends with an
 # `error=<reason>` line). Exit 4 — prs couldn't look up a repo, conflicts or
 # resolutions couldn't read a row, or since couldn't read the branch.
@@ -71,8 +71,9 @@ $Verbs = 'strategy, list, prs, gate, conflicts, resolutions, since, land, provis
 $Verb = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 if (-not $Verb) { Stop-Usage "a verb is required — one of: $Verbs" }
 if ($Verb -notin @('strategy', 'list', 'prs', 'gate', 'conflicts', 'resolutions', 'since', 'land', 'provision', 'sync', 'push', 'open-prs', 'remove-check', 'plan', 'cut', 'next', 'story', 'advance', 'lease', 'record')) { Stop-Usage "unknown verb '$Verb' — one of: $Verbs" }
-# The story machine (next, story, advance, lease, record: stories-spec.md §13, Q6) is POSIX only for now: Linux and macOS.
-if ($Verb -in @('next', 'story', 'advance', 'lease', 'record')) { Stop-Usage "$Verb is POSIX only for now (the story machine, stories-spec.md §13): run posix/repos.sh from bash on Linux or macOS" }
+# The story machine (next, story, advance, lease, record, and the lander, land: stories-spec.md §13, Q6) is POSIX only
+# for now: Linux and macOS.
+if ($Verb -in @('next', 'story', 'advance', 'lease', 'record', 'land')) { Stop-Usage "$Verb is POSIX only for now (the story machine, stories-spec.md §13): run posix/repos.sh from bash on Linux or macOS" }
 $OptBranch = ''; $OptState = 'all'; $OptBase = ''; $OptCheck = $false; $OptRole = ''; $OptKey = ''
 $OptAdd = ''; $OptTitle = ''; $OptBody = ''; $OptAgainst = ''; $OptRepo = ''; $OptCommit = ''
 $i = 1
@@ -653,173 +654,62 @@ function v_gate {
         if ($root -eq 'open')   { Write-GateGo 'review' "PR #$rootN open" $root $members $t.Lines @('.') $set }
         if ($root -eq 'merged') { Write-Gate 'merged' "PR #$rootN merged" $root $members $t.Lines }
     }
-    # The pause checks the repos whose merge is still ahead: the root, and each member whose PR is open.
+    # The pause checks the repos whose merge is still ahead: the root, and each member whose PR is open. The root's
+    # own PR, open beside them, merges last, after the lander (JSW-88, item 168).
     if ($openM.Count -gt 0) {
-        if ($root -eq 'none') {
+        if ($root -eq 'none' -or $root -eq 'open') {
             $mm = if ($m) { " (merged: $m)" } else { '' }
-            Write-GateGo 'review' "member PRs open: $o$mm" $root $members $t.Lines (@('.') + $openM) $set
+            $last = if ($root -eq 'open') { "; the root PR #$rootN merges last, after the lander" } else { '' }
+            Write-GateGo 'review' "member PRs open: $o$mm$last" $root $members $t.Lines (@('.') + $openM) $set
         }
         Write-Gate 'stop' "the root PR #$rootN is $root while member PRs are still open ($o) — it lands only after they merge" $root $members $t.Lines
     }
-    if ($root -eq 'none')   { Write-GateGo 'land' "every member PR is merged ($m); no root PR yet — land it" $root $members $t.Lines @('.') $set }
-    if ($root -eq 'open')   { Write-GateGo 'review-landing' "root PR #$rootN open; every member PR is merged ($m)" $root $members $t.Lines @('.') $set }
-    Write-Gate 'merged' "root PR #$rootN merged" $root $members $t.Lines
-}
-
-function Stop-Land { param([string]$Message) Write-Output "error=$Message"; Exit-With 1 }
-
-function Test-IsCheckedOut { param([string]$Path)
-    $top = (& git -C "$Root/$Path" rev-parse --show-toplevel 2>$null)
-    return ($top -and ([string]$top).Trim() -eq "$Root/$Path") }
-
-function v_land_check {
-    Use-Branch; Assert-ValidSet
-    $set = @(Get-RepoSet)
-    if (@($set | Where-Object { $_.Role -eq 'member' }).Count -eq 0) { Write-Output 'check=nothing to check — no member gitlinks'; Exit-With 0 }
-    & git -C $Root fetch -q origin $script:OptBranch $RootBase 2>$null | Out-Null
-    $ref = "origin/$($script:OptBranch)"
-    & git -C $Root rev-parse -q --verify $ref > $null 2>&1
-    if ($LASTEXITCODE -ne 0) { $ref = 'HEAD' }
-    Write-Output (@('repo', 'gitlink', 'base', 'result') -join "`t")
-    $rc = 0
-    foreach ($r in @($set | Where-Object { $_.Role -eq 'member' })) {
-        $gl = ''
-        $lt = (& git -C $Root ls-tree $ref -- $r.Repo 2>$null)
-        if ($lt) { $gl = (([string]$lt) -split '\s+')[2] }
-        if (-not $gl) { Write-Output "$($r.Repo)`t-`t$($r.Base)`tmissing from $ref"; $rc = 1; continue }
-        $g12 = $gl.Substring(0, [Math]::Min(12, $gl.Length))
-        & git -C "$Root/$($r.Repo)" fetch -q origin $r.Base 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Output "$($r.Repo)`t$g12`t$($r.Base)`tcannot fetch origin/$($r.Base)"; $rc = 1; continue }
-        & git -C "$Root/$($r.Repo)" merge-base --is-ancestor $gl "origin/$($r.Base)" 2>$null
-        if ($LASTEXITCODE -eq 0) { Write-Output "$($r.Repo)`t$g12`t$($r.Base)`tok" }
-        else { Write-Output "$($r.Repo)`t$g12`t$($r.Base)`tnot on origin/$($r.Base)"; $rc = 1 }
-    }
-    & git -C $Root diff --quiet "origin/$RootBase" $ref -- .gitmodules 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output ".gitmodules`t-`t$RootBase`tchanged against origin/$RootBase — a landing PR must not move submodule settings"; $rc = 1
-    }
-    Exit-With $rc
-}
-
-function v_land {
-    if ($OptCheck) { v_land_check }
-    Use-Branch
-    if (-not $OptTitle) { Stop-Usage 'land needs --title' }
-    Assert-ValidSet
-    $set = @(Get-RepoSet)
-    if (@($set | Where-Object { $_.Role -eq 'member' }).Count -eq 0) {
-        Write-Output 'landed='; Write-Output 'reason=nothing to land — the set has no member gitlinks'; Exit-With 0
-    }
-    $cur = (& git -C $Root branch --show-current 2>$null)
-    $cur = if ($cur) { ([string]$cur).Trim() } else { '' }
-    $curShown = if ($cur) { $cur } else { 'a detached HEAD' }
-    if ($cur -ne $script:OptBranch) { Stop-Land "run land from the issue worktree, on $($script:OptBranch) (the root is on '$curShown')" }
-    if (@(& git -C $Root status --porcelain --ignore-submodules=all 2>$null | Where-Object { $_ }).Count -gt 0) {
-        Stop-Land 'the root has uncommitted changes — commit or stash them first'
-    }
+    # Every member PR merged: their pointers on the root's base (landed), on its branch (staged), or not yet.
+    $gp = Get-GatePointers $set $t.Lines
+    if ($gp.StartsWith('unknown')) { Write-Gate 'stop' "the members' pointers unknown: $($gp.Substring(8)) — unknown is not none" $root $members $t.Lines 'unknown=prs' }
     $tail = $script:OptBranch -replace '^[^/]*/', ''
     $key = if ($tail -match '^([A-Za-z][A-Za-z0-9]*-[0-9]+)') { $Matches[1] } else { '' }
-    $t = Get-PrsTable
-    if ($t.Rc -ne 0) { Stop-Land "PRs unknown (prs exit $($t.Rc)) — nothing changed" }
-    $plan = @(); $rootEff = ''; $rootSlug = ''
-    foreach ($r in $set) {
-        $eff = Get-Effective (Get-RepoPrRows $t.Lines $r.Repo) $r.Base
-        if ($r.Role -eq 'root') { $rootEff = $eff; $rootSlug = $r.Slug; continue }
-        if ($eff.StartsWith('stop')) { Stop-Land "$($eff.Substring(5)) — nothing changed" }
-        if ($eff.StartsWith('OPEN')) { Stop-Land "$($r.Slug)#$($eff.Substring(5)) is still open — merge it first; nothing changed" }
-        if ($eff -eq 'none') {
-            if ((Get-TakesPart $r.Slug $r.Base) -ne 'no') { Stop-Land "$($r.Repo) has work on $($script:OptBranch) but no merged PR — nothing changed" }
-            continue
+    if ($root -eq 'open' -and $gp -ne 'none') {
+        $cl = Get-Classify $script:Root "refs/remotes/origin/$($script:OptBranch)" "refs/remotes/origin/$($script:RootBase)" 'base'
+        if ((([string]$cl) -split "`t")[0] -eq 'gitlink') {
+            Write-Gate 'land' "every member PR is merged ($m); another landing moved a pointer the root PR #$rootN moves too — the lander re-lands it: repos.sh land $key" $root $members $t.Lines
         }
-        $n = $eff.Substring(7)
-        $mc = (Invoke-JstGh pr view $n -R $r.Slug --json mergeCommit --jq .mergeCommit.oid 2> $ErrFile)
-        if ($LASTEXITCODE -ne 0) { Stop-Land "$($r.Slug)#${n}: $(Get-FirstLine $ErrFile) — nothing changed" }
-        $mc = ([string]$mc).Trim()
-        if (-not (Test-IsCheckedOut $r.Repo)) { Stop-Land "$($r.Repo) isn't checked out here — nothing changed" }
-        if (@(& git -C "$Root/$($r.Repo)" status --porcelain 2>$null | Where-Object { $_ }).Count -gt 0) { Stop-Land "$($r.Repo) has uncommitted changes — nothing changed" }
-        & git -C "$Root/$($r.Repo)" fetch -q origin $r.Base 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { Stop-Land "can't fetch $($r.Repo)'s origin/$($r.Base) — nothing changed" }
-        & git -C "$Root/$($r.Repo)" merge-base --is-ancestor $mc "origin/$($r.Base)" 2>$null
-        if ($LASTEXITCODE -ne 0) { Stop-Land "$($r.Slug)#${n}'s merge commit $($mc.Substring(0, [Math]::Min(12, $mc.Length))) isn't on $($r.Repo)'s origin/$($r.Base) — nothing changed" }
-        $plan += [pscustomobject]@{ Repo = $r.Repo; Mc = $mc; Ref = "$($r.Slug)#$n" }
+        Write-GateGo 'review-landing' "every member PR is merged ($m) and its pointer is on the root PR #$rootN's branch — merge it last" $root $members $t.Lines @('.') $set
     }
-    if ($rootEff.StartsWith('MERGED')) { Stop-Land "the root PR #$($rootEff.Substring(7)) is already merged — nothing to land" }
-    if ($rootEff.StartsWith('stop')) { Stop-Land "$($rootEff.Substring(5)) — nothing changed" }
-    if ($plan.Count -eq 0) { Stop-Land 'no member PR has merged yet — nothing to land' }
-    $body = "Lands ${key}: moves each member's gitlink to its merged PR's commit on the member's base."
-    $landed = @()
-    foreach ($p in $plan) {
-        & git -C "$Root/$($p.Repo)" checkout -q --detach $p.Mc 2>$null
-        if ($LASTEXITCODE -ne 0) { Stop-Land "checkout of $($p.Mc) in $($p.Repo) failed" }
-        & git -C $Root add -- $p.Repo 2>$null
-        $landed += $p.Repo
-        $body += "`n- $($p.Repo) → $($p.Mc.Substring(0, [Math]::Min(12, $p.Mc.Length))) ($($p.Ref), merged)"
-    }
-    $landedS = $landed -join ' '
-    & git -C $Root diff --cached --quiet 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        & git -C $Root commit -q -m "${key}: land $landedS" -m $body 2>$null
-        if ($LASTEXITCODE -ne 0) { Stop-Land 'the landing commit failed' }
-    }
-    $script:BaseMerged = ''
-    Invoke-GitlinkStep $key
-    & git -C $Root -c push.recurseSubmodules=check push -q -u origin $script:OptBranch 2> $ErrFile
-    if ($LASTEXITCODE -ne 0) { Stop-Land "committed locally, but the push failed: $(Get-FirstLine $ErrFile)" }
-    if ($rootEff.StartsWith('OPEN')) {
-        $rn = $rootEff.Substring(5)
-        $url = @($t.Lines | Select-Object -Skip 1 | Where-Object { $f = ([string]$_) -split "`t"; $f[0] -eq '.' -and $f[2] -eq $rn } | ForEach-Object { (([string]$_) -split "`t")[5] }) | Select-Object -First 1
-    } else {
-        $jurl = Get-Cfg 'JIRA_ACCOUNT_URL'
-        $jurl = if ($jurl) { $jurl -replace '^.*?://', '' } else { '' }
-        $jline = if ($jurl) { "`nJira: https://$jurl/browse/$key" } else { '' }
-        $bodyFile = "$ErrFile.body"
-        [System.IO.File]::WriteAllText($bodyFile, "$body`n`nEvery gitlink here points at a commit on its member's base; the reviewer checks it with ``repos.sh land --check``.`n$jline`n")
-        $url = @(Invoke-JstGh pr create -R $rootSlug --base $RootBase --head $script:OptBranch --title $OptTitle --body-file $bodyFile 2> $ErrFile) | Select-Object -Last 1
-        Remove-Item -LiteralPath $bodyFile -Force -ErrorAction SilentlyContinue
-        if (-not $url) { Stop-Land "landed and pushed, but opening the root PR failed: $(Get-FirstLine $ErrFile)" }
-    }
-    $head = ([string](& git -C $Root rev-parse HEAD 2>$null)).Trim()
-    Write-Output "landed=$landedS"
-    if ($script:BaseMerged) { Write-Output "base_merged=$($script:BaseMerged)" }
-    Write-Output "commit=$head"; Write-Output "pr=$url"
-    Exit-With 0
+    if ($gp -eq 'landed') { Write-Gate 'merged' "every member PR is merged ($m) and its pointer landed on $($script:RootBase)" $root $members $t.Lines }
+    Write-Gate 'land' "every member PR is merged ($m); the workspace's pointers to land: repos.sh land $key" $root $members $t.Lines
 }
 
-# The landing's own fix for P16 (see repos.sh's gitlink_step): when the root's only conflict with its
-# base is member pointers git fast-forwards, merge the base in and keep, per pointer, the commit that
-# contains both sides ($script:BaseMerged: the paths). Called uncaptured: a Stop-Land in it must reach stdout.
-function Invoke-GitlinkStep { param([string]$Key)
-    if (-not (Test-MergeTreeOk)) { return }
-    $baseRef = "refs/remotes/origin/$RootBase"
-    & git -C $script:Root fetch -q origin "+refs/heads/${RootBase}:$baseRef" 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { return }
-    $res = Get-Classify $script:Root 'HEAD' $baseRef 'base'
-    if (-not $res.StartsWith("gitlink`t")) { return }
-    $paths = ($res -split "`t")[1]
-    & git -C $script:Root merge -q --no-commit --no-ff $baseRef > $null 2>&1   # it may stop at the pointers
-    foreach ($p in ($paths -split ' ')) {
-        $ours = ([string](& git -C $script:Root rev-parse "HEAD:$p" 2>$null)).Trim()
-        $theirs = ([string](& git -C $script:Root rev-parse "${baseRef}:$p" 2>$null)).Trim()
-        & git -C "$($script:Root)/$p" merge-base --is-ancestor $theirs $ours 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $keep = $ours }
-        else {
-            & git -C "$($script:Root)/$p" merge-base --is-ancestor $ours $theirs 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0) { $keep = $theirs }
-            else { & git -C $script:Root merge --abort 2>$null | Out-Null; Stop-Land "${p}: neither pointer contains the other after all — nothing pushed; merge $RootBase in by hand" }
+# landed | staged | none | unknown <why>: where the merged member PRs' merge commits are recorded (see repos.sh's gate_pointers).
+function Get-GatePointers { param($Set, $Lines)
+    & git -C $script:Root fetch -q origin "+refs/heads/$($script:RootBase):refs/remotes/origin/$($script:RootBase)" 2>$null | Out-Null
+    & git -C $script:Root fetch -q origin "+refs/heads/$($script:OptBranch):refs/remotes/origin/$($script:OptBranch)" 2>$null | Out-Null
+    $landed = $true; $staged = $true
+    foreach ($r in @($Set | Where-Object { $_.Role -eq 'member' })) {
+        $eff = Get-Effective (Get-RepoPrRows $Lines $r.Repo) $r.Base
+        if (-not $eff.StartsWith('MERGED')) { continue }
+        $n = $eff.Substring(7)
+        $mc = (Invoke-JstGh pr view $n -R $r.Slug --json mergeCommit --jq .mergeCommit.oid 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { return "unknown $($r.Slug)#${n}: $(Get-FirstLine $ErrFile)" }
+        $mc = ([string]$mc).Trim()
+        if (-not (Test-IsCheckedOut $r.Repo)) { return "unknown $($r.Repo) isn't checked out here" }
+        & git -C "$($script:Root)/$($r.Repo)" cat-file -e "$mc^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) { & git -C "$($script:Root)/$($r.Repo)" fetch -q origin 2>$null | Out-Null }
+        foreach ($which in @('base', 'branch')) {
+            $ref = if ($which -eq 'base') { "refs/remotes/origin/$($script:RootBase)" } else { "refs/remotes/origin/$($script:OptBranch)" }
+            $lt = (& git -C $script:Root ls-tree $ref -- $r.Repo 2>$null)
+            $p = ''; if ($lt) { $f = ([string]$lt) -split '\s+'; if ($f[0] -eq '160000') { $p = $f[2] } }
+            $ok = $false
+            if ($p) { & git -C "$($script:Root)/$($r.Repo)" merge-base --is-ancestor $mc $p 2>$null; $ok = ($LASTEXITCODE -eq 0) }
+            if (-not $ok) { if ($which -eq 'base') { $landed = $false } else { $staged = $false } }
         }
-        & git -C $script:Root update-index --cacheinfo "160000,$keep,$p" 2>$null | Out-Null
-        $ok = ($LASTEXITCODE -eq 0)
-        if ($ok) { & git -C "$($script:Root)/$p" checkout -q --detach $keep 2>$null | Out-Null; $ok = ($LASTEXITCODE -eq 0) }
-        if (-not $ok) { & git -C $script:Root merge --abort 2>$null | Out-Null; Stop-Land "${p}: couldn't take $keep — nothing pushed" }
     }
-    if (@(& git -C $script:Root diff --name-only --diff-filter=U 2>$null | Where-Object { $_ }).Count -gt 0) {
-        & git -C $script:Root merge --abort 2>$null | Out-Null
-        Stop-Land "merging $RootBase in conflicts beyond the member pointers — nothing pushed"
-    }
-    & git -C $script:Root commit -q --no-edit -m "${Key}: merge ${RootBase}: each member pointer keeps the commit that contains both sides" 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { & git -C $script:Root merge --abort 2>$null | Out-Null; Stop-Land "merging $RootBase in: the commit failed — nothing pushed" }
-    $script:BaseMerged = $paths
+    if ($landed) { return 'landed' } elseif ($staged) { return 'staged' } else { return 'none' }
 }
+
+function Test-IsCheckedOut { param([string]$Path)   # $script:Root: a caller's $root (v_gate's) shadows it
+    $top = (& git -C "$($script:Root)/$Path" rev-parse --show-toplevel 2>$null)
+    return ($top -and ([string]$top).Trim() -eq "$($script:Root)/$Path") }
 
 # --- the executor's verbs (provision, sync, push, open-prs) --------------------
 
@@ -975,8 +865,17 @@ function v_open_prs {
             if ($k -gt 0) { $part = $true; $targets += $r }
             elseif ((Get-RepoPrRows $t.Lines $r.Repo).Count -gt 0) { $part = $true }
         }
-        # No member takes part: the root gets its own PR (see the bash twin).
-        if (-not $part) { $targets = @($set | Where-Object { $_.Role -eq 'root' }) }
+        # The root's own commits get their own PR too, merged last (see the bash twin); no member taking part: the
+        # root's PR alone.
+        $rootRow = @($set | Where-Object { $_.Role -eq 'root' })
+        if (-not $part) { $targets = $rootRow }
+        else {
+            & git -C $Root fetch -q origin $script:RootBase 2>$null | Out-Null
+            $a = (& git -C $Root rev-list --count "origin/$($script:RootBase)..refs/heads/$($script:OptBranch)" 2>$null)
+            $k = 0; [void][int]::TryParse(([string]$a).Trim(), [ref]$k)
+            $rootOpen = @(Get-RepoPrRows $t.Lines '.' | Where-Object { (([string]$_) -split "`t")[3] -eq 'OPEN' }).Count -gt 0
+            if ($k -gt 0 -or $rootOpen) { $targets += $rootRow }
+        }
     }
     $out = @((@('repo', 'slug', 'pr', 'action', 'url') -join "`t"))
     foreach ($r in $targets) {

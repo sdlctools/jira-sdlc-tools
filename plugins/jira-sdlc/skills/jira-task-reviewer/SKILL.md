@@ -195,9 +195,9 @@ bash "$S/repos.sh" gate --branch "<BRANCH>" --base "<BASE_BRANCH>"
 | -- | -- | -- |
 | `none` | no PR in any repo yet | report "`<RUN-KEY>` has no PR yet — the reviewer runs once the executor opens one" and exit |
 | `review` | the issue's PR is open — or, with member repos, member PRs are | step 3 on the OPEN rows |
-| `land` / `review-landing` | every member PR merged; the workspace's pointers aren't landed yet | step 5: landing isn't this run's |
+| `land` / `review-landing` | every member PR merged; the workspace's pointers are the lander's to move (`land`), or on the root's landing PR, which merges last (`review-landing`) | step 5: landing isn't this run's |
 | `conflict` | the branch conflicts with its base (`reason=` names the repo and files): the issue is paused | report `reason=` as the finding and exit: no review, no landing. Resolving is a human's or an executor run's, never this run's |
-| `merged` | the issue's PR (or the landing PR) is merged | the step-6 report with S-MERGED (R-COMPLETE for a landing PR), then exit |
+| `merged` | the issue's PR (or, with members, the pointers on the base: the landing PR merged) | the step-6 report with S-MERGED (R-COMPLETE with members), then exit |
 | `stop` | anything else — a CLOSED PR, an off-base one, a branch pushed with no PR, a `gh` error | relay `reason=` and ask; never read it as "no PR", never open a second one |
 
 ## The canonical review report
@@ -258,7 +258,11 @@ approve→regression→reject sequence readable:
     approved — waiting for manual merge" and move on — **unless `$ARGUMENTS`
     asks for a re-review**, the manual override; then 3b. No record on the
     head (an approval from before the record, or one over a merge since) →
-    3b: only a record counts as an approval.
+    3b: only a record counts as an approval. **In a run the web app started**
+    (`JSW_RUN` is set), skip only when that record names an app run — its
+    description (`gh.sh api repos/<slug>/commits/<head>/status --jq '.statuses[] | select(.context == "jsw/review") | .description'`)
+    contains `run app:`; a `session:` record is no verdict the app counts
+    (it reads it as `record_invalid`), so review (3b) and record again.
   - `resolution-review` (conflict-resolving merges, the rest clean base
     merges) → the **resolution review**, for this PR: read
     `../_shared/resolution-review.md` and follow it in place of 3b–3d.
@@ -408,9 +412,12 @@ story's branch; for the story, into its base.
 
 *(On `gate`'s `land` or `review-landing`.)* The member PRs are merged; the
 workspace's member pointers still name the old commits. Moving them is the
-lander's (`repos.sh next` reads `landing`, action `land`, who `script`), never
-a reviewer run's: don't run `repos.sh land` and don't review a landing PR.
-Report **R-MEMBERS-MERGED** with `next`'s lines, and exit.
+lander's (`repos.sh next` reads `landing`, action `land`, who `script`: the
+app's landing queue runs `repos.sh land`, headless `repos.sh advance <RUN-KEY>`
+does), never a reviewer run's: don't run `repos.sh land`. Its commit on the
+root's PR (the landing PR, merged last) needs no review: the root's own commits
+under it were reviewed with the set, and `repos.sh land --check` proves the
+rest. Report **R-MEMBERS-MERGED** with `next`'s lines, and exit.
 
 ## 6. Report back
 

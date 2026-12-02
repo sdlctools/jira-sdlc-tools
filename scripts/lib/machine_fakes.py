@@ -86,6 +86,9 @@ def gh_graphql(query):
     st = gh_state()
     m = re.search(r'repository\(owner: "([^"]+)", name: "([^"]+)"\)', query)
     slug = f"{m.group(1)}/{m.group(2)}" if m else "?"
+    if not m:   # the viewer alone (land --check's record read)
+        log("gh viewer graphql")
+        return 0, {"data": {"viewer": {"login": st["viewer"]}}}
     log(f"gh {slug} graphql")
     repo = st["repos"].get(slug)
     if repo is None:
@@ -151,6 +154,44 @@ def gh_main(args):
         save("gh.json", st)
         print(json.dumps({"id": row["id"], "state": row["state"], "context": row["context"], "description": row["description"],
                           "created_at": row["created"], "creator": {"login": row["creator"]}}))
+        return 0
+    m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/(status|pulls)", args[1] if len(args) > 1 and args[0] == "api" else "")
+    if m:   # a commit's combined status (the lander's coverage read), or the PRs it is the merge commit of (land --check)
+        slug, sha, what = m.groups()
+        log(f"gh {slug} {what}")
+        st = gh_state()
+        repo = st["repos"].get(slug)
+        if repo is None:
+            print('{"message":"Not Found","status":"404"}')
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        if what == "status":
+            newest = {}
+            for s in st["statuses"].get(sha, []):
+                if not s.get("hidden"):
+                    newest[s["context"]] = s
+            print(json.dumps({"sha": sha, "statuses": [
+                {"context": s["context"], "state": s["state"], "description": s["description"],
+                 "created_at": s.get("created", ""), "creator": {"login": s.get("creator", st["viewer"])}}
+                for s in reversed(list(newest.values()))]}))
+        else:
+            print(json.dumps([{"number": p["number"], "merge_commit_sha": p.get("merge_oid"), "merged_at": "2026-12-02T00:00:00Z",
+                               "head": {"ref": p["head"]}, "base": {"ref": p["base"]}}
+                              for p in repo["prs"] if p.get("merge_oid") == sha and p["state"] == "MERGED"]))
+        return 0
+    if args[:2] == ["pr", "create"]:   # pr create -R <slug> --base <b> --head <h> --title <t> --body-file <f>
+        opt = {args[i]: args[i + 1] for i in range(2, len(args) - 1) if args[i].startswith("-")}
+        slug = opt.get("-R", "")
+        log(f"gh {slug} pr create")
+        st = gh_state()
+        repo = st["repos"].get(slug)
+        if repo is None or not git(repo["git"], "rev-parse", "-q", "--verify", f"refs/heads/{opt.get('--head', '')}"):
+            print(f"gh: pull request create failed: no branch {opt.get('--head')}", file=sys.stderr)
+            return 1
+        n = 1 + max([p["number"] for r in st["repos"].values() for p in r["prs"]] + [100])
+        repo["prs"].append({"number": n, "state": "OPEN", "head": opt["--head"], "base": opt["--base"], "title": opt.get("--title", "")})
+        save("gh.json", st)
+        print(f"https://github.com/{slug}/pull/{n}")
         return 0
     if len(args) >= 2 and args[0] == "api" and "/actions/runs?" in args[1]:
         path, _, q = args[1].partition("?")
