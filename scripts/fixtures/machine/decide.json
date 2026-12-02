@@ -786,6 +786,15 @@
    }
   },
   {
+   "name": "reads after writes: the posted status read back with a finer timestamp: approved, never stale",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | (P(\".\"; 4) | .review.created) = \"2026-12-02T00:01:00.512Z\" | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}]",
+   "expect": {
+    "state": "approved",
+    "action": "merge"
+   }
+  },
+  {
    "name": "stopped: done-not-merged — Done in Jira, nothing merged",
    "base": "single",
    "patch": "fbr(\".\"; \"XX-5\"; \"clean\") | J(\"XX-5\"; \"done\"; true)",

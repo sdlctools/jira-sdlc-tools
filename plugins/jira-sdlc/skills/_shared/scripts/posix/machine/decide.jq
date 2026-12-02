@@ -70,10 +70,11 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
     | .part = (((.open + .merged + .closed) | length) > 0 or (.has_branch and ((.branch.ahead // 0) > 0)));
 
   # Reads after writes (§10): a status this machine posted on a head (the ledger, $F.posted) that the read doesn't
-  # show yet — none, or an older one — is a stale read: unknown, read again, never acted on.
+  # show yet — none, or an older one — is a stale read: unknown, read again, never acted on. Compared to the second
+  # (GitHub's REST and GraphQL answers write the same instant; a finer one must never make an equal status stale).
   def stale($p):
-    ($p.review.created // "") as $seen
-    | [($F.posted // [])[] | select(.sha == $p.last_oid and .context == "jsw/review" and .created > $seen)] | first;
+    (($p.review.created // "") | .[0:19]) as $seen
+    | [($F.posted // [])[] | select(.sha == $p.last_oid and .context == "jsw/review" and (.created | .[0:19]) > $seen)] | first;
 
   def vunknown:
     .r as $r
