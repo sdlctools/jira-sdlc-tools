@@ -13,6 +13,7 @@
 #                              [--body-file <f>]
 #        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 #        bash repos.sh next|story|advance <KEY> --role <role>
+#        bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
 #        bash repos.sh lease take|clear|show [--holder <h>]
 #
 # A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
@@ -181,6 +182,14 @@
 #             (machine/act.sh). Never in a worktree a run has leased.
 #   lease     a run's lease on the worktree it works in: take (refused while another run holds a
 #             fresh one), clear, show. advance honours it (machine/lock.sh).
+#   record    record review approved|changes-requested [<KEY>]: the reviewer's verdict as the jsw/review
+#             commit status (stories-spec.md §10, contracts/record-review.txt), posted on every open PR head
+#             of KEY's set (default: the key of the root's current branch), each the HEAD checked out here,
+#             under the story's lock. Its description names the run: JSW_RUN (the web app's run) → app:<id>,
+#             else CLAUDE_CODE_SESSION_ID → session:<id>. recorded=<repo>#<pr> <sha12> <state> <createdAt>
+#             per status, record=<description>; the lock's release keeps what it posted
+#             (refs/jsw/posted/<STORY>), so a read that doesn't show it yet is unknown. Exit 0; 1 error=
+#             (refused, or a post failed); 4 unknown read (nothing posted).
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -210,14 +219,15 @@
 #          read a feature or the story (an `unknown` line; error= when Jira
 #          couldn't read the story at all): unknown, never none.
 #
-# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance and lease are POSIX
-# only, stories-spec.md §13: it refuses them, exit 2).
+# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance, lease and record are
+# POSIX only, stories-spec.md §13: it refuses them, exit 2).
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
 # contract: repos-gate (contracts/repos-gate.txt): gate: read by jira-sdlc-web core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved).
 # contract: repos-plan (contracts/repos-plan.txt): plan: read by jira-sdlc-web core/stories.py (parse_plan).
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next).
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story).
+# contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (decide.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
@@ -229,15 +239,15 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
-OPT_ROLE="" OPT_KEY="" OPT_HOLDER=""
+OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -264,7 +274,12 @@ while [ $# -gt 0 ]; do
     --holder)    OPT_HOLDER="${2:-}"; shift 2 ;;
     --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
     -*) die_usage "unknown argument '$1'" ;;
-    *) case "$VERB" in plan|cut|next|story|advance|lease) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;; esac
+    *) case "$VERB" in
+         plan|cut|next|story|advance|lease) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
+                 elif [ -z "$OPT_VERDICT" ]; then OPT_VERDICT="$1"; shift; continue
+                 elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
+       esac
        die_usage "unknown argument '$1'" ;;
   esac
 done
@@ -274,7 +289,12 @@ case "$VERB" in
     [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
   lease)
     case "$OPT_KEY" in take|clear|show) ;; *) die_usage "lease needs take, clear or show (got '$OPT_KEY')" ;; esac ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story and advance only" ;;
+  record)
+    [ "$OPT_RECORD" = review ] || die_usage "record needs what it records: review (got '$OPT_RECORD')"
+    case "$OPT_VERDICT" in approved|changes-requested) ;; *) die_usage "record review needs approved or changes-requested (got '$OPT_VERDICT')" ;; esac
+    [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record review's key isn't an issue key (got '$OPT_KEY')"
+    [ -n "$OPT_ROLE" ] || die_usage "record needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance and record only" ;;
 esac
 [ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
 [ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac

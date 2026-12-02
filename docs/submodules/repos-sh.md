@@ -53,6 +53,7 @@ need nothing else to work on it.
 | `story <STORY> --role <r>` | a story, its waits (`waiting=`), open findings (`finding=`), then TSV `key kind state action who code by reason` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-story.txt)) | 0; 4 unknown; 1 + `error=` |
 | `advance <KEY> --role <r>` | `did=` per action taken under the story's lock (`refs/jsw/lock/<STORY>` on origin), `remains=` per action left, `state=` | 0; 4 unknown (nothing written); 1 + `error=` (locked, or refused) |
 | `lease take\|clear\|show [--holder <h>]` | a run's lease on the worktree it works in (`jsw-lease` in the worktree's git dir); `advance` never acts in a leased one | 0; 1 + `error=` when another run holds it |
+| `record review approved\|changes-requested [<KEY>] --role <r>` | the reviewer's verdict as the `jsw/review` commit status on every open PR head of the set, each the HEAD checked out in this worktree (JSW-87, [the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt)): `recorded=<repo>#<pr> <sha12> <state> <createdAt>` per status, then `record=<description>`; the run named from `JSW_RUN` (the web app's) or `CLAUDE_CODE_SESSION_ID`. The lock's release keeps what it posted (`refs/jsw/posted/<STORY>`), so a read that doesn't show it yet is `unknown`. POSIX only | 0; 4 unknown (nothing posted); 1 + `error=` (refused, or a post failed) |
 Usage errors print to stderr only, and exit 2.
 
 ### `gate` phases

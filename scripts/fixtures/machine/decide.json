@@ -739,6 +739,53 @@
    }
   },
   {
+   "name": "reads after writes: a status the machine posted, not visible yet (none read): unknown",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}]",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "exit": 4
+   }
+  },
+  {
+   "name": "reads after writes: GitHub still answers the older status: unknown, never the old verdict",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | reject(\".\"; 4) | (P(\".\"; 4) | .review.created) = \"2026-12-02T00:00:00Z\" | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}]",
+   "expect": {
+    "state": "unknown",
+    "action": "retry"
+   }
+  },
+  {
+   "name": "reads after writes: the posted status read back: approved",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | (P(\".\"; 4) | .review.created) = \"2026-12-02T00:01:00Z\" | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}]",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user"
+   }
+  },
+  {
+   "name": "reads after writes: a newer status than the one posted (superseded since): read as it is",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | reject(\".\"; 4) | (P(\".\"; 4) | .review.created) = \"2026-12-02T00:02:00Z\" | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}]",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute"
+   }
+  },
+  {
+   "name": "reads after writes: a status posted on an older head is no stale read of this one",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | .posted = [{sha: \"h4\", context: \"jsw/review\", id: \"9001\", created: \"2026-12-02T00:01:00Z\"}] | .posted[0].sha = \"h3\"",
+   "expect": {
+    "state": "in-review",
+    "action": "review"
+   }
+  },
+  {
    "name": "stopped: done-not-merged — Done in Jira, nothing merged",
    "base": "single",
    "patch": "fbr(\".\"; \"XX-5\"; \"clean\") | J(\"XX-5\"; \"done\"; true)",

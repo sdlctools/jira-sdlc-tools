@@ -23,7 +23,7 @@ def kindof: if (.summary | startswith("Refresh: ")) then "refresh"
 
 # A record counts only when its context and version are known, its state agrees with its text and the bot
 # posted it (§10); anything else is invalid (stopped code=record-invalid).
-def review_of($r; $p):
+def review_of($r; $p):   # contract: record-review (contracts/record-review.txt): its shape, read here
   if $p.review == null then "none"
   elif ($p.review.creator == $r.viewer and $r.viewer != "")
        and ($p.review.description | test("^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$"))
@@ -69,9 +69,17 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
     | .has_branch = (.branch != null and .branch.tip != null)
     | .part = (((.open + .merged + .closed) | length) > 0 or (.has_branch and ((.branch.ahead // 0) > 0)));
 
+  # Reads after writes (§10): a status this machine posted on a head (the ledger, $F.posted) that the read doesn't
+  # show yet — none, or an older one — is a stale read: unknown, read again, never acted on.
+  def stale($p):
+    ($p.review.created // "") as $seen
+    | [($F.posted // [])[] | select(.sha == $p.last_oid and .context == "jsw/review" and .created > $seen)] | first;
+
   def vunknown:
     .r as $r
     | ([.open[] | select(.head_oid != .last_oid) | "\(prlabel($r; .))'s head isn't its last commit yet (GitHub is still updating it): read again"]
+       + [.open[] | . as $p | stale($p) | select(. != null)
+          | "\(prlabel($r; $p)): the jsw/review status posted at \(.created) isn't visible yet (GitHub answered an older one): read again"]
        + [.merged[] | select(.reach == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against origin/\(.base): read again"]
        + [.merged[] | select(.landed == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the workspace's pointer: read again"]
        + [.open[] | select((.ci // "") | startswith("unknown")) | "CI: \(.ci | sub("^unknown "; ""))"]

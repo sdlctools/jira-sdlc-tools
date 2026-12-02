@@ -11,6 +11,9 @@
 #                  Jira reconcile are added by the steps that build them: until then advance names them in
 #                  `remains=`. An unknown read changes nothing (exit 4); a held lock changes nothing (exit 1).
 #
+#   record review approved|changes-requested [<KEY>]
+#                  the reviewer's verdict as the jsw/review commit status on each open PR head (below).
+#
 # advance prints `did=<what> <KEY> <detail>` per action taken, then `remains=<KEY> <state> <action> <who>`
 # per action left for someone else (who=model, user, or a script step not built yet), then
 # `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts only through
@@ -168,5 +171,82 @@ v_advance() {
         + [.story_read.features[] | select(.action != "-") | "remains=\(.key) \(.state) \(.action) \(.who)"])
      else [select(.action != "-") | "remains=\(.key) \(.state) \(.action) \(.who)"] end)[]'
   printf 'state=%s\n' "$(printf '%s' "$d" | jq -r .state)"
+  exit 0
+}
+
+# --- record review: the reviewer's verdict as a commit status (stories-spec.md §10, §11) -------------------------
+#
+# The model decides, the script records: `jsw/review` on every open PR head of the issue's set, success for approved,
+# failure for changes requested, its description naming the run (contracts/record-review.txt). Only what the
+# reviewer read is recorded: each head must be the HEAD checked out here, in its repo of this worktree (a push since
+# the review is code it never saw). Under the story's lock (the issue's, for one with no story), like every write;
+# the release keeps each status posted in the ledger (machine/lock.sh). Act trusts its own write's answer and ends
+# there: the next read decides, and reads it unknown while GitHub still answers the older status.
+
+REC_RUN="" REC_ERR=""
+# rec_run — the run the record names: the web app's (JSW_RUN, set on every run it starts) or this Claude Code
+# session's (CLAUDE_CODE_SESSION_ID, headless). Neither → refused: an unnamed record can't be told from a look-alike.
+rec_run() {
+  case "${JSW_RUN:-}" in
+    '') ;;
+    *[!0-9]*) REC_ERR="JSW_RUN isn't a run id (got '$JSW_RUN')"; return 1 ;;
+    *) REC_RUN="app:$JSW_RUN"; return 0 ;;
+  esac
+  if printf '%s' "${CLAUDE_CODE_SESSION_ID:-}" | grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
+    REC_RUN="session:$CLAUDE_CODE_SESSION_ID"; return 0
+  fi
+  REC_ERR="no run to name: neither JSW_RUN (a run the web app started) nor CLAUDE_CODE_SESSION_ID (a Claude Code session) is set"
+  return 1
+}
+
+v_record() {
+  local key state desc d st code lock heads repo slug n sha label dir here out created id
+  mc_requires
+  key=$OPT_KEY
+  [ -n "$key" ] || key=$(mc_branch_key "$(git -C "$ROOT" branch --show-current 2>/dev/null)")
+  [ -n "$key" ] || fail "no issue key: the root isn't on an issue branch here, so name the key (record review <verdict> <KEY>)"
+  rec_run || fail "$REC_ERR"
+  case "$OPT_VERDICT" in
+    approved) state=success; desc="v1 approved · reviewer · run $REC_RUN" ;;
+    *)        state=failure; desc="v1 changes requested · reviewer · run $REC_RUN" ;;
+  esac
+  mc_scratch
+  mc_read "$key" record
+  d=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
+  st=$(printf '%s' "$d" | jq -r .state); code=$(printf '%s' "$d" | jq -r '.code // "-"')
+  if [ "$st" = unknown ] || ! jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0)' "$MC_DIR/facts.json" >/dev/null; then
+    printf 'error=%s: read again (an unknown read records nothing)\n' "$(printf '%s' "$d" | jq -r .reason)"; exit 4
+  fi
+  [ "$st" != stopped ] || [ "$code" = record-invalid ] || fail "$key is stopped ($code: $(printf '%s' "$d" | jq -r .reason)): the user decides first"
+  [ "$st" != conflict ] || [ "$OPT_VERDICT" != approved ] || fail "$key conflicts with its base ($(printf '%s' "$d" | jq -r .reason)): resolve it before approving"
+  heads=$(jq -r --arg k "$key" '.repos[] | select(.ok) | . as $r | .prs[] | select(.key == $k and .state == "OPEN" and (.cross | not))
+            | [$r.repo, $r.slug, (.number | tostring), .head_oid,
+               "\(if $r.role == "root" then ($r.slug | split("/") | last) else $r.repo end)#\(.number)"] | @tsv' "$MC_DIR/facts.json")
+  [ -n "$heads" ] || fail "$key has no open PR to record a verdict on ($st: $(printf '%s' "$d" | jq -r .reason))"
+  # The exact commit reviewed: each head is what this worktree has checked out in that repo.
+  while IFS=$'\t' read -r repo slug n sha label; do
+    [ -n "$repo" ] || continue
+    dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
+    here=$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)
+    [ "$here" = "$sha" ] || fail "$label's head ${sha:0:12} isn't the HEAD checked out here (${here:0:12}): review what is pushed (pull it), then record"
+  done <<EOF2
+$heads
+EOF2
+  lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
+  mlock_take "$lock" || fail "$MLOCK_ERR"
+  while IFS=$'\t' read -r repo slug n sha label; do
+    [ -n "$repo" ] || continue
+    out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$state" -f context=jsw/review -f description="$desc" 2>"$ERRF") \
+      || fail "$label: GitHub refused the status: $(awk 'NF { print; exit }' "$ERRF")"
+    printf '%s' "$out" | jq -e --arg s "$state" --arg d "$desc" '.state == $s and .context == "jsw/review" and .description == $d' >/dev/null 2>&1 \
+      || fail "$label: GitHub's answer to the post isn't the status sent: $(printf '%s' "$out" | head -c 200)"
+    created=$(printf '%s' "$out" | jq -r '.created_at // ""'); id=$(printf '%s' "$out" | jq -r '.id // "-"')
+    mlock_posted "$sha jsw/review $id $created"
+    printf 'recorded=%s %s %s %s\n' "$label" "${sha:0:12}" "$state" "$created"
+  done <<EOF2
+$heads
+EOF2
+  mlock_release
+  printf 'record=%s\n' "$desc"
   exit 0
 }

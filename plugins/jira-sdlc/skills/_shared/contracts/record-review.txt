@@ -1,21 +1,22 @@
 # contract: record-review
 # kind: record
-# planned: step 3a of skills/_shared/stories-spec.md §17 (the review record end to end)
 # source: skills/_shared/scripts/posix/repos.sh (record review)
-# parser: core/machine.py (parse_record)
-# checked-by: scripts/check-machine.sh
+# parser: core/machine.py (parse_record), core/records.py (review_outcome)
+# checked-by: scripts/check-machine.sh (posts approved, changes-requested and headless through record review; reads every case back through next)
 # shape: ^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$
 # what: the `jsw/review` commit status (stories-spec.md §10): the reviewer's verdict on the exact commit, posted by
-# `repos.sh record review <approved|changes-requested>` on each repo's head commit of the set, same context; read back
-# as `Commit.status { context(name: "jsw/review") }` in the per-repo GraphQL query, never through statusCheckRollup.
-# The newest status per context and commit wins. state: success (approved) or failure (changes requested).
-# description: `v1 <verdict> · reviewer · run <run>`, run being `app:<run id>` (an app run) or `session:<Claude Code
-# session id>` (headless); after a verified clean refresh the script re-posts the approval on the new head, adding
-# ` · kept over a clean refresh of <the old head, 12 hex>`. Valid only when the context and the version (v1) are
-# known, the state agrees with the verdict, and the creator is the project's bot account; in an app run the app also
-# checks that `app:<id>` is a reviewer run it started for that issue. Anything else reads invalid: the machine's
-# `stopped code=record-invalid`. The review report itself stays a Jira comment, never parsed.
-
+# `repos.sh record review <approved|changes-requested>` on each open PR head of the set (each the HEAD checked out in
+# the reviewer's worktree), same context; read back as `Commit.status { context(name: "jsw/review") }` in a GraphQL
+# query (the machine's per repo; the app's per head), never through statusCheckRollup. The newest status per context
+# and commit wins. state: success (approved) or failure (changes requested). description: `v1 <verdict> · reviewer ·
+# run <run>`, run being `app:<run id>` (an app run: JSW_RUN in its environment) or `session:<Claude Code session id>`
+# (headless: CLAUDE_CODE_SESSION_ID); after a verified clean refresh (step 3c) the script re-posts the approval on the
+# new head, adding ` · kept over a clean refresh of <the old head, 12 hex>`. Valid only when the context and the
+# version (v1) are known, the state agrees with the verdict, and the creator is the project's bot account (the PAT's);
+# the app also checks that `app:<id>` is a reviewer run it started for that issue (a `session:` record isn't one).
+# Anything else reads invalid: the machine's `stopped code=record-invalid`, the app's `record_invalid` outcome. Reads
+# after writes: the lock's release keeps each status posted in refs/jsw/posted/<STORY> on the root's origin, and a
+# read that doesn't show it yet is unknown (read again). The review report itself stays a Jira comment, never parsed.
 === approved reads=approved
 context=jsw/review
 state=success

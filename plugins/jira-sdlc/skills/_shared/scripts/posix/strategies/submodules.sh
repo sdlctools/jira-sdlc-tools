@@ -96,3 +96,4 @@ s_next()    { v_next; }
 s_story()   { v_story; }
 s_advance() { v_advance; }
 s_lease()   { v_lease; }
+s_record()  { v_record; }

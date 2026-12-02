@@ -5,7 +5,8 @@
 # exist yet, so two callers on two stations can't both hold it. The ref points at a commit (the empty tree)
 # whose message names the holder and the time it was taken. A lock older than JST_LOCK_TTL seconds (default
 # 600) is stale: it is taken over, again atomically (the lease names the stale commit), and reported on
-# stderr. Release deletes the ref only while it is still ours.
+# stderr. Release deletes the ref only while it is still ours; before that, it keeps the commit statuses this
+# process posted in the ledger (refs/jsw/posted/<name>, below).
 #
 # The worktree lease: a run writes one when it starts working in a worktree and clears it when it ends
 # (`repos.sh lease take|clear|show`, run in the worktree); advance never acts in a leased worktree. It is a
@@ -54,12 +55,38 @@ since=$(mlock_now)"
   return 1
 }
 
-# mlock_release — delete the lock, only while it is still the one this process took.
+# mlock_release — keep what this process posted (the ledger, below), then delete the lock, only while it is
+# still the one this process took.
 mlock_release() {
   [ -n "$MLOCK_HELD" ] || return 0
+  [ -z "$MLOCK_POSTED" ] || mledger_write "$MLOCK_HELD"
   $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/$MLOCK_HELD:$MLOCK_SHA" origin ":refs/jsw/lock/$MLOCK_HELD" 2>/dev/null \
     || printf 'repos: the lock on %s was no longer ours to release\n' "$MLOCK_HELD" >&2
-  MLOCK_HELD="" MLOCK_SHA=""
+  MLOCK_HELD="" MLOCK_SHA="" MLOCK_POSTED=""
+}
+
+# The ledger (stories-spec.md §10, reads after writes): refs/jsw/posted/<name> on the root's origin, a commit (the
+# empty tree, no parent) whose message lists the commit statuses posted under that lock, the last MLEDGER_KEEP of
+# them, one `posted=<sha> <context> <id> <createdAt>` line each. GitHub can answer the old status right after a write;
+# collect fetches the ledger with the root's one fetch, and decide reads a head whose posted status isn't visible yet
+# (none, or an older createdAt) as unknown: read again, never acted on.
+MLOCK_POSTED="" MLEDGER_KEEP=50
+mlock_posted() { MLOCK_POSTED="${MLOCK_POSTED}posted=$*
+"; }
+
+# mledger_write <name> — the old ledger's lines and this process's, pushed over the old ledger (or none). A failure
+# is said on stderr and changes nothing else: the statuses are posted; only a stale read can't be told from none.
+mledger_write() {
+  local ref="refs/jsw/posted/$1" old lines c
+  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null | awk '{ print $1; exit }')
+  lines=""
+  if [ -n "$old" ] && $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>/dev/null; then
+    lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null | grep '^posted=')
+  fi
+  lines=$(printf '%s\n%s' "$lines" "$MLOCK_POSTED" | grep '^posted=' | tail -n "$MLEDGER_KEEP")
+  c=$(printf 'jsw posted %s\n\n%s\n' "$1" "$lines" | git -C "$ROOT" commit-tree "$(git -C "$ROOT" mktree </dev/null)" 2>/dev/null) \
+    && $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>/dev/null \
+    || printf 'repos: what this run posted could not be kept in %s: a read right after it may not tell a stale answer from none\n' "$ref" >&2
 }
 
 # lease_file <worktree> — its jsw-lease, in the worktree's own git dir.
