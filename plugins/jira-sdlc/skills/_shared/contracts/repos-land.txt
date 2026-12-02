@@ -22,12 +22,16 @@
 # it in member pointers only, every pointer containing the second parent's (none left behind the base: no rollback);
 # each pointer it moves against its first parent moves forward to the merge commit of a PR of KEY merged into that
 # member's base for the set (the story's branch when --base is one, else the member's own base) and still on it
-# (GitHub's word: the commit's PRs), or (two parents) to the base's own pointer. The subject names the key only: the
-# PRs decide. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
-# first commit down its first parents that isn't a lander commit: what a review must cover; base when that commit is on
-# origin/<--base, default DEFAULT_BASE_BRANCH: nothing of the root's own; - when it isn't one), then `repo gitlink pr
-# result` per pointer of each lander commit in the chain, then check= (lander: …, or not-lander: why). Exit 0 a lander
-# commit, 1 not one, 4 unknown (check=unknown: …).
+# (GitHub's word: the PR the commit's body names for the pointer, `(<member>#<n>, merged)`, read by number, consistent
+# the moment it merges; for a commit naming none, GitHub's commit-to-PR index finds the number, JSW-102), or (two
+# parents) to the base's own pointer. The subject names the key only: the PRs decide. Lines: commit, record (the
+# jsw/land status on it: landed, invalid, none), covers (the first commit down its first parents that isn't a lander
+# commit: what a review must cover; base when that commit is on origin/<--base, default DEFAULT_BASE_BRANCH: nothing of
+# the root's own; - when it isn't one, or unknown), then `repo gitlink pr result` per pointer of each lander commit in
+# the chain, then check= (lander: …, not-lander: why, or unknown: why). Exit 0 a lander commit, 1 not one (only on a
+# complete read: a PR that isn't merged, or merged as another commit, or isn't KEY's or its base's), 4 unknown
+# (check=unknown: a read that failed, or one GitHub hasn't filled yet: the commit names no PR and the index has none
+# yet. Read again: a reader retries an unknown for a while, never takes it for not-lander).
 
 === landed
 result=landed
@@ -127,3 +131,12 @@ covers=-
 repo	gitlink	pr	result
 check=not-lander: its subject isn't '<KEY>: land <members>'
 exit=1
+
+=== check-unknown
+commit=2f0eb1de3c100ada0ad79416816fd84b37d1a5ff
+record=none
+covers=-
+repo	gitlink	pr	result
+app	cd55915e06d6	-	unknown: the commit names no PR, and GitHub's commit-to-PR index has none yet
+check=unknown: app cd55915e06d6: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again
+exit=4

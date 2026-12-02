@@ -6,7 +6,10 @@ Three entry points, one state directory ($FAKE_STATE):
   machine_fakes.py gh <gh arguments…>     what `gh` answers: `api graphql -f query=…` (the machine's one query per
                                           repo, and one commit's record with its creator: `object(oid:)`), `api
                                           repos/<slug>/commits/<sha>/status` (GitHub's combined status: no creator,
-                                          as GitHub answers it), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
+                                          as GitHub answers it), `api repos/<slug>/commits/<sha>/pulls` (the
+                                          commit-to-PR index: [] while the repo's `index_lag` switch is on, as GitHub
+                                          answers right after a merge), `api repos/<slug>/pulls/<n>` (one PR by
+                                          number, consistent at once), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
                                           repos/<slug>/statuses/<sha> -f …` (record review's post: the status as
                                           GitHub answers it, kept hidden from reads while the repo's `stale`
                                           switch is on, as GitHub can answer the old one right after a write);
@@ -180,10 +183,28 @@ def gh_main(args):
                 {"context": s["context"], "state": s["state"], "description": s["description"],
                  "created_at": s.get("created", ""), "updated_at": s.get("created", ""), "id": s.get("id", 0)}
                 for s in reversed(list(newest.values()))]}))
+        elif repo.get("index_lag"):   # GitHub fills its commit-to-PR index asynchronously: [] right after a merge (JSW-102)
+            print("[]")
         else:
             print(json.dumps([{"number": p["number"], "merge_commit_sha": p.get("merge_oid"), "merged_at": "2026-12-02T00:00:00Z",
                                "head": {"ref": p["head"]}, "base": {"ref": p["base"]}}
                               for p in repo["prs"] if p.get("merge_oid") == sha and p["state"] == "MERGED"]))
+        return 0
+    m = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls/(\d+)", args[1] if len(args) > 1 and args[0] == "api" else "")
+    if m:   # one PR by number (land --check, JSW-102): its own record, consistent the moment it merges
+        slug, n = m.group(1), int(m.group(2))
+        log(f"gh {slug} pull")
+        repo = gh_state()["repos"].get(slug)
+        p = next((p for p in (repo or {}).get("prs", []) if p["number"] == n), None)
+        if p is None:
+            print('{"message":"Not Found","status":"404"}')
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        merged = p["state"] == "MERGED"
+        print(json.dumps({"number": n, "state": "open" if p["state"] == "OPEN" else "closed",
+                          "merged_at": "2026-12-02T00:00:00Z" if merged else None,
+                          "merge_commit_sha": p.get("merge_oid") if merged else "e" * 40,   # an open PR's: a test merge
+                          "head": {"ref": p["head"]}, "base": {"ref": p["base"]}}))
         return 0
     if args[:2] == ["pr", "create"]:   # pr create -R <slug> --base <b> --head <h> --title <t> --body-file <f>
         opt = {args[i]: args[i + 1] for i in range(2, len(args) - 1) if args[i].startswith("-")}
@@ -386,7 +407,7 @@ def ctl(args):
             for rows in st["statuses"].values():
                 for r in rows:
                     r.pop("hidden", None)
-        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref, stale
+        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref, stale, index_lag
             if a[2]:
                 st["repos"][a[0]][a[1]] = a[2]
             else:
