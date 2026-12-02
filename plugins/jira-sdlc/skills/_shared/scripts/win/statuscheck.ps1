@@ -230,6 +230,27 @@ if ($OS -eq 'windows') {
     Add-Row platform INFO "os=$OS$OsForced — POSIX path: skills run the bash scripts in _shared/scripts/posix/"
 }
 
+# --- the story machine's requirements (stories-spec.md §13), as statuscheck.sh ---------------
+if ($OS -eq 'windows') {
+    Add-Row git_version INFO 'not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)'
+    Add-Row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
+} else {
+    $gitV = ''
+    try { $gitV = ((& git version 2>$null) -split ' ')[2] } catch { }
+    $gm = [regex]::Match([string]$gitV, '^(\d+)\.(\d+)')
+    $gitOk = $gm.Success -and (([int]$gm.Groups[1].Value -gt 2) -or ([int]$gm.Groups[1].Value -eq 2 -and [int]$gm.Groups[2].Value -ge 38))
+    if ($gitOk) { Add-Row git_version OK "git $gitV (2.38 or later: merge-tree --write-tree, for conflicts and the story machine)" }
+    else {
+        $gv = if ($gitV) { $gitV } else { 'unknown' }
+        Add-Row git_version WARN "git $gv is older than 2.38: repos.sh conflicts, gate's conflict check and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
+    }
+    if (Get-Command jq -ErrorAction SilentlyContinue) {
+        Add-Row jq OK "$((& jq --version 2>$null)) (jira.sh, repos.sh and the story machine parse JSON with it)"
+    } else {
+        Add-Row jq FAIL 'jq is not installed: jira.sh, repos.sh and the story machine parse JSON with it' "install jq (https://jqlang.org), then $Rerun."
+    }
+}
+
 # --- project config ----------------------------------------------------------
 # Both settings files live in <repo-root>/.jst/ — the only location read.
 $CfgRoot = if ($WtRoot) { $WtRoot } else { (Get-Location).Path }
