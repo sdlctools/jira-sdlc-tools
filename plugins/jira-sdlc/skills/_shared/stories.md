@@ -7,6 +7,13 @@ mode: a multistep plan is a story without edges.
 
 The target design is [stories-spec.md](stories-spec.md); until its build deletes `plan`, `gate` and `cut`, this file stays authoritative for them.
 
+**The machine, beside them** (JSW-86, the spec's step 2): `repos.sh next <KEY> --role <r>` prints any issue's state
+and next action as fields (`state=`, `action=`, `who=`, `code=`; exit 3 blocked, 5 stopped, 4 unknown),
+`repos.sh story <STORY> --role <r>` a story's features, waits and findings, and `repos.sh advance <KEY> --role <r>`
+performs, under the story's lock, the script's due actions built so far (cut the story's branch, a ready feature, the
+story's QA worktree). The skills move onto them in the build's later steps; until then they keep the commands below.
+`contracts/repos-next.txt` and `repos-story.txt` are their formats; `machine/` under the scripts holds them.
+
 ## What a story is
 
 - **A Jira `Story`** (the container) whose **features are its `Subtask`s**. A

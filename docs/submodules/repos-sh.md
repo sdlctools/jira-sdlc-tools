@@ -15,6 +15,8 @@ project: it resolves the project root itself, including from inside a member. It
 bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>] [--check]
                      [--add <paths>] [--title <t>] [--body-file <f>] [--against <branch>…]
 bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
+bash repos.sh next|story|advance <KEY> --role <role>
+bash repos.sh lease take|clear|show [--holder <h>]
 ```
 
 `--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to
@@ -47,6 +49,10 @@ need nothing else to work on it.
 | `plan <STORY> --role <r>` | `story=`, `branch=`, then `<KEY> <state> <reason>` per feature in dependency order, then the story's own line ([below](#plan-and-cut)) | 0; 1 + `error=` for a feature's key; 4 when a line is `unknown` (or `error=` when Jira can't read the story) |
 | `cut <KEY> --role <r> [--add <paths>]` | `cut=`, `branch=`, `base=`, `worktree=`, `members=` — a ready feature's branch and worktree, a story's branch, or the story's worktree once every feature merged ([below](#plan-and-cut)) | 0; 1 + `error=` when refused |
 
+| `next <KEY> --role <r>` | the story machine (JSW-86): one issue's state and next action as key=value fields, then TSV `repo slug pr state base head review ci` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt)). POSIX only | 0; 3 blocked; 5 stopped; 4 unknown; 1 + `error=` |
+| `story <STORY> --role <r>` | a story, its waits (`waiting=`), open findings (`finding=`), then TSV `key kind state action who code by reason` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-story.txt)) | 0; 4 unknown; 1 + `error=` |
+| `advance <KEY> --role <r>` | `did=` per action taken under the story's lock (`refs/jsw/lock/<STORY>` on origin), `remains=` per action left, `state=` | 0; 4 unknown (nothing written); 1 + `error=` (locked, or refused) |
+| `lease take\|clear\|show [--holder <h>]` | a run's lease on the worktree it works in (`jsw-lease` in the worktree's git dir); `advance` never acts in a leased one | 0; 1 + `error=` when another run holds it |
 Usage errors print to stderr only, and exit 2.
 
 ### `gate` phases

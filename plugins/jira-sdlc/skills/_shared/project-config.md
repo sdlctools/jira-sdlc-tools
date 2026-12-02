@@ -177,6 +177,18 @@ without it halts rather than running half-configured.
 | `<JST_CREDENTIALS>` | The name of the machine's **credential profile** this project runs on (*Credentials* below). It names no secret, so it is tracked; `jira-sdlc-tools.local.env` may override it. Unset: the project's own credentials, else the machine default profile. | `sdlctools` |
 | `<JST_MEMBERS>` | For a project that holds its repos as **git submodules** of a parent repo: the submodule paths that take part in issues, space-separated, as `git submodule status` prints them (not the `.gitmodules` section names). Unset or empty means a single-repo project, exactly as before, even when the repo has submodules. Every unlisted submodule (a vendored library, say) stays pinned and never gets an issue branch. Listing members explicitly, rather than taking every submodule, is deliberate: a missing setting can't change how an existing project behaves. `repos.sh` reads it, and statuscheck's `repo_strategy` row shows the result on every run — FAIL when a listed path isn't a top-level submodule — with one `member_repo[<path>]` row per member. An issue is done when its workspace **landing PR** merges, not its first member PR: scope any merge → Done automation (GitHub for Jira, a Jira rule) to the parent repo. Design: https://kantorv.github.io/jira-sdlc-tools/docs/submodules | `threejs-skeleton threejs-skeleton-server` |
 
+**The story machine's keys** (`repos.sh next`, `story`, `advance`; `stories-spec.md` §10, §12), all optional, in the
+same file (a local env may override each, as any plain key):
+
+| Token | What it is | Default |
+| -- | -- | -- |
+| `<JST_QA>` | Story QA: `off` (none), `reported` (runs, shown at Land, a failure doesn't hold), `required` (must pass before Land, or the user's recorded override) | `reported` |
+| `<JST_STORY_QA_ROUNDS>` | failed QA rounds before nothing more is automatic (the story reads `stopped code=qa-rounds`) | `3` |
+| `<JST_CI_REQUIRED>` | the CI every PR into `DEFAULT_BASE_BRANCH` must pass: space-separated `<repo>:<workflow file or name>` items (`.` or a bare workflow is the root's), e.g. `.:validator.yml jira-sdlc-web:ci.yml`. A listed workflow with no run yet is pending; empty is no CI gate | empty |
+| `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch | empty |
+| `<JST_LOCK_TTL>` | seconds after which a story's lock (`refs/jsw/lock/<STORY>` on origin) is stale, taken over and reported | `600` |
+| `<JST_LEASE_TTL>` | seconds after which a run's worktree lease (`repos.sh lease`) is stale | `21600` |
+
 ## Required (in `.jst/jira-sdlc-tools.local.env`)
 
 | Token | What it is | Example |
