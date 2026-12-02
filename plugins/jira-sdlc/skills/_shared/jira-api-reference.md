@@ -875,20 +875,24 @@ jsw [--url URL] <command>
   lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only, 8,000 characters at most
   lead brief [--of ID] [--version N] [--text]
                                              GET agent/lead/<id>/brief/ (?version=N): a lead's brief alone, never the recap
-  job kinds                                  GET jobs/kinds/ {kinds, seats, agent_roles, drives, contract}
+  job kinds                                  GET jobs/kinds/ {kinds, seats, agent_roles, drives, environments, tools, contract}
   job start (--kind NAME | --prompt-file F) [--args T] [--title T] [--drive fresh|continue|terminal] [--team NAME]
-                                             POST projects/<slug>/jobs/ {kind | prompt, args?, title?, drive?, team?, cwd?}
+            [--environment main|worktree|instance] [--tools shell,web,write]
+                                             POST projects/<slug>/jobs/ {kind | prompt, args?, title?, drive?, team?, cwd?,
+                                             environment?, tools?}
   job list · job show [JOB]                  GET projects/<slug>/jobs/ · GET jobs/JOB/
-  job plan [JOB] --propose FILE              POST jobs/JOB/plan/ {nodes}
+  job plan [JOB] --propose FILE|-            POST jobs/JOB/plan/ {nodes}
   job plan [JOB] --run [--edits FILE]        POST jobs/JOB/plan/run/ {edits}
   job plan [JOB] --revise --note TEXT        POST jobs/JOB/plan/revise/ {note}
-  job agent start [JOB] --node ID [--brief-file F]
+  job agent start [JOB] --node ID [--brief-file F|-]
                                              POST jobs/JOB/agents/ {node, brief?}
-  job report [JOB] FILE                      POST jobs/JOB/report/ {path, text}
+  job report [JOB] FILE|-                    POST jobs/JOB/report/ {text, path?} ('-': the text from stdin, no path)
   job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
                                              the long-poll on the job's own events, GET events/?subject=Job:JOB&wait=
   job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
+  job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment; the
+                                             user's, or the lead's under its away Wipe box or a wipe grant)
 ```
 
 - **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
@@ -987,15 +991,52 @@ jsw [--url URL] <command>
 - **Jobs** (JSW-62): work for the system itself (an architecture review, an
   investigation, an audit) as a project's job: a skill or a prompt, a manager and
   its agents, every one an app run. The manager holds the skill's judgment in steps: **plan**
-  (`job plan --propose FILE`, a JSON list of nodes `{id, title, size, brief, role}`:
+  (`job plan --propose -`, a JSON list of nodes `{id, title, size, brief, role}`:
   `role` is the team seat its agent takes, `reviewer` by default, `brief` all it sees),
   then the user shapes the plan on the app's plan card (merge, drop, add, or revise
   with a note) and runs it; **start** (`job agent start --node ID` once per node,
-  `--brief-file` to rewrite a merged or added node's brief; never sub-agents of its
-  own); then, once every agent ended, **report** (`job report FILE`, a file in the
-  project's notes folder, `backlog/` until the file store). Agents are read-only
-  runs in the project's main checkout; their final message is their output
+  `--brief-file -` to rewrite a merged or added node's brief; never sub-agents of its
+  own); then, once every agent ended, **report** (`job report -`, the report's text,
+  kept by the app; a terminal job's conversation may hand `job report FILE`, a file in
+  the project's notes folder, instead). An agent's final message is its output
   (`job show` lists each node's run, `run show RUN` its report).
+
+  - **Where it runs, and with what** (JSW-101): a job's **environment** is chosen at
+    its start (`--environment`, else its kind's default): `main`, the project's main
+    checkout, notes-only; `worktree`, a dedicated worktree made at the start (branch
+    `job/<id>`); `instance`, that worktree with its own running instance of the
+    stack. The step mover starts nothing until it is made; a make that fails stops
+    the job (`job retry` makes it again). As the job ends it is released once (an
+    instance is stopped, the worktree kept). `job show`'s `environment` says where
+    and in what state (`making`, `ready`, `failed`, `released`, `wiped`).
+
+    **Wipe** (`job wipe`, or the job page) is the user's; the lead's only when the
+    user said so, under its away mode's Wipe box or the user's `wipe` grant on the
+    project; never another agent's or a job's run's (`5`). It is refused while the
+    job runs, and fails, removing nothing, while the worktree holds uncommitted work
+    or a commit on no remote (`repos.sh remove-check`, as an issue's worktree).
+
+    The **manager** is the same everywhere: `Read`, `Grep`, `Glob`, `jsw` and
+    AskUserQuestion, and no other built-in tool is offered (`--tools`); any other
+    call is refused by the app without a card. The app allows `jsw` only as
+    `bash <the plugin's jsw.sh> <verb> …` by that absolute path, for the manager's
+    verbs (`job show|plan|agent|report|wait`, `run show`, `backlog add`), with plain
+    words and quoted strings (no `$`, backslash, backtick or `#`), no option before
+    the verb and no `--url` (and `jsw.sh` refuses `--url` to another host while
+    `JSW_TOKEN` is set), every file operand `-` (`--propose`, `--edits`,
+    `--brief-file`, `--what-file`, `--why-file` and `job report`'s FILE: a path would
+    carry any file it can read into the app), fed at most one `<<'EOF'` … `EOF`:
+    that is how it hands the plan, a brief, an item's text and the report. What the app can't see: Claude Code's own
+    read-only commands (`ls`, `cat`, `git log`) run without asking it, and so would a
+    `permissions.allow` rule in a Claude Code settings file.
+
+    **Agents** get `Read`, `Grep`, `Glob` (and the project's `WebFetch`, `WebSearch`
+    and `Skill` rules); in a dedicated environment, the extended boxes ticked at the
+    start (`--tools`, none by default) add: `shell`, Claude Code's read-only
+    commands (any other is a card); `web`, `WebFetch` and `WebSearch`; `write`,
+    `Write`, `Edit` and `Bash`. Monitor runs commands: no agent gets it. A run given
+    `write` takes its environment's one checkout slot, so two never write there at
+    once. `--tools` in the main checkout is refused (`5`).
 
   - **What it runs** (JSW-63): a job starts from a **kind** (`--kind NAME`) or a
     **prompt** (`--prompt-file F`, `-` for stdin). A kind is a skill the user added
