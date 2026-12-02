@@ -135,7 +135,7 @@ never say "final update" before it has.
   ```
   Every member PR is merged. Moving the workspace's member pointers is the lander's (repos.sh next: landing, land, script), never this skill's: no review is due until then. <repos.sh next's reason line>
   ```
-- **R-COMPLETE** — the landing PR is merged (detected by the phase check). Title: `Fully complete — landing PR merged`. Next step:
+- **R-COMPLETE** — the landing PR is merged: the lander's pointers are on the base (detected by the phase check). Title: `Fully complete — landing PR merged`. Next step:
   ```
   Landing PR #<n>: ✅ merged into <BASE_BRANCH>, so every member's change is in the workspace. No re-run needed — for a feature, the ### Story section says what comes next.
   The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack and the worktree ran an instance, run its `.jst/teardown.sh` first (it stops and removes the instance; removing the worktree alone leaves its containers and ports behind). Then `git worktree remove` it (with `--force` when it holds member repos).

@@ -81,10 +81,11 @@ _shared/scripts/posix/repos.sh  → strategies/single.sh      today's behaviour
 - **Members commit and push on the issue branch.** The workspace gets commits during the work only for its own files.
   It never moves a gitlink before landing.
 - **`push.recurseSubmodules=check`** makes git refuse a workspace push that points at a member commit no remote has.
-- **One PR per member with commits; none for the workspace before landing.** Its own commits ride the landing PR. Every
+- **One PR per repo with commits, the workspace's included** (JSW-88). The workspace's own PR is part of the set,
+  reviewed with it, and merges last: the lander puts the members' pointers on it, and it becomes the landing PR. Every
   PR's body carries a marked **PR set** section, kept current by `open-prs`. When no member takes part (no
   commits ahead of its base, no PR on the branch: a workspace-only issue, or members in scope that stayed empty) there
-  is nothing to land, so the workspace gets its own PR, as a single repo does.
+  is nothing to land, and the workspace's PR is the only one, as a single repo's.
 
 ### Landing, and why squash merges matter
 
@@ -94,10 +95,14 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 - **The workspace's gitlinks only ever point at commits on each member's base**, never at issue-branch commits. This
   makes the squash problem impossible, whatever merge method the members use.
-- **Landing** (`land`): for each member PR, take its merge commit, check it's on `origin/<base>`, move the gitlink
-  there, commit, push, and open the landing PR. Everything is checked before anything changes.
-- **The reviewer's gate on the landing PR** (`land --check`): every gitlink is on its member's base, and
-  `.gitmodules` is unchanged.
+- **The lander** (`repos.sh land <KEY>`, JSW-88): once every member PR has merged, it moves each pointer to its PR's
+  merge commit, in plumbing (no worktree), as one commit on the workspace's issue branch, posts `jsw/land` on it, and
+  opens the landing PR (the workspace's own, when it has one). Behind its base with a pointer another landing moved, it
+  merges the base in, each pointer the commit that contains both. One landing at a time per project; a push refused
+  means read again and land again. No reviewer run lands (JSW-87).
+- **The rule** (`land --check --commit <sha>`): a lander commit moves nothing but member pointers, each forward to
+  the merge commit of one of its key's merged PRs (or, merging the base in, to the base's pointer). That's why it
+  needs no review, and why a landing PR's merge is covered by the review of the commit under it.
 - **Done is the landing PR's merge**, which is why merge → Done automation must be scoped to the workspace repo.
 - **A squash-merged branch is still safe to remove**: `remove-check` accepts a commit on no remote when it's the head
   of a merged PR, or an ancestor of that head.
@@ -144,7 +149,9 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 - the project-root rule from 11 locations
 - the single-repo regression against the base commit
-- every `repos.sh` verb, against a fake `gh` and real local git (including a real squash merge then `land`)
+- every `repos.sh` verb, against a fake `gh` and real local git; the lander's scenarios (a crash finished by
+  `advance`, half merged, two landings on one pointer, a refused push, `land --check`) in `scripts/check-machine.sh`,
+  against stateful fakes of GitHub and Jira
 - the healthcheck rows
 
 `scripts/check-ensure-local-env.sh --ports` covers credentials never landing in a member.

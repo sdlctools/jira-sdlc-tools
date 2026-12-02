@@ -56,7 +56,7 @@ re-derive it from Jira links yourself.
 | `ready` | no branch yet, nothing in its way | `repos.sh cut <FEATURE>` |
 | `in-progress` | a branch, no PR into the story's branch (or one off it: the reason says) | the executor, in its worktree |
 | `in-review` | a PR open | the reviewer, in the feature's worktree |
-| `approved` | the reviewer's last verdict APPROVED, PR still open — or member PRs merged with the workspace pointer still to land | the user merges; the reviewer lands |
+| `approved` | the reviewer's last verdict APPROVED, PR still open — or member PRs merged with the workspace pointer still to land | the user merges; the lander lands the pointers (`repos.sh land <FEATURE>`, run by the app's landing queue or `repos.sh advance`), then the landing PR merges |
 | `merged` | in the story's branch (its root PR, or with members its landing PR) | its dependents become `ready` |
 | `unknown` | Jira or gh couldn't say (exit 4) | say so; never read it as none |
 
@@ -160,9 +160,10 @@ app's, under its grant). When the feature's phase is `merged`, also:
 
 - `qa` → the story's PRs don't exist yet: open them with
   `repos.sh open-prs --title "<STORY-KEY>: <summary>" --body-file <file> --base <BASE_BRANCH>` (a single repo gets one PR; with members, each member
-  with commits gets one, and the workspace's pointers ride the landing PR, as for
-  a single issue). The body links the story and lists its features. Then go on
-  as `landing`.
+  with commits gets one, and so does the root, whose story branch carries the
+  features' landings: its PR is the story's landing PR, merged last, after the
+  lander has put the members' pointers on it, as for a single issue). The body
+  links the story and lists its features. Then go on as `landing`.
 
 - `landing`, `merged` → the single-step track on the story's branch, against its
   base. The review is of the whole: integration across the features, anything
