@@ -23,8 +23,20 @@ def kindof: if (.summary | startswith("Refresh: ")) then "refresh"
 
 # A record counts only when its context and version are known, its state agrees with its text and the bot
 # posted it (§10); anything else is invalid (stopped code=record-invalid).
+# A lander commit's moves are the merge commits of its key's PRs in each member (or, merging the base in, the base's
+# own pointer): collect read its shape (machine/land.sh land_shape), this checks the pointers against the PRs.
+def lander_moves_ok($F; $c):
+  ($c.key // "") != ""
+  and ([($c.moves // {}) | to_entries[] | .key as $m | .value as $s
+        | ((($c.base // []) | index($m)) != null)
+          or ([$F.repos[] | select(.repo == $m and .ok) | .prs[]
+               | select(.state == "MERGED" and .merge_oid == $s and .key == $c.key and (.cross | not))] | length > 0)] | all);
+# A PR whose head is a chain of lander commits is covered by the review of the commit under them (invariant 4), or
+# needs none when that commit is on its base already (no work of the root's own).
 def review_of($r; $p):   # contract: record-review (contracts/record-review.txt): its shape, read here
-  if $p.review == null then "none"
+  if $p.lander != null and ($p.lander_ok | not) then "invalid"
+  elif $p.lander != null and $p.lander.base then "success"
+  elif $p.review == null then "none"
   elif ($p.review.creator == $r.viewer and $r.viewer != "")
        and ($p.review.description | test("^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$"))
        and (($p.review.state == "success" and ($p.review.description | startswith("v1 approved")))
@@ -41,7 +53,8 @@ def qa_of($r):
   then $r.story_qa.state else "invalid" end;
 def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+) ·") | .n | tonumber) // 0;
 
-. as $F
+(. as $F0 | .repos |= map(.prs |= map(if .lander != null
+   then . + {lander_ok: ([.lander.chain[] | lander_moves_ok($F0; .)] | all)} else . end))) as $F
 | ($F.jira.issues | map({(.key): .}) | add // {}) as $I
 | ([$F.repos[] | select(.role == "root")] | first) as $ROOT
 | ($ROOT.story_branch // null) as $SB
@@ -105,11 +118,15 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
       else null end;
 
   # unit($k; $kind; $done; $summary) — the layer-1 answer for key $k, before blocked (layer 2 adds it).
+  # With members, the set is every member that takes part plus the root when it does (its own commits get their own
+  # PR, which merges last: item 168). The member PRs merge first, then the lander moves the workspace's pointers
+  # straight onto the root's base (landing), then the root's PR merges (merging) — one merge decision for the set.
   def unit($k; $kind; $done; $summary):
     [$F.repos[] | select(.ok) | view(.; $k)] as $V
     | ($V | map(select(.r.role == "member" and .part))) as $mparts
-    | (if ($mparts | length) > 0 then $mparts else [$V[] | select(.r.role == "root")] end) as $P
     | ([$V[] | select(.r.role == "root")] | first) as $RV
+    | (if ($mparts | length) > 0 then $mparts + (if ($RV != null and $RV.part) then [$RV] else [] end)
+       else [$V[] | select(.r.role == "root")] end) as $P
     | ([$V[] | select(.has_branch) | .branch.name] | first) as $branch
     | ([$V[] | vunknown | select(. != null)] | first) as $unk
     | ([$V[] | vstop | select(. != null)] | first) as $stop
@@ -117,9 +134,18 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
     | ([$P[] | select(.eff.state == "MERGED")]) as $merged
     | ([$P[] | select(.eff == null and .part)]) as $bare
     | ([$P[] | .eff | select(. != null)] | length) as $withpr
-    | (if ($mparts | length) > 0 then
-         ([$mparts[] | .eff.landed] | all(. == "yes")) and (($RV.open // []) | length == 0)
-       else true end) as $landed
+    | ([$mparts[] | select(.eff.state == "MERGED")]) as $mmerged
+    # landed: every merged member PR's merge commit is in the pointer the root's base records (collect's .landed)
+    | ([$mmerged[] | .eff.landed] | all(. == "yes")) as $landed
+    # staged: the lander has put them on the root's branch, the head of the landing PR that merges last
+    | ([$mmerged[] | .eff.staged // "no"] | all(. == "yes")) as $staged
+    | ([$mmerged[] | select(.eff.landed != "yes")
+        | {repo: .r.repo, slug: .r.slug, sha: .eff.merge_oid, pr: prlabel(.r; .eff), base: .eff.base}]) as $moves
+    | ([$open[] | select(.r.role == "root") | prlabel(.r; .eff)]) as $rootopen
+    | (if ($rootopen | length) > 0 then ", then merge \($rootopen[0]) last" else "" end) as $rootlast
+    # Two landing PRs moved one pointer (P16): the other merged first, so this one's branch now conflicts with its
+    # base by that pointer alone. GitHub can't merge it; the lander re-lands it (the base merged in).
+    | (($rootopen | length) > 0 and (($RV.branch.merge.result // "") == "gitlink")) as $reland
     | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED") | .branch
         | (if $kind == "refresh" then .vs_dev else .merge end) // {} ]) as $merges
     | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED")
@@ -130,20 +156,32 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
          {state: "ready", action: "cut", who: "script", reason: "nothing in its way: cut its branch"}
        elif $withpr == 0 then
          {state: "in-progress", action: "execute", who: "model", reason: "\($branch), no PR yet"}
+       # Every member PR merged, a pointer not on the landing PR's branch (nor on the base) yet: the lander's turn.
+       elif ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length)
+            and ((($landed | not) and (($staged | not) or ($rootopen | length) == 0)) or $reland) then
+         {state: "landing", action: "land", who: "script",
+          reason: ("every member PR merged (\($mparts | map(rlabel(.r)) | andjoin)): "
+                   + (if $reland and $staged then "another landing moved a pointer of \($rootopen[0]) on its base: the lander re-lands it (repos.sh land \($k))"
+                      elif $staged then "the pointers are on the root's branch, its landing PR to open (repos.sh land \($k))"
+                      else "the workspace's pointers to land (repos.sh land \($k))\($rootlast)" end))}
        elif ($bare | length) > 0 then
          {state: "stopped", code: "commits-no-pr",
           reason: "\($bare | map(rlabel(.r)) | andjoin) has commits and no PR, while \(([$P[] | select(.eff != null) | prlabel(.r; .eff)]) | andjoin) has one: open the missing PR (repos.sh open-prs)"}
-       elif ($merged | length) == ($P | length) then
-         (if $landed then
-            {state: "merged", reason: "merged, and reachable from origin/\($P[0].exp)"}
-          else
-            {state: "landing", action: "land", who: "script",
-             reason: "every member PR merged (\($mparts | map(rlabel(.r)) | andjoin)): the workspace's pointers to land"}
-          end)
+       elif ($merged | length) == ($P | length) and $landed then
+         {state: "merged", reason: "merged, and reachable from origin/\($P[0].exp)"}
        elif ($merged | length) > 0 then
          (if ([$open[] | review_of(.r; .eff)] | all(. == "success")) then
-            {state: "merging", action: "merge", who: "user",
-             reason: "\($merged | map(prlabel(.r; .eff)) | andjoin) merged: merge \($open | map(prlabel(.r; .eff)) | andjoin)"}
+            # The CI a gate waits for (D13): on the landing PR, the workspace's own checks of the pair it records.
+            ([$open[] | select(.eff.ci == "red") | prlabel(.r; .eff)]) as $red
+            | ([$open[] | select(.eff.ci == "pending") | prlabel(.r; .eff)]) as $pend
+            | {state: "merging", action: (if ($red | length) > 0 then "execute" else "merge" end),
+               who: (if ($red | length) > 0 then "model" else "user" end),
+               reason: ((if ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length)
+                         then "\($mmerged | map(prlabel(.r; .eff)) | andjoin) merged, their pointers on \($rootopen[0]): merge it last"
+                         else "\($merged | map(prlabel(.r; .eff)) | andjoin) merged: merge \([$open[] | select(.r.role == "member") | prlabel(.r; .eff)] | andjoin)"
+                              + (if $MEMBERS and ($mparts | length) > 0 then ", then land" else "" end) + $rootlast end)
+                        + (if ($red | length) > 0 then "; CI is red on \($red | andjoin): fix it first"
+                           elif ($pend | length) > 0 then "; CI pending on \($pend | andjoin): merge once it's green" else "" end))}
           else
             {state: "stopped", code: "half-merged",
              reason: "\($merged | map(prlabel(.r; .eff)) | andjoin) merged, \([$open[] | select(review_of(.r; .eff) != "success") | prlabel(.r; .eff)] | andjoin) open and its head moved since the approval"}
@@ -160,8 +198,10 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
                  {state: "in-progress", action: "execute", who: "model", reason: "approved, but CI is red on \($red | andjoin): fix it"}
                else
                  {state: "approved", action: "merge", who: "user",
-                  reason: ("a jsw/review success covers every head: merge \($open | map(prlabel(.r; .eff)) | andjoin)"
-                           + (if $MEMBERS and ($mparts | length) > 0 then ", then land" else "" end)
+                  reason: ("a jsw/review success covers every head: merge "
+                           + (if $MEMBERS and ($mparts | length) > 0
+                              then "\([$open[] | select(.r.role == "member") | prlabel(.r; .eff)] | andjoin), then land\($rootlast)"
+                              else "\($open | map(prlabel(.r; .eff)) | andjoin)" end)
                            + (if ($pend | length) > 0 then "; CI pending on \($pend | andjoin): merge once it's green" else "" end))}
                end
            else
@@ -170,9 +210,10 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
            end
        end) as $l1
     | ($l1 + {action: ($l1.action // "-"), who: ($l1.who // "-"), code: ($l1.code // "-")}) as $l1
-    # behind: the base has commits the branch lacks (in any repo); - with no branch, or once merged
+    # behind: the base has commits the branch lacks (in any repo whose PR hasn't merged); - with no branch, or once merged
     | (if $branch == null or $l1.state == "merged" then "-"
-       elif ([$V[] | select(.has_branch) | .branch.merge.result // ""] | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length) > 0
+       elif ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED") | .branch.merge.result // ""]
+             | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length) > 0
        then "yes" else "no" end) as $behind
     # precedence: unknown > stopped > (blocked: layer 2) > conflict > layer 1
     | (if $GLOBAL_UNKNOWN != null then {state: "unknown", action: "retry", who: "-", code: "-", reason: $GLOBAL_UNKNOWN}
@@ -189,6 +230,8 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
        else $l1 end) as $s
     | {key: $k, state: $s.state, action: $s.action, who: $s.who, code: ($s.code // "-"), from: ($s.from // "-"),
        reason: $s.reason, branch: $branch, done: $done,
+       # what the lander moves (machine/land.sh), onto the root's branch the member PRs merged into
+       moves: $moves, land_base: (if ($mmerged | length) > 0 then $mmerged[0].eff.base else null end),
        behind: (if ($s.state == "unknown" or $s.state == "landing" or $s.state == "merged") then "-" else $behind end),
        merged_labels: [$merged[] | prlabel(.r; .eff)],
        rows: [$F.repos[] as $r
@@ -248,7 +291,10 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
     | ([$F.comments.items[] | select(.first | test("^Finding dismissed: [0-9]+")) | .first | capture("^Finding dismissed: (?<id>[0-9]+)") | .id]) as $dismissed
     | [$F.comments.items[] | select((.first | startswith("Finding: ")) and (.id as $i | $dismissed | index($i)) == null)] as $findings
     | unit($S; "story"; $si.done; $si.summary) as $own
-    | ([$F.repos[] | select(.ok) | .foreign[]?]) as $foreign
+    # A lander commit is no foreign commit (invariant 2): collect read its shape (only member pointers moved forward,
+    # a key in its subject), and each pointer is the merge commit of that key's PR (lander_moves_ok).
+    | ([$F.repos[] | select(.ok) | .foreign[]? | (if type == "string" then {sha: .} else . end)
+        | select(lander_moves_ok($F; .) | not) | .sha]) as $foreign
     | ([$F.repos[] | select(.ok and .story_branch != null) | [.branches[] | select(.key == $S) | .merge.result // ""][]]) as $vsdev
     # layer 2, until the QA gate is passed
     | (if $GLOBAL_UNKNOWN != null then {state: "unknown", action: "retry", who: "-", code: "-", reason: $GLOBAL_UNKNOWN}
@@ -296,6 +342,7 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
           else $l2 end)
        else $l2 + {from: "-", branch: $SB, behind: (if $SB == null then "-" elif ($vsdev | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length) > 0 then "yes" else "no" end), rows: $own.rows} end) as $story
     | {story: $S, branch: $SB, layer: (if ($l2.gate // "") == "passed" then 1 else 2 end),
+       moves: ($own.moves // []), land_base: ($own.land_base // null),
        state: $story.state, action: ($story.action // "-"), who: ($story.who // "-"), code: ($story.code // "-"),
        from: ($story.from // "-"), reason: $story.reason, behind: ($story.behind // "-"), rows: $story.rows,
        done: $si.done, qa: $F.config.qa, round: $round, rounds: $F.config.rounds,
@@ -310,6 +357,7 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
   (if $F.kind == "story" then
      story_answer($F.key) as $a
      | {key: $F.key, kind: "story", story: "-", branch: ($a.branch // "-"), base: $F.config.base,
+        moves: (if $a.layer == 1 then $a.moves else [] end), land_base: (if $a.layer == 1 then $a.land_base else null end),
         state: $a.state, action: $a.action, who: $a.who, code: $a.code, from: $a.from, refresh: "at-gates",
         behind: $a.behind, blocked_by: "-", reason: $a.reason, rows: $a.rows,
         notice: (if $a.state == "merged" and ($a.done | not) then "ready-for-done" else "-" end), story_read: $a}
@@ -329,7 +377,7 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
                      then "\($u.reason) to merge into the story branch"
                      elif $u.state == "ready" then "\($u.reason): cut it from the story branch" else $u.reason end),
             rows: $u.rows, notice: (if $u.state == "merged" and ($u.done | not) then "ready-for-done" else "-" end),
-            story_read: $a}
+            moves: $u.moves, land_base: $u.land_base, story_read: $a}
        end
    elif $F.kind == "-" then
      {key: $F.key, kind: "-", story: "-", branch: "-", base: $F.config.base, state: "unknown", action: "retry", who: "-",
@@ -343,7 +391,8 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
         state: $u.state, action: $u.action, who: $u.who, code: $u.code, from: $u.from, refresh: "at-gates",
         behind: $u.behind, blocked_by: "-",
         reason: (if $u.state == "merged" and ($u.done | not) then "\($u.reason): ready for Done" else $u.reason end),
-        rows: $u.rows, notice: (if $u.state == "merged" and ($u.done | not) then "ready-for-done" else "-" end)}
+        rows: $u.rows, notice: (if $u.state == "merged" and ($u.done | not) then "ready-for-done" else "-" end),
+        moves: $u.moves, land_base: $u.land_base}
    end) as $A
   | ($A + {exit: (if $A.refused then 1 elif $A.state == "unknown" then 4 elif $A.state == "stopped" then 5
                   elif $A.state == "blocked" then 3 else 0 end)}) as $A

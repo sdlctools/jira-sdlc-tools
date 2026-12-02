@@ -41,7 +41,7 @@ trap 'rm -rf "$LAB"' EXIT
 
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/jira.sh $ROOT/scripts/check-machine.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh"
 for f in $MACHINE_SCRIPTS; do
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
   [ -z "$bad" ] && ok "${f#"$ROOT"/}: no bash-4 construct" || no "${f#"$ROOT"/}: $bad"
@@ -63,6 +63,8 @@ export HOME="$LAB/home"; mkdir -p "$HOME"
 export XDG_CONFIG_HOME="$LAB/xdg" XDG_CACHE_HOME="$LAB/cache"
 mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
 export GIT_CONFIG_NOSYSTEM=1
+# Fixed dates: every commit (a lander's included) is the same from run to run, so a contract case can show one.
+export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:00:00Z"
 
 # --- 2. decide, on its fixtures --------------------------------------------------------------------------------
 echo "2. decide: the fixtures (scripts/fixtures/machine/decide.json)"
@@ -119,10 +121,11 @@ mkworld() {
   done
   git clone -q git@github.com:acme/parent.git "$MAIN"
   mkdir -p "$MAIN/.jst"
-  printf 'PROJECT_KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nWORKTREES_DIR=%s\nJIRA_ACCOUNT_URL=example.atlassian.net\n' "$WT" > "$MAIN/.jst/jira-sdlc-tools.env"
+  # The scratch path goes into the local env only: the committed files (and so every commit) are the same each run.
+  printf 'PROJECT_KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
   [ $# -eq 0 ] || printf 'JST_MEMBERS=%s\n' "$*" >> "$MAIN/.jst/jira-sdlc-tools.env"
   printf 'jira-sdlc-tools.local.env\n' > "$MAIN/.jst/.gitignore"
-  printf '%b' "$CREDS" > "$MAIN/.jst/jira-sdlc-tools.local.env"
+  printf '%bWORKTREES_DIR=%s\n' "$CREDS" "$WT" > "$MAIN/.jst/jira-sdlc-tools.local.env"
   for m in "$@"; do git -C "$MAIN" submodule add -q -b development "git@github.com:acme/$m.git" "$m"; done
   git -C "$MAIN" add -A; git -C "$MAIN" commit -qm "the project"; git -C "$MAIN" push -q origin development
 }
@@ -159,6 +162,8 @@ pointer() {
   git -C "$d" update-index --cacheinfo "160000,$3,$2"; git -C "$d" commit -qm "land $2" >/dev/null; git -C "$d" push -q origin "$1"; rm -rf "$d"
 }
 tip() { git --git-dir "$R/$1.git" rev-parse "refs/heads/$2"; }
+# land_merge <KEY> — the lander (repos.sh land, JSW-88), then its landing PR merged, as the merge decision would.
+land_merge() { local o; o=$(rpo "$MAIN" land "$1" --role reviewer); ctl merge acme/parent "$(field "$o" pr | sed 's#.*/##')" >/dev/null; }
 reads() { : > "$FAKE_STATE/calls.log"; }   # reads; …; count <pattern> — the calls since
 count() { grep -c -- "$1" "$FAKE_STATE/calls.log" 2>/dev/null || true; }
 
@@ -196,8 +201,7 @@ is "advance: again — idempotent, nothing to cut" "$(printf '%s\n' "$out" | gre
 push_change app feature/XX-41-the-first README.md first >/dev/null
 ctl pr acme/app 12 feature/XX-41-the-first "$SB"
 M12=$(ctl merge acme/app 12)
-pointer feature/XX-41-the-first app "$M12"
-ctl pr acme/parent 21 feature/XX-41-the-first "$SB"; ctl merge acme/parent 21 >/dev/null
+land_merge XX-41
 contract_run repos-next feature-ready rpc "$MAIN" next XX-42 --role executor
 
 # XX-43 in review; a finding on the story; development moves.
@@ -226,21 +230,28 @@ out=$(rpo "$MAIN" next XX-43 --role executor)
 is "the conflict resolved by hand: back to in-review" "$(field "$out" state) $(field "$out" from)" "in-review -"
 
 # XX-5, a single issue across the root and app.
+# Its root's own work has its own PR (#4), in the set, merged last, after the lander (JSW-88, item 168).
 push_change parent feature/XX-5-the-fix .keep fix >/dev/null
 push_change app feature/XX-5-the-fix fix.txt fix >/dev/null
 H11=$(sha40 0123456789ab); ctl pr acme/app 11 feature/XX-5-the-fix development "$H11"; ctl run acme/app "$H11" ci.yml completed success
+ctl pr acme/parent 4 feature/XX-5-the-fix development
 contract_run repos-next single-in-review rpc "$MAIN" next XX-5 --role reviewer
 push_change app development dev.txt "moved again" >/dev/null
 ctl status "$H11" jsw/review success "v1 approved · reviewer · run app:412"
+ctl status "$(tip parent feature/XX-5-the-fix)" jsw/review success "v1 approved · reviewer · run app:412"
 contract_run repos-next single-approved rpc "$MAIN" next XX-5 --role reviewer
 ctl set acme/app errors "Something went wrong while executing your query."
 contract_run repos-next unknown rpc "$MAIN" next XX-5 --role reviewer
+contract_run repos-land unknown rpc "$MAIN" land XX-5 --role reviewer
 ctl set acme/app errors ""
+contract_run repos-land nothing rpc "$MAIN" land XX-5 --role reviewer
 M11=$(ctl merge acme/app 11)
 contract_run repos-next landing rpc "$MAIN" next XX-5 --role reviewer
-pointer feature/XX-5-the-fix app "$M11"
-H4=$(sha40 89abcdef0123); ctl pr acme/parent 4 feature/XX-5-the-fix development "$H4"
-ctl status "$H4" jsw/review success "v1 approved · reviewer · run app:413"; ctl merge acme/parent 4 >/dev/null
+contract_run repos-land landed rpc "$MAIN" land XX-5 --role reviewer
+L5=$(tip parent feature/XX-5-the-fix)
+contract_run repos-next merging rpc "$MAIN" next XX-5 --role reviewer
+contract_run repos-land check-lander rpc "$MAIN" land --check --commit "$L5"
+ctl merge acme/parent 4 >/dev/null
 contract_run repos-next merged rpc "$MAIN" next XX-5 --role reviewer
 contract_run repos-next not-an-issue rpc "$MAIN" next XX-404 --role reviewer
 contract_run repos-story not-a-story rpc "$MAIN" story XX-5 --role reviewer
@@ -248,8 +259,7 @@ contract_run repos-story not-a-story rpc "$MAIN" story XX-5 --role reviewer
 # The story waits: XX-42 Done with nothing merged, XX-44 re-linked to an issue outside the story.
 ctl jstatus XX-42 Done
 ctl merge acme/app 13 >/dev/null
-pointer feature/XX-43-the-other app "$(tip app "$SB")" "$SB"
-ctl pr acme/parent 23 feature/XX-43-the-other "$SB"; ctl merge acme/parent 23 >/dev/null
+land_merge XX-43   # XX-41's landing moved app's pointer on the story's branch too: the lander merges it in
 ctl issue XX-50 Task "Outside"; ctl links XX-44 XX-50
 ctl comment XX-40 10232 "Finding dismissed: 10231 the hint ships with XX-43"
 contract_run repos-story waiting rpc "$MAIN" story XX-40 --role reviewer
@@ -268,8 +278,10 @@ contract_run repos-story refresh-feature rpc "$MAIN" story XX-40 --role reviewer
 # The refresh feature resolved and merged; the story is current: QA, round 1 failed.
 resolve_merge app feature/XX-45-refresh-development-into-the-story development core/models.py "story and dev"
 ctl pr acme/app 14 feature/XX-45-refresh-development-into-the-story "$SB"; M14=$(ctl merge acme/app 14)
-pointer feature/XX-45-refresh-development-into-the-story app "$M14" development   # the root refreshed too
-ctl pr acme/parent 24 feature/XX-45-refresh-development-into-the-story "$SB"; ctl merge acme/parent 24 >/dev/null
+# Its executor refreshed the root too (development merged in, the pointer conflict resolved): the root's own PR.
+pointer feature/XX-45-refresh-development-into-the-story app "$(tip app feature/XX-45-refresh-development-into-the-story)" development
+ctl pr acme/parent 24 feature/XX-45-refresh-development-into-the-story "$SB"
+land_merge XX-45
 git -C "$MAIN" fetch -q origin; git -C "$MAIN" branch -q -f "$SB" "$(git -C "$MAIN" rev-list --max-parents=0 HEAD | head -1)"
 out=$(rp "$MAIN" advance XX-40 --role reviewer)
 is "advance: the story's worktree for QA, from origin's story branch, not the stale local one (the audit's third bug)" \
@@ -283,20 +295,19 @@ ctl issue XX-46 Subtask "Fixes: round 1" XX-40
 rpo "$MAIN" advance XX-40 --role assigner >/dev/null
 push_change app feature/XX-46-fixes-round-1 filter.txt kept >/dev/null
 ctl pr acme/app 15 feature/XX-46-fixes-round-1 "$SB"; M15=$(ctl merge acme/app 15)
-pointer feature/XX-46-fixes-round-1 app "$M15"
-ctl pr acme/parent 25 feature/XX-46-fixes-round-1 "$SB"; ctl merge acme/parent 25 >/dev/null
+land_merge XX-46
 ctl comment XX-40 10241 "Finding dismissed: 10240 fixed by XX-46"
 for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 2 · run app:416"; done
 H20=$(sha40 abcdef012345); ctl pr acme/app 20 "$SB" development "$H20"; ctl run acme/app "$H20" ci.yml completed success
+H30=$(sha40 3030303030ab); ctl pr acme/parent 30 "$SB" development "$H30"   # the root's story branch: its landings
 contract_run repos-story qa-passed rpc "$MAIN" story XX-40 --role reviewer
-ctl status "$H20" jsw/review success "v1 approved · reviewer · run app:417"
+ctl status "$H20" jsw/review success "v1 approved · reviewer · run app:417"; ctl status "$H30" jsw/review success "v1 approved · reviewer · run app:417"
 contract_run repos-next story-approved rpc "$MAIN" next XX-40 --role reviewer
 
 # --- a workspace with two members: half merged --------------------------------------------------------------------
 mkworld w2 app server
 ctl issue XX-5 Task "The fix"
 setenv JST_CI_REQUIRED "app:ci.yml server:ci.yml"
-push_change parent feature/XX-5-the-fix .keep fix >/dev/null
 push_change app feature/XX-5-the-fix fix.txt fix >/dev/null; push_change server feature/XX-5-the-fix fix.txt fix >/dev/null
 H11=$(sha40 0123456789ab); H7=$(sha40 fedcba987654)
 ctl pr acme/app 11 feature/XX-5-the-fix development "$H11"; ctl pr acme/server 7 feature/XX-5-the-fix development "$(sha40 77)"
@@ -416,7 +427,9 @@ rec_world() {
   local m="${2:-}"
   mkworld "$1" ${m:+"$m"}
   ctl issue XX-8 Task "Recorded"
-  push_change parent feature/XX-8-recorded work.txt w >/dev/null
+  # The root's branch: its own work in a single repo; with a member, none (the member's PR is the set).
+  if [ -n "$m" ]; then git --git-dir "$R/parent.git" branch feature/XX-8-recorded development
+  else push_change parent feature/XX-8-recorded work.txt w >/dev/null; fi
   W8="$WT/worktree-XX-8"
   git -C "$MAIN" fetch -q origin; git -C "$MAIN" worktree add -q "$W8" -b feature/XX-8-recorded origin/feature/XX-8-recorded 2>/dev/null
   cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$W8/.jst/"   # what ensure_local_env gives a worktree
@@ -495,6 +508,133 @@ for c in $(sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/record-review.txt");
   else no "contract record-review/$c: reads=$want, the machine reads $got"; st=FAIL; fi
   [ -n "${CONTRACT_LOG:-}" ] && printf 'record-review\t%s\t%s\n' "$c" "$st" >> "$CONTRACT_LOG"
 done
+
+# --- 5. the lander (JSW-88, stories-spec.md §13, invariants 2 and 4) ----------------------------------------------
+echo "5. the lander: a crash finished by advance, half merged, two landings on one pointer, a refused push, land --check"
+mkworld wl app server
+# mkset <KEY> <summary> <app PR> [<server PR>] — an issue's work in the members (none in the root: its branch at
+# development), each PR open and approved on its head.
+mkset() { local k="$1" b m n; b="feature/$1-$(printf '%s' "$2" | tr 'A-Z ' 'a-z-')"
+  ctl issue "$k" Task "$2"; git --git-dir "$R/parent.git" branch "$b" development
+  for m in app server; do
+    n=$3; [ "$m" = server ] && n=${4:-}; [ -n "$n" ] || continue
+    push_change "$m" "$b" "$k.txt" "$k" >/dev/null; ctl pr "acme/$m" "$n" "$b" development
+    ctl status "$(tip "$m" "$b")" jsw/review success "v1 approved · reviewer · run app:501"
+  done; }
+lab() { rp "$MAIN" land "$1" --role reviewer; }
+landpr() { python3 -c "import json,sys; st=json.load(open('$FAKE_STATE/gh.json')); print(max(p['number'] for p in st['repos']['acme/parent']['prs'] if p['head'].startswith('feature/$1-')))"; }
+mkset XX-9 "Both members" 61 62; B9=feature/XX-9-both-members
+is "two members, both approved: merge them, then land" "$(nx XX-9)" "approved merge user"
+M61=$(ctl merge acme/app 61)
+is "  …one merged, the other still covered: merging" "$(nx XX-9)" "merging merge user"
+M62=$(ctl merge acme/server 62)
+# A crash right after the last member merge: nothing moved the pointers. The next advance finishes it.
+is "  …both merged, the pointers nowhere: landing, the lander's" "$(nx XX-9)" "landing land script"
+out=$(rp "$MAIN" advance XX-9 --role reviewer)
+LC=$(tip parent "$B9")
+is "advance finishes it: the lander lands, then reads merging" "$(printf '%s\n' "$out" | grep '^did=land' | sed 's/ pr=.*//'; printf '%s\n' "$out" | grep '^state=')" \
+  "did=land XX-9 ${LC:0:12} on $B9 members=app,server
+state=merging"
+is "  …one commit on the root's branch, on the base's tip, nothing but the two pointers" \
+  "$(git --git-dir "$R/parent.git" rev-parse "$LC^1") $(git --git-dir "$R/parent.git" diff --name-only development "$LC" | paste -sd' ' -)" \
+  "$(tip parent development) app server"
+is "  …each pointer its PR's merge commit" "$(git --git-dir "$R/parent.git" ls-tree "$LC" app server | awk '{ print $3 }' | paste -sd' ' -)" "$M61 $M62"
+N9=$(landpr XX-9)
+is "  …its landing PR opened into development, and no lock left" \
+  "$(python3 -c "import json; p=[p for p in json.load(open('$FAKE_STATE/gh.json'))['repos']['acme/parent']['prs'] if p['number']==$N9][0]; print(p['base'], p['title'])"); $(git --git-dir "$R/parent.git" for-each-ref refs/jsw/lock | wc -l | tr -d ' ')" \
+  "development XX-9: Both members; 0"
+land_of() { python3 - "$FAKE_STATE/gh.json" "$1" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); s = [r for r in st["statuses"].get(sys.argv[2], []) if r["context"] == "jsw/land"][-1]
+print(f"context={s['context']}\nstate={s['state']}\ndescription={s['description']}\ncreator={'bot' if s.get('creator', st['viewer']) == st['viewer'] else 'other'}")
+PY
+}
+contract_is record-land landed "$(land_of "$LC")"   # the contract's case: XX-9, both members
+is "  …the landing PR's head is covered (nothing of the root's own under it): merging, the user's" \
+  "$(nx XX-9) $(rpo "$MAIN" next XX-9 --role reviewer | awk -F'\t' '$1 == "." { print $7 }')" "merging merge user success"
+contract_run repos-land check-base rpc "$MAIN" land --check --commit "$LC"
+is "  …land again: nothing to do" "$(field "$(lab XX-9)" result)" nothing
+ctl merge acme/parent "$N9" >/dev/null
+is "  …the landing PR merged: merged, ready for Done" "$(nx XX-9 state notice)" "merged ready-for-done"
+
+# Every case of the record contract, as land --check reads the jsw/land status on the commit (record=).
+for c in $(sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/record-land.txt"); do
+  want=$(sed -n "s/^=== $c .*reads=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/record-land.txt")
+  body=$(contract_body record-land "$c")
+  v() { printf '%s\n' "$body" | sed -n "s/^$1=//p"; }
+  creator=$(v creator); [ "$creator" = bot ] && creator=bot || creator=other-account
+  ctl status "$LC" "$(v context)" "$(v state)" "$(v description)" "$creator"
+  got=$(field "$(rpo "$MAIN" land --check --commit "$LC")" record)
+  if [ "$got" = "$want" ]; then ok "contract record-land/$c: land --check reads it $want"; st=ok
+  else no "contract record-land/$c: reads=$want, land --check reads $got"; st=FAIL; fi
+  [ -n "${CONTRACT_LOG:-}" ] && printf 'record-land\t%s\t%s\n' "$c" "$st" >> "$CONTRACT_LOG"
+done
+
+# Half merged, and a head moved since the approval: stopped; the lander lands nothing.
+mkset XX-10 "Half merged" 63 64; B10=feature/XX-10-half-merged
+ctl merge acme/app 63 >/dev/null
+push_change server "$B10" more.txt more >/dev/null
+is "half merged, a head moved since its approval: stopped, half-merged" "$(nx XX-10 state action who code)" "stopped decide user half-merged"
+is "  …the lander: nothing, nothing pushed" "$(field "$(lab XX-10)" result) $(tip parent "$B10")" "nothing $(tip parent development)"
+
+# Two landings moving one pointer: XX-11's landing PR is open when XX-12's merges first; XX-11 re-lands.
+mkset XX-11 "First of two" 65; mkset XX-12 "Second of two" 66
+M65=$(ctl merge acme/app 65); M66=$(ctl merge acme/app 66)
+is "two landings: XX-11 lands first (its landing PR open)" "$(field "$(lab XX-11)" result)" landed
+A11=$(tip parent feature/XX-11-first-of-two)
+land_merge XX-12
+is "  …XX-12's landed meanwhile (its pointer contains XX-11's): XX-11 re-lands" "$(nx XX-11 state action who)" "landing land script"
+contract_run repos-land relanded rpc "$MAIN" land XX-11 --role reviewer
+R11=$(tip parent feature/XX-11-first-of-two)
+is "  …a merge of the base, the pointer the commit that contains both" \
+  "$(git --git-dir "$R/parent.git" rev-parse "$R11^1" "$R11^2" | paste -sd' ' -) $(git --git-dir "$R/parent.git" ls-tree "$R11" app | awk '{ print $3 }')" \
+  "$A11 $(tip parent development) $M66"
+contract_run repos-land check-two-parents rpc "$MAIN" land --check --commit "$R11"
+is "  …merging, its PR merges clean now" "$(nx XX-11)" "merging merge user"
+ctl merge acme/parent "$(landpr XX-11)" >/dev/null
+is "  …merged" "$(nx XX-11 state)" merged
+
+# The landing lock held by another landing: refused, nothing written.
+mkset XX-13 "Raced" 67; B13=feature/XX-13-raced
+M67=$(ctl merge acme/app 67)
+lockref landing 5
+contract_is repos-land refused "$(rpc "$MAIN" land XX-13 --role reviewer 2>&1 | sed 's/ since [0-9]*s ago//'; echo "exit=${PIPESTATUS[0]}")"
+git --git-dir "$R/parent.git" update-ref -d refs/jsw/lock/landing
+# The branch moves between the read and the push (the root's own work pushed meanwhile): the push is refused, the
+# lander reads again and lands on top of it.
+cat > "$MAIN/.git/hooks/pre-push" <<HOOK
+#!/bin/sh
+while read -r l ls r rs; do
+  case "\$r" in refs/heads/$B13) if [ -f "$LAB/race" ]; then rm -f "$LAB/race"
+    ( unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; d=\$(mktemp -d); git clone -q "$R/parent.git" "\$d/c" && cd "\$d/c" && git checkout -q $B13 \\
+      && echo own > own.txt && git add own.txt && git commit -qm "XX-13 the root's own work" && git push -q origin $B13 ) >/dev/null 2>&1; fi ;;
+  esac
+done
+exit 0
+HOOK
+chmod +x "$MAIN/.git/hooks/pre-push"; touch "$LAB/race"
+out=$(lab XX-13); L13=$(tip parent "$B13")
+is "a push refused (the branch moved under it): read again, landed on top of the new tip" \
+  "$(field "$out" result) $(git --git-dir "$R/parent.git" log -1 --format=%s "$L13^1") $(git --git-dir "$R/parent.git" ls-tree "$L13" app | awk '{ print $3 }')" \
+  "landed XX-13 the root's own work $M67"
+rm -f "$MAIN/.git/hooks/pre-push"
+is "  …its PR now has an unreviewed commit of the root's under the lander: half merged, the user's call" "$(nx XX-13 state code)" "stopped half-merged"
+
+# land --check refuses a commit the lander didn't make by the rule.
+hand() { # hand <subject> <member> <sha> [<file>] — a commit on development moving <member> to <sha> (and adding <file>)
+  local d="$LAB/scratch"; rm -rf "$d"; git clone -q "$R/parent.git" "$d"
+  git -C "$d" update-index --cacheinfo "160000,$3,$2"; [ -z "${4:-}" ] || { echo x > "$d/$4"; git -C "$d" add "$4"; }
+  git -C "$d" commit -qm "$1"; git -C "$d" push -q origin development; git -C "$d" rev-parse HEAD; rm -rf "$d"; }
+H1=$(hand "land app: 1 commit" app "$(tip app development)")
+contract_run repos-land check-hand rpc "$MAIN" land --check --commit "$H1"
+DIRECT=$(push_change app development direct.txt d)   # pushed straight onto app's base: no PR merged as it
+H2=$(hand "XX-9: land app" app "$DIRECT")
+is "land --check: a pointer to a commit no PR merged as: not a lander commit" "$(rpo "$MAIN" land --check --commit "$H2" | tail -1)" \
+  "check=not-lander: app ${DIRECT:0:12} is no PR's merge commit"
+H3=$(hand "XX-9: land app" app "$M61" README.extra)
+is "land --check: a pointer and a file: not a lander commit" "$(rpo "$MAIN" land --check --commit "$H3" | tail -1)" \
+  "check=not-lander: it changes README.extra, which isn't a member pointer"
+
 use ws
 
 # jira.sh: the paged reads and the keyed create.

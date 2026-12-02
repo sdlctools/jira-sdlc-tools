@@ -14,6 +14,7 @@
 #        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 #        bash repos.sh next|story|advance <KEY> --role <role>
 #        bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
+#        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
 #
 # A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
@@ -46,7 +47,14 @@
 #   gate      the phase of --branch's PR set — key=value lines (phase, reason,
 #             root, members), then the prs table. phase is one of: none,
 #             review, land, review-landing, conflict, merged, stop (reason
-#             says why). --base is the root PR's expected base (default
+#             says why). With members (JSW-88): review while a member PR is
+#             open (the root's own PR, open beside them, merges last); land
+#             once every member PR merged and their pointers are neither on
+#             the root's base nor on its branch (the lander's turn, also when
+#             another landing moved a pointer the root PR moves too); review-
+#             landing once they are on the root's branch and its PR is open
+#             (merge it last); merged once they are on the base and no root PR
+#             is open. --base is the root PR's expected base (default
 #             DEFAULT_BASE_BRANCH); a member's is its own base (the story's
 #             branch for a feature: the rule above).
 #             conflict replaces review, land and review-landing (each would
@@ -101,18 +109,13 @@
 #             origin lacks --branch takes no part (no rows), and an --against
 #             branch a member's origin lacks is no row either. --against may be
 #             repeated, or list several (space- or comma-separated).
-#   land      move each member's gitlink to its merged PR's commit on the
-#             member's base, commit, push and open (or reuse) the root's PR.
-#             Run from the issue worktree, on --branch. Checks everything
-#             before it changes anything. --title (required) is the new PR's
-#             title — the issue's, like its member PRs'; a reused PR keeps
-#             its own. Before the push, when the root's merge with --base
-#             conflicts only by gitlink (two landings moved the same member
-#             pointer: P16), it merges --base in, keeps per pointer the commit
-#             that contains both sides, commits, and prints base_merged=<paths>.
-#             --check instead verifies the
-#             gitlinks --branch carries: each on its member's base, and
-#             .gitmodules unchanged against --base.
+#   land      the lander (JSW-88, machine/land.sh): `land <KEY> --role <role>`, once every member PR of
+#             KEY's set has merged (next: state=landing), moves the workspace's member pointers to their
+#             merge commits in plumbing (no worktree, no checkout), as one commit on the root's issue
+#             branch, the head of its landing PR (opened when there is none), posts jsw/land on it; that
+#             PR merges last. Re-lands when the branch moved; one landing at a time per project. A single
+#             repo: nothing to land. contracts/repos-land.txt is the format. `land --check --commit
+#             <sha>` instead: is <sha> a lander commit, by the rule (covers= the commit a review covers).
 #   provision put each member whose issue branch (--branch) is on its origin
 #             onto that branch, with branch.<b>.parentbranch set to the
 #             member's base inside the member's own git directory (a worktree's
@@ -130,9 +133,9 @@
 #             members first, the root last, under push.recurseSubmodules=check.
 #   open-prs  open one PR per repo that needs one — a single repo: the root,
 #             into --base; with members: each member with commits ahead of its
-#             base (the root's own commits ride the landing PR) — unless no
-#             member takes part (no commits ahead, no PR on the branch), when
-#             the root's work gets its own PR into --base, as a single repo's.
+#             base, and the root when it has commits of its own (its PR merges
+#             last, after the lander: JSW-88) — and when no member takes part
+#             (no commits ahead, no PR on the branch), the root's PR alone.
 #             --title and
 #             --body-file are the model's; with members, a PR-set section is
 #             appended and kept current in every open PR of the set.
@@ -179,7 +182,8 @@
 #             who=script action this step of the build has: cut the story's branch, cut a ready feature
 #             (branch, worktree, members), cut the story's worktree for QA (from origin's story branch),
 #             correct a feature's parentbranch cache from Jira. did= / remains= / state= lines
-#             (machine/act.sh). Never in a worktree a run has leased.
+#             (machine/act.sh), and runs the lander for an issue (or a feature) in state landing. Never
+#             in a worktree a run has leased.
 #   lease     a run's lease on the worktree it works in: take (refused while another run holds a
 #             fresh one), clear, show. advance honours it (machine/lock.sh).
 #   record    record review approved|changes-requested [<KEY>]: the reviewer's verdict as the jsw/review
@@ -206,8 +210,7 @@
 # not the project has submodules (unlisted ones stay pinned); set → submodules.
 #
 # Exit 0 — ok (for gate, every phase, `stop` included: it's a decision).
-# Exit 1 — land refused or failed, or land --check found a bad gitlink:
-#          `error=<reason>` (land) or a failing row (--check) on stdout.
+# Exit 1 — land refused (result=refused), or land --check found no lander commit.
 # Exit 2 — usage error (message on stderr, nothing on stdout), or JST_MEMBERS
 #          is invalid: stdout then ends with an `error=<reason>` line, which
 #          statuscheck's repo_strategy row relays.
@@ -219,7 +222,7 @@
 #          read a feature or the story (an `unknown` line; error= when Jira
 #          couldn't read the story at all): unknown, never none.
 #
-# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance, lease and record are
+# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance, lease, record and land are
 # POSIX only, stories-spec.md §13: it refuses them, exit 2).
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
@@ -228,6 +231,8 @@
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next).
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story).
 # contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (decide.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
+# contract: repos-land (contracts/repos-land.txt): land, land --check: read by jira-sdlc-web core/landing.py (parse_land, run_lander, lander_covers).
+# contract: record-land (contracts/record-land.txt): land posts it on its commit; read by jira-sdlc-web core/machine.py (parse_record).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
@@ -275,7 +280,7 @@ while [ $# -gt 0 ]; do
     --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         plan|cut|next|story|advance|lease|land) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -289,19 +294,29 @@ case "$VERB" in
     [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
   lease)
     case "$OPT_KEY" in take|clear|show) ;; *) die_usage "lease needs take, clear or show (got '$OPT_KEY')" ;; esac ;;
+  land)
+    if [ -n "$OPT_CHECK" ]; then
+      [ -z "$OPT_KEY" ] || die_usage "land --check takes --commit <sha>, not a key"
+      [ -n "$OPT_COMMIT" ] || die_usage "land --check needs --commit <sha>: the commit to check"
+    else
+      printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "land needs an issue key (got '$OPT_KEY')"
+      [ -n "$OPT_ROLE" ] || die_usage "land needs --role <assigner|executor|reviewer>: Jira has no default credential"
+      [ -z "$OPT_COMMIT" ] || die_usage "--commit is for land --check"
+    fi ;;
   record)
     [ "$OPT_RECORD" = review ] || die_usage "record needs what it records: review (got '$OPT_RECORD')"
     case "$OPT_VERDICT" in approved|changes-requested) ;; *) die_usage "record review needs approved or changes-requested (got '$OPT_VERDICT')" ;; esac
     [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record review's key isn't an issue key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "record needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance and record only" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record and land only" ;;
 esac
 [ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
 [ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
 OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || true)
 [ -z "$OPT_AGAINST" ] || [ "$VERB" = conflicts ] || die_usage "--against is for conflicts only"
-[ -z "$OPT_REPO$OPT_COMMIT" ] || [ "$VERB" = since ] || die_usage "--repo and --commit are for since only"
+[ -z "$OPT_REPO" ] || [ "$VERB" = since ] || die_usage "--repo is for since only"
+[ -z "$OPT_COMMIT" ] || [ "$VERB" = since ] || [ "$VERB" = land ] || die_usage "--commit is for since and land --check only"
 
 ROOT=$(jst_root) || die_usage "not inside a git repository"
 CFG_DIR="$ROOT/.jst"
@@ -877,159 +892,55 @@ EOF
     esac
   fi
   # The pause checks the repos whose merge is still ahead: the root, and each member whose PR is
-  # open (a merged member's branch is in its base already, squashed or not).
+  # open (a merged member's branch is in its base already, squashed or not). The root's own PR, open
+  # beside them, is part of the set: it merges last, after the lander (JSW-88, item 168).
   if [ -n "$open_m" ]; then
     case "$root" in
-      none) gate_go review "member PRs open: $open_m${merged_m:+ (merged: $merged_m)}" "$root" "$members" ". $open_m" ;;
+      none|open) gate_go review "member PRs open: $open_m${merged_m:+ (merged: $merged_m)}$([ "$root" = open ] && echo "; the root PR #$root_n merges last, after the lander")" "$root" "$members" ". $open_m" ;;
       *)    gate_out stop "the root PR #$root_n is $root while member PRs are still open ($open_m) — it lands only after they merge" "$root" "$members" ;;
     esac
   fi
-  case "$root" in
-    none)   gate_go land "every member PR is merged ($merged_m); no root PR yet — land it" "$root" "$members" . ;;
-    open)   gate_go review-landing "root PR #$root_n open; every member PR is merged ($merged_m)" "$root" "$members" . ;;
-    merged) gate_out merged "root PR #$root_n merged" "$root" "$members" ;;
+  # Every member PR merged: where are their pointers? On the root's base (landed), on the root's
+  # branch (staged: the lander's commit, the landing PR's head), or not yet (the lander's turn).
+  gate_pointers "$set" "$prsout"
+  case "$GP" in
+    unknown*) GATE_EXTRA="unknown=prs"; gate_out stop "the members' pointers unknown: ${GP#unknown } — unknown is not none" "$root" "$members" ;;
   esac
+  local key; key=$(mc_branch_key "$OPT_BRANCH")
+  if [ "$root" = open ] && [ "$GP" != none ]; then
+    if [ "$(classify "$ROOT" "refs/remotes/origin/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" base | cut -f1)" = gitlink ]; then
+      gate_out land "every member PR is merged ($merged_m); another landing moved a pointer the root PR #$root_n moves too — the lander re-lands it: repos.sh land $key" "$root" "$members"
+    fi
+    gate_go review-landing "every member PR is merged ($merged_m) and its pointer is on the root PR #$root_n's branch — merge it last" "$root" "$members" .
+  fi
+  if [ "$GP" = landed ]; then gate_out merged "every member PR is merged ($merged_m) and its pointer landed on $ROOT_BASE" "$root" "$members"; fi
+  gate_out land "every member PR is merged ($merged_m); the workspace's pointers to land: repos.sh land $key" "$root" "$members"
 }
 
-land_fail() { printf 'error=%s\n' "$1"; exit 1; }
-
-v_land_check() {
-  local set ref repo slug base role gl rc=0
-  need_branch
-  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  printf '%s\n' "$set" | awk -F'\t' '$4 == "member"' | grep -q . || { printf 'check=nothing to check — no member gitlinks\n'; exit 0; }
-  git -C "$ROOT" fetch -q origin "$OPT_BRANCH" "$ROOT_BASE" 2>/dev/null || true
-  ref="origin/$OPT_BRANCH"; git -C "$ROOT" rev-parse -q --verify "$ref" >/dev/null || ref=HEAD
-  printf 'repo\tgitlink\tbase\tresult\n'
+# gate_pointers <set> <prs> — GP: where the merged member PRs' merge commits are recorded: `landed` (the pointer on
+# origin/<base> contains each), `staged` (the pointer on origin/<branch> does: the landing PR's head), `none`, or
+# `unknown <why>`. One `gh pr view` per merged member (its merge commit), and the root's refs as fetched.
+GP=""
+gate_pointers() {
+  local repo slug base role eff mc p landed=1 staged=1
+  git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>/dev/null
+  git -C "$ROOT" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" 2>/dev/null
   while IFS=$'\t' read -r repo slug base role; do
     [ "$role" = member ] || continue
-    gl=$(git -C "$ROOT" ls-tree "$ref" -- "$repo" | awk '{ print $3 }')
-    if [ -z "$gl" ]; then printf '%s\t-\t%s\tmissing from %s\n' "$repo" "$base" "$ref"; rc=1; continue; fi
-    if ! git -C "$ROOT/$repo" fetch -q origin "$base" 2>/dev/null; then
-      printf '%s\t%s\t%s\tcannot fetch origin/%s\n' "$repo" "${gl:0:12}" "$base" "$base"; rc=1; continue
-    fi
-    if git -C "$ROOT/$repo" merge-base --is-ancestor "$gl" "origin/$base" 2>/dev/null; then
-      printf '%s\t%s\t%s\tok\n' "$repo" "${gl:0:12}" "$base"
-    else
-      printf '%s\t%s\t%s\tnot on origin/%s\n' "$repo" "${gl:0:12}" "$base" "$base"; rc=1
-    fi
-  done <<EOF
-$set
-EOF
-  if ! git -C "$ROOT" diff --quiet "origin/$ROOT_BASE" "$ref" -- .gitmodules 2>/dev/null; then
-    printf '.gitmodules\t-\t%s\tchanged against origin/%s — a landing PR must not move submodule settings\n' "$ROOT_BASE" "$ROOT_BASE"; rc=1
-  fi
-  exit "$rc"
-}
-
-v_land() {
-  [ -n "$OPT_CHECK" ] && v_land_check
-  local set prsout rc repo slug base role eff mc key cur root_eff root_slug plan="" landed="" body url jurl
-  need_branch
-  [ -n "$OPT_TITLE" ] || die_usage "land needs --title"
-  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  printf '%s\n' "$set" | awk -F'\t' '$4 == "member"' | grep -q . \
-    || { printf 'landed=\nreason=nothing to land — the set has no member gitlinks\n'; exit 0; }
-  cur=$(git -C "$ROOT" branch --show-current 2>/dev/null || true)
-  [ "$cur" = "$OPT_BRANCH" ] || land_fail "run land from the issue worktree, on $OPT_BRANCH (the root is on '${cur:-a detached HEAD}')"
-  [ -z "$(git -C "$ROOT" status --porcelain --ignore-submodules=all)" ] || land_fail "the root has uncommitted changes — commit or stash them first"
-  key=$(printf '%s' "${OPT_BRANCH#*/}" | grep -oE '^[A-Za-z][A-Za-z0-9]*-[0-9]+' || true)
-  prsout=$(v_prs); rc=$?
-  [ "$rc" -eq 0 ] || land_fail "PRs unknown (prs exit $rc) — nothing changed"
-  # Everything is checked before anything changes.
-  while IFS=$'\t' read -r repo slug base role; do
-    [ -n "$repo" ] || continue
-    eff=$(effective "$(printf '%s\n' "$prsout" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
-    if [ "$role" = root ]; then root_eff=$eff; root_slug=$slug; continue; fi
-    case "$eff" in
-      stop*) land_fail "${eff#stop } — nothing changed" ;;
-      OPEN*) land_fail "$slug#${eff#OPEN } is still open — merge it first; nothing changed" ;;
-      none)  [ "$(takes_part "$slug" "$base")" = no ] || land_fail "$repo has work on $OPT_BRANCH but no merged PR — nothing changed"; continue ;;
-    esac
+    eff=$(effective "$(printf '%s\n' "$2" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
+    case "$eff" in MERGED*) ;; *) continue ;; esac
     mc=$($TMOUT_CMD bash "$GH_SH" pr view "${eff#MERGED }" -R "$slug" --json mergeCommit --jq .mergeCommit.oid 2>"$ERRF") \
-      || land_fail "$slug#${eff#MERGED }: $(awk 'NF{print; exit}' "$ERRF") — nothing changed"
-    [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] \
-      || land_fail "$repo isn't checked out here — nothing changed"
-    [ -z "$(git -C "$ROOT/$repo" status --porcelain)" ] || land_fail "$repo has uncommitted changes — nothing changed"
-    git -C "$ROOT/$repo" fetch -q origin "$base" 2>/dev/null || land_fail "can't fetch $repo's origin/$base — nothing changed"
-    git -C "$ROOT/$repo" merge-base --is-ancestor "$mc" "origin/$base" 2>/dev/null \
-      || land_fail "$slug#${eff#MERGED }'s merge commit ${mc:0:12} isn't on $repo's origin/$base — nothing changed"
-    plan="$plan$repo	$mc	$slug#${eff#MERGED }
-"
+      || { GP="unknown $slug#${eff#MERGED }: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+    [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] || { GP="unknown $repo isn't checked out here"; return; }
+    git -C "$ROOT/$repo" cat-file -e "$mc^{commit}" 2>/dev/null || git -C "$ROOT/$repo" fetch -q origin 2>/dev/null
+    p=$(git -C "$ROOT" ls-tree "refs/remotes/origin/$ROOT_BASE" -- "$repo" 2>/dev/null | awk '$1 == "160000" { print $3 }')
+    { [ -n "$p" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$mc" "$p" 2>/dev/null; } || landed=""
+    p=$(git -C "$ROOT" ls-tree "refs/remotes/origin/$OPT_BRANCH" -- "$repo" 2>/dev/null | awk '$1 == "160000" { print $3 }')
+    { [ -n "$p" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$mc" "$p" 2>/dev/null; } || staged=""
   done <<EOF
-$set
+$1
 EOF
-  case "$root_eff" in
-    MERGED*) land_fail "the root PR #${root_eff#MERGED } is already merged — nothing to land" ;;
-    stop*)   land_fail "${root_eff#stop } — nothing changed" ;;
-  esac
-  [ -n "$plan" ] || land_fail "no member PR has merged yet — nothing to land"
-  # Apply: each gitlink to its merged commit, one commit, one push.
-  body="Lands $key: moves each member's gitlink to its merged PR's commit on the member's base."
-  while IFS=$'\t' read -r repo mc ref; do
-    [ -n "$repo" ] || continue
-    git -C "$ROOT/$repo" checkout -q --detach "$mc" || land_fail "checkout of $mc in $repo failed"
-    git -C "$ROOT" add -- "$repo"
-    landed="${landed:+$landed }$repo"
-    body="$body
-- $repo → ${mc:0:12} ($ref, merged)"
-  done <<EOF
-$plan
-EOF
-  if ! git -C "$ROOT" diff --cached --quiet; then
-    git -C "$ROOT" commit -q -m "$key: land $landed" -m "$body" || land_fail "the landing commit failed"
-  fi
-  gitlink_step
-  git -C "$ROOT" -c push.recurseSubmodules=check push -q -u origin "$OPT_BRANCH" 2>"$ERRF" \
-    || land_fail "committed locally, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
-  case "$root_eff" in
-    OPEN*) url=$(printf '%s\n' "$prsout" | awk -F'\t' -v n="${root_eff#OPEN }" 'NR > 1 && $1 == "." && $3 == n { print $6 }') ;;
-    *)
-      jurl=$(cfg JIRA_ACCOUNT_URL || true); jurl=${jurl#*://}
-      printf '%s\n\nEvery gitlink here points at a commit on its member'"'"'s base; the reviewer checks it with `repos.sh land --check`.\n%s\n' \
-        "$body" "${jurl:+
-Jira: https://$jurl/browse/$key}" > "$ERRF.body"
-      url=$($TMOUT_CMD bash "$GH_SH" pr create -R "$root_slug" --base "$ROOT_BASE" --head "$OPT_BRANCH" \
-            --title "$OPT_TITLE" --body-file "$ERRF.body" 2>"$ERRF" | tail -1)
-      rm -f "$ERRF.body"
-      [ -n "$url" ] || land_fail "landed and pushed, but opening the root PR failed: $(awk 'NF{print; exit}' "$ERRF")" ;;
-  esac
-  printf 'landed=%s\n' "$landed"
-  [ -z "$BASE_MERGED" ] || printf 'base_merged=%s\n' "$BASE_MERGED"
-  printf 'commit=%s\npr=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$url"
-  exit 0
-}
-
-# gitlink_step — the landing's own fix for P16: two landings moved the same member pointer, so
-# GitHub calls the root's merge with its base a conflict, though git fast-forwards it. When that
-# is the root's only conflict, merge the base in and keep, per pointer, the commit that contains
-# both sides (BASE_MERGED: the paths). Anything else is left as it is: a real conflict is the
-# gate's pause, and an unreadable one changes nothing here.
-BASE_MERGED=""
-gitlink_step() {
-  local res paths p ours theirs keep base_ref="refs/remotes/origin/$ROOT_BASE"
-  merge_tree_ok || return 0
-  git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:$base_ref" 2>/dev/null || return 0
-  res=$(classify "$ROOT" HEAD "$base_ref" base)
-  [ "${res%%	*}" = gitlink ] || return 0
-  paths=$(printf '%s' "$res" | cut -f2)
-  git -C "$ROOT" merge -q --no-commit --no-ff "$base_ref" >/dev/null 2>&1   # it may stop at the pointers
-  for p in $paths; do
-    ours=$(git -C "$ROOT" rev-parse "HEAD:$p" 2>/dev/null); theirs=$(git -C "$ROOT" rev-parse "$base_ref:$p" 2>/dev/null)
-    if git -C "$ROOT/$p" merge-base --is-ancestor "$theirs" "$ours" 2>/dev/null; then keep=$ours
-    elif git -C "$ROOT/$p" merge-base --is-ancestor "$ours" "$theirs" 2>/dev/null; then keep=$theirs
-    else git -C "$ROOT" merge --abort 2>/dev/null; land_fail "$p: neither pointer contains the other after all — nothing pushed; merge $ROOT_BASE in by hand"
-    fi
-    git -C "$ROOT" update-index --cacheinfo "160000,$keep,$p" && git -C "$ROOT/$p" checkout -q --detach "$keep" 2>/dev/null \
-      || { git -C "$ROOT" merge --abort 2>/dev/null; land_fail "$p: couldn't take $keep — nothing pushed"; }
-  done
-  if [ -n "$(git -C "$ROOT" diff --name-only --diff-filter=U)" ]; then
-    git -C "$ROOT" merge --abort 2>/dev/null
-    land_fail "merging $ROOT_BASE in conflicts beyond the member pointers — nothing pushed"
-  fi
-  git -C "$ROOT" commit -q --no-edit -m "$key: merge $ROOT_BASE: each member pointer keeps the commit that contains both sides" \
-    || { git -C "$ROOT" merge --abort 2>/dev/null; land_fail "merging $ROOT_BASE in: the commit failed — nothing pushed"; }
-  BASE_MERGED=$paths
+  if [ -n "$landed" ]; then GP=landed; elif [ -n "$staged" ]; then GP=staged; else GP=none; fi
 }
 
 # --- the executor's verbs (provision, sync, push, open-prs) --------------------
@@ -1164,7 +1075,7 @@ with_set() {
 }
 
 v_open_prs() {
-  local set mem repo slug base role prsout rc eff ahead url targets="" rows="" key section part=""
+  local set mem repo slug base role prsout rc eff ahead url targets="" rows="" key section part="" root_row
   need_branch
   [ -n "$OPT_TITLE" ] || die_usage "open-prs needs --title"
   [ -f "$OPT_BODY" ] || die_usage "open-prs needs --body-file <an existing file>"
@@ -1192,10 +1103,21 @@ v_open_prs() {
     done <<EOF
 $mem
 EOF
-    # No member takes part (workspace-only, or members in scope that stayed
-    # empty): the root's work has no landing PR to ride, so it gets its own,
-    # into --base, as a single repo's.
-    [ -n "$part" ] || targets=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
+    # The root's own commits get their own PR too, into --base (JSW-88): it is
+    # part of the set, reviewed with it, and merges last, after the lander has
+    # put the members' pointers on its branch. No member taking part
+    # (workspace-only, or members in scope that stayed empty): the root's PR
+    # is the only one, as a single repo's.
+    root_row=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
+    if [ -z "$part" ]; then targets=$root_row
+    else
+      git -C "$ROOT" fetch -q origin "$ROOT_BASE" 2>/dev/null
+      ahead=$(git -C "$ROOT" rev-list --count "origin/$ROOT_BASE..refs/heads/$OPT_BRANCH" 2>/dev/null || echo 0)
+      if [ "${ahead:-0}" -gt 0 ] || printf '%s\n' "$prsout" | awk -F'\t' 'NR > 1 && $1 == "." && $4 == "OPEN" { f = 1 } END { exit !f }'; then
+        targets="$targets$root_row
+"
+      fi
+    fi
   fi
   printf 'repo\tslug\tpr\taction\turl\n'
   while IFS=$'\t' read -r repo slug base role; do
@@ -1636,6 +1558,7 @@ EOF
 # --- the story machine (stories-spec.md): next, story, advance, lease ---------------------------------
 . "$SC_DIR/machine/collect.sh"
 . "$SC_DIR/machine/lock.sh"
+. "$SC_DIR/machine/land.sh"
 . "$SC_DIR/machine/act.sh"
 
 "s_${VERB//-/_}"

@@ -4,8 +4,11 @@
 # parser: core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved)
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh gate --branch <b>`, run in an issue's worktree: the landing queue's decision each round, and
-# what the merge check reads when a row opens. `phase=` is review (merge the OPEN rows), land / review-landing (run
-# the reviewer, then merge the landing PR), merged (done: by the app or by hand on GitHub), conflict (JSW-32: the
+# what the merge check reads when a row opens. `phase=` is review (merge the OPEN rows; with members, the member
+# rows only: the root's own PR, open beside them, merges last, JSW-88), land (every member PR merged, their pointers
+# not on the root's branch nor its base: run the lander, `repos.sh land <KEY>`; also when another landing moved a
+# pointer the root's PR moves too: the lander re-lands it), review-landing (the pointers on the root PR's branch: merge
+# it, last), merged (the pointers on the base, no root PR open: done, by the app or by hand), conflict (JSW-32: the
 # branch conflicts with its base where a merge is still ahead; the issue is paused, and Merge, a landing round and
 # every reviewer run but the resolution review are refused), none / stop (stop, with reason=). With conflict, a
 # `sensitive=` line after members= (JSW-33): `<repo>:<path>`, the files a human resolves, grant or not. A stop that
@@ -34,9 +37,20 @@ app	acme/app	11	OPEN	development	https://github.com/acme/app/pull/11
 server	acme/server	-	none	-	-
 exit=0
 
+=== review-root-open
+phase=review
+reason=member PRs open: app; the root PR #99 merges last, after the lander
+root=open
+members=open
+repo	slug	pr	state	base	url
+.	acme/parent	99	OPEN	development	https://github.com/acme/parent/pull/99
+app	acme/app	11	OPEN	development	https://github.com/acme/app/pull/11
+server	acme/server	-	none	-	-
+exit=0
+
 === land
 phase=land
-reason=every member PR is merged (app); no root PR yet — land it
+reason=every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5
 root=none
 members=merged
 repo	slug	pr	state	base	url
@@ -47,7 +61,7 @@ exit=0
 
 === review-landing
 phase=review-landing
-reason=root PR #99 open; every member PR is merged (app)
+reason=every member PR is merged (app) and its pointer is on the root PR #99's branch — merge it last
 root=open
 members=merged
 repo	slug	pr	state	base	url
@@ -58,7 +72,7 @@ exit=0
 
 === merged
 phase=merged
-reason=root PR #99 merged
+reason=every member PR is merged (app) and its pointer landed on development
 root=merged
 members=merged
 repo	slug	pr	state	base	url
