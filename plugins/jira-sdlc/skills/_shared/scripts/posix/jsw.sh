@@ -140,8 +140,9 @@ a job's manager run has, with its token):
   job plan [JOB] --propose FILE         the manager's plan: FILE a JSON list of {id, title, size,
                                         brief, role}
   job plan [JOB] --run [--edits FILE]   run the plan: the plan card's Run, the lead's (plan scope),
-                                        never its driver's: a conversation doesn't run the plan it
-                                        proposed (JSW-100); FILE a JSON list of {op: merge|drop|add|edit, …}
+                                        never from the job's own conversation: a conversation doesn't
+                                        run the plan it proposed (JSW-100); FILE a JSON list of
+                                        {op: merge|drop|add|edit, …}
   job plan [JOB] --revise --note TEXT   the plan step again, with the user's note (as --run)
   job agent start [JOB] --node ID [--brief-file F]
                                         a node's agent, read-only: in the job's run step only
@@ -159,8 +160,9 @@ backlog:
   add --title T [--what W | --what-file F] [--why W | --why-file F] [--urgency now|soon|later]
       [--impact high|medium|low] [--source S] [--ref R]… [--run N]
                                         the backlog scope (JSW-100): the lead's, a manager's whose start
-                                        code ticked it, a job's manager run's; never a station's; the
-                                        item records who added it (added_by), from the token
+                                        code ticked it, a job's manager run's; never a station's, nor
+                                        an executor's or a reviewer's run; the item records who added
+                                        it (added_by), from the token
   show ID · triage ID
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
