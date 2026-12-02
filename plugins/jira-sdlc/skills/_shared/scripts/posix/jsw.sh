@@ -11,7 +11,8 @@
 # a kind or a prompt, a manager and its agents as app runs), and keeps its epics (JSW-76: links and done and left). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
-# The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command.
+# The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command (refused for another host while
+#            JSW_TOKEN is set: that token goes only to JSW_URL, JSW-101).
 # Identity:  `jsw login --code <start code>` trades a start code (Settings → Agents; the
 #            lead's from Settings → Lead) for the agent session's bearer token, kept 0600 in
 #            ${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json
@@ -129,24 +130,30 @@ a job's manager run has, with its token):
                                         Kinds) with its card, defaults and its skill's check
   job start (--kind NAME | --prompt-file F) [--args TEXT] [--title T]
             [--drive fresh|continue|terminal] [--team NAME]
+            [--environment main|worktree|instance] [--tools shell,web,write]
                                         --project SLUG (or JSW_PROJECT); a kind's defaults fill what
-                                        isn't given (its arguments, who drives, its team); a prompt is
-                                        the job's instruction ('-' = stdin; no --args); terminal: this
-                                        conversation drives it (signed in), the app runs its agents.
-                                        The plan scope: the lead's (JSW-100)
+                                        isn't given (its arguments, who drives, its team, its
+                                        environment); a prompt is the job's instruction ('-' = stdin;
+                                        no --args); terminal: this conversation drives it (signed in),
+                                        the app runs its agents. The plan scope: the lead's (JSW-100).
+                                        --environment (JSW-101): where its runs work, the main
+                                        checkout (notes-only) or a dedicated worktree or instance
+                                        made at its start; --tools: its agents' extended boxes, a
+                                        dedicated environment's only
   job list                              --project SLUG (or JSW_PROJECT)
   job show [JOB]                        the job: its plan as proposed and as run, each node's runs,
                                         its steps, cost, the report
-  job plan [JOB] --propose FILE         the manager's plan: FILE a JSON list of {id, title, size,
-                                        brief, role}
+  job plan [JOB] --propose FILE         the manager's plan: FILE ('-' = stdin) a JSON list of {id,
+                                        title, size, brief, role}
   job plan [JOB] --run [--edits FILE]   run the plan: the plan card's Run, the lead's (plan scope),
                                         never from the job's own conversation: a conversation doesn't
                                         run the plan it proposed (JSW-100); FILE a JSON list of
                                         {op: merge|drop|add|edit, …}
   job plan [JOB] --revise --note TEXT   the plan step again, with the user's note (as --run)
   job agent start [JOB] --node ID [--brief-file F]
-                                        a node's agent, read-only: in the job's run step only
-  job report [JOB] FILE                 the report (a file in the project's notes folder)
+                                        a node's agent, in the job's run step only ('-' = stdin)
+  job report [JOB] FILE|-               the report: '-' its text on stdin, kept by the app (a
+                                        manager's, JSW-101); FILE a file in the notes folder, linked
   job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
                                         block until the job's plan is proposed, its agents ended,
                                         it ended (done, stopped, cancelled), or any change
@@ -154,6 +161,10 @@ a job's manager run has, with its token):
   job resume [JOB]                      Resume now on a job paused on the usage limit: its held
                                         nodes go now, a stopped node's session resumes (JSW-65; plan
                                         scope)
+  job wipe [JOB]                        an ended job's dedicated environment torn down, its worktree
+                                        and branch removed, refused while it holds uncommitted or
+                                        unpushed work (JSW-101): the user's; the lead's only under
+                                        the away Wipe box or a wipe grant; never another agent's
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -234,6 +245,12 @@ _ready() {   # [nohandshake]
   command -v jq   >/dev/null 2>&1 || die "$EX_ERR" "jq is required but not installed."
   URL="${URL%/}"
   case "$URL" in http://*|https://*) : ;; *) die "$EX_USAGE" "JSW_URL must be an http(s) URL (got '$URL')" ;; esac
+  # JSW-101: a token handed in JSW_TOKEN (a job's manager run's) goes only to the app that handed it, JSW_URL: --url
+  # can't send it to another host.
+  local own="${JSW_URL:-http://127.0.0.1:8590}"
+  if [ -n "${JSW_TOKEN:-}" ] && [ "$URL" != "${own%/}" ]; then
+    die "$EX_USAGE" "JSW_TOKEN goes only to JSW_URL (${own%/}), never to --url $URL"
+  fi
   RESP_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-resp.XXXXXX")
   HDR_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-hdr.XXXXXX")    # mktemp: 0600, so the token never sits in argv
   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-body.XXXXXX")
@@ -1019,12 +1036,13 @@ cmd_job() {
       [ $# -eq 0 ] || usage
       _call GET "/api/v1/jobs/kinds/"; _out ;;
     start)
-      local kind="" pfile="" jargs="" title="" drive="" team="" body tid has_args=0
+      local kind="" pfile="" jargs="" title="" drive="" team="" env="" tools="" body tid has_args=0
       while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || usage
         case "$1" in
           --kind) kind="$2" ;; --prompt-file) pfile="$2" ;; --args) jargs="$2"; has_args=1 ;; --title) title="$2" ;;
           --drive) drive="$2" ;; --team) team="$2" ;;
+          --environment) env="$2" ;; --tools) tools="$2" ;;
           --skill) die "$EX_USAGE" "--skill went with JSW-63: add the skill as a kind in the app (Jobs → Kinds), then job start --kind NAME; or job start --prompt-file F" ;;
           *) usage ;;
         esac
@@ -1035,6 +1053,8 @@ cmd_job() {
       fi
       [ -z "$pfile" ] || [ "$has_args" = 0 ] || die "$EX_USAGE" "--args go with a kind: a prompt job's instruction is its prompt"
       case "$drive" in ""|fresh|continue|terminal) : ;; *) die "$EX_USAGE" "--drive is fresh, continue or terminal" ;; esac
+      case "$env" in ""|main|worktree|instance) : ;; *) die "$EX_USAGE" "--environment is main, worktree or instance" ;; esac
+      [[ "$tools" =~ ^((shell|web|write)(,(shell|web|write))*)?$ ]] || die "$EX_USAGE" "--tools is a comma list of shell, web, write"
       # Only what was given: the kind's defaults fill the rest on the server.
       if [ -n "$kind" ]; then
         body=$(jq -nc --arg k "$kind" '{kind: $k}')
@@ -1046,6 +1066,8 @@ cmd_job() {
       body=$(jq -c --arg t "$title" --arg d "$drive" --arg c "$PWD" \
         '. + (if $t == "" then {} else {title: $t} end) + (if $d == "" then {} else {drive: $d} end)
          + (if $d == "terminal" then {cwd: $c} else {} end)' <<<"$body")
+      body=$(jq -c --arg e "$env" --arg t "$tools" \
+        '. + (if $e == "" then {} else {environment: $e} end) + (if $t == "" then {} else {tools: ($t | split(","))} end)' <<<"$body")
       if [ -n "$team" ]; then tid=$(_team_id "$team") || exit $?; body=$(jq -c --argjson t "$tid" '. + {team: $t}' <<<"$body"); fi
       slug=$(_project "$project") || exit $?
       _call POST "/api/v1/projects/$slug/jobs/" "$body"; _out ;;
@@ -1110,9 +1132,13 @@ cmd_job() {
       local id file path
       case $# in 1) id=""; file="$1" ;; 2) id="$1"; file="$2" ;; *) usage ;; esac
       id=$(_job_id "$id") || exit $?
-      [ -f "$file" ] || die "$EX_USAGE" "file not found: $file"
-      path=$(cd "$(dirname "$file")" && printf '%s/%s' "$(pwd -P)" "$(basename "$file")")
-      _call POST "/api/v1/jobs/$id/report/" "$(jq -n --arg p "$path" --rawfile t "$file" '{path: $p, text: $t}')"
+      if [ "$file" = "-" ]; then  # JSW-101: the text alone, kept by the app (a notes-only manager writes no file)
+        _call POST "/api/v1/jobs/$id/report/" "$(jq -Rs '{text: .}')"
+      else
+        [ -f "$file" ] || die "$EX_USAGE" "file not found: $file"
+        path=$(cd "$(dirname "$file")" && printf '%s/%s' "$(pwd -P)" "$(basename "$file")")
+        _call POST "/api/v1/jobs/$id/report/" "$(jq -n --arg p "$path" --rawfile t "$file" '{path: $p, text: $t}')"
+      fi
       _out ;;
     cancel|retry)
       [ $# -le 1 ] || usage
@@ -1122,6 +1148,10 @@ cmd_job() {
       [ $# -le 1 ] || usage
       id=$(_job_id "${1-}") || exit $?
       _call POST "/api/v1/jobs/$id/resume/" '{"now": true}'; _out ;;
+    wipe)  # JSW-101: an ended job's dedicated environment
+      [ $# -le 1 ] || usage
+      id=$(_job_id "${1-}") || exit $?
+      _call POST "/api/v1/jobs/$id/environment/wipe/" '{}'; _out ;;
     wait) cmd_job_wait "$@" ;;
     *) usage ;;
   esac
