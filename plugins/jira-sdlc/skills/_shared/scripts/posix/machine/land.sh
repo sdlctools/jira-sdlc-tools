@@ -147,13 +147,12 @@ land_pr_of() {
 # contracts/record-land.txt): landed (its version and shape known, success, the bot's), invalid (a look-alike), none;
 # 1 on a read that failed. The rule proves the commit; the record is the readable trace of the lander's run.
 land_record() {
-  local st viewer
-  st=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/commits/$2/status" 2>"$ERRF") || return 1
-  viewer=$($TMOUT_CMD bash "$GH_SH" api graphql -f query='query { viewer { login } }' 2>/dev/null | jq -r '.data.viewer.login // empty' 2>/dev/null)
-  printf '%s' "$st" | jq -r --arg v "$viewer" '   # contract: record-land (contracts/record-land.txt): its shape, read here
-    [.statuses[]? | select(.context == "jsw/land")] | first
+  local st
+  st=$(mc_commit_status "$1" "$2" jsw/land) || return 1   # with its creator: never the combined status (JSW-98)
+  printf '%s' "$st" | jq -r '   # contract: record-land (contracts/record-land.txt): its shape, read here
+    .viewer as $v | .status
     | if . == null then "none"
-      elif .state == "success" and (.creator.login // "") == $v and $v != ""
+      elif .state == "success" and .creator == $v and $v != ""
            and ((.description // "") | test("^v1 landed · [A-Z][A-Z0-9]*-[0-9]+ · [^ ·]+( [^ ·]+)*$")) then "landed"
       else "invalid" end'
 }
