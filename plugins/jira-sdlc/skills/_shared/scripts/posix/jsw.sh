@@ -132,29 +132,35 @@ a job's manager run has, with its token):
                                         --project SLUG (or JSW_PROJECT); a kind's defaults fill what
                                         isn't given (its arguments, who drives, its team); a prompt is
                                         the job's instruction ('-' = stdin; no --args); terminal: this
-                                        conversation drives it (signed in), the app runs its agents
+                                        conversation drives it (signed in), the app runs its agents.
+                                        The plan scope: the lead's (JSW-100)
   job list                              --project SLUG (or JSW_PROJECT)
   job show [JOB]                        the job: its plan as proposed and as run, each node's runs,
                                         its steps, cost, the report
   job plan [JOB] --propose FILE         the manager's plan: FILE a JSON list of {id, title, size,
                                         brief, role}
-  job plan [JOB] --run [--edits FILE]   run the plan (a terminal job's, once the user agrees):
-                                        FILE a JSON list of {op: merge|drop|add|edit, …}
-  job plan [JOB] --revise --note TEXT   the plan step again, with the user's note
+  job plan [JOB] --run [--edits FILE]   run the plan: the plan card's Run, the lead's (plan scope),
+                                        never its driver's: a conversation doesn't run the plan it
+                                        proposed (JSW-100); FILE a JSON list of {op: merge|drop|add|edit, …}
+  job plan [JOB] --revise --note TEXT   the plan step again, with the user's note (as --run)
   job agent start [JOB] --node ID [--brief-file F]
                                         a node's agent, read-only: in the job's run step only
   job report [JOB] FILE                 the report (a file in the project's notes folder)
   job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
                                         block until the job's plan is proposed, its agents ended,
                                         it ended (done, stopped, cancelled), or any change
-  job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on
+  job cancel [JOB] · job retry [JOB]    cancel it and its live runs; carry a stopped job on (plan scope)
   job resume [JOB]                      Resume now on a job paused on the usage limit: its held
-                                        nodes go now, a stopped node's session resumes (JSW-65)
+                                        nodes go now, a stopped node's session resumes (JSW-65; plan
+                                        scope)
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
   add --title T [--what W | --what-file F] [--why W | --why-file F] [--urgency now|soon|later]
       [--impact high|medium|low] [--source S] [--ref R]… [--run N]
+                                        the backlog scope (JSW-100): the lead's, a manager's whose start
+                                        code ticked it, a job's manager run's; never a station's; the
+                                        item records who added it (added_by), from the token
   show ID · triage ID
   request list · request show ID · request make ITEM… --title T
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
