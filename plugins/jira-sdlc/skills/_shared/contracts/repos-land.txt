@@ -30,7 +30,8 @@
 # the root's own; - when it isn't one, or unknown), then `repo gitlink pr result` per pointer of each lander commit in
 # the chain, then check= (lander: …, not-lander: why, or unknown: why). Exit 0 a lander commit, 1 not one (only on a
 # complete read: a PR that isn't merged, or merged as another commit, or isn't KEY's or its base's), 4 unknown
-# (check=unknown: a read that failed, or one GitHub hasn't filled yet: the commit names no PR and the index has none
+# (check=unknown: a read that failed or came back partial, a PR answer with no head, base or merge commit, a fetch
+# that failed in the root or a member, or one GitHub hasn't filled yet: the commit names no PR and the index has none
 # yet. Read again: a reader retries an unknown for a while, never takes it for not-lander).
 
 === landed

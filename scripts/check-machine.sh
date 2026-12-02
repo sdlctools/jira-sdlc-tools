@@ -759,6 +759,28 @@ H52=$(hand "$(printf 'XX-50: land app\n\n- app: %s → %s (app#91, merged)' "${D
 is "  …a commit naming a PR that was closed unmerged: not a lander commit" \
   "$(rpo "$MAIN" land --check --commit "$H52" | tail -1)" "check=not-lander: app#91 isn't merged"
 ctl set acme/app index_lag ""
+# A 200 answer with no PR in it, or half of one, is an incomplete read: unknown, never not-lander (JSW-102 review 472,
+# its test).
+cp "$BIN/gh" "$LAB/gh.real"
+for part in '{}' '{"number":90,"merged_at":"2026-12-02T00:00:00Z","merge_commit_sha":null,"head":{"ref":"feature/XX-50-fresh-merge"},"base":{"ref":"development"}}'; do
+  printf '#!/bin/sh\ncase "$*" in "api repos/acme/app/pulls/90") echo %s; exit 0;; esac\nexec python3 %s gh "$@"\n' "'$part'" "$FAKES" > "$BIN/gh"
+  is "  …pulls/90 answering ${part:0:20}: unknown, never not-lander" \
+    "$(rpo "$MAIN" land --check --commit "$L50" | tail -1 | cut -d: -f1)" "check=unknown"
+done
+cp "$LAB/gh.real" "$BIN/gh"
+# A member's fetch that fails is an incomplete read too (JSW-102 revision 1): land --check can't tell whether a pointer
+# is on its member's base, or contains the one before it, from refs and objects it couldn't bring up to date.
+D53=$(push_change app development direct3.txt f)   # on app's origin, never fetched into the checkout
+H53=$(hand "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${D51:0:12}" "${D53:0:12}")" app "$D53")
+mv "$R/app.git" "$R/app.away"   # app's origin unreachable: every fetch in the member fails (its URL, and so its slug, intact)
+git -C "$MAIN/app" update-ref refs/remotes/origin/development "$M90^1"   # as last fetched before app#90 merged
+is "  …app's fetch failing, its origin/development from before the merge: unknown, never not-lander" \
+  "$(rpo "$MAIN" land --check --commit "$L50" | tail -1 | cut -d: -f1)" "check=unknown"
+is "  …a pointer whose commit the checkout can't fetch: unknown (whether it moves forward can't be read)" \
+  "$(rpo "$MAIN" land --check --commit "$H53" | tail -1 | cut -d: -f1)" "check=unknown"
+mv "$R/app.away" "$R/app.git"
+is "  …fetched again: a verdict (app#90 merged as another commit)" "$(rpo "$MAIN" land --check --commit "$H53" | tail -1)" \
+  "check=not-lander: app ${D53:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
 
 # --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
 # relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base
