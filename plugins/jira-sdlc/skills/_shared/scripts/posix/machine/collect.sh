@@ -176,6 +176,27 @@ MC_GQL_JQ='
          review: (.commits.nodes[0].commit.status.context // null | st)}))}
   end'
 
+# mc_commit_status <slug> <sha> <context> — one commit's newest <context> status with its creator, and the viewer (the
+# PAT's account: a record's creator must be it): {viewer, status: null | {state (lowercase), description, created,
+# creator}}. Through GraphQL, as every record read: GitHub's combined status (REST commits/<sha>/status) carries no
+# creator, so a genuine record read through it reads invalid (JSW-98). 1 on a read that failed, its reason in ERRF;
+# a commit GitHub doesn't have is one.
+mc_commit_status() {
+  local out
+  out=$($TMOUT_CMD bash "$GH_SH" api graphql -f query="query { viewer { login } repository(owner: \"${1%%/*}\", name: \"${1#*/}\") { object(oid: \"$2\") { ... on Commit { status { context(name: \"$3\") { state description createdAt creator { login } } } } } } }" 2>"$ERRF") \
+    || return 1
+  out=$(printf '%s' "$out" | jq -c --arg sha "$2" '
+    if (.errors // []) | length > 0 then {why: ("answered with errors: " + ((.errors[0].message // "") | .[0:120]))}
+    elif (.data.repository // null) == null then {why: "answered no repository"}
+    elif .data.repository.object == null then {why: "has no commit \($sha)"}
+    else {viewer: (.data.viewer.login // ""), status: (.data.repository.object.status.context // null
+          | if . == null then null else {state: (.state | ascii_downcase), description: (.description // ""),
+              created: (.createdAt // ""), creator: (.creator.login // "")} end)} end' 2>/dev/null) \
+    || { echo "answered no JSON" > "$ERRF"; return 1; }
+  if printf '%s' "$out" | jq -e 'has("why")' >/dev/null; then printf '%s' "$out" | jq -r .why > "$ERRF"; return 1; fi
+  printf '%s\n' "$out"
+}
+
 # mc_ci <slug> <sha> <workflows> — the CI gate's reading of one head (stories-spec.md §10): the newest
 # run per (workflow, event) of each declared workflow (its file name, or its name); none yet → pending;
 # not completed → pending; skipped and neutral pass. green, pending, red, or `unknown <reason>`.
@@ -337,11 +358,9 @@ EOF
       if mc_tip "$dir" "$lb" >/dev/null && git -C "$dir" merge-base --is-ancestor "$cov" "refs/remotes/origin/$lb" 2>/dev/null; then
         chain=$(printf '%s' "$chain" | jq -c '. + {base: true, review: null}')
       else
-        st=$($TMOUT_CMD bash "$GH_SH" api "repos/$slug/commits/$cov/status" 2>"$ERRF") \
+        st=$(mc_commit_status "$slug" "$cov" jsw/review) \
           || { mc_fail "GitHub: $slug: the status of $cov (under the lander commit on #$ln) can't be read: $(mc_err)"; return; }
-        chain=$(printf '%s' "$chain" | jq -c --argjson s "$st" '. + {base: false, review: ([$s.statuses[]? | select(.context == "jsw/review")]
-          | first // null | if . == null then null else {state: .state, description: (.description // ""), created: (.created_at // ""),
-            creator: (.creator.login // "")} end)}')
+        chain=$(printf '%s' "$chain" | jq -c --argjson s "$st" '. + {base: false, review: $s.status}')
       fi
       landers=$(printf '%s' "$landers" | jq -c --arg n "$ln" --argjson c "$chain" '. + {($n): $c}')
     done <<EOF

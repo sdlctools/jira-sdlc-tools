@@ -4,7 +4,9 @@
 Three entry points, one state directory ($FAKE_STATE):
 
   machine_fakes.py gh <gh arguments…>     what `gh` answers: `api graphql -f query=…` (the machine's one query per
-                                          repo), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
+                                          repo, and one commit's record with its creator: `object(oid:)`), `api
+                                          repos/<slug>/commits/<sha>/status` (GitHub's combined status: no creator,
+                                          as GitHub answers it), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
                                           repos/<slug>/statuses/<sha> -f …` (record review's post: the status as
                                           GitHub answers it, kept hidden from reads while the repo's `stale`
                                           switch is on, as GitHub can answer the old one right after a write);
@@ -86,14 +88,18 @@ def gh_graphql(query):
     st = gh_state()
     m = re.search(r'repository\(owner: "([^"]+)", name: "([^"]+)"\)', query)
     slug = f"{m.group(1)}/{m.group(2)}" if m else "?"
-    if not m:   # the viewer alone (land --check's record read)
-        log("gh viewer graphql")
-        return 0, {"data": {"viewer": {"login": st["viewer"]}}}
-    log(f"gh {slug} graphql")
+    obj = re.search(r'object\(oid: "([0-9a-f]{40})"\) \{ \.\.\. on Commit \{ status \{ context\(name: "([^"]+)"\)', query)
+    # One commit's record with its creator (land --check's jsw/land, the review under a lander chain: JSW-98), logged
+    # apart from the machine's one query per repo, whose reads the harness counts.
+    log(f"gh {slug} object {obj.group(2)}" if obj else f"gh {slug} graphql")
     repo = st["repos"].get(slug)
     if repo is None:
         return 1, {"data": {"viewer": {"login": st["viewer"]}, "repository": None},
                    "errors": [{"message": f"Could not resolve to a Repository with the name '{slug}'."}]}
+    if obj:
+        sha = git(repo["git"], "rev-parse", "-q", "--verify", f"{obj.group(1)}^{{commit}}")
+        return 0, {"data": {"viewer": {"login": st["viewer"]}, "repository": {
+            "object": {"status": {"context": status_of(st, sha, obj.group(2))}} if sha else None}}}
     if "fragment C" in query and "pullRequests(" not in query:
         return 1, {"errors": [{"message": "Fragment C was defined, but not used"}]}
     data = {}
@@ -156,7 +162,7 @@ def gh_main(args):
                           "created_at": row["created"], "creator": {"login": row["creator"]}}))
         return 0
     m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/(status|pulls)", args[1] if len(args) > 1 and args[0] == "api" else "")
-    if m:   # a commit's combined status (the lander's coverage read), or the PRs it is the merge commit of (land --check)
+    if m:   # a commit's combined status (no machine read uses it), or the PRs it is the merge commit of (land --check)
         slug, sha, what = m.groups()
         log(f"gh {slug} {what}")
         st = gh_state()
@@ -165,14 +171,14 @@ def gh_main(args):
             print('{"message":"Not Found","status":"404"}')
             print("gh: Not Found (HTTP 404)", file=sys.stderr)
             return 1
-        if what == "status":
+        if what == "status":   # as GitHub answers it: no creator, so a record read here could never be told valid
             newest = {}
             for s in st["statuses"].get(sha, []):
                 if not s.get("hidden"):
                     newest[s["context"]] = s
             print(json.dumps({"sha": sha, "statuses": [
                 {"context": s["context"], "state": s["state"], "description": s["description"],
-                 "created_at": s.get("created", ""), "creator": {"login": s.get("creator", st["viewer"])}}
+                 "created_at": s.get("created", ""), "updated_at": s.get("created", ""), "id": s.get("id", 0)}
                 for s in reversed(list(newest.values()))]}))
         else:
             print(json.dumps([{"number": p["number"], "merge_commit_sha": p.get("merge_oid"), "merged_at": "2026-12-02T00:00:00Z",
