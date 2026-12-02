@@ -12,7 +12,9 @@
 #      workspace with members, the case's world built step by step as a story really runs.
 #   4. scenarios, in a single repo and in a workspace: the audit's bugs (§2) fixed, advance's cuts, the lock
 #      and the lease, each partial read reading unknown, a story read costing a constant number of reads per
-#      repo whatever its features, and jira.sh's paged reads and keyed creates.
+#      repo whatever its features, record review on both layouts (JSW-87: the stale read right after the write,
+#      a look-alike, a push since the review; every case of contracts/record-review.txt read back), and jira.sh's
+#      paged reads and keyed creates.
 #
 # No credentials, no network: dummy Jira credentials, a fake gh and a fake curl on PATH, bare repos in a
 # scratch dir reached through url.*.insteadOf.
@@ -405,6 +407,95 @@ is "lease take by another run, while fresh: refused" "$(cd "$W63" && bash "$P/re
 exit=0"
 is "lease show" "$(cd "$W63" && bash "$P/repos.sh" lease show | grep -E '^(holder|stale)=' | paste -sd' ' -)" "holder=run-1 stale=no"
 is "lease clear" "$(cd "$W63" && bash "$P/repos.sh" lease clear >/dev/null; bash "$P/repos.sh" lease show)" "lease=none"
+
+# --- record review (JSW-87, stories-spec.md §10): the verdict as jsw/review, posted and read back ------------------
+# rec_world <world> [member] — XX-8, a single issue in review: its branch pushed (in the member, with one), its PR
+# open, and its worktree checked out on it (the member too), as the reviewer finds it. Sets W8, RREPO (the repo with
+# the PR: . or the member), RSLUG, RDIR (that repo's checkout in the worktree).
+rec_world() {
+  local m="${2:-}"
+  mkworld "$1" ${m:+"$m"}
+  ctl issue XX-8 Task "Recorded"
+  push_change parent feature/XX-8-recorded work.txt w >/dev/null
+  W8="$WT/worktree-XX-8"
+  git -C "$MAIN" fetch -q origin; git -C "$MAIN" worktree add -q "$W8" -b feature/XX-8-recorded origin/feature/XX-8-recorded 2>/dev/null
+  cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$W8/.jst/"   # what ensure_local_env gives a worktree
+  if [ -n "$m" ]; then
+    push_change "$m" feature/XX-8-recorded app.txt a >/dev/null
+    git -C "$W8" submodule -q update --init "$m" 2>/dev/null
+    git -C "$W8/$m" fetch -q origin; git -C "$W8/$m" checkout -q -B feature/XX-8-recorded origin/feature/XX-8-recorded
+    RREPO=$m; RSLUG=acme/$m; RDIR="$W8/$m"; ctl pr "acme/$m" 52 feature/XX-8-recorded development
+  else
+    RREPO=.; RSLUG=acme/parent; RDIR=$W8; ctl pr acme/parent 51 feature/XX-8-recorded development
+  fi
+}
+# rec <JSW_RUN or -> <args…> — record review from XX-8's worktree; stdout+stderr, then exit=.
+rec() { local run="$1"; shift
+        (cd "$W8" && if [ "$run" = - ]; then env -u JSW_RUN bash "$P/repos.sh" record review "$@" --role reviewer
+                     else JSW_RUN=$run bash "$P/repos.sh" record review "$@" --role reviewer; fi; echo "exit=$?") 2>&1; }
+# rv — next XX-8's review column for the repo with the PR.
+rv() { rpo "$MAIN" next XX-8 --role reviewer | awk -F'\t' -v r="$RREPO" '$1 == r { print $7 }'; }
+# record_of <sha> — the newest jsw/review on <sha> in the fake, as the record contract's case is written.
+record_of() { python3 - "$FAKE_STATE/gh.json" "$1" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); s = [r for r in st["statuses"].get(sys.argv[2], []) if r["context"] == "jsw/review"][-1]
+print(f"context={s['context']}\nstate={s['state']}\ndescription={s['description']}\ncreator={'bot' if s.get('creator', st['viewer']) == st['viewer'] else 'other'}")
+PY
+}
+
+for layout in single workspace; do
+  if [ "$layout" = single ]; then rec_world rs; else rec_world rw app; fi
+  L="record review ($layout)"
+  H=$(git -C "$RDIR" rev-parse HEAD)
+  out=$(cd "$W8" && env -u JSW_RUN -u CLAUDE_CODE_SESSION_ID bash "$P/repos.sh" record review approved --role reviewer; echo "exit=$?")
+  is "$L: no run to name, nothing posted" "$(printf '%s\n' "$out" | sed 's/ (a run.*//' | paste -sd';' -); $(rv)" "error=no run to name: neither JSW_RUN;exit=1; none"
+  # A stale read right after the write: GitHub still answers none, so the next read is unknown, then approved.
+  ctl set "$RSLUG" stale 1
+  out=$(rec 412 approved)
+  is "$L: approved, posted on the PR's head" "$(printf '%s\n' "$out" | sed 's/ 2026-.*//')" \
+    "$(printf 'recorded=%s#%s %s success\nrecord=v1 approved · reviewer · run app:412\nexit=0' "$( [ "$RREPO" = . ] && echo parent || echo "$RREPO")" "$( [ "$RREPO" = . ] && echo 51 || echo 52)" "${H:0:12}")"
+  is "  …the lock is released, and the ledger keeps what it posted" \
+    "$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname)' refs/jsw); $(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/posted/XX-8 | grep -c "^posted=$H jsw/review 900")" \
+    "refs/jsw/posted/XX-8; 1"
+  out=$(rpo "$MAIN" next XX-8 --role reviewer)
+  is "  …read right after it, GitHub answering the older status: unknown, read again" "$(field "$out" state) $(field "$out" action)" "unknown retry"
+  ctl reveal; ctl set "$RSLUG" stale ""
+  is "  …read again once GitHub shows it: approved, the user's merge" "$(nx XX-8) $(rv)" "approved merge user success"
+  [ "$layout" = single ] && contract_is record-review approved "$(record_of "$H")"
+  # A push since the review: the record names the old head, the new one has none.
+  push_change "$( [ "$RREPO" = . ] && echo parent || echo "$RREPO")" feature/XX-8-recorded work2.txt more >/dev/null
+  is "  …new commits pushed: in-review again (no status on them)" "$(nx XX-8)" "in-review review model"
+  out=$(rec 412 approved)
+  is "  …a verdict on a head this worktree hasn't checked out: refused, nothing posted" \
+    "$(printf '%s\n' "$out" | sed -n 's/^error=\([^ ]*\)'"'"'s head [0-9a-f]* isn'"'"'t the HEAD checked out here.*/\1 refused/p'); $(printf '%s\n' "$out" | tail -1); $(rv)" \
+    "$( [ "$RREPO" = . ] && echo parent#51 || echo app#52) refused; exit=1; none"
+  git -C "$RDIR" pull -q --ff-only origin feature/XX-8-recorded 2>/dev/null; H=$(git -C "$RDIR" rev-parse HEAD)
+  out=$(rec 412 changes-requested)
+  is "  …changes requested on the new head: the executor's turn" "$(printf '%s\n' "$out" | tail -1) $(nx XX-8) $(rv)" "exit=0 in-progress execute model failure"
+  [ "$layout" = single ] && contract_is record-review changes-requested "$(record_of "$H")"
+  # A look-alike: an approval another account posted is no record.
+  ctl status "$H" jsw/review success "v1 approved · reviewer · run app:412" other-account
+  is "  …a look-alike (another account's approval): stopped, record-invalid" "$(nx XX-8 state action who code) $(rv)" "stopped decide user record-invalid invalid"
+  out=$(cd "$W8" && env -u JSW_RUN CLAUDE_CODE_SESSION_ID=4f1c2a9e-0b7d-4c3e-9a51-6d2f8e0b1c47 bash "$P/repos.sh" record review approved --role reviewer; echo "exit=$?")
+  is "  …the reviewer's own record supersedes it (headless: the session names the run): approved" \
+    "$(printf '%s\n' "$out" | sed -n 's/^record=//p') $(nx XX-8)" "v1 approved · reviewer · run session:4f1c2a9e-0b7d-4c3e-9a51-6d2f8e0b1c47 approved merge user"
+  [ "$layout" = single ] && contract_is record-review headless "$(record_of "$H")"
+  is "  …the ledger keeps all three posts" "$(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/posted/XX-8 | grep -c '^posted=')" 3
+done
+
+# Every case of the record contract, read by the machine as it says (reads=): posted on the head, then next's review.
+for c in $(sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/record-review.txt"); do
+  want=$(sed -n "s/^=== $c .*reads=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/record-review.txt")
+  body=$(contract_body record-review "$c")
+  v() { printf '%s\n' "$body" | sed -n "s/^$1=//p"; }
+  creator=$(v creator); [ "$creator" = bot ] && creator=bot || creator=other-account
+  ctl status "$H" "$(v context)" "$(v state)" "$(v description)" "$creator"
+  got=$(rv); case "$got" in success) got=approved ;; failure) got=changes-requested ;; esac
+  if [ "$got" = "$want" ]; then ok "contract record-review/$c: the machine reads it $want"; st=ok
+  else no "contract record-review/$c: reads=$want, the machine reads $got"; st=FAIL; fi
+  [ -n "${CONTRACT_LOG:-}" ] && printf 'record-review\t%s\t%s\n' "$c" "$st" >> "$CONTRACT_LOG"
+done
+use ws
 
 # jira.sh: the paged reads and the keyed create.
 J() { (cd "$MAIN" && bash "$P/jira.sh" --role assigner "$@"); }

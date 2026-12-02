@@ -7,7 +7,8 @@
 #   Jira    one search, `key = K OR parent = K` (paged to isLast by jira.sh, exit 9 unless complete); a
 #           sub-task's story the same way; the story's comments (jira.sh comment list, checked against
 #           its total).
-#   per repo  one `git fetch --prune origin`, then one GraphQL query (gh.sh api graphql): the viewer, the
+#   per repo  one `git fetch --prune origin` (the root's also brings refs/jsw/posted/*, the ledger of the statuses
+#           this machine posted: machine/lock.sh), then one GraphQL query (gh.sh api graphql): the viewer, the
 #           base and every known branch as refs (jsw/qa on each tip), the PRs by head for each known
 #           branch, and by base on the story's branch (a merged feature whose branch is gone), with
 #           jsw/review on each PR's head commit.
@@ -224,7 +225,14 @@ mc_repo() {
   if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
     mc_fail "not checked out here, so it can't be read"; return
   fi
-  $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
+  # The root's one fetch also brings the ledger of statuses the machine posted (machine/lock.sh): a glob refspec, so
+  # no ledger yet is no error.
+  if [ "$role" = root ]; then
+    $TMOUT_CMD git -C "$dir" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" 2>"$ERRF" \
+      || { mc_fail "fetch failed: $(mc_err)"; return; }
+  else
+    $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
+  fi
   br=$(mc_branches "$dir")
   if [ -n "$MC_STORY" ]; then
     sb=$(printf '%s\n' "$br" | awk -F'\t' -v k="$MC_STORY" '$2 == k && $3 != "" { print $1 }')
@@ -387,15 +395,19 @@ EOF
   qa=$(cfg JST_QA || true); rounds=$(cfg JST_STORY_QA_ROUNDS || true)
   case "$qa" in off|reported|required) ;; *) qa=reported ;; esac
   case "$rounds" in ''|*[!0-9]*) rounds=3 ;; esac
+  # What this machine posted under the story's lock (or the issue's), as the ledger the root's fetch brought.
+  git -C "$ROOT" log -1 --format=%B "refs/jsw/posted/${MC_STORY:-$1}" 2>/dev/null \
+    | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
+    > "$MC_DIR/posted.json"
   wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
        | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
     --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$qa" --argjson rounds "$rounds" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
-    --slurpfile repos "$MC_DIR/repos.jsonl" '
+    --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
      config: {base: $base, production: $prod, qa: $qa, rounds: $rounds},
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
-     repos: $repos, worktrees: $worktrees}' > "$MC_DIR/facts.json"
+     repos: $repos, posted: $posted[0], worktrees: $worktrees}' > "$MC_DIR/facts.json"
 }

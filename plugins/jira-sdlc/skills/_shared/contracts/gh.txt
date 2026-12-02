@@ -1,7 +1,7 @@
 # contract: gh
 # kind: script
 # source: skills/_shared/scripts/posix/gh.sh
-# parser: core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal)
+# parser: core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal), core/records.py (read_status)
 # checked-by: scripts/check-contracts.sh
 # what: every GitHub call the app makes goes through gh.sh, with the project's GITHUB_PAT_TOKEN per request (JST-331;
 # never a `gh auth login`); gh's own answer passes through unchanged, stdout and exit code. Before a merge (JSW-28):
@@ -19,6 +19,9 @@
 # landing stops, stderr's first line its reason. Only with JSW_LANDING=<landing id> set for that subprocess (JSW-44):
 # without it gh.sh refuses pr merge (exit 5, before gh runs), so only the landing queue merges. A merge by policy's
 # landing then posts `gh.sh pr comment <N> -R <slug> --body …`: who asked and what was checked.
+# A reviewer run's verdict (JSW-87): `gh.sh api graphql -f query=…`, the viewer (the PAT's account: a record's creator
+# must be it) and one commit's `status { context(name: "jsw/review") }` (record-review.txt), per head the run ended on;
+# never statusCheckRollup, which mixes in the check runs a fine-grained PAT can't read. Needs Commit statuses: read.
 # The api answers below are GitHub's shapes, cut down to the fields the app reads.
 
 === actions-runs
@@ -35,6 +38,10 @@ exit=0
 
 === base-tip
 89abcdef0123456789abcdef0123456789abcdef
+exit=0
+
+=== review-status
+{"data":{"viewer":{"login":"sdlctools-bot"},"repository":{"object":{"status":{"context":{"state":"SUCCESS","description":"v1 approved · reviewer · run app:412","createdAt":"2026-12-02T00:01:01Z","creator":{"login":"sdlctools-bot"}}}}}}}
 exit=0
 
 === api-error

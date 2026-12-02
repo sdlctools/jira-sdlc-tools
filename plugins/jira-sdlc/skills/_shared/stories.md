@@ -136,9 +136,9 @@ does the same in each member; the PRs target the story's branch in every repo
 ## Reviewing (`jira-task-reviewer`)
 
 **From a feature's worktree** the feature is reviewed as a single-step issue
-whose `<BASE_BRANCH>` is the story's branch: the same phase check (`gate --base <story branch>`), review, landing (`repos.sh land --base <story branch>` moves
-the workspace's member pointers on the feature's branch, and its landing PR
-targets the story's branch) and outcomes. Every Jira comment lands on the
+whose `<BASE_BRANCH>` is the story's branch: the same phase check (`gate --base <story branch>`), review, record (`repos.sh record review`, on the feature's
+heads) and outcomes. Landing its member pointers on the story's branch is the
+lander's, never the reviewer's. Every Jira comment lands on the
 feature — `plan` reads its last verdict there. Merging stays the user's (or the
 app's, under its grant). When the feature's phase is `merged`, also:
 

@@ -35,8 +35,10 @@ the reviewer collected into a parent PR): a multistep plan is a story without
 edges. The story process is
 [`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md).
 With **member repos** (`repo_strategy` = `submodules`) an issue's PR set is
-one PR per member it touches, and once they have merged the reviewer lands
-them in the workspace and reviews that landing PR. The reviewer never merges
+one PR per member it touches; once they have merged, the workspace's member
+pointers are the lander's to move, never the reviewer's. The reviewer records
+its verdict as the `jsw/review` commit status on each PR's head
+(`repos.sh record review`) and never merges or lands
 anything — that remains the user's deliberate step (or the web app's, under
 its grant). When a run approved something, its last step (7) asks whether to
 move the issue to `<STATUS_DONE>` and transitions it only on a yes.

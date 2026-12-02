@@ -214,7 +214,7 @@ assuming you're done:
   step 1 Discovery & healthcheck `STATUSCHECK_RERUN` override, and step 8),
   `jira-task-executor` (step 11), `jira-task-reviewer` (its Discovery &
   healthcheck `STATUSCHECK_RERUN` override — and *only* that),
-  `skills/_shared/templates/review-report.md` (seven, in the outcome
+  `skills/_shared/templates/review-report.md` (four, in the outcome
   catalogue's `Next step` blocks, which is where the reviewer's re-run
   instructions actually live), `jst-install` (its `STATUSCHECK_RERUN`
   overrides in the *Verification* section and step 4a, the remedy-default
@@ -296,7 +296,9 @@ bash scripts/check-contracts.sh [--no-delegate]
 # fixtures (scripts/fixtures/machine/decide.json: one per row of both state tables, every stopped code and partial
 # read), the repos-next and repos-story contract cases from the real script, and scenarios on real git with
 # stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it
-# all again under Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Run it after touching repos.sh,
+# all again under Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both
+# layouts: the stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since
+# the review (refused), and every case of contracts/record-review.txt read back. Run it after touching repos.sh,
 # machine/, jira.sh's search or comment list, or the fakes.
 bash scripts/check-machine.sh [--bash32]
 

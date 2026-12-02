@@ -270,18 +270,21 @@ if grep -nE -- '(^|[[:space:]])(-u|--user)[[:space:]=]+["$'"'"']' "$P/jira.sh" |
 else ok "jira.sh: no -u/--user anywhere"; fi
 
 # gh.sh — what the app asks it, before a merge: gh's answer passes through as gh gave it.
+# The app's read of a head's jsw/review (core/records.py read_status builds the same query).
+REVIEW_Q='query { viewer { login } repository(owner: "acme", name: "app") { object(oid: "0123456789abcdef0123456789abcdef01234567") { ... on Commit { status { context(name: "jsw/review") { state description createdAt creator { login } } } } } } }'
 G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add origin git@github.com:acme/app.git
 cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$G/.jst/"; cp "$J/.jst/jira-sdlc-tools.local.env" "$G/.jst/"
 mkdir -p "$LAB/gbin"
 { printf '#!/usr/bin/env bash\n[ "${GH_TOKEN:-}" = dummy ] || { echo "fake gh: no project PAT" >&2; exit 4; }\ncase "$*" in\n'
-  for c in actions-runs actions-jobs pr-view base-tip; do
+  for c in actions-runs actions-jobs pr-view base-tip review-status; do
     case $c in
+      review-status) a="api graphql -f query=$REVIEW_Q" ;;
       actions-runs) a='api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100' ;;
       actions-jobs) a='api repos/acme/app/actions/runs/501/jobs?per_page=100' ;;
       pr-view) a='pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid' ;;
       base-tip) a='api repos/acme/app/branches/development --jq .commit.sha' ;;
     esac
-    printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$a" "$(contract_body gh "$c" | sed '/^exit=/d')"
+    printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$(printf '%s' "$a" | sed 's/[\\"$`]/\\&/g')" "$(contract_body gh "$c" | sed '/^exit=/d')"
   done
   printf '  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\nesac\n'; } > "$LAB/gbin/gh"
 chmod +x "$LAB/gbin/gh"
@@ -290,6 +293,7 @@ contract_run gh actions-runs ghx api "repos/acme/app/actions/runs?head_sha=01234
 contract_run gh actions-jobs ghx api "repos/acme/app/actions/runs/501/jobs?per_page=100"
 contract_run gh pr-view ghx pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid
 contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commit.sha
+contract_run gh review-status ghx api graphql -f "query=$REVIEW_Q"
 contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
 
 # jsw.sh — the versions its handshake requires, which the app's GET status/version/ answers.
