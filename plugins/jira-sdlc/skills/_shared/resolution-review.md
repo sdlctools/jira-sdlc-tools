@@ -70,14 +70,16 @@ All must pass to approve:
 ## 3. The verdict
 
 Post it as 3d does: the GitHub comment, the Jira transition on CHANGES
-REQUESTED, and the canonical report. Its first line names the resolution, for
+REQUESTED, and the canonical report; then record it as step 4 does
+(`repos.sh record review`): the record on the merge's head is the verdict the
+app and the machine read. Its first line names the resolution, for
 example `APPROVED — the resolution of <repo>'s merge <M7> keeps both sides` or
 `CHANGES REQUESTED — <repo>'s merge <M7> drops <OTHER-KEY>'s <what>`. The
 report's *What I reviewed* section lists each merge, its files, and per
 hunk what it kept from each side, so a reader sees what was approved without
 the diff.
 
-An APPROVED verdict here is the review after the merge commit. The flow
+An approval recorded here is the review after the merge commit. The flow
 resumes from it: in the web app, a landing paused on the conflict carries on,
 and Merge comes back. CHANGES REQUESTED keeps the issue paused with the
 findings as its reason. The fix is an executor run, then this review again.

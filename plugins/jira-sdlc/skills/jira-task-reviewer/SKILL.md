@@ -1,6 +1,6 @@
 ---
 name: jira-task-reviewer
-description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. With member repos it lands the merged member PRs in the workspace and reviews the landing PR. Posts an approve/request-changes verdict to GitHub and Jira, sends rejected issues back to In Progress. Never merges; ends by offering to move approved issues to Done.
+description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. Records the verdict as the jsw/review commit status on each head (repos.sh record review), posts the report to GitHub and Jira, sends rejected issues back to In Progress, and stops at the story machine's next action. Never merges, never lands; ends by offering to move approved issues to Done.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Grep, Glob, Write, AskUserQuestion
 ---
@@ -195,25 +195,25 @@ bash "$S/repos.sh" gate --branch "<BRANCH>" --base "<BASE_BRANCH>"
 | -- | -- | -- |
 | `none` | no PR in any repo yet | report "`<RUN-KEY>` has no PR yet — the reviewer runs once the executor opens one" and exit |
 | `review` | the issue's PR is open — or, with member repos, member PRs are | step 3 on the OPEN rows |
-| `land` / `review-landing` | every member PR merged; the workspace's landing PR is missing / open | step 5 |
+| `land` / `review-landing` | every member PR merged; the workspace's pointers aren't landed yet | step 5: landing isn't this run's |
 | `conflict` | the branch conflicts with its base (`reason=` names the repo and files): the issue is paused | report `reason=` as the finding and exit: no review, no landing. Resolving is a human's or an executor run's, never this run's |
 | `merged` | the issue's PR (or the landing PR) is merged | the step-6 report with S-MERGED (R-COMPLETE for a landing PR), then exit |
 | `stop` | anything else — a CLOSED PR, an off-base one, a branch pushed with no PR, a `gh` error | relay `reason=` and ask; never read it as "no PR", never open a second one |
 
 ## The canonical review report
 
-Every report-shaped output this skill emits (3d, 5, 6) is **one and the
+Every report-shaped output this skill emits (3d, 6) is **one and the
 same report**, so a person following the review across GitHub, Jira, and chat
 sees one layout. The template, its `<VERDICT-HEADER>` rules, and the ten
 outcome blocks live in **`../_shared/templates/review-report.md`** — read it
-once before your first emission (normally 3d; 5 or 6 if this run skips the
+once before your first emission (normally 3d; 6 if this run skips the
 review loop), then fill it rather than composing a shape of your own.
 
 Two things from it are load-bearing enough to state here as well:
 
-- The body's literal first line is `APPROVED — <summary>` or `CHANGES REQUESTED — <summary>`. On GitHub comments that prefix is a byte-for-byte
-  contract — 3a's idempotency check matches on it, so rewording the two-word
-  prefix or the `—` separator silently breaks re-run detection.
+- The body's literal first line is `APPROVED — <summary>` or `CHANGES REQUESTED — <summary>`. On GitHub comments that prefix is what 3a's re-run
+  check matches, so rewording the two-word prefix or the `—` separator silently
+  breaks it. It is the report's line, not the verdict: step 4's record is.
 - The already-merged outcomes (S-MERGED, R-COMPLETE) end their run at
   the step-6 report: no wrap-up comment, and no further action expected on
   the issue — GitHub-for-Jira already moved it to `<STATUS_DONE>`.
@@ -252,9 +252,13 @@ approve→regression→reject sequence readable:
 - **Most recent starts `APPROVED —`** → does it still cover the PR's head?
   `repos.sh since --branch <BRANCH> --repo <this PR's repo, . for the root> --commit <its .commit.oid>`
   reads every commit pushed since, and its `verdict=` decides:
-  - `approved` (nothing since, or only clean merges of the base) → report
-    "already approved — waiting for manual merge" and move on — **unless
-    `$ARGUMENTS` asks for a re-review**, the manual override; then 3b.
+  - `approved` (nothing since, or only clean merges of the base) → when
+    `repos.sh next <RUN-KEY> --role reviewer`'s row for this PR reads
+    `review` `success` (its record covers the head), report "already
+    approved — waiting for manual merge" and move on — **unless `$ARGUMENTS`
+    asks for a re-review**, the manual override; then 3b. No record on the
+    head (an approval from before the record, or one over a merge since) →
+    3b: only a record counts as an approval.
   - `resolution-review` (conflict-resolving merges, the rest clean base
     merges) → the **resolution review**, for this PR: read
     `../_shared/resolution-review.md` and follow it in place of 3b–3d.
@@ -268,7 +272,7 @@ approve→regression→reject sequence readable:
 - **No prior review body from `<SELF>`** → continue to 3b.
 
 Match on author **and body prefix**, never review `state`: both verdicts land
-as comments (3d/5), so this identity leaves no `APPROVED`/`CHANGES_REQUESTED`
+as comments (3d), so this identity leaves no `APPROVED`/`CHANGES_REQUESTED`
 review state to key on.
 
 ### 3b. Fetch the diff
@@ -317,13 +321,12 @@ except where a dimension itself carves out an exception (dimension 3 does):
 
 ### 3d. Execute verdict immediately
 
-Record the verdict as a **review comment** — both verdicts go through `gh.sh pr review <prNumber> -R <slug> --comment --body-file`: in this plugin's default
+Post the report as a **review comment** — both verdicts go through `gh.sh pr review <prNumber> -R <slug> --comment --body-file`: in this plugin's default
 deployment the executor and reviewer share one `gh` account, and GitHub's
 self-review restriction blocks an author from approving *or* requesting
 changes on their own PR, so neither verdict can use a state-based review. The
-Jira transition to `<STATUS_IN_PROGRESS>` (on the reject path) is the actual
-workflow gate; the GitHub comment only records the verdict and makes it
-detectable by 3a.
+verdict that counts is the set's record, step 4's `jsw/review` status: the
+comment is the readable report (and 3a's history), never parsed.
 
 The GitHub verdict comment carries the **full canonical review report** (see
 *The canonical review report* above), scoped to this one PR — not a terse
@@ -354,8 +357,7 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
   **S-CHANGES-REQUESTED** for the issue's own PR, **R-MEMBER-CHANGES-REQUESTED**
   for a member repo's PR — and verdict-header line `CHANGES REQUESTED — <one-line summary>`; the `file:line` findings for each failed dimension go in the
   report's `### What I reviewed` section (never dropped). Post it, then
-  transition the issue back to `<STATUS_IN_PROGRESS>` — that transition is the
-  actual gate:
+  transition the issue back to `<STATUS_IN_PROGRESS>`:
 
   ```bash
   S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/gh.ps1 + win/jira.ps1 on Windows
@@ -370,39 +372,45 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
 
   Remember this PR as blocked. Continue the loop — review the next PR.
 
-## 4. After the PR set has been reviewed (loop complete)
+## 4. After the PR set has been reviewed (loop complete): record the verdict
 
 The run ends with a report **even if some were rejected**; the human fixes and
-re-runs. The issue's own PR: **approved** → **S-APPROVED**; **changes
-requested** → **S-CHANGES-REQUESTED**. Member PRs instead: every one approved
-→ **R-MEMBERS-APPROVED** (its `Next step` carries the merge order); any
-rejected → **R-SOME-BLOCKED**. Tell the user that outcome's `Next step`
-wording from the template rather than composing your own. Merging is the
-user's (or the app's, under its grant) — for a feature, into the story's
-branch; for the story, into its base.
-
-## 5. Land the member PRs, then review the landing PR
-
-*(On `gate`'s `land` or `review-landing`.)* The member PRs are merged (for a
-feature, into the story's branch in each member); the workspace's gitlinks still point at the old commits. Run `land`
-(on `review-landing` too: it reuses the open PR): it moves each gitlink to its
-PR's merged commit, commits, pushes and opens the landing PR, checking
-everything first. When the only conflict with the base is member pointers
-another landing also moved, it merges the base in itself (`base_merged=`):
-that is no finding. Its title is the issue's step-1 summary, like the member
-PRs'. `error=` → relay it and stop.
+re-runs. First **record the set's verdict** — `approved` only when every PR of
+the set was approved, else `changes-requested` — whenever this run reviewed a
+PR (3d, or the resolution review): the script, not a comment, is what the
+story machine and the web app read (`jsw/review` on each PR's head commit,
+naming this run):
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-bash "$S/repos.sh" land --branch "<BRANCH>" --base "<BASE_BRANCH>" \
-  --title "<RUN-KEY>: <summary>"
-bash "$S/repos.sh" land --check --branch "<BRANCH>" --base "<BASE_BRANCH>"
+S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only (the story machine)
+bash "$S/repos.sh" record review <approved|changes-requested> --role reviewer
 ```
 
-Then review the landing PR (its row in `gate`, or `land`'s `pr=`), 3a's
-idempotency check first (resolve `<SELF>` now if step 3 never ran). Its diff is gitlinks only, so the review is
-`land --check`: every row `ok` → **R-LANDING-READY**; any failing row →
-**R-LANDING-CHANGES-REQUESTED**, that row being the finding.
+`recorded=` per head and `record=` → done; `error=` → relay it and stop (it
+refuses a head this worktree hasn't checked out: code pushed since your review
+is code you never read); exit 4 → read again in a few seconds. Then read where
+the issue stands, and end the run there:
+
+```bash
+bash "$S/repos.sh" next <RUN-KEY> --role reviewer
+```
+
+Its `state=`, `action=`, `who=` and `reason=` are the next step: say it in the
+report. `unknown` right after the record is GitHub catching up: read again. The
+issue's own PR: **approved** → **S-APPROVED**; **changes requested** →
+**S-CHANGES-REQUESTED**. Member PRs instead: every one approved →
+**R-MEMBERS-APPROVED** (its `Next step` carries the merge order); any rejected
+→ **R-SOME-BLOCKED**. Use that outcome's `Next step` wording from the template.
+Merging is the user's (or the app's, under its grant) — for a feature, into the
+story's branch; for the story, into its base.
+
+## 5. Landing is not this run's
+
+*(On `gate`'s `land` or `review-landing`.)* The member PRs are merged; the
+workspace's member pointers still name the old commits. Moving them is the
+lander's (`repos.sh next` reads `landing`, action `land`, who `script`), never
+a reviewer run's: don't run `repos.sh land` and don't review a landing PR.
+Report **R-MEMBERS-MERGED** with `next`'s lines, and exit.
 
 ## 6. Report back
 
@@ -417,7 +425,7 @@ so it lands on the feature, never on the story.
 
 Pick **exactly one** run-level outcome from the catalogue in
 `../_shared/templates/review-report.md` — chosen by the phase (decided in step
-4, or detected by the phase check or step 5): the `S-*` blocks, or the `R-*`
+4, or detected by the phase check): the `S-*` blocks, or the `R-*`
 ones when the set spans member repos. Add the template's `### Story` section
 whenever this run read `repos.sh plan` — every run from the story's worktree,
 and a feature's run once its phase is `merged`: `plan`'s lines, and what this
@@ -431,9 +439,8 @@ this run approved something. If every PR was rejected, 3d already sent the
 issue back to `<STATUS_IN_PROGRESS>` and there is nothing to offer.)*
 
 Ask the user **once** whether to move `<RUN-KEY>` to `<STATUS_DONE>` — only on
-S-APPROVED, or with member repos on R-LANDING-READY; on R-MEMBERS-APPROVED
-**don't ask at all**, not even "anyway": approved member PRs haven't landed, so
-Done would be false. Already merged (S-MERGED, R-COMPLETE) → skip the question;
+S-APPROVED; on R-MEMBERS-APPROVED or R-MEMBERS-MERGED **don't ask at all**, not
+even "anyway": member PRs that haven't landed make Done false. Already merged (S-MERGED, R-COMPLETE) → skip the question;
 those issues are Done already. Transition only on a yes:
 
 ```bash
@@ -458,8 +465,8 @@ instead.
 
 - **A story's feature without a branch or a PR** → report it with its `plan`
   line; the user re-runs later. Never write code or open a feature's PRs —
-  that's the executor's job (the reviewer's are `repos.sh cut`, the story's PRs
-  at `qa`, and step 5's landing PR).
+  that's the executor's job (the reviewer's are `repos.sh cut` and the story's
+  PRs at `qa`).
 - **A review (or approval) from someone else**: the skill always does its
   own review — an existing review by another account doesn't skip the
   code-review step. The 3a idempotency check only looks at *this skill's

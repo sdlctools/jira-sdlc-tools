@@ -1,19 +1,19 @@
 # Canonical review report — template + outcome catalogue
 
 Reference for `jira-task-reviewer`. Read this once per run, before the
-first report-shaped output you emit (normally 3d; 5 or 6 when the run
+first report-shaped output you emit (normally 3d; 6 when the run
 skips the review loop). Everything the skill emits in report shape is
 **one and the same report**, defined here and only referenced from
 `SKILL.md`:
 
-- the GitHub PR verdict comments (3d approve/reject, 5 the landing PR), and
+- the GitHub PR verdict comments (3d approve/reject), and
 - the end-of-run chat + Jira report on the run's issue (6).
 
 Someone following one review across GitHub, Jira, and chat therefore sees
 one layout at one level of detail. An emission varies along exactly two
 axes — the section structure never changes:
 
-- **PR set in scope** — a *per-PR* emission (3d, 5) fills the report
+- **PR set in scope** — a *per-PR* emission (3d) fills the report
   for the single PR just reviewed; the *end-of-run* emission (6) fills it
   for every PR in the run's PR set.
 - **Which outcome block is filled** — exactly one, from the catalogue
@@ -31,7 +31,7 @@ Issue: <RUN-KEY> (<BRANCH> → <BASE_BRANCH>)
 
 ### Pull Request Summary
 - <slug> PR #<n>: [✅ approved | ❌ changes requested | ⏳ skipped] <PR URL>
-- ...   (one line per PR in scope — a single PR for 3d/5, every PR in the set for 6)
+- ...   (one line per PR in scope — a single PR for 3d, every PR in the set for 6)
 
 ### What I reviewed
 - Kind: <a single issue | a feature of <STORY-KEY> | the story>
@@ -46,6 +46,7 @@ Issue: <RUN-KEY> (<BRANCH> → <BASE_BRANCH>)
   (this is the detail the CHANGES REQUESTED verdict is made of — never drop it).
 
 ### Verdict recorded
+- Record: <jsw/review success / failure on each head (record review's recorded= lines), or "— (step 4)" on a per-PR emission, or "—" when none was posted>
 - GitHub: <APPROVED / CHANGES REQUESTED comment on PR #<n>, or "—" if none posted this emission>
 - Jira: <note posted on <KEY>; whether status moved to <STATUS_IN_PROGRESS>>
 
@@ -56,7 +57,7 @@ command for it; at qa, the story's worktree and "QA it there, then run the
 reviewer from it" — or each `cut` refusal's error= line>
 
 ### Next step
-<the chosen outcome block's `Next step` wording, below>
+<the chosen outcome block's `Next step` wording, below; then `repos.sh next`'s state, action and who (step 4)>
 ```
 
 ### `<VERDICT-HEADER>` — the load-bearing first line
@@ -64,9 +65,9 @@ reviewer from it" — or each `cut` refusal's error= line>
 Always the literal first line of the body, starting with `APPROVED — ` or
 `CHANGES REQUESTED — ` followed by a one-line summary:
 
-- On a **GitHub verdict comment** (3d, 5) this prefix is a byte-for-byte
-  contract — 3a's idempotency detection matches on it. Keep it verbatim;
-  never reword the two-word prefix or the `—` separator.
+- On a **GitHub verdict comment** (3d) this prefix is what 3a's re-run check
+  matches. Keep it verbatim; never reword the two-word prefix or the `—`
+  separator. It reports the verdict; the record (step 4) is the verdict.
 - On the **end-of-run report** (6) the same line leads the body so every
   destination opens identically: the run's overall verdict
   (`CHANGES REQUESTED — …` whenever any PR in the set was rejected — e.g.
@@ -80,11 +81,10 @@ A run posts **one** run-level report (step 6), on `<RUN-KEY>` — for a
 feature, on the feature, never on its story. The per-PR verdicts live on
 GitHub, where 3a finds them.
 
-Using this template changes shape only. The idempotency-detection contract
-(3a) and the workflow gates (the reject transition to
-`<STATUS_IN_PROGRESS>`, the "never merge" rule, step 7's confirmed
-`<STATUS_DONE>` moves) are untouched — nothing here adds, removes, or
-reorders a side-effect.
+Using this template changes shape only. The record (step 4), 3a's re-run
+check and the workflow steps (the reject transition to `<STATUS_IN_PROGRESS>`,
+the "never merge" and "never land" rules, step 7's confirmed `<STATUS_DONE>`
+moves) are untouched — nothing here adds, removes, or reorders a side-effect.
 
 ## Outcome catalogue
 
@@ -118,25 +118,22 @@ later, once, from its own worktree.
 ### Across member repos (run-level)
 
 When the project holds its repos as submodules (`repo_strategy`), an issue's
-PR set is one PR per member repo, then the workspace's landing PR (SKILL.md
-step 5). Approving a member PR is not the end: nothing is done until the set
-lands, so these blocks never say "final update" before the landing PR.
+PR set is one PR per member repo; once they merge, the lander moves the
+workspace's member pointers (SKILL.md step 5: never this skill). Approving a
+member PR is not the end: nothing is done until the set lands, so these blocks
+never say "final update" before it has.
 
-- **R-MEMBERS-APPROVED** — every member PR approved, some still open. Title: `Member PRs approved — merge them in order, then re-run`. Next step:
+- **R-MEMBERS-APPROVED** — every member PR approved, some still open. Title: `Member PRs approved — merge them in order`. Next step:
   ```
-  Every member PR is approved. Merging is manual — merge them in this order: <ORDER, e.g. server-repo#3 → app-repo#7, with one line on why (what depends on what)>. Then re-run /jira-sdlc:jira-task-reviewer (bare, from the issue's worktree): it lands them in the workspace and reviews the landing PR. A re-run IS required — this is not the final update.
+  Every member PR is approved (jsw/review on each head). Merging is manual — merge them in this order: <ORDER, e.g. server-repo#3 → app-repo#7, with one line on why (what depends on what)>. Then the workspace's member pointers are landed by the lander (repos.sh next names it: landing, land, script), not by this skill. This is not the final update.
   ```
 - **R-SOME-BLOCKED** — some PRs approved, some rejected. Title: `Some PRs approved, some blocked — see below`. The approved-vs-blocked split is already visible in `### Pull Request Summary` (✅ vs. ❌ per PR, with URLs) and the per-PR `file:line` findings in `### What I reviewed` — no separate breakdown section. Next step:
   ```
   Fix the findings above in each blocked repo's branch, push, then re-run /jira-sdlc:jira-task-reviewer (bare, from the issue's worktree).
   ```
-- **R-LANDING-READY** — the landing PR's gitlinks all check out (`land --check`) and it's approved. Title: `Member PRs landed — landing PR ready`. Next step:
+- **R-MEMBERS-MERGED** — every member PR merged, the workspace's pointers not landed yet (the phase check's `land` / `review-landing`). Title: `Member PRs merged — the lander's turn`. Next step:
   ```
-  Landing PR #<n>: ✅ every gitlink points at its member's merged commit. Merging is manual — merge it yourself on GitHub when ready (into <BASE_BRANCH>): <PR URL>. The issue is done when this PR merges. A single issue needs no re-run; a story's feature does, after the merge, to cut the features it unblocks.
-  ```
-- **R-LANDING-CHANGES-REQUESTED** — `land --check` failed on the landing PR, or its review did. Title: `Landing PR changes requested — see findings`. (The failing `land --check` rows, or the `file:line` findings, live in the report's `### What I reviewed` section.) Next step:
-  ```
-  Fix the landing PR — usually a gitlink that isn't on its member's base: point it at the member PR's merged commit (repos.sh land does this) and push. Then re-run /jira-sdlc:jira-task-reviewer (bare, from the issue's worktree).
+  Every member PR is merged. Moving the workspace's member pointers is the lander's (repos.sh next: landing, land, script), never this skill's: no review is due until then. <repos.sh next's reason line>
   ```
 - **R-COMPLETE** — the landing PR is merged (detected by the phase check). Title: `Fully complete — landing PR merged`. Next step:
   ```
@@ -148,7 +145,7 @@ lands, so these blocks never say "final update" before the landing PR.
 
 - **R-MEMBER-APPROVED** — a member repo's PR approved. Title: `Member PR approved — awaiting the rest of the set`. Next step:
   ```
-  Member PR <slug>#<n>: ✅ reviewed and approved. It merges into that member's <BASE_BRANCH> — merging is manual, and the order matters (the run-level report states it). Once every member PR is merged, re-run /jira-sdlc:jira-task-reviewer (bare, from the issue's worktree) to land them. A re-run IS required — this is not the final update.
+  Member PR <slug>#<n>: ✅ reviewed and approved. It merges into that member's <BASE_BRANCH> — merging is manual, and the order matters (the run-level report states it). Once every member PR is merged, the lander moves the workspace's pointers. This is not the final update.
   ```
 - **R-MEMBER-CHANGES-REQUESTED** — a member repo's PR rejected. Title: `Member PR changes requested — see findings`. (The `file:line` findings live in the report's `### What I reviewed` section.) Next step:
   ```
