@@ -12,8 +12,9 @@
 #   3. Scripts: every case is the script's real output, through the real script, on
 #      scratch fixtures (no credentials, no network): instance.sh, stack-resources.sh,
 #      jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's versions and the credential
-#      profile here; repos.sh's verbs in check-repos.sh, statuscheck's credentials row
-#      and gh.sh's merge refusal in check-credentials.sh, which this runs.
+#      profile here; repos.sh's verbs in check-repos.sh, the story machine's (next, story) in
+#      check-machine.sh, statuscheck's credentials row and gh.sh's merge refusal in
+#      check-credentials.sh, which this runs.
 #   4. Coverage: every script case was produced, and matched, at least once.
 #
 # A planned contract (`# planned:`, JSW-85: the README's "Planned contracts") is designed, not built:
@@ -24,7 +25,7 @@
 # at the commit they pin), or rerun with CONTRACT_DUMP=<dir> to get the outputs as printed.
 #
 # Usage:  bash scripts/check-contracts.sh [--no-delegate]
-#           --no-delegate   skip check-repos.sh and check-credentials.sh (and their
+#           --no-delegate   skip check-repos.sh, check-credentials.sh and check-machine.sh (and their
 #                           cases' coverage): sections 1-3 only, in a few seconds
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
 
@@ -331,7 +332,7 @@ cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template
 
 # --- the checks that build repos.sh's and statuscheck's fixtures ---------------------------
 if [ -n "$DELEGATE" ]; then
-  for s in check-repos check-credentials; do
+  for s in check-repos check-credentials check-machine; do
     echo "3. (via scripts/$s.sh)"
     if bash "$ROOT/scripts/$s.sh" > "$LAB/$s.out" 2>&1; then ok "scripts/$s.sh passes"
     else no "scripts/$s.sh fails:"; grep -E '^  FAIL|^[^ ]' "$LAB/$s.out" | tail -40 | sed 's/^/      /'; fi

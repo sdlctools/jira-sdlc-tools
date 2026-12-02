@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Stateful fakes of GitHub and Jira for scripts/check-machine.sh (JSW-86): the story machine's scenario harness.
+
+Three entry points, one state directory ($FAKE_STATE):
+
+  machine_fakes.py gh <gh arguments…>     what `gh` answers: `api graphql -f query=…` (the machine's one query per
+                                          repo), `api repos/<slug>/actions/runs?head_sha=…` (CI); anything else
+                                          is an error, so an unexpected call shows.
+  machine_fakes.py curl <curl arguments…> what Jira's REST API answers through jira.sh's curl: /search/jql (paged
+                                          by nextPageToken to isLast), /issue/<K>/comment (paged by startAt),
+                                          POST /issue (a create, its labels kept).
+  machine_fakes.py ctl <command> …        the harness's hands: open, merge and close PRs (a merge is a real git
+                                          merge in the bare repo), post commit statuses, CI runs, issues,
+                                          links and comments, and the switches that make a read partial.
+
+Git is real: refs and merge commits come from the bare repos the fake's state names, so the machine's fetch and its
+GraphQL answer agree exactly as GitHub and git do. Every call is logged in calls.log (`gh <slug> graphql`, `gh <slug>
+runs`, `jira <METHOD> <path>`), which is how the harness counts reads.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+
+STATE = os.environ.get("FAKE_STATE", "")
+
+
+def load(name, default):
+    path = os.path.join(STATE, name)
+    if not os.path.exists(path):
+        return default
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save(name, data):
+    with open(os.path.join(STATE, name), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+
+
+def log(line):
+    with open(os.path.join(STATE, "calls.log"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def git(bare, *args):
+    out = subprocess.run(["git", "--git-dir", bare, *args], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+# --- GitHub ------------------------------------------------------------------------------------------------------
+
+def gh_state():
+    return load("gh.json", {"viewer": "bot", "repos": {}, "statuses": {}, "runs": {}})
+
+
+def status_of(st, sha, context):
+    """The newest status per (commit, context), as GitHub answers `status { context(name:) }`."""
+    if not sha:
+        return None
+    rows = [s for s in st["statuses"].get(sha, []) if s["context"] == context]
+    if not rows:
+        return None
+    s = rows[-1]
+    return {"state": s["state"].upper(), "description": s["description"], "createdAt": s.get("created", "2026-12-02T00:00:00Z"),
+            "creator": {"login": s.get("creator", st["viewer"])}}
+
+
+def pr_node(st, repo, pr):
+    head = pr.get("head_oid") or (git(repo["git"], "rev-parse", f"refs/heads/{pr['head']}") if pr["state"] == "OPEN" else "")
+    last = pr.get("last_oid") or head
+    return {"number": pr["number"], "state": pr["state"], "baseRefName": pr["base"], "headRefName": pr["head"],
+            "headRefOid": head, "isCrossRepository": pr.get("cross", False),
+            "mergeCommit": {"oid": pr["merge_oid"]} if pr.get("merge_oid") else None,
+            "commits": {"nodes": [{"commit": {"oid": last, "status": {"context": status_of(st, last, "jsw/review")}}}]}}
+
+
+def gh_graphql(query):
+    st = gh_state()
+    m = re.search(r'repository\(owner: "([^"]+)", name: "([^"]+)"\)', query)
+    slug = f"{m.group(1)}/{m.group(2)}" if m else "?"
+    log(f"gh {slug} graphql")
+    repo = st["repos"].get(slug)
+    if repo is None:
+        return 1, {"data": {"viewer": {"login": st["viewer"]}, "repository": None},
+                   "errors": [{"message": f"Could not resolve to a Repository with the name '{slug}'."}]}
+    if "fragment C" in query and "pullRequests(" not in query:
+        return 1, {"errors": [{"message": "Fragment C was defined, but not used"}]}
+    data = {}
+    for alias, name in re.findall(r'(r\d+): ref\(qualifiedName: "refs/heads/([^"]+)"\)', query):
+        sha = git(repo["git"], "rev-parse", "-q", "--verify", f"refs/heads/{name}^{{commit}}")
+        if repo.get("moved_ref") == name and sha:
+            sha = "f" * 40   # the query sees another tip than the fetch did: the base moved between the reads
+        data[alias] = {"target": {"oid": sha, "status": {"context": status_of(st, sha, "jsw/qa")}}} if sha else None
+    for alias, field, name, first in re.findall(r'([hs]\d+): pullRequests\((headRefName|baseRefName): "([^"]+)", first: (\d+)\)', query):
+        key = "head" if field == "headRefName" else "base"
+        prs = [p for p in repo["prs"] if p[key] == name]
+        prs.sort(key=lambda p: p["number"])
+        nodes = [pr_node(st, repo, p) for p in prs[: int(first)]]
+        total = len(prs) + (1 if repo.get("total_extra") else 0)
+        data[alias] = {"totalCount": total, "pageInfo": {"hasNextPage": len(prs) > int(first) or bool(repo.get("has_next"))},
+                       "nodes": nodes}
+    answer = {"data": {"viewer": {"login": st["viewer"]}, "repository": data}}
+    if repo.get("errors"):
+        answer["errors"] = [{"message": repo["errors"]}]
+        return 1, answer
+    return 0, answer
+
+
+def gh_main(args):
+    if os.environ.get("GH_TOKEN", "") != "fake-token":
+        print("fake gh: GH_TOKEN is not the project's PAT", file=sys.stderr)
+        return 4
+    if args[:2] == ["api", "graphql"]:
+        query = ""
+        i = 2
+        while i < len(args):
+            if args[i] in ("-f", "-F", "--raw-field", "--field") and args[i + 1].startswith("query="):
+                query = args[i + 1][len("query="):]
+                i += 2
+            else:
+                i += 1
+        rc, answer = gh_graphql(query)
+        print(json.dumps(answer))
+        if rc:
+            print(f"gh: {answer['errors'][0]['message']}", file=sys.stderr)
+        return rc
+    if len(args) >= 2 and args[0] == "api" and "/actions/runs?" in args[1]:
+        path, _, q = args[1].partition("?")
+        slug = "/".join(path.split("/")[1:3])
+        sha = urllib.parse.parse_qs(q).get("head_sha", [""])[0]
+        log(f"gh {slug} runs")
+        st = gh_state()
+        runs = st["runs"].get(f"{slug}@{sha}", [])
+        print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+        return 0
+    print(f"fake gh: unexpected: {' '.join(args)}", file=sys.stderr)
+    log("gh unexpected " + " ".join(args))
+    return 1
+
+
+# --- Jira --------------------------------------------------------------------------------------------------------
+
+def jira_state():
+    return load("jira.json", {"issues": {}, "comments": {}, "next_id": 10000, "page": 100, "comment_page": 100})
+
+
+def adf(text):
+    return {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": t}]}
+                                                      for t in text.split("\n") if t]}
+
+
+def issue_json(st, key):
+    i = st["issues"][key]
+    fields = {"summary": i["summary"], "issuetype": {"name": i["type"], "subtask": i["type"] == "Subtask"},
+              "status": {"name": i.get("status", "To Do"),
+                         "statusCategory": {"key": "done" if i.get("status") == "Done" else "new"}},
+              "issuelinks": [{"id": str(n), "type": {"name": "Blocks"}, "inwardIssue": {"key": b}}
+                             for n, b in enumerate(i.get("blocked_by", []))],
+              "labels": i.get("labels", [])}
+    if i.get("parent"):
+        p = st["issues"].get(i["parent"], {"type": "Epic"})
+        fields["parent"] = {"key": i["parent"], "fields": {"issuetype": {"name": p["type"]}}}
+    return {"id": str(i["id"]), "key": key, "fields": fields}
+
+
+def jql_match(st, jql):
+    """The two shapes the plugin asks: `key = K OR parent = K`, and `labels = "L" ORDER BY created ASC`."""
+    m = re.fullmatch(r"key = (\S+) OR parent = (\S+)", jql)
+    if m:
+        k = m.group(1)
+        if k not in st["issues"]:
+            return None
+        return [k] + sorted((x for x, i in st["issues"].items() if i.get("parent") == k), key=lambda x: int(x.split("-")[1]))
+    m = re.fullmatch(r'labels = "([^"]+)" ORDER BY created ASC', jql)
+    if m:
+        return sorted((x for x, i in st["issues"].items() if m.group(1) in i.get("labels", [])), key=lambda x: st["issues"][x]["id"])
+    return []
+
+
+def curl_main(args):
+    out, method, url, body, cfg = "/dev/null", "GET", "", "", ""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-o":
+            out = args[i + 1]; i += 2
+        elif a == "-X":
+            method = args[i + 1]; i += 2
+        elif a == "-K":
+            cfg = sys.stdin.read() if args[i + 1] == "-" else ""; i += 2
+        elif a == "--data":
+            body = args[i + 1]; i += 2
+        elif a in ("-H", "-w", "--max-time", "-F"):
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            url = a; i += 1
+
+    def say(code, data):
+        with open(out, "w", encoding="utf-8") as f:
+            f.write("" if data is None else json.dumps(data))
+        sys.stdout.write(str(code))
+        return 0
+
+    if 'user = "' not in cfg:
+        return say(401, {"message": "fake curl: no credential on stdin"})
+    path, _, q = url.partition("/rest/api/3")[2].partition("?")
+    query = urllib.parse.parse_qs(q)
+    log(f"jira {method} {path}")
+    st = jira_state()
+    if method == "GET" and path == "/search/jql":
+        if st.get("search_fails"):
+            return say(500, {"errorMessages": ["fake Jira: the search failed"]})
+        keys = jql_match(st, query.get("jql", [""])[0])
+        if keys is None:
+            return say(400, {"errorMessages": [f"An issue with key '{query['jql'][0].split()[2]}' does not exist for field 'key'."]})
+        start = int(query.get("nextPageToken", ["0"])[0])
+        page = keys[start:start + st.get("page", 100)]
+        last = start + len(page) >= len(keys)
+        ans = {"issues": [issue_json(st, k) for k in page]}
+        if not (last and st.get("search_no_islast")):
+            ans["isLast"] = last
+        if not last:
+            ans["nextPageToken"] = str(start + len(page))
+        return say(200, ans)
+    m = re.fullmatch(r"/issue/([A-Z]+-\d+)", path)
+    if method == "GET" and m and m.group(1) in st["issues"]:   # issue view (the old plan and cut read it)
+        ans = issue_json(st, m.group(1))
+        ans["fields"]["subtasks"] = [{"key": k} for k, i in sorted(st["issues"].items()) if i.get("parent") == m.group(1) and i["type"] == "Subtask"]
+        ans["fields"]["comment"] = {"comments": [], "total": 0}
+        return say(200, ans)
+    m = re.fullmatch(r"/issue/([A-Z]+-\d+)/comment", path)
+    if method == "GET" and m:
+        if m.group(1) not in st["issues"]:
+            return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+        cs = st["comments"].get(m.group(1), [])
+        start = int(query.get("startAt", ["0"])[0])
+        size = min(int(query.get("maxResults", ["100"])[0]), st.get("comment_page", 100))
+        page = cs[start:start + size]
+        total = len(cs) + (1 if st.get("comments_total_extra") else 0)
+        return say(200, {"startAt": start, "maxResults": size, "total": total,
+                         "comments": [{"id": c["id"], "created": c.get("created", ""), "body": adf(c["text"])} for c in page]})
+    if method == "POST" and path == "/issue":
+        f = json.loads(body)["fields"]
+        project = f["project"]["key"]
+        n = 1 + max([int(k.split("-")[1]) for k in st["issues"] if k.startswith(project + "-")] + [0])
+        key = f"{project}-{n}"
+        st["next_id"] = st.get("next_id", 10000) + 1
+        st["issues"][key] = {"id": st["next_id"], "summary": f["summary"], "type": f["issuetype"]["name"],
+                             "parent": (f.get("parent") or {}).get("key"), "labels": f.get("labels", []), "status": "To Do"}
+        save("jira.json", st)
+        return say(201, {"id": str(st["next_id"]), "key": key})
+    return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+
+
+# --- the harness's hands ------------------------------------------------------------------------------------------
+
+def merge_in_bare(bare, head, base, message):
+    """A real merge of <head> into <base> in the bare repo, through a scratch clone: the merge commit's sha."""
+    with tempfile.TemporaryDirectory() as d:
+        run = lambda *a: subprocess.run(a, cwd=d, capture_output=True, text=True, check=True)
+        run("git", "clone", "-q", "-b", base, bare, ".")
+        run("git", "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", message, f"origin/{head}")
+        run("git", "push", "-q", "origin", base)
+        return run("git", "rev-parse", "HEAD").stdout.strip()
+
+
+def ctl(args):
+    cmd, a = args[0], args[1:]
+    if cmd in ("repo", "pr", "prset", "merge", "close", "status", "run", "set", "viewer"):
+        st = gh_state()
+        if cmd == "repo":                      # repo <slug> <bare>
+            st["repos"].setdefault(a[0], {"prs": []})["git"] = a[1]
+        elif cmd == "viewer":
+            st["viewer"] = a[0]
+        elif cmd == "pr":                      # pr <slug> <number> <head> <base> [head_oid]
+            repo = st["repos"][a[0]]
+            repo["prs"] = [p for p in repo["prs"] if p["number"] != int(a[1])]
+            p = {"number": int(a[1]), "state": "OPEN", "head": a[2], "base": a[3]}
+            if len(a) > 4 and a[4]:
+                p["head_oid"] = a[4]
+            repo["prs"].append(p)
+        elif cmd == "merge":                   # merge <slug> <number>: a real merge in the bare repo
+            repo = st["repos"][a[0]]
+            p = next(p for p in repo["prs"] if p["number"] == int(a[1]))
+            p["head_oid"] = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
+            p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{a[1]}")
+            p["state"] = "MERGED"
+            print(p["merge_oid"])
+        elif cmd == "prset":                   # prset <slug> <number> <field> <value|"">: last_oid, merge_oid, head_oid
+            p = next(p for p in st["repos"][a[0]]["prs"] if p["number"] == int(a[1]))
+            if a[3]:
+                p[a[2]] = a[3]
+            else:
+                p.pop(a[2], None)
+        elif cmd == "close":
+            p = next(p for p in st["repos"][a[0]]["prs"] if p["number"] == int(a[1]))
+            p["state"] = "CLOSED"
+        elif cmd == "status":                  # status <sha> <context> <state> <description> [creator]
+            st["statuses"].setdefault(a[0], []).append({"context": a[1], "state": a[2], "description": a[3],
+                                                        "creator": a[4] if len(a) > 4 else st["viewer"]})
+        elif cmd == "run":                     # run <slug> <sha> <workflow file> <status> [conclusion]
+            st["runs"].setdefault(f"{a[0]}@{a[1]}", []).append(
+                {"name": a[2].replace(".yml", ""), "path": f".github/workflows/{a[2]}", "event": "pull_request",
+                 "status": a[3], "conclusion": a[4] if len(a) > 4 else None, "run_number": 1, "run_attempt": 1,
+                 "created_at": "2026-12-02T00:00:00Z"})
+        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref
+            if a[2]:
+                st["repos"][a[0]][a[1]] = a[2]
+            else:
+                st["repos"][a[0]].pop(a[1], None)
+        save("gh.json", st)
+        return 0
+    st = jira_state()
+    if cmd == "issue":                         # issue <key> <type> <summary> [parent]
+        st["next_id"] = st.get("next_id", 10000) + 1
+        old = st["issues"].get(a[0], {})
+        st["issues"][a[0]] = {"id": old.get("id", st["next_id"]), "type": a[1], "summary": a[2],
+                              "parent": a[3] if len(a) > 3 and a[3] else None, "status": old.get("status", "To Do"),
+                              "blocked_by": old.get("blocked_by", []), "labels": old.get("labels", [])}
+    elif cmd == "links":                       # links <key> <blocker…>: its "Blocks" links, replaced
+        st["issues"][a[0]]["blocked_by"] = a[1:]
+    elif cmd == "jstatus":                     # jstatus <key> <status>
+        st["issues"][a[0]]["status"] = a[1]
+    elif cmd == "drop":                        # drop <key>: deleted from Jira
+        st["issues"].pop(a[0], None)
+    elif cmd == "comment":                     # comment <key> <id> <text>
+        st["comments"].setdefault(a[0], []).append({"id": a[1], "text": a[2]})
+    elif cmd == "jset":                        # jset <switch> <json value>: page, comment_page, search_no_islast, …
+        st[a[0]] = json.loads(a[1])
+    else:
+        print(f"machine_fakes ctl: unknown command {cmd}", file=sys.stderr)
+        return 2
+    save("jira.json", st)
+    return 0
+
+
+if __name__ == "__main__":
+    mode, rest = sys.argv[1], sys.argv[2:]
+    sys.exit({"gh": gh_main, "curl": curl_main, "ctl": ctl}[mode](rest))

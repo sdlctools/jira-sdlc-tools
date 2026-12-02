@@ -1,0 +1,1216 @@
+{
+ "about": "Fixtures for machine/decide.jq (scripts/check-machine.sh): a case's facts are its base, patched by `prelude + patch` (jq); expect names fields of decide's answer — the issue's, or with at: the story read's (story) or a feature's (its key).",
+ "prelude": "def R($r): .repos[] | select(.repo == $r);\ndef pr($r; $n; $st; $head; $base; $key): (R($r) | .prs) += [{number: $n, state: $st, head: $head, base: $base, key: $key, cross: false,\n  head_oid: \"h\\($n)\", last_oid: \"h\\($n)\", merge_oid: (if $st == \"MERGED\" then \"m\\($n)\" else null end), review: null,\n  reach: (if $st == \"MERGED\" then \"yes\" else null end), landed: (if $st == \"MERGED\" then \"yes\" else null end), ci: null}];\ndef P($r; $n): R($r) | .prs[] | select(.number == $n);\ndef set($r; $n; $f; $v): (P($r; $n) | .[$f]) = $v;\ndef approve($r; $n): (P($r; $n) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef reject($r; $n): (P($r; $n) | .review) = {state: \"failure\", description: \"v1 changes requested · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef br($r; $name; $key; $result): (R($r) | .branches) += [{name: $name, key: $key, tip: \"t\", base: \"x\", ahead: 1,\n  merge: {result: $result, files: \"README.md\", sensitive: \"-\", recipe: \"-\"}, vs_dev: null}];\ndef fbr($r; $k; $result): br($r; \"feature/\\($k)-f\"; $k; $result);\ndef merged_f($k; $n): pr(\"app\"; $n; \"MERGED\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k);\ndef open_f($k; $n): pr(\"app\"; $n; \"OPEN\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k) | fbr(\"app\"; $k; \"clean\");\ndef all_merged: merged_f(\"XX-41\"; 12) | merged_f(\"XX-42\"; 13) | merged_f(\"XX-43\"; 14);\ndef J($k; $f; $v): (.jira.issues[] | select(.key == $k) | .[$f]) = $v;\ndef addissue($k; $summary): .jira.issues += [{key: $k, summary: $summary, type: \"Subtask\", subtask: true, parent: \"XX-40\", parent_type: \"Story\", status: \"To Do\", done: false, blocked_by: []}];\ndef qa($st; $d): (.repos[] | .story_qa) = {state: $st, description: $d, creator: \"bot\"};\ndef storypr($n; $st): pr(\"app\"; $n; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\");\ndef mbr: fbr(\".\"; \"XX-5\"; \"clean\") | fbr(\"app\"; \"XX-5\"; \"clean\") | fbr(\"server\"; \"XX-5\"; \"clean\");",
+ "bases": {
+  "single": {
+   "key": "XX-5",
+   "kind": "single",
+   "story": null,
+   "config": {
+    "base": "development",
+    "production": "main",
+    "qa": "reported",
+    "rounds": 3
+   },
+   "jira": {
+    "ok": true,
+    "reason": "",
+    "issues": [
+     {
+      "key": "XX-5",
+      "summary": "The fix",
+      "type": "Task",
+      "subtask": false,
+      "parent": null,
+      "parent_type": null,
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     }
+    ]
+   },
+   "comments": {
+    "ok": true,
+    "reason": "",
+    "items": []
+   },
+   "repos": [
+    {
+     "repo": ".",
+     "slug": "acme/parent",
+     "role": "root",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": null,
+     "story_qa": null,
+     "branches": [],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    }
+   ],
+   "worktrees": {}
+  },
+  "members": {
+   "key": "XX-5",
+   "kind": "single",
+   "story": null,
+   "config": {
+    "base": "development",
+    "production": "main",
+    "qa": "reported",
+    "rounds": 3
+   },
+   "jira": {
+    "ok": true,
+    "reason": "",
+    "issues": [
+     {
+      "key": "XX-5",
+      "summary": "The fix",
+      "type": "Task",
+      "subtask": false,
+      "parent": null,
+      "parent_type": null,
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     }
+    ]
+   },
+   "comments": {
+    "ok": true,
+    "reason": "",
+    "items": []
+   },
+   "repos": [
+    {
+     "repo": ".",
+     "slug": "acme/parent",
+     "role": "root",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": null,
+     "story_qa": null,
+     "branches": [],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    },
+    {
+     "repo": "app",
+     "slug": "acme/app",
+     "role": "member",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": null,
+     "story_qa": null,
+     "branches": [],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    },
+    {
+     "repo": "server",
+     "slug": "acme/server",
+     "role": "member",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": null,
+     "story_qa": null,
+     "branches": [],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    }
+   ],
+   "worktrees": {}
+  },
+  "story": {
+   "key": "XX-40",
+   "kind": "story",
+   "story": "XX-40",
+   "config": {
+    "base": "development",
+    "production": "main",
+    "qa": "reported",
+    "rounds": 3
+   },
+   "jira": {
+    "ok": true,
+    "reason": "",
+    "issues": [
+     {
+      "key": "XX-40",
+      "summary": "The story",
+      "type": "Story",
+      "subtask": false,
+      "parent": null,
+      "parent_type": null,
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     },
+     {
+      "key": "XX-41",
+      "summary": "The first",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     },
+     {
+      "key": "XX-42",
+      "summary": "The second",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": [
+       "XX-41"
+      ]
+     },
+     {
+      "key": "XX-43",
+      "summary": "The other",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     }
+    ]
+   },
+   "comments": {
+    "ok": true,
+    "reason": "",
+    "items": []
+   },
+   "repos": [
+    {
+     "repo": ".",
+     "slug": "acme/parent",
+     "role": "root",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": "feature/XX-40-the-story",
+     "story_qa": null,
+     "branches": [
+      {
+       "name": "feature/XX-40-the-story",
+       "key": "XX-40",
+       "tip": "s0",
+       "base": "development",
+       "ahead": 1,
+       "merge": {
+        "result": "clean",
+        "files": "-",
+        "sensitive": "-",
+        "recipe": "-"
+       },
+       "vs_dev": null
+      }
+     ],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    },
+    {
+     "repo": "app",
+     "slug": "acme/app",
+     "role": "member",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": "feature/XX-40-the-story",
+     "story_qa": null,
+     "branches": [
+      {
+       "name": "feature/XX-40-the-story",
+       "key": "XX-40",
+       "tip": "s0",
+       "base": "development",
+       "ahead": 1,
+       "merge": {
+        "result": "clean",
+        "files": "-",
+        "sensitive": "-",
+        "recipe": "-"
+       },
+       "vs_dev": null
+      }
+     ],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    }
+   ],
+   "worktrees": {}
+  },
+  "feature": {
+   "key": "XX-42",
+   "kind": "feature",
+   "story": "XX-40",
+   "config": {
+    "base": "development",
+    "production": "main",
+    "qa": "reported",
+    "rounds": 3
+   },
+   "jira": {
+    "ok": true,
+    "reason": "",
+    "issues": [
+     {
+      "key": "XX-40",
+      "summary": "The story",
+      "type": "Story",
+      "subtask": false,
+      "parent": null,
+      "parent_type": null,
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     },
+     {
+      "key": "XX-41",
+      "summary": "The first",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     },
+     {
+      "key": "XX-42",
+      "summary": "The second",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": [
+       "XX-41"
+      ]
+     },
+     {
+      "key": "XX-43",
+      "summary": "The other",
+      "type": "Subtask",
+      "subtask": true,
+      "parent": "XX-40",
+      "parent_type": "Story",
+      "status": "To Do",
+      "done": false,
+      "blocked_by": []
+     }
+    ]
+   },
+   "comments": {
+    "ok": true,
+    "reason": "",
+    "items": []
+   },
+   "repos": [
+    {
+     "repo": ".",
+     "slug": "acme/parent",
+     "role": "root",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": "feature/XX-40-the-story",
+     "story_qa": null,
+     "branches": [
+      {
+       "name": "feature/XX-40-the-story",
+       "key": "XX-40",
+       "tip": "s0",
+       "base": "development",
+       "ahead": 1,
+       "merge": {
+        "result": "clean",
+        "files": "-",
+        "sensitive": "-",
+        "recipe": "-"
+       },
+       "vs_dev": null
+      }
+     ],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    },
+    {
+     "repo": "app",
+     "slug": "acme/app",
+     "role": "member",
+     "ok": true,
+     "reason": "",
+     "viewer": "bot",
+     "base": "development",
+     "own_base": "development",
+     "base_tip": "d0",
+     "own_base_tip": "d0",
+     "story_branch": "feature/XX-40-the-story",
+     "story_qa": null,
+     "branches": [
+      {
+       "name": "feature/XX-40-the-story",
+       "key": "XX-40",
+       "tip": "s0",
+       "base": "development",
+       "ahead": 1,
+       "merge": {
+        "result": "clean",
+        "files": "-",
+        "sensitive": "-",
+        "recipe": "-"
+       },
+       "vs_dev": null
+      }
+     ],
+     "foreign": [],
+     "pointers": {},
+     "ci_declared": false,
+     "prs": []
+    }
+   ],
+   "worktrees": {}
+  }
+ },
+ "cases": [
+  {
+   "name": "L1: ready — no branch yet, the script cuts it",
+   "base": "single",
+   "patch": ".",
+   "expect": {
+    "state": "ready",
+    "action": "cut",
+    "who": "script",
+    "exit": 0
+   }
+  },
+  {
+   "name": "L1: ready → in-progress — cut (a branch, no PR)",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"clean\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model",
+    "behind": "no"
+   }
+  },
+  {
+   "name": "L1: in-progress → in-review — PRs opened",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\")",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model"
+   }
+  },
+  {
+   "name": "L1: in-review → approved — jsw/review success on the heads",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4)",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user"
+   }
+  },
+  {
+   "name": "L1: in-review → in-progress — changes requested",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | reject(\".\"; 4)",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model"
+   }
+  },
+  {
+   "name": "L1: approved → in-review — new commits, no status on them (invariant 4)",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | set(\".\"; 4; \"review\"; null)",
+   "expect": {
+    "state": "in-review",
+    "action": "review"
+   }
+  },
+  {
+   "name": "L1: approved → merging — one member PR merged, the other covered",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\"server\"; 7)",
+   "expect": {
+    "state": "merging",
+    "action": "merge",
+    "who": "user"
+   }
+  },
+  {
+   "name": "L1: merging → landing — every member PR merged, the pointers not landed",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\"app\"; 11; \"landed\"; \"no\")",
+   "expect": {
+    "state": "landing",
+    "action": "land",
+    "who": "script",
+    "behind": "-"
+   }
+  },
+  {
+   "name": "L1: merging → merged — one repo, merged and reachable",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "merged",
+    "action": "-",
+    "notice": "ready-for-done",
+    "exit": 0
+   }
+  },
+  {
+   "name": "L1: merging → stopped — half merged and a head moved",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "half-merged",
+    "action": "decide",
+    "who": "user",
+    "exit": 5
+   }
+  },
+  {
+   "name": "L1: landing → merged — the pointers landed",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "merged",
+    "notice": "ready-for-done"
+   }
+  },
+  {
+   "name": "L1: in-progress → conflict",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"conflict\")",
+   "expect": {
+    "state": "conflict",
+    "action": "resolve",
+    "who": "model",
+    "from": "in-progress",
+    "behind": "yes"
+   }
+  },
+  {
+   "name": "L1: in-review → conflict",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"conflict\")",
+   "expect": {
+    "state": "conflict",
+    "from": "in-review"
+   }
+  },
+  {
+   "name": "L1: approved → conflict",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\".\"; 4) | fbr(\".\"; \"XX-5\"; \"conflict\")",
+   "expect": {
+    "state": "conflict",
+    "from": "approved"
+   }
+  },
+  {
+   "name": "L1: conflict → in-progress — resolved",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"clean\")",
+   "expect": {
+    "state": "in-progress",
+    "from": "-"
+   }
+  },
+  {
+   "name": "L1: conflict → in-review — resolved",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\")",
+   "expect": {
+    "state": "in-review",
+    "from": "-"
+   }
+  },
+  {
+   "name": "L1: conflict → approved — resolved, the resolution approved",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4)",
+   "expect": {
+    "state": "approved",
+    "from": "-"
+   }
+  },
+  {
+   "name": "L1: behind its base, clean: information (at gates)",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"behind\")",
+   "expect": {
+    "state": "in-review",
+    "behind": "yes",
+    "refresh": "at-gates"
+   }
+  },
+  {
+   "name": "L1: a gitlink-only conflict is no conflict (the lander's recipe)",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[0].merge.result) = \"gitlink\"",
+   "expect": {
+    "state": "in-review",
+    "behind": "yes"
+   }
+  },
+  {
+   "name": "L1: approved, CI red: back to the executor",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | set(\".\"; 4; \"ci\"; \"red\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute"
+   }
+  },
+  {
+   "name": "L1: approved, CI pending: still the user's merge, after CI",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | set(\".\"; 4; \"ci\"; \"pending\")",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "reason": "a jsw/review success covers every head: merge parent#4; CI pending on parent#4: merge once it's green"
+   }
+  },
+  {
+   "name": "stopped: closed-pr",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"CLOSED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "closed-pr"
+   }
+  },
+  {
+   "name": "stopped: off-base",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"main\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "off-base"
+   }
+  },
+  {
+   "name": "stopped: off-base — merged elsewhere",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"main\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "off-base"
+   }
+  },
+  {
+   "name": "stopped: several-open",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\".\"; 5; \"OPEN\"; \"feature/XX-5-g\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "several-open"
+   }
+  },
+  {
+   "name": "stopped: commits-no-pr — one member has a PR, another only commits",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "commits-no-pr"
+   }
+  },
+  {
+   "name": "stopped: merged-not-in-base (invariant 12)",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\".\"; 4; \"reach\"; \"no\")",
+   "expect": {
+    "state": "stopped",
+    "code": "merged-not-in-base"
+   }
+  },
+  {
+   "name": "stopped: merged-not-in-base — the base is gone",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\".\"; 4; \"reach\"; \"gone\")",
+   "expect": {
+    "state": "stopped",
+    "code": "merged-not-in-base"
+   }
+  },
+  {
+   "name": "stopped: reopened-after-merge",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\".\"; 5; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "reopened-after-merge"
+   }
+  },
+  {
+   "name": "stopped: record-invalid — not the bot's",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | (P(\".\"; 4) | .review.creator) = \"someone\"",
+   "expect": {
+    "state": "stopped",
+    "code": "record-invalid"
+   }
+  },
+  {
+   "name": "stopped: record-invalid — an unknown version",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | (P(\".\"; 4) | .review.description) = \"v2 approved · reviewer · run app:1\"",
+   "expect": {
+    "state": "stopped",
+    "code": "record-invalid"
+   }
+  },
+  {
+   "name": "stopped: record-invalid — the state and the text disagree",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | reject(\".\"; 4) | (P(\".\"; 4) | .review.state) = \"success\"",
+   "expect": {
+    "state": "stopped",
+    "code": "record-invalid"
+   }
+  },
+  {
+   "name": "stopped: done-not-merged — Done in Jira, nothing merged",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"clean\") | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "code": "done-not-merged"
+   }
+  },
+  {
+   "name": "stopped: foreign-commit on the story's branch (invariant 2)",
+   "base": "story",
+   "patch": "(R(\".\") | .foreign) = [\"abc\"]",
+   "expect": {
+    "state": "stopped",
+    "code": "foreign-commit"
+   },
+   "at": "story"
+  },
+  {
+   "name": "unknown: a repo couldn't be read",
+   "base": "single",
+   "patch": "(R(\".\") | .ok) = false | (R(\".\") | .reason) = \"GitHub: acme/parent answered with errors (partial data): x\"",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "exit": 4
+   }
+  },
+  {
+   "name": "unknown: Jira couldn't answer completely",
+   "base": "single",
+   "patch": ".jira.ok = false | .jira.reason = \"Jira: the search returned no final isLast page\"",
+   "expect": {
+    "state": "unknown",
+    "exit": 4
+   }
+  },
+  {
+   "name": "unknown: the story's comments incomplete",
+   "base": "story",
+   "patch": ".comments.ok = false | .comments.reason = \"Jira: 2 of 3 comments on XX-40 came back\"",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "unknown: a PR head isn't its last commit",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | set(\".\"; 4; \"last_oid\"; \"other\")",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "unknown: merge-base answered 128",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\".\"; 4; \"reach\"; \"unknown\")",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "unknown: a member's landing can't be checked",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\"app\"; 11; \"landed\"; \"unknown\")",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "unknown: the dry-run merge failed",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"error\")",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "unknown: the CI read failed",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | set(\".\"; 4; \"ci\"; \"unknown 101 runs, more than one page\")",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "precedence: unknown over stopped",
+   "base": "members",
+   "patch": "pr(\".\"; 4; \"CLOSED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | (R(\"server\") | .ok) = false | (R(\"server\") | .reason) = \"fetch failed\"",
+   "expect": {
+    "state": "unknown"
+   }
+  },
+  {
+   "name": "precedence: stopped over blocked",
+   "base": "feature",
+   "patch": "pr(\"app\"; 13; \"CLOSED\"; \"feature/XX-42-f\"; \"feature/XX-40-the-story\"; \"XX-42\")",
+   "expect": {
+    "state": "stopped",
+    "code": "closed-pr",
+    "exit": 5
+   }
+  },
+  {
+   "name": "precedence: blocked over conflict",
+   "base": "feature",
+   "patch": "open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"conflict\"",
+   "expect": {
+    "state": "blocked",
+    "blocked_by": "XX-41",
+    "exit": 3
+   }
+  },
+  {
+   "name": "precedence: conflict over the layer-1 state",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"conflict\"",
+   "expect": {
+    "state": "conflict",
+    "from": "in-review",
+    "exit": 0
+   }
+  },
+  {
+   "name": "feature: blocked whether or not its branch exists (the audit's first bug)",
+   "base": "feature",
+   "patch": "fbr(\".\"; \"XX-42\"; \"clean\")",
+   "expect": {
+    "state": "blocked",
+    "action": "-",
+    "blocked_by": "XX-41",
+    "exit": 3,
+    "branch": "feature/XX-42-f"
+   }
+  },
+  {
+   "name": "feature: ready once what it depends on merged (invariant 1: cut only when ready)",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12)",
+   "expect": {
+    "state": "ready",
+    "action": "cut",
+    "who": "script",
+    "refresh": "eager",
+    "base": "feature/XX-40-the-story"
+   }
+  },
+  {
+   "name": "feature: merged, its branch gone — found by base (the audit's second bug)",
+   "base": "story",
+   "patch": "merged_f(\"XX-41\"; 12)",
+   "expect": {
+    "state": "merged"
+   },
+   "at": "XX-41"
+  },
+  {
+   "name": "feature: eager refresh — in review and behind the story's branch",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"behind\"",
+   "expect": {
+    "state": "in-review",
+    "action": "refresh",
+    "who": "script",
+    "behind": "yes"
+   }
+  },
+  {
+   "name": "feature: its story has no branch — blocked by the story",
+   "base": "feature",
+   "patch": "(.repos[] | .story_branch) = null | (.repos[] | .branches) = []",
+   "expect": {
+    "state": "blocked",
+    "blocked_by": "XX-41,XX-40",
+    "base": "-"
+   }
+  },
+  {
+   "name": "feature: depends on an issue outside the story",
+   "base": "story",
+   "patch": "J(\"XX-43\"; \"blocked_by\"; [\"XX-99\"])",
+   "expect": {
+    "state": "blocked",
+    "reason": "depends on XX-99, which is not in the story: remove the link in Jira"
+   },
+   "at": "XX-43"
+  },
+  {
+   "name": "feature: a cycle blocks both, and says so",
+   "base": "story",
+   "patch": "J(\"XX-41\"; \"blocked_by\"; [\"XX-42\"])",
+   "expect": {
+    "state": "blocked",
+    "reason": "waits for XX-42 (a cycle: remove one of its links)"
+   },
+   "at": "XX-41"
+  },
+  {
+   "name": "feature: Done in Jira with nothing merged holds the story (D12)",
+   "base": "story",
+   "patch": "J(\"XX-43\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "code": "done-not-merged"
+   },
+   "at": "XX-43"
+  },
+  {
+   "name": "feature: …and the story waits, naming it",
+   "base": "story",
+   "patch": "J(\"XX-43\"; \"done\"; true) | merged_f(\"XX-41\"; 12) | merged_f(\"XX-42\"; 13)",
+   "expect": {
+    "state": "collecting",
+    "waiting": [
+     "XX-43 Done in Jira, nothing merged"
+    ]
+   },
+   "at": "story"
+  },
+  {
+   "name": "feature: a refresh feature's conflict is with development",
+   "base": "story",
+   "patch": "addissue(\"XX-45\"; \"Refresh: development into the story\") | (R(\"app\") | .branches) += [{name: \"feature/XX-45-r\", key: \"XX-45\", tip: \"t\", base: \"x\", ahead: 0, merge: {result: \"clean\", files: \"-\"}, vs_dev: {result: \"conflict\", files: \"core/models.py\"}}]",
+   "expect": {
+    "state": "conflict",
+    "kind": "refresh",
+    "reason": "Refresh: development into the story conflicts in app: core/models.py"
+   },
+   "at": "XX-45"
+  },
+  {
+   "name": "L2: planned — no story branch: the script cuts it",
+   "base": "story",
+   "patch": "(.repos[] | .story_branch) = null | (.repos[] | .branches) = []",
+   "expect": {
+    "state": "planned",
+    "action": "cut",
+    "who": "script"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: planned → collecting — the story branch cut",
+   "base": "story",
+   "patch": ".",
+   "expect": {
+    "state": "collecting",
+    "action": "-"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: collecting → collecting — a feature lands, its dependent ready",
+   "base": "story",
+   "patch": "merged_f(\"XX-41\"; 12)",
+   "expect": {
+    "state": "ready",
+    "action": "cut"
+   },
+   "at": "XX-42"
+  },
+  {
+   "name": "L2: collecting → refresh — every feature merged, development moved",
+   "base": "story",
+   "patch": "all_merged | (.repos[] | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "who": "script"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: refresh → qa — current, QA on, no worktree yet: cut it",
+   "base": "story",
+   "patch": "all_merged",
+   "expect": {
+    "state": "qa",
+    "action": "cut",
+    "who": "script"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa — its worktree there: the QA runs",
+   "base": "story",
+   "patch": "all_merged | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "expect": {
+    "state": "qa",
+    "action": "qa",
+    "who": "model"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: refresh → branch — current, QA off: the story's own layer 1",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"off\"",
+   "expect": {
+    "state": "in-progress",
+    "action": "review",
+    "who": "model",
+    "layer": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: refresh → collecting — a conflict, the refresh feature created",
+   "base": "story",
+   "patch": "all_merged | addissue(\"XX-45\"; \"Refresh: development into the story\")",
+   "expect": {
+    "state": "collecting"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa → failed — QA required, round 1 failed",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | qa(\"failure\"; \"v1 failed · round 1 · run app:415\")",
+   "expect": {
+    "state": "failed",
+    "action": "confirm-fixes",
+    "who": "user",
+    "round": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: failed → collecting — the user confirmed a fixes feature",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | qa(\"failure\"; \"v1 failed · round 1 · run app:415\") | addissue(\"XX-46\"; \"Fixes: round 1\")",
+   "expect": {
+    "state": "collecting",
+    "round": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: failed → stopped — the round limit",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | .config.rounds = 2 | qa(\"failure\"; \"v1 failed · round 2 · run app:418\")",
+   "expect": {
+    "state": "stopped",
+    "code": "qa-rounds",
+    "round": 2
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa → stopped — QA incomplete",
+   "base": "story",
+   "patch": "all_merged | qa(\"error\"; \"v1 incomplete · round 1 · run app:415\")",
+   "expect": {
+    "state": "stopped",
+    "code": "qa-incomplete"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa → branch — QA passed",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | qa(\"success\"; \"v1 passed · round 1 · run app:415\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "review",
+    "layer": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa → branch — QA reported, its failure doesn't hold",
+   "base": "story",
+   "patch": "all_merged | qa(\"failure\"; \"v1 failed · round 1 · run app:415\")",
+   "expect": {
+    "state": "in-progress",
+    "layer": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: qa → branch — the user's override",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | qa(\"success\"; \"v1 passed · round 1 · override by the user: the demo is today\")",
+   "expect": {
+    "layer": 1
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: a jsw/qa record the bot didn't post: stopped",
+   "base": "story",
+   "patch": "all_merged | qa(\"success\"; \"v1 passed · round 1 · run app:415\") | (.repos[] | .story_qa.creator) = \"someone\"",
+   "expect": {
+    "state": "stopped",
+    "code": "record-invalid"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: invariant 6 — no Land before the QA gate, even with an approved story PR",
+   "base": "story",
+   "patch": "all_merged | .config.qa = \"required\" | qa(\"failure\"; \"v1 failed · round 1 · run app:415\") | storypr(20; \"OPEN\") | approve(\"app\"; 20)",
+   "expect": {
+    "state": "failed",
+    "action": "confirm-fixes"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: after the gate, approved: the user lands it",
+   "base": "story",
+   "patch": "all_merged | qa(\"success\"; \"v1 passed · round 1 · run app:415\") | storypr(20; \"OPEN\") | approve(\"app\"; 20)",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "exit": 0
+   }
+  },
+  {
+   "name": "L2: landed: merged, ready for Done",
+   "base": "story",
+   "patch": "all_merged | storypr(20; \"MERGED\")",
+   "expect": {
+    "state": "merged",
+    "notice": "ready-for-done"
+   }
+  },
+  {
+   "name": "L2: closed without landing — Done, no PR open, none merged (D15)",
+   "base": "story",
+   "patch": "J(\"XX-40\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "code": "done-not-merged",
+    "action": "-"
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: findings — open until dismissed",
+   "base": "story",
+   "patch": ".comments.items = [{id: \"1\", first: \"Finding: a\"}, {id: \"2\", first: \"Finding: b\"}, {id: \"3\", first: \"Finding dismissed: 1 fixed\"}, {id: \"4\", first: \"A note\"}]",
+   "expect": {
+    "findings": [
+     {
+      "id": "2",
+      "first": "Finding: b"
+     }
+    ]
+   },
+   "at": "story"
+  },
+  {
+   "name": "L2: round — the newest fixes feature's, or its record's",
+   "base": "story",
+   "patch": "addissue(\"XX-46\"; \"Fixes: round 2\")",
+   "expect": {
+    "round": 2
+   },
+   "at": "story"
+  },
+  {
+   "name": "story: next reads layer 2 until the gate",
+   "base": "story",
+   "patch": "merged_f(\"XX-41\"; 12)",
+   "expect": {
+    "state": "collecting",
+    "kind": "story",
+    "reason": "1 of 3 features merged: repos.sh story XX-40 lists them",
+    "exit": 0
+   }
+  }
+ ]
+}

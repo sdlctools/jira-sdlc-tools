@@ -1,24 +1,29 @@
 # contract: repos-next
 # kind: script
-# planned: step 2 of skills/_shared/stories-spec.md §17 (collect, decide, act)
 # source: skills/_shared/scripts/posix/repos.sh (next)
 # parser: core/machine.py (parse_next)
 # checked-by: scripts/check-machine.sh
 # what: `repos.sh next <KEY> --role <role>` (stories-spec.md §5, §6, §12): one issue's state and its next action, for
 # every kind of issue, read in full every time (one Jira search, one GraphQL query and one fetch per repo, an Actions
-# read per head a CI gate rules on). Key=value lines, in this order: key, kind (single, feature or story), story (a
-# feature's story, else -), branch (- when none), base, state, action, who, code, from, refresh (eager or at-gates),
-# behind (yes, no or -), blocked_by (the features it waits for, comma-separated, else -), notice (ready-for-done, else
-# -), reason (one line for a person, never parsed); then the repos as TSV after their header, `repo slug pr state base
-# head review ci`: head is the PR's head commit (12 hex), review the jsw/review status on it (success, failure, none,
-# invalid), ci the CI gate's reading (green, pending, red, - when no CI is declared for it).
+# read per open head a declared CI gate rules on). Key=value lines, in this order: key, kind (single, feature or story;
+# - when Jira couldn't say), story (a feature's story, else -), branch (- when none), base, state, action, who, code,
+# from, refresh (eager or at-gates), behind (yes or no; - with no branch, and once landing, merged or unknown),
+# blocked_by (what it waits for, comma-separated, else -: the features it depends on, an issue outside the story it
+# depends on, or the story itself while it has no branch), notice (ready-for-done, else -), reason (one line for a
+# person, never parsed); then every repo of the set as TSV after its header, `repo slug pr state base head review
+# ci`: pr and state the PR the state reads (the open one, else the newest merged, else the newest closed; none, or
+# error when the repo couldn't be read), head its head commit (12 hex), review the jsw/review status on it (success,
+# failure, none, invalid), ci the CI gate's reading of an open head (green, pending, red; - when no CI is declared for
+# it, and on a merged or closed PR).
 # state: layer 1 (§6): ready, in-progress, in-review, approved, merging, landing, merged, conflict, stopped, unknown,
 # and blocked for a feature; a story shows layer 2 (§9: planned, collecting, refresh, qa, failed, stopped) until its
 # QA gate is passed, then its own branch's layer-1 state. Precedence when several apply: unknown > stopped > blocked >
-# conflict > the layer-1 state. A story's merge into development is its Land (user.sh land). action: cut, execute, review, merge, land, resolve, refresh, qa, confirm-fixes,
-# decide, retry or -; who: script, model, user or -. from: the state a conflict came from (else -). code: why it
-# stopped (else -): closed-pr, off-base, several-open, commits-no-pr, half-merged, merged-not-in-base, foreign-commit,
-# refresh-broke-gates, record-invalid, reopened-after-merge, done-not-merged.
+# conflict > the layer-1 state. A story's merge into development is its Land (user.sh land). action: cut, execute,
+# review, merge, land, resolve, refresh, qa, confirm-fixes, decide, retry or -; who: script, model, user or -. from:
+# the state a conflict came from (else -). code: why it stopped (else -): closed-pr, off-base, several-open,
+# commits-no-pr, half-merged, merged-not-in-base, foreign-commit, refresh-broke-gates, record-invalid,
+# reopened-after-merge, done-not-merged; a story's layer 2 adds qa-rounds (JST_STORY_QA_ROUNDS failed rounds) and
+# qa-incomplete (a jsw/qa error).
 # Exit 0: a complete read (every state below the precedence's top three). Exit 3: blocked (the executor's guard: don't
 # start). Exit 5: stopped. Exit 4: unknown (Jira or GitHub couldn't answer completely: no write on this issue). Exit 1:
 # refused, error=<reason> (Jira has no such issue, or a sub-task whose parent isn't a Story). Exit 2: usage, on stderr.
@@ -38,7 +43,7 @@ refresh=at-gates
 behind=no
 blocked_by=-
 notice=-
-reason=PRs open, no jsw/review success on their current heads
+reason=app#11 open, no jsw/review success on its head
 repo	slug	pr	state	base	head	review	ci
 .	acme/parent	-	none	-	-	-	-
 app	acme/app	11	OPEN	development	0123456789ab	none	green
@@ -77,13 +82,13 @@ who=script
 code=-
 from=-
 refresh=at-gates
-behind=no
+behind=-
 blocked_by=-
 notice=-
 reason=every member PR merged (app): the workspace's pointers to land
 repo	slug	pr	state	base	head	review	ci
 .	acme/parent	-	none	-	-	-	-
-app	acme/app	11	MERGED	development	0123456789ab	success	green
+app	acme/app	11	MERGED	development	0123456789ab	success	-
 exit=0
 
 === merged
@@ -103,8 +108,8 @@ blocked_by=-
 notice=ready-for-done
 reason=merged, and reachable from origin/development: ready for Done
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	MERGED	development	89abcdef0123	success	green
-app	acme/app	11	MERGED	development	0123456789ab	success	green
+.	acme/parent	4	MERGED	development	89abcdef0123	success	-
+app	acme/app	11	MERGED	development	0123456789ab	success	-
 exit=0
 
 === feature-ready
@@ -140,7 +145,7 @@ who=-
 code=-
 from=-
 refresh=eager
-behind=-
+behind=no
 blocked_by=XX-42,XX-43
 notice=-
 reason=waits for XX-42 and XX-43 to merge into the story branch
@@ -182,13 +187,13 @@ who=user
 code=half-merged
 from=-
 refresh=at-gates
-behind=no
+behind=yes
 blocked_by=-
 notice=-
 reason=app#11 merged, server#7 open and its head moved since the approval
 repo	slug	pr	state	base	head	review	ci
 .	acme/parent	-	none	-	-	-	-
-app	acme/app	11	MERGED	development	0123456789ab	success	green
+app	acme/app	11	MERGED	development	0123456789ab	success	-
 server	acme/server	7	OPEN	development	fedcba987654	none	pending
 exit=5
 
@@ -207,7 +212,7 @@ refresh=at-gates
 behind=-
 blocked_by=-
 notice=-
-reason=GitHub: acme/app answered with errors (partial data): read again
+reason=GitHub: acme/app answered with errors (partial data): Something went wrong while executing your query.
 repo	slug	pr	state	base	head	review	ci
 .	acme/parent	-	none	-	-	-	-
 app	acme/app	-	error	-	-	-	-

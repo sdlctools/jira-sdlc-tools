@@ -23,13 +23,16 @@
 # print nothing on success (REST returns 204, empty). Errors → stderr.
 # Exit codes:  0 ok · 1 transport · 2 usage · 3 auth(401) · 4 not-found/perm(404)
 #              · 5 validation(400) · 6 forbidden(403) · 7 unexpected · 8 no such transition
+#              · 9 incomplete: a paged read (issue search, comment list) that Jira didn't
+#                answer to its end by its own sign (stories-spec.md §3 principle 9, §12):
+#                never read as "that's all"
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
 
 $EX_OK = 0; $EX_ERR = 1; $EX_USAGE = 2; $EX_AUTH = 3; $EX_NOTFOUND = 4
-$EX_VALIDATION = 5; $EX_FORBIDDEN = 6; $EX_UNEXPECTED = 7; $EX_NOTRANSITION = 8
+$EX_VALIDATION = 5; $EX_FORBIDDEN = 6; $EX_UNEXPECTED = 7; $EX_NOTRANSITION = 8; $EX_INCOMPLETE = 9
 
 # Globals populated by Invoke-Ready (L1).
 $script:ROLE  = $env:JIRA_ROLE
@@ -48,6 +51,8 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
+                  [--create-key K]               idempotent: the issue labelled jsw-key-K, when one
+                                                 exists, is printed instead of making another
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
                   [--parent K | --no-parent]             set or clear its parent (an Epic, for a
@@ -55,7 +60,9 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
-  issue comment list <KEY>                       raw JSON on stdout
+  issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
+                  every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
   issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
@@ -329,10 +336,66 @@ function Op-IssueAttach {
 
 function Op-CommentAdd  { param([string]$Key, [string]$Body) return (Invoke-Request POST "/issue/$Key/comment" $Body) }  # {"body":…ADF…}
 
+# comment list — every comment, or exit 9 (as jira.sh): one page holding `total` comments prints as Jira
+# sent it; more pages (startAt) are joined into the first page's object; no total, or a page that adds
+# nothing before the total is reached, is incomplete.
 function Op-CommentList {
     param([string]$Key)
     $rc = Invoke-Request GET "/issue/$Key/comment"; if ($rc -ne 0) { return $rc }
-    Write-Resp; return $EX_OK
+    $first = $script:RESP | ConvertFrom-Json
+    $total = $null
+    if ($first.PSObject.Properties['total'] -and ([string]$first.total) -match '^[0-9]+$') { $total = [int]$first.total }
+    if ($null -eq $total) { [Console]::Error.WriteLine("jira: incomplete: the comment list of $Key has no total"); return $EX_INCOMPLETE }
+    $all = New-Object System.Collections.ArrayList
+    foreach ($c in @($first.comments)) { [void]$all.Add($c) }
+    if ($all.Count -ge $total) { Write-Resp; return $EX_OK }
+    $page = 0
+    while ($all.Count -lt $total) {
+        $page++; if ($page -gt 50) { break }
+        $rc = Invoke-Request GET "/issue/$Key/comment?startAt=$($all.Count)&maxResults=100"; if ($rc -ne 0) { return $rc }
+        $more = @(($script:RESP | ConvertFrom-Json).comments)
+        if ($more.Count -eq 0) { break }
+        foreach ($c in $more) { [void]$all.Add($c) }
+    }
+    if ($all.Count -lt $total) { [Console]::Error.WriteLine("jira: incomplete: $($all.Count) of $total comments on $Key came back"); return $EX_INCOMPLETE }
+    $first.comments = @($all)
+    if ($first.PSObject.Properties['startAt']) { $first.startAt = 0 } else { $first | Add-Member startAt 0 }
+    if ($first.PSObject.Properties['maxResults']) { $first.maxResults = $all.Count } else { $first | Add-Member maxResults $all.Count }
+    [Console]::Out.WriteLine(($first | ConvertTo-Json -Compress -Depth 100)); return $EX_OK
+}
+
+# issue search — /search/jql, every page to isLast (as jira.sh): {"issues":[…],"isLast":true}; a page
+# without isLast, or one saying more follow with no nextPageToken, is incomplete (exit 9).
+function Search-Issues {
+    param([string]$Jql, [string]$Fields, [string]$Reconcile)
+    $q = "jql=$(UrlEnc $Jql)&maxResults=100"
+    if ($Fields) { $q += "&fields=$(UrlEnc $Fields)" }
+    foreach ($id in @(($Reconcile -replace ',', ' ').Split(' ') | Where-Object { $_ })) { $q += "&reconcileIssues=$(UrlEnc $id)" }
+    $script:FOUND = New-Object System.Collections.ArrayList
+    $token = ''; $page = 0
+    while ($true) {
+        $page++
+        if ($page -gt 50) { [Console]::Error.WriteLine('jira: incomplete: the search ran past 50 pages'); return $EX_INCOMPLETE }
+        $path = "/search/jql?$q"; if ($token) { $path += "&nextPageToken=$(UrlEnc $token)" }
+        $rc = Invoke-Request GET $path; if ($rc -ne 0) { return $rc }
+        $o = $script:RESP | ConvertFrom-Json
+        if ($o.PSObject.Properties['issues']) { foreach ($i in @($o.issues)) { [void]$script:FOUND.Add($i) } }
+        $token = if ($o.PSObject.Properties['nextPageToken'] -and $o.nextPageToken) { [string]$o.nextPageToken } else { '' }
+        $last = if ($o.PSObject.Properties['isLast']) { $o.isLast } else { $null }
+        if ($last -eq $true) { break }
+        if ($last -eq $false) {
+            if (-not $token) { [Console]::Error.WriteLine('jira: incomplete: a page says more follow, with no nextPageToken'); return $EX_INCOMPLETE }
+            continue
+        }
+        [Console]::Error.WriteLine('jira: incomplete: the search returned no final isLast page'); return $EX_INCOMPLETE
+    }
+    return $EX_OK
+}
+function Op-IssueSearch {
+    param([string]$Jql, [string]$Fields, [string]$Reconcile)
+    $rc = Search-Issues $Jql $Fields $Reconcile; if ($rc -ne 0) { return $rc }
+    $doc = [pscustomobject]@{ issues = @($script:FOUND); isLast = $true }
+    [Console]::Out.WriteLine(($doc | ConvertTo-Json -Compress -Depth 100)); return $EX_OK
 }
 
 function Op-IssueDelete {
@@ -475,10 +538,11 @@ switch ($group) {
                 Invoke-Ready; exit (Op-IssueDelete $key $subs)
             }
             'create' {
-                $project = ''; $type = ''; $summary = ''; $parent = ''; $assignee = ''; $descFile = ''; $adfFile = ''
+                $project = ''; $type = ''; $summary = ''; $parent = ''; $assignee = ''; $descFile = ''; $adfFile = ''; $ckey = ''
                 $k = 0
                 while ($k -lt $rest2.Count) {
                     switch ($rest2[$k]) {
+                        '--create-key' { $ckey   = $rest2[$k + 1]; $k += 2 }
                         '--project'   { $project  = $rest2[$k + 1]; $k += 2 }
                         '--type'      { $type     = $rest2[$k + 1]; $k += 2 }
                         '--summary'   { $summary  = $rest2[$k + 1]; $k += 2 }
@@ -491,8 +555,15 @@ switch ($group) {
                 }
                 if (-not ($project -and $type -and $summary)) { Usage }
                 if ($descFile -and $adfFile) { Die $EX_USAGE 'give --desc-file OR --adf-file, not both.' }
+                if ($ckey -and $ckey -cnotmatch '^[A-Za-z0-9._-]{1,200}$') { Die $EX_USAGE "--create-key takes letters, digits, '.', '_' and '-' (got '$ckey')." }
                 Invoke-Ready
+                # A key on every create (stories-spec.md §12): a re-run finds the issue the first run made.
+                if ($ckey) {
+                    $rc = Search-Issues "labels = `"jsw-key-$ckey`" ORDER BY created ASC" 'key' ''; if ($rc -ne 0) { exit $rc }
+                    if ($script:FOUND.Count -gt 0) { [Console]::Out.WriteLine([string]$script:FOUND[0].key); exit 0 }
+                }
                 $fields = '{"project":{"key":' + (JsonStr $project) + '},"issuetype":{"name":' + (JsonStr $type) + '},"summary":' + (JsonStr $summary)
+                if ($ckey) { $fields += ',"labels":[' + (JsonStr "jsw-key-$ckey") + ']' }
                 if ($parent) { $fields += ',"parent":{"key":' + (JsonStr $parent) + '}' }
                 if ($assignee) {
                     $rc = Resolve-AccountId $assignee; if ($rc -ne 0) { exit $rc }
@@ -540,6 +611,20 @@ switch ($group) {
                 if     ($descFile) { $parts += '"description":' + (ConvertTo-AdfDoc $descFile) }
                 elseif ($adfFile)  { $parts += '"description":' + $adf }
                 exit (Op-IssueEdit $key ('{"fields":{' + ($parts -join ',') + '}}'))
+            }
+            'search' {
+                $jql = ''; $fields = ''; $reconcile = ''; $k = 0
+                while ($k -lt $rest2.Count) {
+                    if ($k + 1 -ge $rest2.Count) { Usage }
+                    switch ($rest2[$k]) {
+                        '--jql'       { $jql = $rest2[$k + 1]; $k += 2 }
+                        '--fields'    { $fields = $rest2[$k + 1]; $k += 2 }
+                        '--reconcile' { $reconcile = $rest2[$k + 1]; $k += 2 }
+                        default       { Usage }
+                    }
+                }
+                if (-not $jql) { Usage }
+                Invoke-Ready; exit (Op-IssueSearch $jql $fields $reconcile)
             }
             'comment' {
                 $sub   = if ($rest2.Count -ge 1) { $rest2[0] } else { '' }

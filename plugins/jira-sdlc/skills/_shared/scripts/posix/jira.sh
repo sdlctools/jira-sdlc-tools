@@ -21,6 +21,9 @@
 # print nothing on success (REST returns 204, empty). Errors → stderr.
 # Exit codes:  0 ok · 1 transport · 2 usage · 3 auth(401) · 4 not-found/perm(404)
 #              · 5 validation(400) · 6 forbidden(403) · 7 unexpected · 8 no such transition
+#              · 9 incomplete: a paged read (issue search, comment list) that Jira didn't
+#                answer to its end by its own sign (stories-spec.md §3 principle 9, §12):
+#                never read as "that's all"
 #
 # PowerShell twin: ../win/jira.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Live smoke tests: jira.test.sh / ../win/jira.test.ps1.
@@ -34,7 +37,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh" # jst_cfg / jst_cred: the one config + credentials reader
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4
-EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8
+EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8; EX_INCOMPLETE=9
 
 # Globals populated by _ready (L1).
 _ROLE="${JIRA_ROLE:-}"; _CRED=""; _SITE=""; _CLOUD_ID=""; _BASE=""; RESP_FILE=""
@@ -51,6 +54,8 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
+                  [--create-key K]               idempotent: the issue labelled jsw-key-K, when one
+                                                 exists, is printed instead of making another
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
                   [--parent K | --no-parent]             set or clear its parent (an Epic, for a
@@ -58,7 +63,9 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
-  issue comment list <KEY>                       raw JSON on stdout
+  issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
+                  every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
   issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
@@ -215,7 +222,62 @@ op_assign() {   # KEY <email|@me|--remove>
 }
 
 op_comment_add()  { _request POST "/issue/$1/comment" "$2"; }   # $2 = {"body":…ADF…}
-op_comment_list() { _request GET  "/issue/$1/comment" && cat "$RESP_FILE"; }
+
+# comment list — every comment, or exit 9. One page that holds `total` comments prints as Jira sent
+# it; more pages are read (startAt) and their comments joined into the first page's object. A page
+# that adds nothing, or no `total` at all, is incomplete: never "that's all" (stories-spec.md §12).
+op_comment_list() {
+  local all got total page=0
+  _request GET "/issue/$1/comment" || return
+  total=$(jq -r '.total // empty' "$RESP_FILE")
+  case "$total" in ''|*[!0-9]*) printf 'jira: incomplete: the comment list of %s has no total\n' "$1" >&2; return "$EX_INCOMPLETE" ;; esac
+  got=$(jq '.comments | length' "$RESP_FILE")
+  [ "$got" -lt "$total" ] || { cat "$RESP_FILE"; return 0; }
+  all=$(cat "$RESP_FILE")
+  while [ "$got" -lt "$total" ]; do
+    page=$((page + 1)); [ "$page" -le 50 ] || break
+    _request GET "/issue/$1/comment?startAt=$got&maxResults=100" || return
+    [ "$(jq '.comments | length' "$RESP_FILE")" -gt 0 ] || break
+    all=$(jq -c --slurpfile p "$RESP_FILE" '.comments += $p[0].comments' <<<"$all")
+    got=$(jq '.comments | length' <<<"$all")
+  done
+  [ "$got" -ge "$total" ] || { printf 'jira: incomplete: %s of %s comments on %s came back\n' "$got" "$total" "$1" >&2; return "$EX_INCOMPLETE"; }
+  jq -c '.startAt = 0 | .maxResults = (.comments | length)' <<<"$all"
+}
+
+# issue search — /search/jql, every page to isLast (stories-spec.md §12): the issues joined into
+# {"issues":[…],"isLast":true}. Jira's own sign is the only end: a page without isLast, or one that
+# says more follow but names no nextPageToken, is incomplete (exit 9), and a short page is not the
+# end. --reconcile passes issue ids written just before, so the search reflects them (Jira's search
+# is eventually consistent; reconcileIssues is its read-after-write).
+op_issue_search() {   # JQL FIELDS RECONCILE
+  local q all="[]" token="" last page=0 id
+  q="jql=$(_urlenc "$1")&maxResults=100"
+  [ -z "$2" ] || q="$q&fields=$(_urlenc "$2")"
+  for id in $(printf '%s' "$3" | tr ',' ' '); do q="$q&reconcileIssues=$(_urlenc "$id")"; done
+  while :; do
+    page=$((page + 1))
+    [ "$page" -le 50 ] || { printf 'jira: incomplete: the search ran past 50 pages\n' >&2; return "$EX_INCOMPLETE"; }
+    _request GET "/search/jql?$q${token:+&nextPageToken=$(_urlenc "$token")}" || return
+    all=$(jq -c --slurpfile p "$RESP_FILE" '. + ($p[0].issues // [])' <<<"$all")
+    last=$(jq -r 'if .isLast == true then "yes" elif .isLast == false then "no" else "" end' "$RESP_FILE")
+    token=$(jq -r '.nextPageToken // empty' "$RESP_FILE")
+    case "$last" in
+      yes) break ;;
+      no)  [ -n "$token" ] || { printf 'jira: incomplete: a page says more follow, with no nextPageToken\n' >&2; return "$EX_INCOMPLETE"; } ;;
+      *)   printf 'jira: incomplete: the search returned no final isLast page\n' >&2; return "$EX_INCOMPLETE" ;;
+    esac
+  done
+  jq -c '{issues: ., isLast: true}' <<<"$all"
+}
+
+# _create_key_issue K — the key of the issue an earlier create with --create-key K made, empty when
+# none: the label jsw-key-K, read with a complete search (an incomplete one fails the create).
+_create_key_issue() {
+  local out
+  out=$(op_issue_search "labels = \"jsw-key-$1\" ORDER BY created ASC" key "") || return
+  jq -r '.issues[0].key // empty' <<<"$out"
+}
 
 # issue attach — multipart file upload. This is a deliberate, narrow exception to
 # the single _request choke point (rest-client-design.md §3): _request is JSON-only,
@@ -354,9 +416,10 @@ case "$group" in
         _ready; op_issue_delete "$key" "$subs" ;;
 
       create)
-        project=""; type=""; summary=""; parent=""; assignee=""; desc_file=""; adf_file=""
+        project=""; type=""; summary=""; parent=""; assignee=""; desc_file=""; adf_file=""; ckey=""
         while [ $# -gt 0 ]; do
           case "$1" in
+            --create-key) ckey="$2"; shift 2 ;;
             --project)  project="$2";  shift 2 ;;
             --type)     type="$2";     shift 2 ;;
             --summary)  summary="$2";  shift 2 ;;
@@ -369,9 +432,17 @@ case "$group" in
         done
         { [ -n "$project" ] && [ -n "$type" ] && [ -n "$summary" ]; } || usage
         [ -n "$desc_file" ] && [ -n "$adf_file" ] && die "$EX_USAGE" "give --desc-file OR --adf-file, not both."
+        [ -z "$ckey" ] || printf '%s' "$ckey" | grep -Eqx '[A-Za-z0-9._-]{1,200}' \
+          || die "$EX_USAGE" "--create-key takes letters, digits, '.', '_' and '-' (got '$ckey')."
         _ready
+        # A key on every create (stories-spec.md §12): a re-run finds the issue the first run made.
+        if [ -n "$ckey" ]; then
+          found=$(_create_key_issue "$ckey") || exit $?
+          [ -z "$found" ] || { printf '%s\n' "$found"; exit 0; }
+        fi
         fields=$(jq -n --arg p "$project" --arg t "$type" --arg s "$summary" \
                    '{project:{key:$p},issuetype:{name:$t},summary:$s}')
+        [ -z "$ckey" ] || fields=$(jq --arg l "jsw-key-$ckey" '. + {labels:[$l]}' <<<"$fields")
         [ -n "$parent" ] && fields=$(jq --arg k "$parent" '. + {parent:{key:$k}}' <<<"$fields")
         if [ -n "$assignee" ]; then
           acct=$(_account_id_for "$assignee") || exit $?
@@ -419,6 +490,20 @@ case "$group" in
           fields=$(jq --slurpfile d "$adf_file" '. + {description:$d[0]}' <<<"$fields")
         fi
         op_issue_edit "$key" "$(jq -n --argjson f "$fields" '{fields:$f}')" ;;
+
+      search)
+        jql=""; fields=""; reconcile=""
+        while [ $# -gt 0 ]; do
+          [ $# -ge 2 ] || usage
+          case "$1" in
+            --jql) jql="$2"; shift 2 ;;
+            --fields) fields="$2"; shift 2 ;;
+            --reconcile) reconcile="$2"; shift 2 ;;
+            *) usage ;;
+          esac
+        done
+        [ -n "$jql" ] || usage
+        _ready; op_issue_search "$jql" "$fields" "$reconcile" ;;
 
       comment)
         sub="${1-}"; shift || true
