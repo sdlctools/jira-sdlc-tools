@@ -318,7 +318,7 @@ EOF
       fi
       # A lander commit pushed onto the story's branch is no foreign commit (invariant 2): its shape here, the
       # pointers checked against the members' PRs by decide.
-      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" || echo null)" \
+      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" - || echo null)" \
                   '. + [if $s == null then {sha: $c} else $s end]')
     done
   fi
@@ -329,7 +329,7 @@ EOF
   if [ "$role" = root ] && [ -n "$MC_MEMBERS" ]; then
     while IFS=$'\t' read -r ln lh lb; do
       [ -n "$ln" ] || continue
-      chain=$(land_chain_json "$lh") || continue
+      chain=$(land_chain_json "$lh" "$lb") || continue
       cov=$(printf '%s' "$chain" | jq -r .covers)
       if mc_tip "$dir" "$lb" >/dev/null && git -C "$dir" merge-base --is-ancestor "$cov" "refs/remotes/origin/$lb" 2>/dev/null; then
         chain=$(printf '%s' "$chain" | jq -c '. + {base: true, review: null}')
@@ -406,7 +406,8 @@ EOF
                          staged: $staged[.number | tostring],
                          ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}
                   | (.number | tostring) as $n
-                  | if $landers[$n] != null then . + {lander: $landers[$n], review: $landers[$n].review} else . end]}'
+                  | if $landers[$n] != null then . + {lander: $landers[$n], head_review: .review, review: $landers[$n].review}
+                    else . end]}'
 }
 
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).

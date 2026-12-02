@@ -9,7 +9,7 @@
 # issue branch, the head of its landing PR (opened when there is none; the root's own PR when it has one), pushed with
 # a lease, `jsw/land` posted on it (contracts/record-land.txt). The root's branch behind its base with a pointer both
 # sides moved (another landing): the commit merges the base in, each pointer the commit containing both (a re-land).
-# The root's PR merged already: onto the base itself. A push refused: read again, landed again (three rounds). One
+# The root's PR merged already: refused, never onto the base. A push refused: read again, landed again (three rounds). One
 # landing at a time per project (refs/jsw/lock/landing). Key=value lines: result (landed, nothing, refused, unknown),
 # key, branch (where it landed, - when it didn't), commit (the lander commit, -), members (the pointers moved,
 # space-separated, -), pr (the landing PR's URL, -), record (the jsw/land description, landed only), reason (one line
@@ -17,10 +17,11 @@
 # repo: its PR's merge is the landing). Exit 1: refused (the lock held, a push or a PR that failed, a pointer neither
 # side of which contains the other). Exit 4: unknown (a read that wasn't complete: nothing written). Exit 2: usage.
 # `repos.sh land --check --commit <sha> [--base <b>]`: is <sha> (in the root) a lander commit, by the rule? Its
-# subject `<KEY>: land …`; one parent and nothing changed but member pointers, or two (the root branch, then its base)
-# and nothing differing from their merge but member pointers; each pointer it moves against its first parent moves
-# forward to the merge commit of a merged PR of KEY in that member (GitHub's word: the commit's PRs), or (two parents)
-# to the base's own pointer. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
+# subject `<KEY>: land …`; one parent and nothing changed but member pointers, or two (the root branch, then a commit
+# on origin/<--base>: only the base is ever merged in) whose merge conflicts on member pointers only and differs from
+# it in member pointers only; each pointer it moves against its first parent moves forward to the merge commit of a
+# PR of KEY merged into that member's base (its own, or --base) and still on it (GitHub's word: the commit's PRs), or
+# (two parents) to the base's own pointer. Lines: commit, record (the jsw/land status on it: landed, invalid, none), covers (the
 # first commit down its first parents that isn't a lander commit: what a review must cover; base when that commit is on
 # origin/<--base, default DEFAULT_BASE_BRANCH: nothing of the root's own; - when it isn't one), then `repo gitlink pr
 # result` per pointer of each lander commit in the chain, then check= (lander: …, or not-lander: why). Exit 0 a lander

@@ -29,20 +29,27 @@ def lander_moves_ok($F; $c):
   ($c.key // "") != ""
   and ([($c.moves // {}) | to_entries[] | .key as $m | .value as $s
         | ((($c.base // []) | index($m)) != null)
-          or ([$F.repos[] | select(.repo == $m and .ok) | .prs[]
-               | select(.state == "MERGED" and .merge_oid == $s and .key == $c.key and (.cross | not))] | length > 0)] | all);
+          or ([$F.repos[] | select(.repo == $m and .ok) | . as $r | .prs[]
+               # invariant 3: merged into that member's base for the set, and still on it
+               | select(.state == "MERGED" and .merge_oid == $s and .key == $c.key and (.cross | not)
+                        and (.base == $r.base or .base == $r.own_base) and .reach == "yes")] | length > 0)] | all);
 # A PR whose head is a chain of lander commits is covered by the review of the commit under them (invariant 4), or
 # needs none when that commit is on its base already (no work of the root's own).
+def record_of($r; $rev):   # a jsw/review status, by the validity rules (§10): success, failure or invalid
+  if ($rev.creator == $r.viewer and $r.viewer != "")
+     and ($rev.description | test("^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$"))
+     and (($rev.state == "success" and ($rev.description | startswith("v1 approved")))
+          or ($rev.state == "failure" and ($rev.description | startswith("v1 changes requested"))))
+  then (if $rev.state == "success" then "success" else "failure" end)
+  else "invalid" end;
 def review_of($r; $p):   # contract: record-review (contracts/record-review.txt): its shape, read here
-  if $p.lander != null and ($p.lander_ok | not) then "invalid"
+  # A record on the head itself is the newest verdict on that code: it wins over the review under the lander chain
+  # (JSW-88 review, finding 2: changes requested on a landing PR's head was ignored).
+  if $p.lander != null and $p.head_review != null then record_of($r; $p.head_review)
+  elif $p.lander != null and ($p.lander_ok | not) then "invalid"
   elif $p.lander != null and $p.lander.base then "success"
   elif $p.review == null then "none"
-  elif ($p.review.creator == $r.viewer and $r.viewer != "")
-       and ($p.review.description | test("^v1 (approved|changes requested) · reviewer · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$"))
-       and (($p.review.state == "success" and ($p.review.description | startswith("v1 approved")))
-            or ($p.review.state == "failure" and ($p.review.description | startswith("v1 changes requested"))))
-  then (if $p.review.state == "success" then "success" else "failure" end)
-  else "invalid" end;
+  else record_of($r; $p.review) end;
 def qa_of($r):
   if $r.story_qa == null then "none"
   elif ($r.story_qa.creator == $r.viewer and $r.viewer != "")
@@ -86,7 +93,7 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
   # show yet — none, or an older one — is a stale read: unknown, read again, never acted on. Compared to the second
   # (GitHub's REST and GraphQL answers write the same instant; a finer one must never make an equal status stale).
   def stale($p):
-    (($p.review.created // "") | .[0:19]) as $seen
+    ((($p.head_review // $p.review).created // "") | .[0:19]) as $seen
     | [($F.posted // [])[] | select(.sha == $p.last_oid and .context == "jsw/review" and (.created | .[0:19]) > $seen)] | first;
 
   def vunknown:
@@ -156,6 +163,12 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
          {state: "ready", action: "cut", who: "script", reason: "nothing in its way: cut its branch"}
        elif $withpr == 0 then
          {state: "in-progress", action: "execute", who: "model", reason: "\($branch), no PR yet"}
+       # The root's own PR merged before its members' pointers landed: no landing PR is left to carry them, and nothing
+       # may reach the base without one (its checks gate the pair). The user decides (JSW-88 review).
+       elif ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length) and ($landed | not)
+            and ($rootopen | length) == 0 and (($RV.eff.state // "") == "MERGED") then
+         {state: "stopped", code: "half-merged",
+          reason: "\(prlabel($RV.r; $RV.eff)) merged before its members' pointers landed: no landing PR is left to carry them; land them by hand (./stack land --push in the main checkout) once you've checked the pair"}
        # Every member PR merged, a pointer not on the landing PR's branch (nor on the base) yet: the lander's turn.
        elif ($mparts | length) > 0 and ($mmerged | length) == ($mparts | length)
             and ((($landed | not) and (($staged | not) or ($rootopen | length) == 0)) or $reland) then
@@ -170,7 +183,10 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
        elif ($merged | length) == ($P | length) and $landed then
          {state: "merged", reason: "merged, and reachable from origin/\($P[0].exp)"}
        elif ($merged | length) > 0 then
-         (if ([$open[] | review_of(.r; .eff)] | all(. == "success")) then
+         (if ([$open[] | review_of(.r; .eff)] | index("failure")) then
+            {state: "in-progress", action: "execute", who: "model",
+             reason: "\($merged | map(prlabel(.r; .eff)) | andjoin) merged; changes requested on \([$open[] | select(review_of(.r; .eff) == "failure") | prlabel(.r; .eff)] | andjoin): the executor's turn"}
+          elif ([$open[] | review_of(.r; .eff)] | all(. == "success")) then
             # The CI a gate waits for (D13): on the landing PR, the workspace's own checks of the pair it records.
             ([$open[] | select(.eff.ci == "red") | prlabel(.r; .eff)]) as $red
             | ([$open[] | select(.eff.ci == "pending") | prlabel(.r; .eff)]) as $pend
@@ -295,7 +311,11 @@ def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+
     # a key in its subject), and each pointer is the merge commit of that key's PR (lander_moves_ok).
     | ([$F.repos[] | select(.ok) | .foreign[]? | (if type == "string" then {sha: .} else . end)
         | select(lander_moves_ok($F; .) | not) | .sha]) as $foreign
-    | ([$F.repos[] | select(.ok and .story_branch != null) | [.branches[] | select(.key == $S) | .merge.result // ""][]]) as $vsdev
+    # The story's branch against development, in each repo whose story PR hasn't merged: one that has is "behind"
+    # development by that very merge (JSW-88 review, finding 3: a story with members read refresh, and never landed).
+    | ([$F.repos[] | select(.ok and .story_branch != null)
+        | select([.prs[] | select(.key == $S and .state == "MERGED" and (.cross | not))] | length == 0)
+        | [.branches[] | select(.key == $S) | .merge.result // ""][]]) as $vsdev
     # layer 2, until the QA gate is passed
     | (if $GLOBAL_UNKNOWN != null then {state: "unknown", action: "retry", who: "-", code: "-", reason: $GLOBAL_UNKNOWN}
        elif ([$features[] | select(.state == "unknown")] | length) > 0 then

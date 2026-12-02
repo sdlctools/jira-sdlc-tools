@@ -637,13 +637,14 @@
    }
   },
   {
-   "name": "L1 members: the root's PR merged before its members' pointers: landing (onto the base itself)",
+   "name": "L1 members: the root's PR merged before its members' pointers: stopped, half-merged (never onto the base)",
    "base": "members",
    "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | rootwork | set(\"app\"; 11; \"landed\"; \"no\") | pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
    "expect": {
-    "state": "landing",
-    "action": "land",
-    "who": "script"
+    "state": "stopped",
+    "action": "decide",
+    "who": "user",
+    "code": "half-merged"
    }
   },
   {

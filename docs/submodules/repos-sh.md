@@ -135,14 +135,15 @@ with a lease on the tip it read, posts `jsw/land` on it, and opens the landing P
 it merges last). Two landings that move the same member pointer conflict on GitHub, though `git merge` fast-forwards
 the pointer: when the root's branch is behind its base that way, the commit merges the base in and keeps, for each
 pointer, the commit that contains both sides; a landing PR the other landing overtook is re-landed the same way. When
-the root's PR merged before its members, the commit goes onto the base itself. A refused push reads everything again
+the root's PR merged before its members, it refuses (`next` reads `stopped half-merged`): nothing reaches the base without a landing PR and its checks. A refused push reads everything again
 and lands again (three rounds). One landing at a time per project (`refs/jsw/lock/landing`). `advance` runs it too, so
 a crash between the member merges and the pointers is finished by the next `advance`.
 
 `land --check --commit <sha>` is its rule: the commit's subject is `<KEY>: land …`; with one parent it changes nothing
 but member pointers, with two (the branch, then its base) nothing that differs from their merge but member pointers;
-each pointer it moves goes forward, to the merge commit of a merged PR of `<KEY>` in that member (or, merging the base
-in, to the base's own pointer). That is why a lander commit needs no review, and why a landing PR whose head is one is
+each pointer it moves goes forward, to the merge commit of a PR of `<KEY>` merged into that member's base and still on
+it (or, merging the base in, to the base's own pointer); a second parent must be on the base, and merging the two may
+conflict on member pointers only. That is why a lander commit needs no review, and why a landing PR whose head is one is
 covered by the review of the commit under it (`covers=`). A hand-made pointer commit (`./stack land`'s) is refused.
 
 ### `plan` and `cut`
