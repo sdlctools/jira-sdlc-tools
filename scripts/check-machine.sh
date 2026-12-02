@@ -629,8 +629,10 @@ H1=$(hand "land app: 1 commit" app "$(tip app development)")
 contract_run repos-land check-hand rpc "$MAIN" land --check --commit "$H1"
 DIRECT=$(push_change app development direct.txt d)   # pushed straight onto app's base: no PR merged as it
 H2=$(hand "XX-9: land app" app "$DIRECT")
-is "land --check: a pointer to a commit no PR merged as: not a lander commit" "$(rpo "$MAIN" land --check --commit "$H2" | tail -1)" \
-  "check=not-lander: app ${DIRECT:0:12} is no PR's merge commit"
+# Naming no PR, its pointer's PR is only GitHub's commit-to-PR index's to find, and its [] may be a merge it hasn't
+# caught up with (JSW-102): unknown, never not-lander. A commit naming its PR is read by number: below, world wi.
+is "land --check: a pointer to a commit no PR merged as, the commit naming none: unknown" "$(rpo "$MAIN" land --check --commit "$H2" | tail -1)" \
+  "check=unknown: app ${DIRECT:0:12}: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again"
 H3=$(hand "XX-9: land app" app "$M61" README.extra)
 is "land --check: a pointer and a file: not a lander commit" "$(rpo "$MAIN" land --check --commit "$H3" | tail -1)" \
   "check=not-lander: it changes README.extra, which isn't a member pointer"
@@ -728,6 +730,82 @@ is "  …repos.sh land lands it: the pointer its PR's merge commit" \
   "$(field "$(lab XX-30)" result) $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$B30")" app | awk '{ print $3 }')" "landed $M68"
 ctl merge acme/parent "$(landpr XX-30)" >/dev/null
 is "  …the landing PR merged: merged, no ready-for-Done notice (it's Done already)" "$(nx XX-30 state notice)" "merged -"
+
+# JSW-102: GitHub fills its commit-to-PR index (commits/<sha>/pulls) asynchronously: [] for a minute or more after a
+# merge. The landing queue merges and lands within seconds, so land --check must not read a genuine lander commit as
+# not-lander on that empty answer (JSW-101's landing failed so). Its own world: the cases above pin development.
+mkworld wi app
+mkset XX-50 "Fresh merge" 90; B50=feature/XX-50-fresh-merge
+ctl set acme/app index_lag 1
+M90=$(ctl merge acme/app 90)
+is "JSW-102: the lander lands right after the member PR's merge" "$(field "$(lab XX-50)" result)" landed
+L50=$(tip parent "$B50"); reads
+is "  …the index has no PR for its merge commit yet: land --check reads the PR the commit names, by number: lander" \
+  "$(rpo "$MAIN" land --check --commit "$L50" | tail -1)" "check=lander: 1 lander commit(s) of XX-50"
+is "  …one read of app#90 by number, none of the index" "$(count 'gh acme/app pull$') $(count 'gh acme/app pulls')" "1 0"
+H50=$(hand "XX-50: land app" app "$M90")
+contract_run repos-land check-unknown rpc "$MAIN" land --check --commit "$H50"
+ctl set acme/app index_lag ""
+is "  …a commit naming no PR reads unknown while the index is empty, then lander once it fills" \
+  "$(rpo "$MAIN" land --check --commit "$H50" | tail -1)" "check=lander: 1 lander commit(s) of XX-50"
+ctl set acme/app index_lag 1
+D50=$(push_change app development direct.txt d)   # straight onto app's base: no PR merged as it
+H51=$(hand "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${M90:0:12}" "${D50:0:12}")" app "$D50")
+is "  …a commit naming a PR that merged as another commit: not a lander commit (the PR's own record, a complete read)" \
+  "$(rpo "$MAIN" land --check --commit "$H51" | tail -1)" "check=not-lander: app ${D50:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
+D51=$(push_change app development direct2.txt e)
+ctl pr acme/app 91 feature/XX-50-fresh-merge development; ctl close acme/app 91
+H52=$(hand "$(printf 'XX-50: land app\n\n- app: %s → %s (app#91, merged)' "${D50:0:12}" "${D51:0:12}")" app "$D51")
+is "  …a commit naming a PR that was closed unmerged: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H52" | tail -1)" "check=not-lander: app#91 isn't merged"
+ctl set acme/app index_lag ""
+# A 200 answer with no PR in it, or half of one, is an incomplete read: unknown, never not-lander (JSW-102 review 472,
+# its test).
+cp "$BIN/gh" "$LAB/gh.real"
+for part in '{}' '{"number":90,"merged_at":"2026-12-02T00:00:00Z","merge_commit_sha":null,"head":{"ref":"feature/XX-50-fresh-merge"},"base":{"ref":"development"}}'; do
+  printf '#!/bin/sh\ncase "$*" in "api repos/acme/app/pulls/90") echo %s; exit 0;; esac\nexec python3 %s gh "$@"\n' "'$part'" "$FAKES" > "$BIN/gh"
+  is "  …pulls/90 answering ${part:0:20}: unknown, never not-lander" \
+    "$(rpo "$MAIN" land --check --commit "$L50" | tail -1 | cut -d: -f1)" "check=unknown"
+done
+cp "$LAB/gh.real" "$BIN/gh"
+# A member's fetch that fails is an incomplete read too (JSW-102 revision 1): land --check can't tell whether a pointer
+# is on its member's base, or contains the one before it, from refs and objects it couldn't bring up to date.
+D53=$(push_change app development direct3.txt f)   # on app's origin, never fetched into the checkout
+H53=$(hand "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${D51:0:12}" "${D53:0:12}")" app "$D53")
+mv "$R/app.git" "$R/app.away"   # app's origin unreachable: every fetch in the member fails (its URL, and so its slug, intact)
+git -C "$MAIN/app" update-ref refs/remotes/origin/development "$M90^1"   # as last fetched before app#90 merged
+is "  …app's fetch failing, its origin/development from before the merge: unknown, never not-lander" \
+  "$(rpo "$MAIN" land --check --commit "$L50" | tail -1 | cut -d: -f1)" "check=unknown"
+is "  …a pointer whose commit the checkout can't fetch: unknown (whether it moves forward can't be read)" \
+  "$(rpo "$MAIN" land --check --commit "$H53" | tail -1 | cut -d: -f1)" "check=unknown"
+mv "$R/app.away" "$R/app.git"
+is "  …fetched again: a verdict (app#90 merged as another commit)" "$(rpo "$MAIN" land --check --commit "$H53" | tail -1)" \
+  "check=not-lander: app ${D53:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
+# A commit still missing after a fetch that worked (git's 128) is never "contains" (JSW-102 review 474): only a proven
+# ancestry is. Its test: a pointer moved from a commit app's origin doesn't have.
+wicommit() { # wicommit <parent> <app-sha> <message> [<parent2>] — a root commit on <parent> moving app, pushed to its own branch
+  local i="$LAB/t.idx" c; rm -f "$i"
+  GIT_INDEX_FILE="$i" git -C "$MAIN" read-tree "${4:-$1}"; GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --cacheinfo "160000,$2,app"
+  c=$(git -C "$MAIN" commit-tree "$(GIT_INDEX_FILE="$i" git -C "$MAIN" write-tree)" -p "$1" ${4:+-p "$4"} -m "$3")
+  git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$c:refs/heads/t-${c:0:12}"; echo "$c"; }
+git -C "$MAIN" fetch -q origin
+GONE=1111111111111111111111111111111111111111
+APPROVED=$(wicommit "$(tip parent development)" "$GONE" "work that records a member commit nobody pushed")
+H60=$(wicommit "$APPROVED" "$M90" "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${GONE:0:12}" "${M90:0:12}")")
+is "  …a pointer moved from a commit app's origin doesn't have: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H60" | tail -1 | cut -d: -f1)" "check=not-lander"
+# The other caller, the same hole: merging the base in, no pointer may stay behind the base's. The base records a member
+# commit app's origin doesn't have; the re-land keeps a real PR's merge commit: that can't be shown to contain it.
+mkset XX-51 "Second" 92; M92=$(ctl merge acme/app 92); git -C "$MAIN/app" fetch -q origin
+git -C "$MAIN" fetch -q origin; DEV=$(tip parent development)
+P1=$(wicommit "$DEV" "$(git -C "$MAIN" ls-tree "$DEV" app | awk '{ print $3 }')" "plain work, no lander's")   # ends the chain
+P2=$(wicommit "$P1" "$GONE" "the base records a member commit nobody pushed")
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$P2"   # on origin/development: a second parent may be
+H61=$(wicommit "$P1" "$M92" "$(printf 'XX-51: land app\n\n- app: %s → %s (app#92, merged)' "$(git -C "$MAIN" ls-tree "$P1" app | awk '{ print substr($3, 1, 12) }')" "${M92:0:12}")" "$P2")
+is "  …a re-land keeping a pointer that can't be shown to contain the base's: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H61" | tail -1 | sed 's/[0-9a-f]\{12\}/<sha>/g')" \
+  "check=not-lander: it leaves app at <sha>, behind its second parent's <sha>: a lander commit never moves a pointer back"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
 
 # --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
 # relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base

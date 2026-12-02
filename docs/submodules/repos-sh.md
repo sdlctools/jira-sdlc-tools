@@ -147,6 +147,11 @@ own pointer); a second parent must be on the base, merging the two may conflict 
 pointer may stay behind the second parent's (a merge keeping an old pointer would roll another landing back). These
 are checked against the commit's own parents, which is what the lander had when it wrote it. That is why a lander commit needs no review, and why a landing PR whose head is one is
 covered by the review of the commit under it (`covers=`). A hand-made pointer commit (`./stack land`'s) is refused.
+Each pointer's PR is the one the commit's body names (`(<member>#<n>, merged)`, the lander's line), read by number:
+GitHub answers that consistently the moment the PR merges, while its commit-to-PR index (`commits/<sha>/pulls`) fills a
+minute or more later, and the landing queue checks seconds after the merge (JSW-102). A commit naming no PR falls back
+on that index, whose empty answer is `check=unknown` (exit 4: read again), never `not-lander`: only a complete read
+says no.
 
 ### `plan` and `cut`
 
