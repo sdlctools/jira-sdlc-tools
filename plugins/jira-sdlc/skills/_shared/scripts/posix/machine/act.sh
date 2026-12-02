@@ -6,10 +6,12 @@
 #                  command exists at this step of the build (§17 step 2): cut the story's branch, cut a ready
 #                  feature (its branch from the current story branch, its worktree, its members), cut the
 #                  story's worktree for QA (from origin's story branch, never a stale local one), and correct
-#                  a feature's parentbranch cache from Jira. It reads again after acting, up to three rounds,
-#                  so a feature that became ready is cut in the same run. Refresh, records, the lander and the
-#                  Jira reconcile are added by the steps that build them: until then advance names them in
-#                  `remains=`. An unknown read changes nothing (exit 4); a held lock changes nothing (exit 1).
+#                  a feature's parentbranch cache from Jira, and run the lander (machine/land.sh, JSW-88) for the
+#                  issue, or any feature of its story, in state landing: a crash between a member merge and the
+#                  pointers is finished here. It reads again after acting, up to three rounds, so a feature that
+#                  became ready is cut in the same run. Refresh and the Jira reconcile are added by the steps that
+#                  build them: until then advance names them in `remains=`. An unknown read changes nothing
+#                  (exit 4); a held lock changes nothing (exit 1).
 #
 #   record review approved|changes-requested [<KEY>]
 #                  the reviewer's verdict as the jsw/review commit status on each open PR head (below).
@@ -17,7 +19,7 @@
 # advance prints `did=<what> <KEY> <detail>` per action taken, then `remains=<KEY> <state> <action> <who>`
 # per action left for someone else (who=model, user, or a script step not built yet), then
 # `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts only through
-# git and origin; nothing here writes to Jira.
+# git and GitHub (the lander opens the landing PR and posts jsw/land); nothing here writes to Jira.
 
 MACHINE_JQ="$SC_DIR/machine/decide.jq"
 
@@ -119,13 +121,35 @@ act_story_worktree() {
   act_did "cut $s $sb worktree=$wt${m:+ members=$m}"
 }
 
+# act_land <KEY> <unit> — the lander (machine/land.sh) for one issue or feature in state landing, under the
+# project-wide landing lock beside the story's. 0 when it did something (or must read again), 1 when it didn't.
+act_land() {
+  local rc
+  mlock_take landing || { printf 'repos: land %s: %s\n' "$1" "$MLOCK_ERR" >&2; return 1; }
+  land_act "$1" "$2"; rc=$?
+  mlock_release_one landing
+  case "$rc" in
+    0)  act_did "land $1 ${L_COMMIT:0:12} on $L_BRANCH members=${L_MEMBERS// /,} pr=$L_PR"; return 0 ;;
+    75) return 0 ;;   # the branch moved: the next round reads again and lands again
+    10) return 1 ;;
+    *)  printf 'repos: land %s: %s\n' "$1" "$L_REASON" >&2; return 1 ;;
+  esac
+}
+
 # act_round — one pass: decide, then every due script action this step has. Prints how many it took.
 act_round() {
   local d sk sb st ac f n=0 b pb
   d=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
   ACT_DECISION=$d
   case "$(printf '%s' "$d" | jq -r .state)" in unknown) return 4 ;; esac
-  [ "$(printf '%s' "$d" | jq -r '.kind')" = single ] && { ACT_N=0; return 0; }
+  # The lander: the issue itself (a single issue, a story past its gate), or any of its story's features.
+  if [ "$(printf '%s' "$d" | jq -r .state)" = landing ] && [ "$(printf '%s' "$d" | jq -r .kind)" != feature ]; then
+    act_land "$(printf '%s' "$d" | jq -r .key)" "$d" && n=$((n + 1))
+  fi
+  [ "$(printf '%s' "$d" | jq -r '.kind')" = single ] && { ACT_N=$n; return 0; }
+  for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "landing") | .key'); do
+    act_land "$f" "$(printf '%s' "$d" | jq -c --arg k "$f" '.story_read.features[] | select(.key == $k)')" && n=$((n + 1))
+  done
   sk=$(printf '%s' "$d" | jq -r '.story_read.story'); sb=$(printf '%s' "$d" | jq -r '.story_read.branch // ""')
   st=$(printf '%s' "$d" | jq -r '.story_read.state'); ac=$(printf '%s' "$d" | jq -r '.story_read.action // ""')
   [ "$(printf '%s' "$d" | jq -r '.story_read.state')" != unknown ] || return 4

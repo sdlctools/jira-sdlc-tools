@@ -1,0 +1,413 @@
+# machine/land.sh — the lander (stories-spec.md §10, §13, invariants 2 and 4; JSW-88): sourced by repos.sh.
+#
+#   land <KEY> --role <role>
+#       With member repos, once every member PR of KEY's set has merged (`next`: state=landing), move the
+#       workspace's pointers to those PRs' merge commits, in plumbing: a scratch index over the root branch's tip,
+#       `git commit-tree`, no worktree and no checkout. The commit goes onto the root's issue branch, the head of the
+#       workspace's landing PR (opened when there is none), pushed with a lease on the tip it read, and `jsw/land`
+#       is posted on it. That PR then merges last, by the same merge decision as the member PRs (the app's landing
+#       queue, or the user): a lander commit needs no review of its own (invariant 4), `land --check` proves it.
+#         - The root branch behind its base, with a pointer both sides moved (GitHub would call the PR a conflict,
+#           though git fast-forwards it): the commit merges the base in, each pointer the commit that contains both.
+#         - The root's PR merged already (before its members): refused, never onto the base (no PR, no checks).
+#         - The push refused (the branch moved meanwhile): everything is read again and landed again, up to three
+#           times (two landings moving one pointer: the second re-lands).
+#       Landings run one at a time per project (refs/jsw/lock/landing, machine/lock.sh). A single repo has nothing
+#       to land: its PR's merge is the landing.
+#       Prints result= (landed, nothing, refused, unknown), key=, branch=, commit=, members=, pr=, record= (landed), reason=;
+#       exit 0 landed or nothing to do, 1 refused, 4 an unknown read (nothing written): contracts/repos-land.txt.
+#
+#   land --check --commit <sha>
+#       Is <sha> (in the root) a lander commit, by the rule? Its subject is `<KEY>: land <members>`; it has one parent,
+#       and changes nothing but member pointers, or two (the root branch, then its base) and differs from their
+#       merge (git merge-tree) only in member pointers; each pointer it moves (against its first parent) moves
+#       forward, to the merge commit of a merged PR of KEY in that member, or (two parents) to the base's own
+#       pointer. A chain of them is followed down its first parents to the first commit that isn't one: `covers=`,
+#       the commit a review must cover (`base` when that commit is already on the root's base: nothing of the root's
+#       own to review). Exit 0 a lander commit, 1 not one (check=not-lander: why), 4 unknown.
+
+LAND_ROUNDS=3
+
+# --- the rule's local half: a commit's shape --------------------------------------------------------------------
+
+# land_ptr <commit> <path> — the member pointer <commit> records at <path> (empty when none).
+land_ptr() { git -C "$ROOT" ls-tree "$1" -- "$2" 2>/dev/null | awk '$1 == "160000" { print $3 }'; }
+
+# land_shape <commit> <base> — is <commit> shaped like a lander commit? 0 yes: LS_KEY, LS_PARENTS, and LS_MOVES
+# ("<member>\t<sha>\t<via>" per pointer moved against its first parent; via is `base` when it takes the second
+# parent's pointer, else `pr`). 1 no: LS_ERR says why. Local git only (the members' objects included).
+# A second parent is only ever the root's base merged in (the re-land): it must be on origin/<base>, so all it brings
+# is code that already landed, and merging it may conflict on member pointers only (JSW-88 review, finding 1).
+# <base> `-`: one parent only (a lander commit straight on a story's branch).
+LS_KEY="" LS_PARENTS=0 LS_MOVES="" LS_ERR=""
+land_shape() {
+  local c="$1" base="${2:--}" subj ref p1 p2 line meta path a b via members out rc
+  LS_KEY="" LS_PARENTS=0 LS_MOVES="" LS_ERR=""
+  members=" $(s_list 2>/dev/null | awk -F'\t' 'NR > 1 && $2 == "member" { printf "%s ", $1 }')"
+  subj=$(git -C "$ROOT" log -1 --format=%s "$c" 2>/dev/null) || { LS_ERR="no such commit"; return 1; }
+  LS_KEY=$(printf '%s\n' "$subj" | sed -nE 's/^([A-Za-z][A-Za-z0-9]*-[0-9]+): land( .*)?$/\1/p')
+  [ -n "$LS_KEY" ] || { LS_ERR="its subject isn't '<KEY>: land <members>'"; return 1; }
+  LS_PARENTS=$(( $(git -C "$ROOT" rev-list --parents -n 1 "$c" | wc -w) - 1 ))
+  p1=$(git -C "$ROOT" rev-parse -q --verify "$c^1" 2>/dev/null)
+  case "$LS_PARENTS" in
+    1) ref=$p1 ;;
+    2) [ "$base" != - ] || { LS_ERR="it has two parents, and a lander commit here has one"; return 1; }
+       p2=$(git -C "$ROOT" rev-parse -q --verify "$c^2")
+       git -C "$ROOT" merge-base --is-ancestor "$p2" "refs/remotes/origin/$base" 2>/dev/null \
+         || { LS_ERR="its second parent ${p2:0:12} isn't on origin/$base: only the base is ever merged in"; return 1; }
+       out=$(git -C "$ROOT" merge-tree --write-tree --name-only --no-messages "$p1" "$p2" 2>/dev/null); rc=$?
+       ref=$(printf '%s\n' "$out" | head -1)
+       { [ "$rc" -le 1 ] && [ -n "$ref" ]; } || { LS_ERR="its two parents can't be merged by git merge-tree"; return 1; }
+       for path in $(printf '%s\n' "$out" | tail -n +2); do
+         case "$members" in *" $path "*) ;; *) LS_ERR="merging its parents conflicts in $path, which isn't a member pointer"; return 1 ;; esac
+       done ;;
+    *) LS_ERR="it has $LS_PARENTS parents"; return 1 ;;
+  esac
+  # Nothing but member pointers differs from what it is built on (its parent, or its parents' merge).
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    meta=${line%%	*}; path=${line#*	}
+    case "$meta" in
+      ":160000 160000 "*) case "$members" in *" $path "*) continue ;; esac ;;
+    esac
+    LS_ERR="it changes $path, which isn't a member pointer"; return 1
+  done <<EOF
+$(git -C "$ROOT" diff --raw --no-abbrev --no-renames "$ref" "$c" 2>/dev/null)
+EOF
+  # The pointers it moves against its first parent: each forward (the new commit contains the old one).
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    meta=${line%%	*}; path=${line#*	}
+    case "$members" in *" $path "*) ;; *) continue ;; esac
+    a=$(printf '%s' "$meta" | awk '{ print $3 }'); b=$(printf '%s' "$meta" | awk '{ print $4 }')
+    case "$meta" in ":160000 160000 "*) ;; *) LS_ERR="it adds or removes the member $path"; return 1 ;; esac
+    if ! git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null; then
+      git -C "$ROOT/$path" fetch -q origin 2>/dev/null
+      git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null \
+        || { LS_ERR="it moves $path from ${a:0:12} to ${b:0:12}, which doesn't contain it"; return 1; }
+    fi
+    via=pr; [ "$LS_PARENTS" = 2 ] && [ "$b" = "$(land_ptr "$p2" "$path")" ] && via=base
+    LS_MOVES="${LS_MOVES}$path	$b	$via
+"
+  done <<EOF
+$(git -C "$ROOT" diff --raw --no-abbrev --no-renames "$p1" "$c" 2>/dev/null)
+EOF
+  [ -n "$LS_MOVES" ] || [ "$LS_PARENTS" = 2 ] || { LS_ERR="it moves no member pointer"; return 1; }
+  # Merging the base in, the lander keeps, per pointer, the commit that contains both sides: no pointer may stay
+  # behind the base's (a hand merge keeping the branch's old pointer would roll another landing back: JSW-88 review).
+  if [ "$LS_PARENTS" = 2 ]; then
+    for path in $members; do
+      a=$(land_ptr "$p2" "$path"); b=$(land_ptr "$c" "$path")
+      [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || continue
+      if ! git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null; then
+        git -C "$ROOT/$path" fetch -q origin 2>/dev/null
+        git -C "$ROOT/$path" merge-base --is-ancestor "$a" "$b" 2>/dev/null \
+          || { LS_ERR="it leaves $path at ${b:0:12}, behind its second parent's ${a:0:12}: a lander commit never moves a pointer back"; return 1; }
+      fi
+    done
+  fi
+  return 0
+}
+
+# land_shape_json <commit> <base> — land_shape as JSON (collect's facts): {sha, key, moves: {member: sha}, base:
+# [members], want: <base>} (want: what a moved pointer's PR must have merged into, decide's lander_moves_ok: the story's
+# branch when <base> is one, else each member's own base), or nothing when it isn't one.
+land_shape_json() {
+  land_shape "$1" "$2" || return 1
+  printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" --arg w "${2:--}" '
+    split("\n") | map(select(length > 0) | split("\t"))
+    | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]], want: $w}'
+}
+
+# land_chain_json <commit> <base> — the lander commits from <commit> down its first parents, then the first one that
+# isn't: {chain: [land_shape_json…], covers: <sha>}; nothing when <commit> itself isn't one.
+land_chain_json() {
+  local c="$1" one chain="[]" n=0
+  while [ "$n" -lt 20 ] && one=$(land_shape_json "$c" "$2"); do
+    chain=$(printf '%s' "$chain" | jq -c --argjson o "$one" '. + [$o]')
+    c=$(git -C "$ROOT" rev-parse -q --verify "$c^1") || break
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || return 1
+  jq -nc --argjson ch "$chain" --arg cv "$c" '{chain: $ch, covers: $cv}'
+}
+
+# --- land --check: the rule, with GitHub's word on each merge commit ---------------------------------------------
+
+# land_pr_of <slug> <sha> — "number\thead\tbase" of the merged PR whose merge commit is <sha>; empty when none; 1 on a
+# read that failed (ERRF).
+land_pr_of() {
+  local out
+  out=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/commits/$2/pulls" 2>"$ERRF") || return 1
+  printf '%s' "$out" | jq -r --arg s "$2" '[.[] | select(.merge_commit_sha == $s and .merged_at != null)] | first // empty
+    | [(.number | tostring), .head.ref, .base.ref] | @tsv' 2>/dev/null
+}
+
+# land_record <slug> <sha> — the jsw/land status on <sha> as the validity rules read it (stories-spec.md §10,
+# contracts/record-land.txt): landed (its version and shape known, success, the bot's), invalid (a look-alike), none;
+# 1 on a read that failed. The rule proves the commit; the record is the readable trace of the lander's run.
+land_record() {
+  local st viewer
+  st=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/commits/$2/status" 2>"$ERRF") || return 1
+  viewer=$($TMOUT_CMD bash "$GH_SH" api graphql -f query='query { viewer { login } }' 2>/dev/null | jq -r '.data.viewer.login // empty' 2>/dev/null)
+  printf '%s' "$st" | jq -r --arg v "$viewer" '   # contract: record-land (contracts/record-land.txt): its shape, read here
+    [.statuses[]? | select(.context == "jsw/land")] | first
+    | if . == null then "none"
+      elif .state == "success" and (.creator.login // "") == $v and $v != ""
+           and ((.description // "") | test("^v1 landed · [A-Z][A-Z0-9]*-[0-9]+ · [^ ·]+( [^ ·]+)*$")) then "landed"
+      else "invalid" end'
+}
+
+v_land_check() {
+  local c cur key covers rc=0 line m sha via mslug pr n head base mbase why="" checked=0 rec slug
+  [ -n "$OPT_COMMIT" ] || die_usage "land --check needs --commit <sha>: the commit to check"
+  command -v jq >/dev/null 2>&1 || die_usage "jq is required: install it"
+  git -C "$ROOT" fetch -q origin 2>/dev/null
+  c=$(git -C "$ROOT" rev-parse -q --verify "$OPT_COMMIT^{commit}" 2>/dev/null) \
+    || { printf 'check=unknown: %s is no commit here (fetched from origin)\n' "$OPT_COMMIT"; exit 4; }
+  printf 'commit=%s\n' "$c"
+  slug=$(s_list | awk -F'\t' 'NR > 1 && $2 == "root" { print $4 }')
+  rec=$(land_record "$slug" "$c") || { printf 'check=unknown: %s: %s\n' "$slug" "$(awk 'NF { print; exit }' "$ERRF")"; exit 4; }
+  printf 'record=%s\n' "$rec"
+  cur=$c
+  printf 'repo\tgitlink\tpr\tresult\n' > "$ERRF.rows"
+  while land_shape "$cur" "$ROOT_BASE"; do
+    key=$LS_KEY; checked=$((checked + 1))
+    while IFS=$'\t' read -r m sha via; do
+      [ -n "$m" ] || continue
+      if [ "$via" = base ]; then printf '%s\t%s\t-\tok: the base'"'"'s pointer\n' "$m" "${sha:0:12}" >> "$ERRF.rows"; continue; fi
+      mslug=$(s_list | awk -F'\t' -v r="$m" 'NR > 1 && $1 == r { print $4 }')
+      if ! pr=$(land_pr_of "$mslug" "$sha"); then
+        printf 'check=unknown: %s: %s\n' "$mslug" "$(awk 'NF { print; exit }' "$ERRF")"; rm -f "$ERRF.rows"; exit 4
+      fi
+      n=$(printf '%s' "$pr" | cut -f1); head=$(printf '%s' "$pr" | cut -f2); base=$(printf '%s' "$pr" | cut -f3)
+      if [ -z "$n" ]; then
+        printf '%s\t%s\t-\tno merged PR has it as its merge commit\n' "$m" "${sha:0:12}" >> "$ERRF.rows"; why=${why:-"$m ${sha:0:12} is no PR's merge commit"}; rc=1
+      elif [ "$(mc_branch_key "$head")" != "$key" ]; then
+        printf '%s\t%s\t%s#%s\tmerged from %s, not a branch of %s\n' "$m" "${sha:0:12}" "$m" "$n" "$head" "$key" >> "$ERRF.rows"; why=${why:-"$m#$n isn't $key's"}; rc=1
+      # Invariant 3: a pointer names a commit on its member's base: the PR merged into it (the member's own base, or
+      # the set's when that is a story's branch), and its merge commit is still there.
+      # A story's feature lands into the story's branch: its member PRs merged there, never into the member's own base.
+      elif is_issue_branch "$ROOT_BASE" && [ "$base" != "$ROOT_BASE" ]; then
+        printf '%s\t%s\t%s#%s\tmerged into %s, not the story'"'"'s branch %s\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$ROOT_BASE" >> "$ERRF.rows"
+        why=${why:-"$m#$n merged into $base, not the story's branch $ROOT_BASE"}; rc=1
+      elif mbase=$(s_list | awk -F'\t' -v r="$m" 'NR > 1 && $1 == r { print $5 }') \
+           && ! is_issue_branch "$ROOT_BASE" && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
+        printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s base (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mbase" >> "$ERRF.rows"
+        why=${why:-"$m#$n merged into $base, not $m's base"}; rc=1
+      elif ! { git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null
+               git -C "$ROOT/$m" merge-base --is-ancestor "$sha" "refs/remotes/origin/$base" 2>/dev/null; }; then
+        printf '%s\t%s\t%s#%s\tnot on %s'"'"'s origin/%s\n' "$m" "${sha:0:12}" "$m" "$n" "$m" "$base" >> "$ERRF.rows"
+        why=${why:-"$m ${sha:0:12} isn't on its origin/$base"}; rc=1
+      else
+        printf '%s\t%s\t%s#%s\tok: %s merged into %s\n' "$m" "${sha:0:12}" "$m" "$n" "$head" "$base" >> "$ERRF.rows"
+      fi
+    done <<EOF
+$LS_MOVES
+EOF
+    [ "$rc" -eq 0 ] || break
+    cur=$(git -C "$ROOT" rev-parse -q --verify "$cur^1") || break
+  done
+  if [ "$checked" -eq 0 ]; then
+    printf 'covers=-\n'; cat "$ERRF.rows"; rm -f "$ERRF.rows"
+    printf 'check=not-lander: %s\n' "$LS_ERR"; exit 1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    printf 'covers=-\n'; cat "$ERRF.rows"; rm -f "$ERRF.rows"
+    printf 'check=not-lander: %s\n' "$why"; exit 1
+  fi
+  covers=$cur
+  if [ -n "$ROOT_BASE" ] && git -C "$ROOT" rev-parse -q --verify "refs/remotes/origin/$ROOT_BASE" >/dev/null \
+     && git -C "$ROOT" merge-base --is-ancestor "$cur" "refs/remotes/origin/$ROOT_BASE" 2>/dev/null; then covers=base; fi
+  printf 'covers=%s\n' "$covers"; cat "$ERRF.rows"; rm -f "$ERRF.rows"
+  printf 'check=lander: %s lander commit(s) of %s\n' "$checked" "$key"
+  exit 0
+}
+
+# --- the lander ------------------------------------------------------------------------------------------------
+
+L_KEY="" L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON=""
+
+# land_contains <member> <a> <b> — 0 when <b> contains <a> (read in the member's checkout, fetched once if needed).
+land_contains() {
+  [ "$2" = "$3" ] && return 0
+  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
+  git -C "$ROOT/$1" cat-file -e "$2^{commit}" 2>/dev/null && git -C "$ROOT/$1" cat-file -e "$3^{commit}" 2>/dev/null && return 1
+  git -C "$ROOT/$1" fetch -q origin 2>/dev/null
+  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+}
+
+# land_build <key> <parent> <base-tip> <moves: "member\tsha\tpr" lines> — the lander commit in LAND_C (empty when
+# nothing moves), or 1 with L_REASON. One parent; or, when <parent> lacks <base-tip> and merging the base in would be
+# a pointer conflict on GitHub, two (<parent>, <base-tip>), each pointer the commit containing both sides.
+LAND_C="" LAND_TWO=""
+land_build() {
+  local key="$1" parent="$2" bt="$3" moves="$4" idx tree m sha pr cur names="" body="" res a b keep two="" c1
+  LAND_C="" LAND_TWO=""
+  idx="$MC_DIR/land.index"; rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$parent" 2>"$ERRF" || { L_REASON="git read-tree failed: $(mc_err)"; return 1; }
+  while IFS=$'\t' read -r m sha pr; do
+    [ -n "$m" ] || continue
+    cur=$(land_ptr "$parent" "$m")
+    [ -n "$cur" ] || { L_REASON="$m: $parent records no pointer for it"; return 1; }
+    land_contains "$m" "$sha" "$cur" && continue                       # already there (or past it)
+    land_contains "$m" "$cur" "$sha" || { L_REASON="$m: neither ${cur:0:12} nor ${sha:0:12} contains the other: land it by hand"; return 1; }
+    GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$sha,$m"
+    names="$names $m"; body="$body
+- $m: ${cur:0:12} → ${sha:0:12} ($pr, merged)"
+  done <<EOF
+$moves
+EOF
+  tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree)
+  # Behind its base? Merging the base in must then stay clean on GitHub: a pointer both sides moved (another
+  # landing moved it too, P16) is merged here, each pointer the commit that contains both. This is also the re-land
+  # of a landing PR whose pointers another landing moved past: nothing of ours to move, the base's to take.
+  if [ "$parent" != "$bt" ] && ! git -C "$ROOT" merge-base --is-ancestor "$bt" "$parent" 2>/dev/null; then
+    c1=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land")
+    res=$(classify "$ROOT" "$c1" "$bt" base)
+    case "${res%%	*}" in
+      gitlink)
+        tree=$(git -C "$ROOT" merge-tree --write-tree --no-messages "$c1" "$bt" 2>/dev/null | head -1)
+        [ -n "$tree" ] || { L_REASON="merging the base in: git merge-tree failed"; return 1; }
+        rm -f "$idx"; GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$tree"
+        for m in $(printf '%s' "$res" | cut -f2); do
+          a=$(land_ptr "$c1" "$m"); b=$(land_ptr "$bt" "$m")
+          if land_contains "$m" "$b" "$a"; then keep=$a; elif land_contains "$m" "$a" "$b"; then keep=$b
+          else L_REASON="$m: neither pointer contains the other after all: merge the base in by hand"; return 1; fi
+          GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$keep,$m"
+          if [ "$keep" = "$b" ] && [ "$b" != "$(land_ptr "$parent" "$m")" ]; then
+            case " $names " in *" $m "*) ;; *) names="$names $m" ;; esac
+            body="$body
+- $m: ${a:0:12} → ${b:0:12} (the base's, which contains it)"
+          fi
+        done
+        tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree); two=1 ;;
+      conflict) L_REASON="the root's branch conflicts with its base beyond the member pointers ($(printf '%s' "$res" | cut -f2)): resolve it first"; return 1 ;;
+      error)    L_REASON="can't tell whether the root's branch merges with its base: $(printf '%s' "$res" | cut -f2)"; return 1 ;;
+    esac
+  fi
+  [ -n "$names" ] || [ -n "$two" ] || { rm -f "$idx"; return 0; }
+  body="Lands $key: each member pointer moves to the commit its PR merged as.$body
+
+A lander commit (repos.sh land): \`repos.sh land --check --commit <sha>\` proves it; it needs no review of its own."
+  if [ -n "$two" ]; then
+    LAND_C=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -p "$bt" -m "$key: land$names" -m "$body
+
+The base is merged in: each pointer both sides moved keeps the commit that contains both.")
+  else
+    LAND_C=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land$names" -m "$body")
+  fi
+  rm -f "$idx"
+  L_MEMBERS=${names# }; [ -n "$L_MEMBERS" ] || L_MEMBERS="-"; LAND_TWO=$two
+}
+
+# land_act <KEY> <unit> — land <unit> (decide's answer for KEY: its state, moves, land_base). 0 landed (L_*), 10
+# nothing to do (L_REASON), 75 the push was refused (read again), 1 refused (L_REASON).
+land_act() {
+  local key="$1" u="$2" state moves bb bt target tt rootpr rootopen rootmerged slug title jurl url body out
+  L_KEY=$key L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON=""
+  state=$(printf '%s' "$u" | jq -r .state)
+  if [ "$state" != landing ]; then
+    L_REASON="$key is $state, not landing: $(printf '%s' "$u" | jq -r .reason)"; return 10
+  fi
+  bb=$(printf '%s' "$u" | jq -r '.land_base // ""')
+  moves=$(printf '%s' "$u" | jq -r '.moves[] | [.repo, .sha, .pr] | @tsv')
+  [ -n "$bb" ] || { L_REASON="$key: landing, but no merged member PR to land"; return 1; }
+  slug=$(jq -r '.repos[] | select(.role == "root") | .slug' "$MC_DIR/facts.json")
+  # The root's PR of the set: open (the commit goes onto its branch), merged (refused), or none (the branch,
+  # its PR opened after the push).
+  rootopen=$(jq -r --arg k "$key" '[.repos[] | select(.role == "root") | .prs[] | select(.key == $k and .state == "OPEN" and (.cross | not))] | first // empty | [(.number | tostring), .head] | @tsv' "$MC_DIR/facts.json")
+  rootmerged=$(jq -r --arg k "$key" '[.repos[] | select(.role == "root") | .prs[] | select(.key == $k and .state == "MERGED" and (.cross | not))] | length' "$MC_DIR/facts.json")
+  if [ -n "$rootopen" ]; then target=${rootopen#*	}
+  elif [ "$rootmerged" != 0 ]; then   # never straight onto the base: only a landing PR's checks let pointers in
+    L_REASON="$key: its root PR merged before the pointers landed, and nothing reaches $bb without a landing PR"; return 1
+  else target=$(jq -r --arg k "$key" '[.repos[] | select(.role == "member") | .prs[] | select(.key == $k and .state == "MERGED") | .head] | first // ""' "$MC_DIR/facts.json")
+  fi
+  [ -n "$target" ] || { L_REASON="$key: no branch to land on"; return 1; }
+  L_BRANCH=$target
+  bt=$(mc_tip "$ROOT" "$bb") || { L_REASON="origin has no $bb"; return 1; }
+  tt=$(mc_tip "$ROOT" "$target" || true)
+  land_build "$key" "${tt:-$bt}" "$bt" "$moves" || return 1
+  if [ -n "$LAND_C" ]; then
+    # Every pointer it records is on its member's origin (decide checked each merge commit's reach), so the
+    # submodule check has nothing to add; the lease makes the push refuse a branch that moved since the read.
+    if ! $TMOUT_CMD git -C "$ROOT" -c push.recurseSubmodules=no push -q --force-with-lease="refs/heads/$target:${tt}" \
+           origin "$LAND_C:refs/heads/$target" 2>"$ERRF"; then
+      L_REASON="the push to $target was refused ($(mc_err)): read again"; return 75
+    fi
+    git -C "$ROOT" update-ref "refs/remotes/origin/$target" "$LAND_C" 2>/dev/null
+    L_COMMIT=$LAND_C
+    L_RECORD="v1 landed · $key · $L_MEMBERS"
+    if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$LAND_C" -f state=success -f context=jsw/land \
+               -f description="$L_RECORD" 2>"$ERRF"); then
+      mlock_posted "$LAND_C jsw/land $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
+    else
+      printf 'repos: landed %s, but GitHub refused the jsw/land status: %s (the commit is still a lander commit by the rule: land --check)\n' "${LAND_C:0:12}" "$(mc_err)" >&2
+      L_RECORD=""
+    fi
+  else
+    L_MEMBERS=$(printf '%s' "$u" | jq -r '[.moves[].repo] | join(" ")')
+    L_COMMIT=${tt:-$bt}
+  fi
+  # The landing PR: the root's own, reused; opened when there is none (never onto the base itself).
+  if [ -n "$rootopen" ]; then
+    L_PR="https://github.com/$slug/pull/${rootopen%%	*}"
+  elif [ "$target" != "$bb" ]; then
+    title="$key: $(jq -r --arg k "$key" '.jira.issues[] | select(.key == $k) | .summary' "$MC_DIR/facts.json")"
+    jurl=$(cfg JIRA_ACCOUNT_URL || true); jurl=${jurl#*://}
+    body="The workspace's landing PR for $key: its member PRs have merged, and the lander (\`repos.sh land\`) moved the
+member pointers here. It merges last, by the same merge decision as the member PRs.${jurl:+
+
+Jira: https://$jurl/browse/$key}"
+    printf '%s\n' "$body" > "$MC_DIR/land.body"
+    url=$($TMOUT_CMD bash "$GH_SH" pr create -R "$slug" --base "$bb" --head "$target" --title "$title" --body-file "$MC_DIR/land.body" 2>"$ERRF" | tail -1)
+    [ -n "$url" ] || { L_REASON="landed on $target, but opening its PR failed: $(mc_err): land again"; return 1; }
+    L_PR=$url
+  fi
+  [ -n "$LAND_C" ] || { L_REASON="the pointers were already on $target: its landing PR opened"; return 0; }
+  L_REASON="moved $L_MEMBERS on $target$( [ -n "$LAND_TWO" ] && echo " ($bb merged in: another landing had moved a pointer too)")"
+  return 0
+}
+
+# land_say <result> <exit> — the lander's answer (contracts/repos-land.txt), then exit.
+land_say() {
+  printf 'result=%s\nkey=%s\nbranch=%s\ncommit=%s\nmembers=%s\npr=%s\n' "$1" "$L_KEY" "$L_BRANCH" "$L_COMMIT" "${L_MEMBERS:--}" "$L_PR"
+  [ -z "$L_RECORD" ] || printf 'record=%s\n' "$L_RECORD"
+  printf 'reason=%s\n' "$L_REASON"
+  exit "$2"
+}
+
+# land_unit <KEY> — decide's answer for KEY from the facts: the issue's own, or (KEY a story's feature) its row.
+land_unit() {
+  jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json" | jq -c --arg k "$1" '
+    if .key == $k then . else ([.story_read.features[]? | select(.key == $k)] | first // .) end'
+}
+
+v_land() {
+  local round rc u
+  [ -n "$OPT_CHECK" ] && v_land_check
+  mc_requires; mc_scratch
+  L_KEY=$OPT_KEY
+  if [ -z "$(s_list | awk -F'\t' 'NR > 1 && $2 == "member"')" ]; then
+    L_REASON="a single repo: its PR's merge is the landing"; land_say nothing 0
+  fi
+  for round in 1 2 3; do
+    mc_read "$OPT_KEY" land
+    if ! jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0)' "$MC_DIR/facts.json" >/dev/null; then
+      L_REASON="$(jq -r -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json" | jq -r .reason): read again (an unknown read changes nothing)"
+      land_say unknown 4
+    fi
+    u=$(land_unit "$OPT_KEY")
+    [ "$(printf '%s' "$u" | jq -r .state)" = unknown ] && { L_REASON="$(printf '%s' "$u" | jq -r .reason): read again"; land_say unknown 4; }
+    if [ "$(printf '%s' "$u" | jq -r .state)" = landing ]; then
+      mlock_take landing || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+    fi
+    land_act "$OPT_KEY" "$u"; rc=$?
+    case "$rc" in
+      0)  mlock_release; land_say landed 0 ;;
+      10) mlock_release; land_say nothing 0 ;;
+      75) mlock_release; [ "$round" -lt "$LAND_ROUNDS" ] && continue; land_say refused 1 ;;
+      *)  mlock_release; land_say refused 1 ;;
+    esac
+  done
+}

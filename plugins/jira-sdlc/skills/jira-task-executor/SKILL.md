@@ -420,10 +420,11 @@ context.
     `bash "$S/repos.sh" push`. `error=` → relay it and stop.
 
 10. **Open the PRs — or update the ones already open.** A single repo has
-    one; with member repos, each member you committed in has its own (the
-    root gets none: its commits, if any, ride the landing PR) — unless no
-    member takes part (no commits ahead of its base, no PR), when the root
-    gets its own PR, as a single repo does. `open-prs` decides which.
+    one; with member repos, each member you committed in has its own, and so
+    does the root when it has commits of its own (that PR merges last, after
+    the lander has put the members' pointers on it) — and when no member takes
+    part (no commits ahead of its base, no PR), the root's PR is the only one,
+    as a single repo's. `open-prs` decides which.
 
     - **Check for existing PRs first.** After a reject (step 11) this skill
       re-runs on branches that already have PRs, step 9's push has already
@@ -528,8 +529,9 @@ context.
 
     - **Set (a story's feature)** → the reviewer, run from this
       worktree, reviews its PRs into the story's branch; the human merges
-      them there, and the reviewer (landing the member PRs first, with
-      member repos) cuts the features that become ready. If the reviewer
+      them there (with member repos the lander then moves the pointers,
+      and the landing PR merges last), and the reviewer cuts the features
+      that become ready. If the reviewer
       rejects it, the feature moves to `<STATUS_IN_PROGRESS>` and the
       executor must re-run `/jira-sdlc:jira-task-executor` (bare, from this
       same worktree) to fix it — that re-run reads the reviewer's findings

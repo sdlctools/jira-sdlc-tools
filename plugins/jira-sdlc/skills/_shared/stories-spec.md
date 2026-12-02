@@ -18,8 +18,9 @@ that means and how a planned contract is checked):
 | -- | -- | -- |
 | [repos-next](contracts/repos-next.txt) | `repos.sh next <KEY>`: one issue's state and next action (§6, §12) | step 2 (JSW-86): live |
 | [repos-story](contracts/repos-story.txt) | `repos.sh story <KEY>`: a story's state, its features, its waits and findings (§9) | step 2 (JSW-86): live |
-| [record-review](contracts/record-review.txt) | the `jsw/review` commit status (§10) | step 3a |
-| [record-land](contracts/record-land.txt) | the `jsw/land` commit status (§10, §13) | step 3b |
+| [record-review](contracts/record-review.txt) | the `jsw/review` commit status (§10) | step 3a (JSW-87): live |
+| [record-land](contracts/record-land.txt) | the `jsw/land` commit status (§10, §13) | step 3b (JSW-88): live |
+| [repos-land](contracts/repos-land.txt) | `repos.sh land <KEY>`, the lander, and `land --check`, its rule (§13, invariants 2 and 4) | step 3b (JSW-88): live |
 | [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d |
 | [user-commands](contracts/user-commands.txt) | `user.sh`'s verbs and what they print (§11) | step 4 |
 

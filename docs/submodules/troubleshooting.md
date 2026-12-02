@@ -29,9 +29,8 @@ These are `gate`'s `stop` reasons, and what each one asks of you:
 | `<slug>#<n> was closed without merging` | Someone abandoned that PR | Decide: reopen it, or say the change was dropped |
 | `<slug>#<n> targets '<x>', but its base is '<y>'` | A PR points at the wrong base | Retarget it on GitHub |
 | `several OPEN PRs in <repo>` | Duplicate PRs | Close the extra one |
-| `the root PR #<n> is open while member PRs are still open` | The landing PR exists too early | Close it; landing reopens it once the members merge |
 | `PRs unknown for: <repos> — gh failed` | A `gh` call failed (network, auth) | Re-run; check `gh_auth` |
-| `cut`: `<KEY> is blocked by <keys> — cut it once they merge` | A story's feature depends on features not yet merged into the story's branch | Wait; the reviewer cuts it when they land (`repos.sh plan <STORY>` shows the order) |
+| `cut`: `<KEY> is blocked by <keys> — cut it once they merge` | A story's feature depends on features not yet merged into the story's branch | Wait; `repos.sh advance <STORY>` cuts it when they land (`repos.sh story <STORY>` shows the order) |
 | `cut`: `the story <KEY> has no branch on origin yet` | The story was never cut, or its branch was deleted | `repos.sh cut <STORY> --role <r> [--add <members>]` from the main checkout |
 | `cut`: `<STORY> is collecting (…) — its worktree comes once every feature has merged` | The story's own worktree was asked for early | Run the features; `plan` says what's open |
 | `plan`: `… blocked by <keys> — a cycle: remove one of its links` | Two features depend on each other, directly or through others | `jira.sh issue link remove <B> --blocked-by <A>` for the edge that's wrong |
@@ -46,12 +45,18 @@ base in the repo it names (`git -C app merge origin/development`, after a fetch)
 reads the branch off origin, so the pause lifts at its next read once the push is there.
 
 **Member pointers aren't a pause.** When the only conflicted paths are member pointers that one side fast-forwards
-(two landing PRs both moved `app`, P16), GitHub shows the landing PR as CONFLICTING, but `conflicts` reads `gitlink`
-and the gate doesn't pause: `repos.sh land` merges the base in itself (`base_merged=`). A pointer whose two commits
-diverged (neither contains the other) is a real `conflict`, in the root.
+(two landing PRs both moved `app`, P16), GitHub shows the later landing PR as CONFLICTING, but `conflicts` reads
+`gitlink` and the gate reads `land`: the lander re-lands it (`repos.sh land <KEY>` merges the base in, each pointer the
+commit that contains both). A pointer whose two commits diverged (neither contains the other) is a real `conflict`, in
+the root.
 
-Other stops: `land` refuses with `error=… — nothing changed`, and `provision`/`sync`/`push` with `error=` or
-`conflict=`. Each names the repo and the cause; nothing is changed or retried behind your back.
+**The root's own PR open beside the member PRs** is normal since JSW-88: it is part of the set and merges last, after
+the lander has put the pointers on it. Before, the gate stopped on it (`the root PR #<n> is open while member PRs are still open`), and closing it then stopped the gate again (`closed without merging`): don't close it.
+
+Other stops: the lander answers `result=refused` (exit 1) with its `reason=` (the landing lock held by another
+landing, a push or a PR that failed), `result=unknown` (exit 4) on a read that wasn't complete; nothing is written
+then. `provision`/`sync`/`push` stop with `error=` or `conflict=`. Each names the repo and the cause; nothing is
+changed or retried behind your back.
 
 ## Gotchas found while building it
 

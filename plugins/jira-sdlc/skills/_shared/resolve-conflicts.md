@@ -106,8 +106,8 @@ The recipes, applied first and named in the report:
 - **`gitlink:<path>`**: a member pointer both sides moved, where one commit
   contains the other. Take the containing commit
   (`git -C <repo> update-index --cacheinfo 160000,<sha>,<path>`, and
-  `git -C <repo>/<path> checkout --detach <sha>`), as `repos.sh land`'s
-  gitlink step does.
+  `git -C <repo>/<path> checkout --detach <sha>`), as the lander
+  (`repos.sh land`) does when it merges the base in.
 - **`migration-number:<path>`**: this branch's numbered migration `<path>`
   shares its number with one the other side added in the same folder: at the
   same path (git conflicts on it), or under another name (`files` lists both,

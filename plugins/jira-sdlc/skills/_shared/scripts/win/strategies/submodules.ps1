@@ -73,7 +73,6 @@ function s_conflicts { v_conflicts }
 function s_resolutions { v_resolutions }
 function s_since { v_since }
 
-function s_land { v_land }
 
 function s_provision { v_provision }
 function s_sync      { v_sync }

@@ -312,17 +312,47 @@ EOF
     for c in $(git -C "$dir" rev-list --first-parent "refs/remotes/origin/$sb" "^refs/remotes/origin/$obase" 2>/dev/null); do
       case "$covered" in *" $c "*) continue ;; esac
       p1=$(git -C "$dir" rev-parse -q --verify "$c^1" 2>/dev/null); p2=$(git -C "$dir" rev-parse -q --verify "$c^2" 2>/dev/null)
-      if [ -n "$p2" ] && git -C "$dir" merge-base --is-ancestor "$p2" "refs/remotes/origin/$obase" 2>/dev/null; then
-        mt=$(git -C "$dir" merge-tree --write-tree "$p1" "$p2" 2>/dev/null | head -1)
-        [ "$mt" = "$(git -C "$dir" rev-parse "$c^{tree}")" ] && continue
+      # A clean refresh: git merges the two with no conflict at all (a pointer conflict merge-tree resolves to "ours"
+      # is a rollback, not a refresh: JSW-88 review), and the commit's tree is that merge.
+      if [ -n "$p2" ] && git -C "$dir" merge-base --is-ancestor "$p2" "refs/remotes/origin/$obase" 2>/dev/null \
+         && mt=$(git -C "$dir" merge-tree --write-tree "$p1" "$p2" 2>/dev/null); then
+        [ "$(printf '%s\n' "$mt" | head -1)" = "$(git -C "$dir" rev-parse "$c^{tree}")" ] && continue
       fi
-      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" '. + [$c]')
+      # A lander commit on the story's branch is no foreign commit (invariant 2): the story's own landing (its pointers
+      # moved to its member PRs' merge commits into development, the base merged in on a re-land), by the same rule
+      # land --check applies (land_shape, development the base); decide checks its pointers against the members' PRs.
+      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" "$obase" || echo null)" \
+                  '. + [if $s == null then {sha: $c} else $s end]')
     done
   fi
-  # The root's member pointers, on each base a member PR of ours can target.
+  # A root PR whose head is a lander commit (machine/land.sh): the review that covers it is the first commit under
+  # the lander commits (invariant 4), read with one more request; none needed when that commit is on the base already
+  # (the root has no work of its own).
+  local landers="{}" ln lh lb chain cov st
+  if [ "$role" = root ] && [ -n "$MC_MEMBERS" ]; then
+    while IFS=$'\t' read -r ln lh lb; do
+      [ -n "$ln" ] || continue
+      chain=$(land_chain_json "$lh" "$lb") || continue
+      cov=$(printf '%s' "$chain" | jq -r .covers)
+      if mc_tip "$dir" "$lb" >/dev/null && git -C "$dir" merge-base --is-ancestor "$cov" "refs/remotes/origin/$lb" 2>/dev/null; then
+        chain=$(printf '%s' "$chain" | jq -c '. + {base: true, review: null}')
+      else
+        st=$($TMOUT_CMD bash "$GH_SH" api "repos/$slug/commits/$cov/status" 2>"$ERRF") \
+          || { mc_fail "GitHub: $slug: the status of $cov (under the lander commit on #$ln) can't be read: $(mc_err)"; return; }
+        chain=$(printf '%s' "$chain" | jq -c --argjson s "$st" '. + {base: false, review: ([$s.statuses[]? | select(.context == "jsw/review")]
+          | first // null | if . == null then null else {state: .state, description: (.description // ""), created: (.created_at // ""),
+            creator: (.creator.login // "")} end)}')
+      fi
+      landers=$(printf '%s' "$landers" | jq -c --arg n "$ln" --argjson c "$chain" '. + {($n): $c}')
+    done <<EOF
+$(printf '%s' "$out" | jq -r '.prs[] | select(.state == "OPEN" and (.cross | not) and .key != null) | [(.number | tostring), .head_oid, .base] | @tsv')
+EOF
+  fi
+  # The root's member pointers, on each base a member PR of ours can target, and on each issue branch of ours (where
+  # the lander puts them first: the landing PR's head).
   local pointers="{}" pb mp
   if [ "$role" = root ] && [ -n "$MC_MEMBERS" ]; then
-    for pb in $(printf '%s\n%s\n%s\n' "$base" "$obase" "$sb" | awk 'NF && !s[$0]++'); do
+    for pb in $(printf '%s\n%s\n%s\n%s\n' "$base" "$obase" "$sb" "$(printf '%s\n' "$br" | awk -F'\t' '$3 != "" { print $1 }')" | awk 'NF && !s[$0]++'); do
       mc_tip "$dir" "$pb" >/dev/null || continue
       for mp in $MC_MEMBERS; do
         t=$(git -C "$dir" ls-tree "refs/remotes/origin/$pb" -- "$mp" 2>/dev/null | awk '$1 == "160000" { print $3 }')
@@ -332,19 +362,26 @@ EOF
     done
     printf '%s' "$pointers" > "$MC_DIR/pointers.json"
   fi
-  # A member's merged PR has landed when the root's pointer on its base contains its merge commit.
-  local landed="{}"
+  # A member's merged PR has landed when the root's pointer on its base contains its merge commit, and is staged when
+  # the root's branch of the same name (the landing PR's head) does.
+  local landed="{}" staged="{}" ph s2
   if [ "$role" = member ] && [ -s "$MC_DIR/pointers.json" ]; then
-    while IFS=$'\t' read -r n moid pb; do
+    while IFS=$'\t' read -r n moid pb ph; do
       [ -n "$n" ] || continue
       mp=$(jq -r --arg b "$pb" --arg m "$repo" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
       if [ -z "$mp" ]; then r=no
       else git -C "$dir" merge-base --is-ancestor "$moid" "$mp" 2>/dev/null; rc=$?
         case "$rc" in 0) r=yes ;; 1) r=no ;; *) r=unknown ;; esac
       fi
+      mp=$(jq -r --arg b "$ph" --arg m "$repo" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
+      if [ -z "$mp" ]; then s2=no
+      else git -C "$dir" merge-base --is-ancestor "$moid" "$mp" 2>/dev/null; rc=$?
+        case "$rc" in 0) s2=yes ;; 1) s2=no ;; *) s2=unknown ;; esac
+      fi
       landed=$(printf '%s' "$landed" | jq -c --arg n "$n" --arg r "$r" '. + {($n): $r}')
+      staged=$(printf '%s' "$staged" | jq -c --arg n "$n" --arg r "$s2" '. + {($n): $r}')
     done <<EOF
-$(printf '%s' "$out" | jq -r '.prs[] | select(.state == "MERGED" and .merge_oid != null and (.cross | not)) | [(.number | tostring), .merge_oid, .base] | @tsv')
+$(printf '%s' "$out" | jq -r '.prs[] | select(.state == "MERGED" and .merge_oid != null and (.cross | not)) | [(.number | tostring), .merge_oid, .base, .head] | @tsv')
 EOF
   fi
   # CI, for next only: each open PR head of the issue a declared gate rules on.
@@ -362,13 +399,18 @@ EOF
   fi
   printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
+    --argjson staged "$staged" --argjson landers "$landers" \
     --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" '
     {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
      story_branch: (if $sb == "" then null else $sb end), story_qa: (if $sb == "" then null else .refs[$sb].qa end),
      branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""),
      prs: [.prs[] | . + {reach: $reach[.number | tostring], landed: $landed[.number | tostring],
-                         ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}]}'
+                         staged: $staged[.number | tostring],
+                         ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}
+                  | (.number | tostring) as $n
+                  | if $landers[$n] != null then . + {lander: $landers[$n], head_review: .review, review: $landers[$n].review}
+                    else . end]}'
 }
 
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).
