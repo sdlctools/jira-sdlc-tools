@@ -230,7 +230,7 @@
 # contract: repos-plan (contracts/repos-plan.txt): plan: read by jira-sdlc-web core/stories.py (parse_plan).
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next).
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story).
-# contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (decide.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
+# contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (machine/facts.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
 # contract: repos-land (contracts/repos-land.txt): land, land --check: read by jira-sdlc-web core/landing.py (parse_land, run_lander, lander_covers).
 # contract: record-land (contracts/record-land.txt): land posts it on its commit; read by jira-sdlc-web core/machine.py (parse_record).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).

@@ -5,8 +5,10 @@
 #   1. bash 3.2: no bash-4 construct in the machine's scripts (a lint, always), and with --bash32 this whole
 #      check run again inside Docker's bash:3.2 image, where `bash` is 3.2 (macOS's), git, jq and python3 added.
 #   2. decide: every fixture in scripts/fixtures/machine/decide.json — a facts document (a base, patched by a
-#      jq expression) and the states and actions decide must give: one per (state, event) row of both state
-#      tables (§6, §9), every stopped code, every partial read, the precedence, and the invariants decide can show.
+#      jq expression) and the states and actions decide (machine/answer.jq over facts.jq, rules/*.json and eval.jq)
+#      must give: one per (state, event) row of both state tables (§6, §9), every stopped code, every partial read,
+#      the precedence, and the invariants decide can show; and one per rule: every rule of rules/*.json is chosen by
+#      some fixture (JSW-103), and the spec's tables are the ones the rules generate (scripts/gen-machine-tables.sh).
 #   3. the contracts: every case of contracts/repos-next.txt and repos-story.txt, printed by the real
 #      repos.sh against real git and the stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a
 #      workspace with members, the case's world built step by step as a story really runs.
@@ -41,7 +43,7 @@ trap 'rm -rf "$LAB"' EXIT
 
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
   [ -z "$bad" ] && ok "${f#"$ROOT"/}: no bash-4 construct" || no "${f#"$ROOT"/}: $bad"
@@ -76,7 +78,7 @@ while [ "$i" -lt "$n" ]; do
   base=$(printf '%s' "$c" | jq -r .base)
   patch=$(printf '%s' "$c" | jq -r '.patch // "."')
   facts=$(jq -c --arg b "$base" '.bases[$b]' "$FIXTURES/decide.json" | jq -c "$(jq -r .prelude "$FIXTURES/decide.json") $patch" 2>&1) || { no "$name: its patch fails: $facts"; continue; }
-  got=$(printf '%s' "$facts" | jq -c -f "$P/machine/decide.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
+  got=$(printf '%s' "$facts" | jq -c -f "$P/machine/answer.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
   printf '%s\n' "$got" >> "$LAB/answers.jsonl"
   printf '%s\n' "$facts" > "$LAB/case-$i.json"; printf '%s\n' "$name" >> "$LAB/case-names"
   want=$(printf '%s' "$c" | jq -c .expect)
@@ -90,38 +92,25 @@ done
 dones=$(jq -r '.. | objects | .action? // empty' "$LAB/answers.jsonl" | grep -ci 'done')
 [ "$dones" = 0 ] && ok "invariant 10: no answer to the $n fixtures has a Done action" || no "invariant 10: $dones Done actions"
 
-# --- 2b. the declaration against decide.jq (JSW-103: the oracle until every case matches) --------------------------
-echo "2b. the declaration (facts.jq, rules/*.json, eval.jq, answer.jq) against decide.jq, on every fixture"
-same=0; i=0
-while [ "$i" -lt "$n" ]; do
-  i=$((i + 1)); name=$(sed -n "${i}p" "$LAB/case-names"); f="$LAB/case-$i.json"
-  [ -f "$f" ] || continue
-  d=""
-  for v in decision next story; do
-    old=$(jq -c -f "$P/machine/decide.jq" --arg view "$v" "$f" 2>&1)
-    new=$(jq -c -f "$P/machine/answer.jq" --arg view "$v" "$f" 2>&1) || { d="$d $v: answer.jq fails: $(printf '%s' "$new" | head -c 300)"; continue; }
-    [ "$(jq -n --argjson a "$old" --argjson b "$new" '$a == $b')" = true ] || d="$d $v differs"
-  done
-  if [ -z "$d" ]; then same=$((same + 1)); else no "$name:$d"; fi
-done
-[ "$same" = "$n" ] && ok "all $n fixtures: the same whole answer (decision, next, story) as decide.jq" || no "$same of $n fixtures give decide.jq's answer"
-
-# --- 2c. one fixture per rule, checked complete -----------------------------------------------------------------
+# --- 2b. one fixture per rule, checked complete -----------------------------------------------------------------
 # A rule no fixture chooses is a rule whose place in its list no test pins: the answer's path (the rules that made it,
 # through each `use`, for the issue and for every feature in a story's read) over all the fixtures must name them all.
-echo "2c. every rule is chosen by at least one fixture"
+echo "2b. every rule is chosen by at least one fixture"
 i=0; : > "$LAB/chosen"
 while [ "$i" -lt "$n" ]; do
   i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
   jq -r -f "$P/machine/answer.jq" --arg view rules "$f" >> "$LAB/chosen" 2>/dev/null || no "$(sed -n "${i}p" "$LAB/case-names"): the rules view fails"
 done
 for r in "$P"/machine/rules/*.json; do
-  jq -r --arg f "$(basename "$r" .json)" '.lists[] as $l | $l.rules[] | "\($f)/\($l.id)/\(.id)"' "$r"
+  jq -r '.id as $f | .lists[] as $l | $l.rules[] | "\($f)/\($l.id)/\(.id)"' "$r"
 done > "$LAB/declared" 2>/dev/null
 [ -s "$LAB/declared" ] || no "no rules declared in machine/rules/*.json"
 unchosen=$(sort -u "$LAB/chosen" | comm -13 - <(sort -u "$LAB/declared"))
 [ -s "$LAB/declared" ] && [ -z "$unchosen" ] && ok "every one of the $(wc -l < "$LAB/declared" | tr -d ' ') rules is chosen by a fixture" \
   || { [ -s "$LAB/declared" ] && no "chosen by no fixture: $(printf '%s' "$unchosen" | paste -sd' ' -)"; }
+# one source: stories-spec.md's state tables are the ones the rules generate
+tables=$(bash "$ROOT/scripts/gen-machine-tables.sh" --check 2>&1) && ok "stories-spec.md's state and rule tables are the rules' (gen-machine-tables.sh)" \
+  || no "stories-spec.md's tables: $tables"
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"

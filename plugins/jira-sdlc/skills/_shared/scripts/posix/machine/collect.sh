@@ -1,7 +1,8 @@
 # machine/collect.sh — the story machine's reads (stories-spec.md §5, §6, §12): sourced by repos.sh for
 # next, story and advance. It gathers the facts about one issue, or one story and its features, into one
-# JSON document ($MC_DIR/facts.json) that machine/decide.jq turns into states and actions. Nothing here
-# decides; nothing here writes outside the scratch dir and git's remote-tracking refs.
+# JSON document ($MC_DIR/facts.json) that machine/answer.jq turns into states and actions (facts.jq names its
+# facts, rules/*.json decide, eval.jq evaluates). Nothing here decides; nothing here writes outside the scratch dir
+# and git's remote-tracking refs.
 #
 # The reads, a constant number per repo whatever the number of features (§12, invariant 11):
 #   Jira    one search, `key = K OR parent = K` (paged to isLast by jira.sh, exit 9 unless complete); a
