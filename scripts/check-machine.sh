@@ -1092,6 +1092,100 @@ k1=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes:
 k2=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
 is "jira.sh issue create --create-key: a re-run finds the first one, never a second" "$k1 $k2 $(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if 'jsw-key-qa-XX-60-r1' in i.get('labels', [])))")" "XX-64 XX-64 1"
 
+# --- 7. JSW-89 review (run 489): each failed on 2c3b323 -------------------------------------------------------
+echo "7. JSW-89 review findings"
+RSB=feature/XX-40-the-story; R41=feature/XX-41-the-first; R42=feature/XX-42-the-second
+okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
+one_feature_landed() { # a story with members; XX-41 changed app, merged and landed
+  ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+  rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app $R41 first.txt first >/dev/null; ctl pr acme/app 12 $R41 "$RSB"; okd "$(tip app $R41)"
+  ctl merge acme/app 12 >/dev/null; land_merge XX-41; }
+
+# 1. A member branch with no work of its own gets an empty merge commit.
+mkworld r1 app lib
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; ctl issue XX-42 Subtask "The second" XX-40
+rp "$MAIN" cut XX-40 --role assigner --add "app lib" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app $R42 second.txt second >/dev/null; ctl pr acme/app 13 $R42 "$RSB"; okd "$(tip app $R42)"
+push_change lib $R41 first.txt first >/dev/null; ctl pr acme/lib 12 $R41 "$RSB"; okd "$(tip lib $R41)"
+ctl merge acme/lib 12 >/dev/null; land_merge XX-41
+rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "1a. R2: a sibling landed in a member this feature never touched: still approved" "$(nx XX-42 state action code)" "approved merge -"
+mkworld r1b app lib
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+rp "$MAIN" cut XX-40 --role assigner --add "app lib" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app $R41 first.txt first >/dev/null; ctl pr acme/app 12 $R41 "$RSB"; okd "$(tip app $R41)"; ctl merge acme/app 12 >/dev/null; land_merge XX-41
+L=$(push_change lib development lib.txt "another issue"); pointer development lib "$L"
+rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "1b. R4: a member the story never touched moves to what development records, no commit of its own" "$(tip lib $RSB)" "$L"
+
+# 2. The root push refused once after the member's succeeded: the story can never be refreshed again.
+mkworld r2 app; one_feature_landed
+L=$(push_change app development other.txt "another issue"); pointer development app "$L"
+printf '#!/bin/sh\nwhile read o n r; do if [ "$r" = refs/heads/%s ] && [ -f %s/block ]; then rm %s/block; exit 1; fi; done\n' "$RSB" "$W" "$W" > "$R/parent.git/hooks/pre-receive"
+chmod +x "$R/parent.git/hooks/pre-receive"; touch "$W/block"
+rp "$MAIN" advance XX-40 --role assigner >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "2. a refresh half pushed is finished by the next one: the root records the member's refreshed head" \
+  "$(git --git-dir "$R/parent.git" ls-tree "$(tip parent $RSB)" app | awk '{ print $3 }')" "$(tip app $RSB)"
+
+# 3. land (R5) with every refresh push refused prints nothing and exits 0.
+mkworld r3 app; one_feature_landed
+for r in parent app; do ctl status "$(tip $r $RSB)" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 $RSB development; ctl pr acme/parent 30 $RSB development
+for r in parent app; do okd "$(tip $r $RSB)"; done; ctl merge acme/app 20 >/dev/null
+push_change parent development notes.txt "root work" >/dev/null
+printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done; exit 0\n' "$RSB" > "$R/parent.git/hooks/pre-receive"; chmod +x "$R/parent.git/hooks/pre-receive"
+out=$(rp "$MAIN" land XX-40 --role reviewer)
+is "3. land always says its result" "$(field "$out" result) $(printf '%s\n' "$out" | tail -1)" "refused exit=1"
+
+# 4. A changes-requested verdict is lost by R2.
+mkworld r4
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; ctl issue XX-42 Subtask "The second" XX-40
+rp "$MAIN" advance XX-40 --role assigner >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change parent $R42 second.txt second >/dev/null; ctl pr acme/parent 42 $R42 "$RSB"
+ctl status "$(tip parent $R42)" jsw/review failure "v1 changes requested · reviewer · run app:700"
+push_change parent $R41 first.txt first >/dev/null; ctl pr acme/parent 41 $R41 "$RSB"; ctl merge acme/parent 41 >/dev/null
+rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "4. changes requested survives a clean refresh: still the executor's turn" "$(nx XX-42)" "in-progress execute model"
+
+# 5. Jira's search not yet showing the issue just created: one advance makes three refresh features.
+python3 - "$FAKES" "$LAB/lag_fakes.py" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace('keys = jql_match(st, query.get("jql", [""])[0])\n', 'keys = jql_match(st, query.get("jql", [""])[0])\n        if keys is not None:\n            seen = query.get("reconcileIssues", [])\n            keys = [k for k in keys if not st["issues"][k].get("fresh") or str(st["issues"][k]["id"]) in seen]\n')
+s = s.replace('"labels": f.get("labels", []), "status": "To Do"}\n        save', '"labels": f.get("labels", []), "status": "To Do", "fresh": bool(st.get("lag"))}\n        save')
+open(sys.argv[2], "w").write(s)
+PY
+cp "$BIN/curl" "$LAB/curl.orig"; printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$LAB/lag_fakes.py" > "$BIN/curl"
+mkworld r5
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80; SB80=feature/XX-80-solo
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
+push_change parent development core/models.py "dev again" >/dev/null
+ctl jset lag true; rp "$MAIN" advance XX-80 --role assigner >/dev/null
+is "5. one refresh feature, whatever Jira's search shows yet" \
+  "$(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))")" 1
+cp "$LAB/curl.orig" "$BIN/curl"
+
+# 6. development's workspace records a member commit the member lacks: refresh merges the member's own tip.
+mkworld r6 app; one_feature_landed
+T=$(push_change app development tip.txt "never recorded"); pointer development app "$(sha40 dead)"
+nx XX-40 >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "6. never the member's own tip" "$(git --git-dir "$R/app.git" merge-base --is-ancestor "$T" "$(tip app $RSB)" && echo merged || echo untouched)" untouched
+
+# 7. rv_check says verified when git diff-tree fails.
+mkdir -p "$LAB/rv"; (
+  cd "$LAB/rv"; export GIT_CONFIG_GLOBAL="$LAB/rv.gc"; printf '[user]\n\temail=t@t\n\tname=t\n[init]\n\tdefaultBranch=development\n' > "$GIT_CONFIG_GLOBAL"
+  git init -q .; echo a > a; git add -A; git commit -qm init; git checkout -qb f; echo m > mine; git add -A; git commit -qm mine
+  git checkout -q development; echo d > dev; git add -A; git commit -qm dev
+  git checkout -q f; git merge -q --no-commit --no-ff development >/dev/null 2>&1; echo smuggled > extra; git add -A; git commit -qm refresh
+  . "$P/machine/refresh.sh"
+  git() { case " $* " in *" diff-tree "*) return 128 ;; esac; command git "$@"; }
+  rv_check "$LAB/rv" "$(command git rev-parse HEAD)" development; echo $? > "$LAB/rv.rc"
+)
+is "7. an unreadable tree comparison is not a verified refresh" "$([ "$(cat "$LAB/rv.rc")" != 0 ] && echo not-verified || echo verified)" not-verified
+
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
