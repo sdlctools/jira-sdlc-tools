@@ -963,6 +963,109 @@ git --git-dir "$R/parent.git" update-ref "refs/heads/$SB" "$STORY_TIP"
 RB=$(relander "$SB" "XX-40: land app" app ours)
 is "  …a merge titled like the lander's keeping app's old pointer: foreign-commit" "$(nx XX-40 code)" foreign-commit
 
+# --- 6. refresh (JSW-89, stories-spec.md §7, §8): R1–R6, members first, the pointer recipe, refresh features ---------
+echo "6. refresh: clean (the approval kept), refresh-broke-gates, a conflict pushes nothing anywhere, a story's conflict a refresh feature (once), a story with members that stuck at refresh"
+rf() { rp "$MAIN" refresh "$@" --role executor; }
+# did <advance's output> — its did= lines, short: the verb, the key, what it did (and the refresh feature's key)
+did() { printf '%s\n' "$1" | awk '/^did=/ { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
+review_desc() { record_of "$1" | sed -n 's/^description=//p'; }
+
+# A single repo. R6, by hand: an approved single issue behind development (at gates: information until then).
+mkworld wf
+ctl issue XX-70 Task "Behind"; B70=feature/XX-70-behind
+push_change parent "$B70" work.txt w >/dev/null; ctl pr acme/parent 71 "$B70" development
+O70=$(tip parent "$B70"); ctl status "$O70" jsw/review success "v1 approved · reviewer · run app:601"
+push_change parent development dev.txt moved >/dev/null
+is "single repo: approved and behind development: still approved (refreshed at gates, never by itself)" "$(nx XX-70 state behind)" "approved yes"
+out=$(rf XX-70); N70=$(tip parent "$B70")
+is "R6, by hand: merged clean and pushed, its parents the branch and development" \
+  "$(field "$out" result) $(git --git-dir "$R/parent.git" rev-parse "$N70^1" "$N70^2" | paste -sd' ' -)" "refreshed $O70 $(tip parent development)"
+is "  …the approval kept on the new head by the script, saying why" "$(field "$out" kept); $(review_desc "$N70")" \
+  "parent#71 ${N70:0:12}; v1 approved · reviewer · run app:601 · kept over a clean refresh of ${O70:0:12}"
+is "  …still approved, and current" "$(nx XX-70 state behind)" "approved no"
+is "  …again: nothing to refresh" "$(field "$(rf XX-70)" result)" current
+setenv JST_CI_REQUIRED ci.yml; ctl run acme/parent "$N70" ci.yml completed failure
+is "refresh-broke-gates: CI red on the refresh an approval was kept over: stopped, the user's" "$(nx XX-70 state action who code)" "stopped decide user refresh-broke-gates"
+setenv JST_CI_REQUIRED ""
+# A real conflict: nothing pushed; the issue reads conflict.
+ctl issue XX-71 Task "Clashes"; B71=feature/XX-71-clashes
+push_change parent "$B71" core/models.py mine >/dev/null; ctl pr acme/parent 72 "$B71" development
+push_change parent development core/models.py theirs >/dev/null
+T71=$(tip parent "$B71"); out=$(rf XX-71)
+is "a conflict: nothing pushed, its files named; the issue reads conflict, resolve" \
+  "$(field "$out" result); $(field "$out" files); $(tip parent "$B71"); $(nx XX-71 state action)" "conflict; parent: core/models.py; $T71; conflict resolve"
+# A story whose branch conflicts with development: a refresh feature, created once, cut from the story's branch (R4).
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80; SB80=feature/XX-80-solo
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
+push_change parent development core/models.py "dev again" >/dev/null
+is "R4: every feature merged, development conflicts with the story: refresh, the script's" "$(nx XX-80)" "refresh refresh script"
+S80=$(tip parent "$SB80"); out=$(rp "$MAIN" advance XX-80 --role assigner)
+is "  …advance creates its refresh feature, then cuts it from the story's branch; nothing pushed onto the story" \
+  "$(did "$out"); $(tip parent "$SB80")" "did=refresh XX-80 refresh-feature XX-82
+did=cut XX-82 feature/XX-82-refresh-development-into-the-story; $S80"
+is "  …the story collects again, waiting for it" "$(nx XX-80 state)" collecting
+rp "$MAIN" advance XX-80 --role assigner >/dev/null; rf XX-80 >/dev/null
+is "  …advance and refresh again: still one refresh feature (the keyed create)" \
+  "$(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))")" 1
+
+# A workspace: a member conflict pushes nothing in any repo; a clean feature refresh (R2) goes members first.
+mkworld wm app
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; ctl issue XX-42 Subtask "The second" XX-40
+ctl issue XX-43 Subtask "The third" XX-40; SB=feature/XX-40-the-story
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app feature/XX-42-the-second README.md second >/dev/null; ctl pr acme/app 13 feature/XX-42-the-second "$SB"
+push_change app feature/XX-43-the-third third.txt third >/dev/null; ctl pr acme/app 14 feature/XX-43-the-third "$SB"
+O43=$(tip app feature/XX-43-the-third); ctl status "$O43" jsw/review success "v1 approved · reviewer · run app:602"
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl merge acme/app 12 >/dev/null; land_merge XX-41
+is "workspace: XX-41 landed, XX-42 conflicts with it in app: conflict" "$(nx XX-42 state action)" "conflict resolve"
+A42=$(tip app feature/XX-42-the-second); P42=$(tip parent feature/XX-42-the-second); out=$(rf XX-42)
+is "  …refresh: a member conflict pushes nothing in any repo (the root merged clean, and wasn't pushed either)" \
+  "$(field "$out" result); $(tip app feature/XX-42-the-second) $(tip parent feature/XX-42-the-second)" "conflict; $A42 $P42"
+is "R2: XX-43 approved and behind the story's branch: refreshed by the script" "$(nx XX-43)" "approved refresh script"
+out=$(rp "$MAIN" advance XX-40 --role assigner); N43=$(tip app feature/XX-43-the-third); R43=$(tip parent feature/XX-43-the-third)
+is "  …advance refreshes it, members first: app's a clean merge of the story's app pointer, the root's pointer on it" \
+  "$(did "$out" | grep XX-43); $(git --git-dir "$R/app.git" rev-parse "$N43^1" "$N43^2" | paste -sd' ' -); $(git --git-dir "$R/parent.git" ls-tree "$R43" app | awk '{ print $3 }')" \
+  "did=refresh XX-43 refreshed; $O43 $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $N43"
+is "  …the approval kept on app's new head: approved, current" "$(nx XX-43 state action behind)" "approved merge no"
+
+# The story with members that stuck at refresh (JSW-88 run 447, finding B): its member PR merged, development moved.
+mkworld wsr app
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+story_at_landing() { # the story past its QA gate, approved, its member PR merged (M20)
+  rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app feature/XX-41-the-first README.md first >/dev/null
+  ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
+  ctl merge acme/app 12 >/dev/null; land_merge XX-41
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+  ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:3"; done
+  M20=$(ctl merge acme/app 20); }
+story_at_landing
+push_change parent development notes.txt "another issue's root work" >/dev/null
+is "a story with members, its member PR merged, development moved: R5, the script refreshes it" "$(nx XX-40)" "refresh refresh script"
+S30=$(tip parent "$SB"); out=$(lab XX-40); L30=$(tip parent "$SB")
+is "  …land refreshes it first (R5), then lands: the pointer on the story's landing PR (it stuck here before)" \
+  "$(field "$out" result) $(git --git-dir "$R/parent.git" ls-tree "$L30" app | awk '{ print $3 }')" "landed $M20"
+is "  …under the lander commit, the refresh: a clean merge of development into the story's branch" \
+  "$(git --git-dir "$R/parent.git" rev-parse "$L30^1^1" "$L30^1^2" | paste -sd' ' -)" "$S30 $(tip parent development)"
+is "  …merging: the landing PR's head covered (the approval kept over the refresh), no foreign commit" \
+  "$(nx XX-40) $(rpo "$MAIN" next XX-40 --role reviewer | awk -F'\t' '$1 == "." { print $7 }')" "merging merge user success"
+ctl merge acme/parent 30 >/dev/null
+is "  …the landing PR merged: the story is merged" "$(nx XX-40 state)" merged
+# Pointer only: development's own app pointer moved past the story's (it contains it). advance refreshes (the recipe).
+mkworld wsp app
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+story_at_landing
+OTHER=$(push_change app development other.txt "another issue's app work"); pointer development app "$OTHER"
+is "pointer only: development records app past the story's pointer: R5, refresh" "$(nx XX-40)" "refresh refresh script"
+out=$(rp "$MAIN" advance XX-40 --role reviewer)
+is "  …advance refreshes it by the recipe (app at the pointer containing both), nothing left to land: merging" \
+  "$(did "$out"); $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $(nx XX-40)" \
+  "did=refresh XX-40 refreshed; $OTHER; merging merge user"
+
 use ws
 
 # jira.sh: the paged reads and the keyed create.

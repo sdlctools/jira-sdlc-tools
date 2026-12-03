@@ -1751,6 +1751,303 @@
     "state": "refresh",
     "action": "refresh"
    }
+  },
+  {
+   "name": "R1: a feature ready, the story behind development: the story refreshed first, then the cut",
+   "base": "story",
+   "at": "XX-42",
+   "patch": "merged_f(\"XX-41\"; 12) | (R(\".\") | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "ready",
+    "action": "refresh",
+    "who": "script",
+    "reason": "every feature it depends on has merged: refresh the story from development first (R1), then cut it from the story branch"
+   }
+  },
+  {
+   "name": "R1: the story's refresh feature open: the cut proceeds from the current story branch",
+   "base": "story",
+   "at": "XX-42",
+   "patch": "merged_f(\"XX-41\"; 12) | (R(\".\") | .branches[0].merge) = {result: \"conflict\", files: \"core/models.py\", sensitive: \"-\", recipe: \"-\"} | addissue(\"XX-45\"; \"Refresh: development into the story\")",
+   "expect": {
+    "state": "ready",
+    "action": "cut",
+    "who": "script"
+   }
+  },
+  {
+   "name": "R2: eager — a feature in progress, behind its story's branch, its worktree free: refreshed",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | fbr(\"app\"; \"XX-42\"; \"behind\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "refresh",
+    "who": "script",
+    "behind": "yes"
+   }
+  },
+  {
+   "name": "R2: a run is working in its worktree: it waits for the lease to end",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"behind\" | .worktrees[\"feature/XX-42-f\"] = \"/wt/worktree-XX-42\" | .leases = {\"/wt/worktree-XX-42\": \"app:9\"}",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model",
+    "refresh_do": "held",
+    "reason": "app#13 open, no jsw/review success on its head; behind feature/XX-40-the-story: refreshed once the run working in it ends (R2)"
+   }
+  },
+  {
+   "name": "R3: the executor starts on a feature behind its story's branch: refreshed (clean, pushed)",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"behind\" | .at = \"R3\"",
+   "expect": {
+    "refresh_do": "clean",
+    "refresh_act": "push"
+   }
+  },
+  {
+   "name": "R3: a single issue is refreshed at gates, never when its executor starts",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"behind\") | .at = \"R3\"",
+   "expect": {
+    "state": "in-review",
+    "refresh_do": "skipped",
+    "refresh_act": "-"
+   }
+  },
+  {
+   "name": "R4: every feature merged, development moved: the story refreshed before QA",
+   "base": "story",
+   "patch": "all_merged | (R(\".\") | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "who": "script",
+    "refresh_do": "clean",
+    "reason": "every feature merged; development moved since: refresh the story from it before QA (R4)"
+   }
+  },
+  {
+   "name": "R5: the story's PRs open, development moved: refreshed before it lands",
+   "base": "story",
+   "patch": "all_merged | storypr(20; \"OPEN\") | (R(\".\") | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "who": "script",
+    "refresh_do": "clean",
+    "reason": "the story's PRs are open and development moved: refresh the story before it lands (R5)"
+   }
+  },
+  {
+   "name": "R5: with members, the member's story PR merged, development moved (JSW-88 finding B): refresh, not stuck",
+   "base": "story",
+   "patch": "all_merged | storypr(20; \"OPEN\") | set(\"app\"; 20; \"state\"; \"MERGED\") | set(\"app\"; 20; \"merge_oid\"; \"m20\") | set(\"app\"; 20; \"reach\"; \"yes\") | set(\"app\"; 20; \"landed\"; \"no\") | (R(\".\") | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "who": "script",
+    "refresh_do": "clean"
+   }
+  },
+  {
+   "name": "R6: by hand, a single issue behind development: merged clean and pushed",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"behind\")",
+   "expect": {
+    "state": "in-review",
+    "refresh_do": "clean",
+    "refresh_act": "push",
+    "refresh_who": "script",
+    "refresh_why": "merges clean with development: merged and pushed, members first"
+   }
+  },
+  {
+   "name": "refresh: an incomplete read refreshes nothing",
+   "base": "single",
+   "patch": "(R(\".\") | .ok, .reason) = (false, \"fetch failed: boom\")",
+   "expect": {
+    "refresh_do": "unknown",
+    "refresh_act": "retry",
+    "refresh_why": "fetch failed: boom"
+   }
+  },
+  {
+   "name": "refresh: merged — nothing to refresh, its branch gone or not",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "merged",
+    "refresh_do": "current",
+    "refresh_why": "merged: nothing to refresh"
+   }
+  },
+  {
+   "name": "refresh: no branch yet — nothing to refresh, at R3 too",
+   "base": "single",
+   "patch": ".at = \"R3\"",
+   "expect": {
+    "state": "ready",
+    "refresh_do": "current",
+    "refresh_why": "no branch yet: nothing to refresh"
+   }
+  },
+  {
+   "name": "refresh: R3 on a single issue a run holds: skipped, not held",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"behind\") | .at = \"R3\" | .worktrees[\"feature/XX-5-f\"] = \"/wt/worktree-XX-5\" | .leases = {\"/wt/worktree-XX-5\": \"app:9\"}",
+   "expect": {
+    "refresh_do": "skipped"
+   }
+  },
+  {
+   "name": "refresh: its worktree leased by a run, current or not: never refreshed under it",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | .worktrees[\"feature/XX-42-f\"] = \"/wt/worktree-XX-42\" | .leases = {\"/wt/worktree-XX-42\": \"app:9\"}",
+   "expect": {
+    "refresh_do": "held",
+    "refresh_act": "-",
+    "refresh_why": "its worktree (/wt/worktree-XX-42) is leased by app:9: never refreshed under a run (it is once the lease ends)"
+   }
+  },
+  {
+   "name": "refresh: from inside the leased worktree (the run's own executor, R3): refreshed",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge.result) = \"behind\" | .worktrees[\"feature/XX-42-f\"] = \"/wt/worktree-XX-42\" | .leases = {\"/wt/worktree-XX-42\": \"app:9\"} | .here = \"/wt/worktree-XX-42\" | .at = \"R3\"",
+   "expect": {
+    "refresh_do": "clean"
+   }
+  },
+  {
+   "name": "refresh: current — it has every commit of its parent",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\")",
+   "expect": {
+    "refresh_do": "current",
+    "refresh_why": "it has every commit of development already: nothing to refresh"
+   }
+  },
+  {
+   "name": "refresh: the story current, its refresh feature still open: current",
+   "base": "story",
+   "patch": "all_merged | addissue(\"XX-45\"; \"Refresh: development into the story\")",
+   "expect": {
+    "refresh_do": "current"
+   }
+  },
+  {
+   "name": "refresh: the story conflicts, its refresh feature open: it waits for it, none created",
+   "base": "story",
+   "patch": "all_merged | (R(\".\") | .branches[0].merge) = {result: \"conflict\", files: \"core/models.py\", sensitive: \"-\", recipe: \"-\"} | addissue(\"XX-45\"; \"Refresh: development into the story\")",
+   "expect": {
+    "state": "collecting",
+    "refresh_do": "waits",
+    "refresh_act": "-",
+    "refresh_why": "its refresh feature XX-45 is open: development comes in through it"
+   }
+  },
+  {
+   "name": "refresh: the story conflicts with development: a refresh feature, created by the script",
+   "base": "story",
+   "patch": "all_merged | (R(\".\") | .branches[0].merge) = {result: \"conflict\", files: \"core/models.py\", sensitive: \"-\", recipe: \"-\"}",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "refresh_do": "refresh-feature",
+    "refresh_act": "create",
+    "refresh_who": "script",
+    "refresh_why": "refreshing from development conflicts in parent: core/models.py: a refresh feature resolves it (Refresh: development into the story)"
+   }
+  },
+  {
+   "name": "refresh: a feature conflicts with its story's branch: nothing pushed, the feature reads conflict",
+   "base": "feature",
+   "patch": "merged_f(\"XX-41\"; 12) | open_f(\"XX-42\"; 13) | (R(\"app\") | .branches[-1].merge) = {result: \"conflict\", files: \"README.md\", sensitive: \"-\", recipe: \"-\"}",
+   "expect": {
+    "state": "conflict",
+    "refresh_do": "conflict",
+    "refresh_act": "resolve",
+    "refresh_who": "model"
+   }
+  },
+  {
+   "name": "refresh: a member conflicts, the root's pointer only: a conflict, nothing pushed anywhere",
+   "base": "members",
+   "patch": "pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[-1].ahead) = 0 | fbr(\"app\"; \"XX-5\"; \"clean\") | (R(\"app\") | .branches[-1].merge) = {result: \"conflict\", files: \"core/models.py\", sensitive: \"-\", recipe: \"-\"} | (R(\".\") | .branches[-1].merge.result) = \"gitlink\"",
+   "expect": {
+    "refresh_do": "conflict"
+   }
+  },
+  {
+   "name": "refresh: only a member pointer, one side containing the other: the script's recipe",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"gitlink\")",
+   "expect": {
+    "refresh_do": "pointer",
+    "refresh_act": "push"
+   }
+  },
+  {
+   "name": "refresh: the root's pointer conflicts, the member's own refresh clean: the recipe sets it to the member's new head",
+   "base": "members",
+   "patch": "pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[-1].ahead) = 0 | fbr(\"app\"; \"XX-5\"; \"clean\") | (R(\"app\") | .branches[-1].merge.result) = \"behind\" | (R(\".\") | .branches[-1].merge) = {result: \"conflict\", files: \"app\", sensitive: \"-\", recipe: \"-\"}",
+   "expect": {
+    "state": "in-review",
+    "refresh_do": "pointer",
+    "refresh_act": "push"
+   }
+  },
+  {
+   "name": "stopped: refresh-broke-gates — the kept approval's head isn't the clean merge of its parents",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (P(\".\"; 4) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1 · kept over a clean refresh of 0123456789ab\", creator: \"bot\", created: \"\"} | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: false, why: \"its tree isn't the merge of its two parents\"})",
+   "expect": {
+    "state": "stopped",
+    "action": "decide",
+    "who": "user",
+    "code": "refresh-broke-gates",
+    "reason": ".#4's approval was kept over a clean refresh of 0123456789ab, but its tree isn't the merge of its two parents: review it again"
+   }
+  },
+  {
+   "name": "stopped: refresh-broke-gates — CI red on the refresh an approval was kept over",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (P(\".\"; 4) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1 · kept over a clean refresh of 0123456789ab\", creator: \"bot\", created: \"\"} | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: true, why: \"\"}) | set(\".\"; 4; \"ci\"; \"red\")",
+   "expect": {
+    "state": "stopped",
+    "code": "refresh-broke-gates"
+   }
+  },
+  {
+   "name": "L1: approved — kept over a verified clean refresh, CI green",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | (P(\".\"; 4) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1 · kept over a clean refresh of 0123456789ab\", creator: \"bot\", created: \"\"} | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: true, why: \"\"}) | set(\".\"; 4; \"ci\"; \"green\")",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user"
+   }
+  },
+  {
+   "name": "order layer1/l1/refresh-broke-gates|merged-changes: a member merged, changes requested on another, a kept approval broken on the root: refresh-broke-gates first",
+   "base": "members",
+   "patch": "pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 12; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 12) | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | mbr | rootwork | (P(\".\"; 4) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1 · kept over a clean refresh of 0123456789ab\", creator: \"bot\", created: \"\"} | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: false, why: \"its first parent isn't 0123456789ab\"})",
+   "expect": {
+    "state": "stopped",
+    "code": "refresh-broke-gates"
+   }
+  },
+  {
+   "name": "order layer2/l2/collecting|r5-before-land: the story's PRs open, development moved, its refresh feature open: collecting (it waits for the refresh feature)",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | storypr(20; \"OPEN\") | (R(\".\") | .branches[0].merge.result) = \"behind\" | addissue(\"XX-45\"; \"Refresh: development into the story\")",
+   "expect": {
+    "state": "collecting",
+    "action": "-"
+   }
   }
  ],
  "order_free": {
@@ -1767,11 +2064,12 @@
   "layer2/feature/unknown|stopped": "disjoint: l1 is one state; an unknown l1 is the gate's, never a Kleene unknown (check-machine 2c), so `is stopped` can't read unknown",
   "layer2/feature/stopped|merged": "disjoint: l1 is one state",
   "layer2/feature-answer/eager-refresh|blocked": "disjoint: the feature is in-review or approved, or blocked",
-  "layer2/feature-answer/blocked|ready": "disjoint: the feature is blocked or ready",
   "layer2/l2/no-features|collecting": "disjoint: no features means every one merged (0 of 0), so not collecting's",
   "layer2/l2/own-merged|done-not-merged": "disjoint: the story's own branch merged means a PR of its set merged (own.none_merged false)",
   "layer2/l2/qa-off|qa-passed": "the same outcome: both pass the gate to own",
   "layer2/l2/qa-passed|qa-incomplete": "disjoint: a success on every QA head, and an error on one",
-  "layer2/story/review-whole|approved": "disjoint: own is in-progress or approved"
+  "layer2/story/review-whole|approved": "disjoint: own is in-progress or approved",
+  "layer2/feature-answer/blocked|r1-before-cut": "disjoint: the feature is blocked, or ready",
+  "layer1/l1/merged|refresh-broke-gates": "disjoint: every PR merged leaves no open head, and refresh-broke-gates needs an approval on one"
  }
 }
