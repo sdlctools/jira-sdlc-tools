@@ -1465,11 +1465,16 @@ is "5c. a create recorded under an earlier tip, not settled: pending, said, noth
 echo "8. JSW-89 re-review: one git call failing, and the revision's new paths"
 okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
 nfx() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
-gitfail() { cp "$BIN/git" "$LAB/git.orig"   # every git call matching the case pattern fails, until gitok
-  { printf '#!/bin/bash\ncase " $* " in %s) echo "fatal: injected" >&2; exit 128 ;; esac\n' "$1"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
-gitfail_nth() { cp "$BIN/git" "$LAB/git.orig"; : > "$LAB/nth"   # only the k-th matching call fails
-  { printf '#!/bin/bash\ncase " $* " in %s) echo x >> "%s"; [ "$(wc -l < "%s")" -ne %s ] || { echo "fatal: injected" >&2; exit 128; } ;; esac\n' "$1" "$LAB/nth" "$LAB/nth" "$2"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
+_gitfail() { cp "$BIN/git" "$LAB/git.orig"   # every git call matching the case pattern fails, until gitok
+  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo "fatal: injected" >&2; exit 128 ;; esac\n' "$1"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
+_gitfail_nth() { cp "$BIN/git" "$LAB/git.orig"; : > "$LAB/nth"   # only the k-th matching call fails
+  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo x >> "%s"; [ "$(wc -l < "%s")" -ne %s ] || { echo "fatal: injected" >&2; exit 128; } ;; esac\n' "$1" "$LAB/nth" "$LAB/nth" "$2"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
 gitok() { cp "$LAB/git.orig" "$BIN/git"; }
+# The failing git must still run every other call: one that can't start (a shebang the system lacks: bash:3.2 has no
+# /bin/bash) would make every "nothing was pushed" pass for nothing.
+gitcheck() { "$BIN/git" --version >/dev/null 2>&1 || no "the failing git can't run at all: the test it serves passes for nothing"; }
+gitfail() { _gitfail "$@"; gitcheck; }
+gitfail_nth() { _gitfail_nth "$@"; gitcheck; }
 # a story with the member app: XX-41 changed app, merged and landed
 one_in() { ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
   rp "$MAIN" cut XX-40 --role assigner --add "${1:-app}" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
