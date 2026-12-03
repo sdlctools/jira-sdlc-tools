@@ -547,20 +547,44 @@ merge_tree_ok() {   # git has merge-tree --write-tree (2.38)
   [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 38 ]; }
 }
 
-# gitlinks_moved <dir> <from> <to> — "path\tsha" per member pointer <to> changed since <from>.
+# gitlinks_moved <dir> <from> <to> — "path\tsha" per member pointer <to> changed since <from>. Every one, whatever
+# submodule.<name>.ignore or diff.ignoreSubmodules say: with `all`, git diff drops a pointer's move (JSW-104).
+# 1 when git diff fails (ERRF): its empty output is no answer, never "nothing moved".
 gitlinks_moved() {
-  git -C "$1" diff --raw --no-abbrev --no-renames "$2" "$3" 2>/dev/null \
-    | awk -F'\t' '{ split($1, m, " "); if (m[1] == ":160000" || m[2] == "160000") print $2 "\t" m[4] }'
+  local out
+  out=$(git -C "$1" diff --raw --no-abbrev --no-renames --ignore-submodules=none "$2" "$3" 2>"$ERRF") || return 1
+  printf '%s\n' "$out" | awk -F'\t' 'NF { split($1, m, " "); if (m[1] == ":160000" || m[2] == "160000") print $2 "\t" m[4] }'
 }
 
-# contains_other <member-dir> <a> <b> — one commit contains the other (a fast-forward), read in the member.
+# missing_of <dir> <a> <b> — how many of the two commits <dir> lacks (0, 1 or 2); 1 when git fails.
+missing_of() {
+  local out
+  out=$(printf '%s\n%s\n' "$2" "$3" | git -C "$1" cat-file --batch-check='%(objecttype)' 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ] || return 1
+  printf '%s\n' "$out" | awk '$1 != "commit" { n++ } END { print n + 0 }'
+}
+
+# contains_other <member-dir> <a> <b> — one commit contains the other (a fast-forward), read in the member. 0 yes; 1 no:
+# git's own no, a pointer removed, the member not checked out here, or a commit its origin hasn't (after a fetch that
+# worked); 2 when a git read or the fetch fails: classify's error, never a conflict it didn't read (JSW-104).
 contains_other() {
-  [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$1" ] || return 1
+  local top rc miss a b
+  [ -d "$1" ] || return 1
+  top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 2
+  [ "$top" = "$1" ] || return 1
   [ "$2" != "$ZERO_SHA" ] && [ "$3" != "$ZERO_SHA" ] || return 1   # a pointer removed is a real conflict
-  if ! git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || ! git -C "$1" cat-file -e "$3^{commit}" 2>/dev/null; then
-    git -C "$1" fetch -q origin 2>/dev/null
+  miss=$(missing_of "$1" "$2" "$3") || return 2
+  if [ "$miss" != 0 ]; then
+    git -C "$1" fetch -q origin 2>/dev/null || return 2
+    miss=$(missing_of "$1" "$2" "$3") || return 2
+    [ "$miss" = 0 ] || return 1
   fi
-  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null
+  for a in "$2" "$3"; do
+    b=$3; [ "$a" = "$2" ] || b=$2
+    git -C "$1" merge-base --is-ancestor "$a" "$b" 2>/dev/null; rc=$?
+    case "$rc" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+  done
+  return 1
 }
 
 # sensitive_path <path> — a path a human resolves, grant or not (JSW-33): the project's own
@@ -578,28 +602,39 @@ sensitive_path() {
 # file. The migration-number recipe: both sides added a numbered migration at the same path
 # (absent at the merge base), so renumbering one onto the other's leaf resolves it; any other
 # migration conflict is sensitive. The same number under two names merges clean: migration_clashes.
+# 1 when git can't read the merge base (ERRF): a failed read is never "absent", which is the recipe (JSW-104).
 file_marks() {
+  local at
   case "$3" in
     migrations/[0-9][0-9][0-9][0-9]_*.py|*/migrations/[0-9][0-9][0-9][0-9]_*.py)
-      git -C "$1" cat-file -e "$2:$3" 2>/dev/null || { echo "recipe migration-number"; return; } ;;
+      at=$(git -C "$1" ls-tree "$2" -- "$3" 2>"$ERRF") || return 1
+      [ -n "$at" ] || { echo "recipe migration-number"; return 0; } ;;
   esac
   sensitive_path "$3" && echo sensitive
+  return 0
 }
 
-# added_migrations <dir> <merge-base> <side> — the numbered migrations <side> added since the merge base.
+# added_migrations <dir> <merge-base> <side> — the numbered migrations <side> added since the merge base; 1 when
+# git diff-tree fails (ERRF).
 added_migrations() {
-  git -C "$1" diff-tree -r --name-only --no-renames --diff-filter=A "$2" "$3" 2>/dev/null \
-    | grep -E '(^|/)migrations/[0-9]{4}_[^/]*\.py$'
+  local out
+  out=$(git -C "$1" diff-tree -r --name-only --no-renames --diff-filter=A "$2" "$3" 2>"$ERRF") || return 1
+  printf '%s\n' "$out" | grep -E '(^|/)migrations/[0-9]{4}_[^/]*\.py$'
+  return 0
 }
 
 # migration_clashes <dir> <merge-base> <ours> <theirs> — "ours\ttheirs" per pair of numbered migrations,
 # one added by each side since the merge base, in one folder under one number with two names (JSW-36).
 # Git merges them clean; Django's migrate then finds two leaves. The recipe renumbers ours, never theirs.
+# 1 when a side's migrations can't be read (ERRF).
 migration_clashes() {
+  local o t
+  { o=$(added_migrations "$1" "$2" "$3") && t=$(added_migrations "$1" "$2" "$4"); } || return 1
+  [ -n "$o" ] && [ -n "$t" ] || return 0
   awk 'FILENAME == ARGV[1] { t[++n] = $0; next }
        { k = $0; sub(/_[^\/]*$/, "", k)
          for (i = 1; i <= n; i++) { j = t[i]; sub(/_[^\/]*$/, "", j); if (j == k && t[i] != $0) print $0 "\t" t[i] } }' \
-    <(added_migrations "$1" "$2" "$4") <(added_migrations "$1" "$2" "$3")
+    <(printf '%s\n' "$t") <(printf '%s\n' "$o")
 }
 
 # classify <dir> <ours> <theirs> <base|other> — "result\tfiles\tsensitive\trecipe" for merging <theirs>
@@ -608,8 +643,9 @@ migration_clashes() {
 # here, not by merge-tree. sensitive: the conflicted files a human resolves; recipe: <recipe>:<path>
 # for the ones a mechanical recipe resolves (gitlink, migration-number). One migration number
 # under two names, one per side, is a conflict too (both in files, ours the recipe's), though git merges it.
+# Every git read's exit status is checked: one that fails is an `error` row, never a clean or behind (JSW-104).
 classify() {
-  local d="$1" ours="$2" theirs="$3" mb out mrc names moved p a b real="" links="" sens="" recipe="" m
+  local d="$1" ours="$2" theirs="$3" mb out mrc names moved p a b real="" links="" sens="" recipe="" m o t clashes rc
   mb=$(git -C "$d" merge-base "$ours" "$theirs" 2>/dev/null) \
     || { printf 'error\t%s and %s have no common history\t-\t-\n' "${ours#refs/remotes/}" "${theirs#refs/remotes/}"; return; }
   out=$(git -C "$d" merge-tree --write-tree --name-only --no-messages "$ours" "$theirs" 2>"$ERRF"); mrc=$?
@@ -618,8 +654,10 @@ classify() {
     1) names=$(printf '%s\n' "$out" | tail -n +2 | awk 'NF') ;;
     *) printf 'error\tgit merge-tree failed: %s\t-\t-\n' "$(awk 'NF{print; exit}' "$ERRF")"; return ;;
   esac
+  { o=$(gitlinks_moved "$d" "$mb" "$ours") && t=$(gitlinks_moved "$d" "$mb" "$theirs"); } \
+    || { printf 'error\tgit diff failed: %s\t-\t-\n' "$(awk 'NF{print; exit}' "$ERRF")"; return; }
   moved=$(awk -F'\t' 'NR == FNR { if (NF) o[$1] = $2; next } NF && ($1 in o) && o[$1] != $2 { print $1 "\t" o[$1] "\t" $2 }' \
-            <(gitlinks_moved "$d" "$mb" "$ours") <(gitlinks_moved "$d" "$mb" "$theirs"))
+            <(printf '%s\n' "$o") <(printf '%s\n' "$t"))
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     printf '%s\n' "$moved" | cut -f1 | grep -qxF -- "$p" && continue   # a pointer: judged below
@@ -629,28 +667,41 @@ $names
 EOF
   while IFS=$'\t' read -r p a b; do
     [ -n "$p" ] || continue
-    if contains_other "$d/$p" "$a" "$b"; then links="${links:+$links }$p"; else real="${real:+$real }$p"; fi
+    contains_other "$d/$p" "$a" "$b"; rc=$?
+    case "$rc" in
+      0) links="${links:+$links }$p" ;;
+      1) real="${real:+$real }$p" ;;
+      *) printf 'error\t%s: git can'"'"'t tell whether one of its pointers contains the other\t-\t-\n' "$p"; return ;;
+    esac
   done <<EOF
 $moved
 EOF
   for p in $real; do
-    m=$(file_marks "$d" "$mb" "$p")
+    m=$(file_marks "$d" "$mb" "$p") || { printf 'error\tgit ls-tree failed: %s\t-\t-\n' "$(awk 'NF{print; exit}' "$ERRF")"; return; }
     case "$m" in
       sensitive) sens="${sens:+$sens }$p" ;;
       recipe*)   recipe="${recipe:+$recipe }${m#recipe }:$p" ;;
     esac
   done
+  clashes=$(migration_clashes "$d" "$mb" "$ours" "$theirs") \
+    || { printf 'error\tgit diff-tree failed: %s\t-\t-\n' "$(awk 'NF{print; exit}' "$ERRF")"; return; }
   while IFS=$'\t' read -r a b; do   # the same number under two names: a conflict git doesn't see
     [ -n "$a" ] || continue
     for p in "$a" "$b"; do case " $real " in *" $p "*) ;; *) real="${real:+$real }$p" ;; esac; done
     case " $recipe " in *" migration-number:$a "*) ;; *) recipe="${recipe:+$recipe }migration-number:$a" ;; esac
   done <<EOF
-$(migration_clashes "$d" "$mb" "$ours" "$theirs")
+$clashes
 EOF
   for p in $links; do recipe="${recipe:+$recipe }gitlink:$p"; done
   if [ -n "$real" ]; then printf 'conflict\t%s\t%s\t%s\n' "$real${links:+ $links}" "${sens:--}" "${recipe:--}"
   elif [ -n "$links" ]; then printf 'gitlink\t%s\t-\t%s\n' "$links" "$recipe"
-  elif [ "$4" = base ] && ! git -C "$d" merge-base --is-ancestor "$theirs" "$ours" 2>/dev/null; then printf 'behind\t-\t-\t-\n'
+  elif [ "$4" = base ]; then
+    git -C "$d" merge-base --is-ancestor "$theirs" "$ours" 2>"$ERRF"; rc=$?
+    case "$rc" in
+      0) printf 'clean\t-\t-\t-\n' ;;
+      1) printf 'behind\t-\t-\t-\n' ;;
+      *) printf 'error\tgit merge-base failed: %s\t-\t-\n' "$(awk 'NF{print; exit}' "$ERRF")" ;;
+    esac
   else printf 'clean\t-\t-\t-\n'; fi
 }
 
