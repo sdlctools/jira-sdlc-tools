@@ -76,7 +76,8 @@ jobs:
     # JSW-89: check-contracts.sh runs check-repos, check-credentials and
     # check-machine at once (its time is check-machine's, the slowest), and
     # check-machine grew with refresh's scenarios: 10 minutes cancelled it at
-    # 94e6e65. Measured: MEASURED_LOCAL locally. The bound leaves room for a slow runner.
+    # 94e6e65. Measured: 6 min 24 s locally (20 cores), its three checks at once. The
+    # bound leaves room for a 2-core runner, where the three share two cores.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
