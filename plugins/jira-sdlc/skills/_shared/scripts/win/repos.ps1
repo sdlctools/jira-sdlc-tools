@@ -339,9 +339,11 @@ function Test-MergeTreeOk {   # git has merge-tree --write-tree (2.38)
 }
 
 function Get-GitlinksMoved {   # @{path = sha} per member pointer <To> changed since <From>, whatever the ignore options say (JSW-104)
-    param([string]$Dir, [string]$From, [string]$To)
+    param([string]$Dir, [string]$From, [string]$To)   # throws when git diff fails: its empty output is no answer
     $moved = [ordered]@{}
-    foreach ($l in @(& git -C $Dir diff --raw --no-abbrev --no-renames --ignore-submodules=none $From $To 2>$null)) {
+    $out = @(& git -C $Dir diff --raw --no-abbrev --no-renames --ignore-submodules=none $From $To 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { throw "git diff failed: $(Get-FirstLine $ErrFile)" }
+    foreach ($l in $out) {
         $parts = ([string]$l) -split "`t", 2
         if ($parts.Count -lt 2) { continue }
         $m = $parts[0] -split ' '
@@ -369,17 +371,20 @@ function Test-SensitivePath { param([string]$Path)   # a path a human resolves, 
             $Path -like 'migrations/*' -or $Path -like '*/migrations/*')
 }
 
-function Get-FileMarks { param([string]$Dir, [string]$Mb, [string]$Path)   # 'sensitive', 'recipe <name>' or ''
+function Get-FileMarks { param([string]$Dir, [string]$Mb, [string]$Path)   # 'sensitive', 'recipe <name>' or ''; throws when git fails
     if ($Path -match '(^|/)migrations/[0-9]{4}_[^/]*\.py$') {
-        & git -C $Dir cat-file -e "${Mb}:$Path" 2>$null
-        if ($LASTEXITCODE -ne 0) { return 'recipe migration-number' }   # both sides added it: renumber one
+        $at = @(& git -C $Dir ls-tree $Mb -- $Path 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { throw "git ls-tree failed: $(Get-FirstLine $ErrFile)" }   # never "absent" (JSW-104)
+        if (-not ($at | Where-Object { $_ })) { return 'recipe migration-number' }   # both sides added it: renumber one
     }
     if (Test-SensitivePath $Path) { return 'sensitive' }
     return ''
 }
 
-function Get-AddedMigrations { param([string]$Dir, [string]$Mb, [string]$Side)   # numbered migrations <Side> added since the merge base
-    return @(& git -C $Dir diff-tree -r --name-only --no-renames --diff-filter=A $Mb $Side 2>$null |
+function Get-AddedMigrations { param([string]$Dir, [string]$Mb, [string]$Side)   # numbered migrations <Side> added since the merge base; throws when git fails
+    $out = @(& git -C $Dir diff-tree -r --name-only --no-renames --diff-filter=A $Mb $Side 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { throw "git diff-tree failed: $(Get-FirstLine $ErrFile)" }
+    return @($out |
              Where-Object { ([string]$_) -cmatch '(^|/)migrations/[0-9]{4}_[^/]*\.py$' } | ForEach-Object { [string]$_ })
 }
 
@@ -406,6 +411,12 @@ function Get-Classify {   # "result`tfiles`tsensitive`trecipe" for merging <Thei
     if ($mrc -eq 0) { $names = @() }
     elseif ($mrc -eq 1) { $names = @($out | Select-Object -Skip 1 | Where-Object { ([string]$_).Trim() -ne '' }) }
     else { return "error`tgit merge-tree failed: $(Get-FirstLine $ErrFile)`t-`t-" }
+    # Every git read's exit status is checked: one that fails is an `error` row, never a clean or behind (JSW-104).
+    try { return (Get-ClassifyRead $Dir $Ours $Theirs $Kind $mb $names) } catch { return "error`t$($_.Exception.Message)`t-`t-" }
+}
+
+function Get-ClassifyRead {   # Get-Classify past merge-tree: the pointers, the files' marks, the migration clashes
+    param([string]$Dir, [string]$Ours, [string]$Theirs, [string]$Kind, [string]$mb, $names)
     $o = Get-GitlinksMoved $Dir $mb $Ours; $t = Get-GitlinksMoved $Dir $mb $Theirs
     $moved = @(foreach ($p in $t.Keys) { if ($o.Contains($p) -and $o[$p] -ne $t[$p]) { [pscustomobject]@{ Path = $p; A = $o[$p]; B = $t[$p] } } })
     $movedPaths = @($moved | ForEach-Object { $_.Path })
@@ -429,8 +440,9 @@ function Get-Classify {   # "result`tfiles`tsensitive`trecipe" for merging <Thei
     if ($real.Count -gt 0) { return "conflict`t$((@($real) + @($links)) -join ' ')`t$sc`t$rcp" }
     if ($links.Count -gt 0) { return "gitlink`t$($links -join ' ')`t-`t$rcp" }
     if ($Kind -eq 'base') {
-        & git -C $Dir merge-base --is-ancestor $Theirs $Ours 2>$null
-        if ($LASTEXITCODE -ne 0) { return "behind`t-`t-`t-" }
+        & git -C $Dir merge-base --is-ancestor $Theirs $Ours 2> $ErrFile
+        if ($LASTEXITCODE -eq 1) { return "behind`t-`t-`t-" }
+        if ($LASTEXITCODE -ne 0) { return "error`tgit merge-base failed: $(Get-FirstLine $ErrFile)`t-`t-" }
     }
     return "clean`t-`t-`t-"
 }
