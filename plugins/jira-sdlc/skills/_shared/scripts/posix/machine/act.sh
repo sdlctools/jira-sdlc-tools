@@ -10,11 +10,13 @@
 #                  issue, or any feature of its story, in state landing: a crash between a member merge and the
 #                  pointers is finished here. It reads again after acting, up to three rounds, so a feature that
 #                  became ready is cut in the same run. And refresh (machine/refresh.sh, JSW-89) where the rules ask
-#                  for it: the story before a ready feature is cut (R1: whatever it finds, the cut proceeds from the
-#                  current story branch), a feature behind its story's branch once no run holds its worktree (R2),
-#                  the story before QA (R4) and before it lands (R5). The Jira reconcile is added by the step that
-#                  builds it: until then advance names it in `remains=`. An unknown read changes nothing (exit 4); a
-#                  held lock changes nothing (exit 1).
+#                  the script for it: the story before a ready feature is cut (R1: whatever it finds, the cut
+#                  proceeds from the current story branch), a feature behind its story's branch once no run holds its
+#                  worktree (R2), the story before QA (R4). Never R5: that is the Land's (repos.sh land), never on
+#                  every push to development. A refresh feature created ends the step (the next read finds it
+#                  through the machine's record). The Jira reconcile is added by the step that builds it: until then
+#                  advance names it in `remains=`. An unknown read changes nothing (exit 4); a held lock changes
+#                  nothing (exit 1).
 #
 #   record review approved|changes-requested [<KEY>]
 #                  the reviewer's verdict as the jsw/review commit status on each open PR head (below).
@@ -143,9 +145,11 @@ act_land() {
 
 # act_refresh <KEY> — refresh KEY (machine/refresh.sh) from this round's facts. 0 it wrote something (or a push was
 # refused: read again), 4 an unknown read, 1 nothing written (said on stderr when refused).
+ACT_STOP=""
 act_refresh() {
   local rc
   refresh_act "$1"; rc=$?
+  [ -z "$RF_CREATED" ] || ACT_STOP=1   # a refresh feature created: the step ends here
   case "$rc" in
     0)  act_did "refresh $1 $RF_DID"; return 0 ;;
     75) return 0 ;;
@@ -183,9 +187,9 @@ act_round() {
   done <<EOF
 $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.branch != null) | [.key, .branch] | @tsv')
 EOF
-  # Refresh, where the rules ask (stories-spec §7). The story first, before QA (R4) or before it lands (R5): the next
-  # round reads it again.
-  if [ "$st" = refresh ] && [ "$ac" = refresh ]; then
+  # Refresh, where the rules ask the script (stories-spec §7). The story first, before QA (R4): the next round reads it
+  # again. Its refresh before it lands (R5, who=user) is the Land's: repos.sh land.
+  if [ "$st" = refresh ] && [ "$ac" = refresh ] && [ "$(printf '%s' "$d" | jq -r '.story_read.who')" = script ]; then
     act_refresh "$sk"; rc=$?
     [ "$rc" -eq 4 ] && return 4
     [ "$rc" -eq 0 ] && { ACT_N=$((n + 1)); return 0; }
@@ -199,6 +203,7 @@ EOF
     [ "$rc" -eq 4 ] && return 4
     [ "$rc" -eq 0 ] && { ACT_N=$((n + 1)); return 0; }
   fi
+  [ -z "$ACT_STOP" ] || { ACT_N=$n; return 0; }
   for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "ready" and .action == "cut") | .key'); do
     act_cut_feature "$f" "$sb"; n=$((n + 1))
   done
@@ -225,6 +230,7 @@ v_advance() {
     act_round; rc=$?
     [ "$rc" -eq 0 ] || { mlock_release; printf '%s' "$ACT_DID"; printf 'error=%s: read again (an unknown read changes nothing)\n' "$(printf '%s' "$ACT_DECISION" | jq -r '.story_read.reason // .reason')"; exit 4; }
     [ "$ACT_N" -gt 0 ] || break
+    [ -z "$ACT_STOP" ] || break   # a refresh feature created: the next advance cuts it
     mc_collect "$OPT_KEY" advance
   done
   mlock_release

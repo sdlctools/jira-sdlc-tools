@@ -369,7 +369,7 @@ ______________________________________________________________________
 | R2 | right after a feature lands: every other open feature (eager policy) | feature ← story | `advance` (layer 2's `eager-refresh`); a feature a run is working in waits for its lease to end (`r2-leased`) |
 | R3 | when an executor starts or resumes on a feature | feature ← story | the executor's first step calls `repos.sh refresh --at R3`; a single issue or a story is skipped (`r3-at-gates`) |
 | R4 | before story QA | story ← development, then the story worktree moved to it | `advance` (layer 2's `refresh`), before it cuts the story worktree |
-| R5 | before the story lands | story ← development if it moved since QA | `land` and `advance` (layer 2's `r5-before-land`, once the story's own PRs are open); what happens to QA is the project setting `JST_STORY_QA_ON_REFRESH` (§10, step 3d) |
+| R5 | before the story lands | story ← development if it moved since QA | `land` (layer 2's `r5-before-land`, once the story's own PRs are open: `refresh` by user, the Land's, never `advance`'s); what happens to QA is the project setting `JST_STORY_QA_ON_REFRESH` (§10, step 3d) |
 | R6 | any time, by hand | by where it runs | `repos.sh refresh [<KEY>]` (the key of the branch it runs on by default) |
 
 - **Never** in a worktree a run holds, and **never** automatically on every push to `development`.
@@ -514,7 +514,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 | `blocked` | a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists |  | 3 |
 | `planned` | the Story and its features exist in Jira, no story branch | `cut` by script | 0 |
 | `collecting` | features still open (including refresh and fixes features) |  | 0 |
-| `refresh` | every feature merged, `development` not yet in | `refresh` by script | 0 |
+| `refresh` | every feature merged, `development` not yet in | `refresh` by user, `refresh` by script | 0 |
 | `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
 | `failed` | a QA round failed | `confirm-fixes` by user (or an away box) | 0 |
 | `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
@@ -549,7 +549,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 7. `done-not-merged` | `issue.done` and `own.none_merged` and `own.none_open` | → `stopped`, code `done-not-merged` |
 |  | 8. `no-features` | `features.none` | → `collecting` |
 |  | 9. `collecting` | not `features.all_merged` | → `collecting` |
-|  | 10. `r5-before-land` | `story.behind` and `own.has_prs` | → `refresh`, `refresh` by script |
+|  | 10. `r5-before-land` | `story.behind` and `own.has_prs` | → `refresh`, `refresh` by user |
 |  | 11. `refresh` | `story.behind` | → `refresh`, `refresh` by script |
 |  | 12. `qa-invalid` | `qa.any_invalid` | → `stopped`, `decide` by user, code `record-invalid` |
 |  | 13. `qa-off` | `qa.off` | as `own` |

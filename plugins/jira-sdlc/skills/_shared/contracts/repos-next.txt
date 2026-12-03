@@ -78,6 +78,26 @@ repo	slug	pr	state	base	head	review	ci
 app	acme/app	11	OPEN	development	0123456789ab	success	green
 exit=0
 
+=== single-behind
+key=XX-70
+kind=single
+story=-
+branch=feature/XX-70-behind
+base=development
+state=approved
+action=merge
+who=user
+code=-
+from=-
+refresh=at-gates
+behind=yes
+blocked_by=-
+notice=-
+reason=a jsw/review success covers every head: merge parent#71
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	71	OPEN	development	cd44500f56a8	success	-
+exit=0
+
 === landing
 key=XX-5
 kind=single

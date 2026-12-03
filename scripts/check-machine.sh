@@ -978,11 +978,12 @@ push_change parent "$B70" work.txt w >/dev/null; ctl pr acme/parent 71 "$B70" de
 O70=$(tip parent "$B70"); ctl status "$O70" jsw/review success "v1 approved · reviewer · run app:601"
 push_change parent development dev.txt moved >/dev/null
 is "single repo: approved and behind development: still approved (refreshed at gates, never by itself)" "$(nx XX-70 state behind)" "approved yes"
+contract_run repos-next single-behind rpc "$MAIN" next XX-70 --role reviewer   # behind=yes: development moved, a clean merge
 out=$(rf XX-70); N70=$(tip parent "$B70")
 is "R6, by hand: merged clean and pushed, its parents the branch and development" \
   "$(field "$out" result) $(git --git-dir "$R/parent.git" rev-parse "$N70^1" "$N70^2" | paste -sd' ' -)" "refreshed $O70 $(tip parent development)"
 is "  …the approval kept on the new head by the script, saying why" "$(field "$out" kept); $(review_desc "$N70")" \
-  "parent#71 ${N70:0:12}; v1 approved · reviewer · run app:601 · kept over a clean refresh of ${O70:0:12}"
+  "parent#71 ${N70:0:12} success; v1 approved · reviewer · run app:601 · kept over a clean refresh of ${O70:0:12}"
 is "  …still approved, and current" "$(nx XX-70 state behind)" "approved no"
 is "  …again: nothing to refresh" "$(field "$(rf XX-70)" result)" current
 setenv JST_CI_REQUIRED ci.yml; ctl run acme/parent "$N70" ci.yml completed failure
@@ -1003,9 +1004,12 @@ ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81
 push_change parent development core/models.py "dev again" >/dev/null
 is "R4: every feature merged, development conflicts with the story: refresh, the script's" "$(nx XX-80)" "refresh refresh script"
 S80=$(tip parent "$SB80"); out=$(rp "$MAIN" advance XX-80 --role assigner)
-is "  …advance creates its refresh feature, then cuts it from the story's branch; nothing pushed onto the story" \
-  "$(did "$out"); $(tip parent "$SB80")" "did=refresh XX-80 refresh-feature XX-82
-did=cut XX-82 feature/XX-82-refresh-development-into-the-story; $S80"
+is "  …advance creates its refresh feature and ends its step there; nothing pushed onto the story" \
+  "$(did "$out"); $(tip parent "$SB80")" "did=refresh XX-80 refresh-feature XX-82; $S80"
+is "  …the machine's own record of it (refs/jsw/created/XX-80), read by the next search" \
+  "$(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/created/XX-80 | grep -c '^created=refresh-XX-80-[0-9a-f]* XX-82 [0-9]')" 1
+out=$(rp "$MAIN" advance XX-80 --role assigner)
+is "  …the next advance cuts it from the story's branch" "$(did "$out")" "did=cut XX-82 feature/XX-82-refresh-development-into-the-story"
 is "  …the story collects again, waiting for it" "$(nx XX-80 state)" collecting
 rp "$MAIN" advance XX-80 --role assigner >/dev/null; rf XX-80 >/dev/null
 is "  …advance and refresh again: still one refresh feature (the keyed create)" \
@@ -1046,7 +1050,7 @@ story_at_landing() { # the story past its QA gate, approved, its member PR merge
   M20=$(ctl merge acme/app 20); }
 story_at_landing
 push_change parent development notes.txt "another issue's root work" >/dev/null
-is "a story with members, its member PR merged, development moved: R5, the script refreshes it" "$(nx XX-40)" "refresh refresh script"
+is "a story with members, its member PR merged, development moved: R5, the Land refreshes it" "$(nx XX-40)" "refresh refresh user"
 S30=$(tip parent "$SB"); out=$(lab XX-40); L30=$(tip parent "$SB")
 is "  …land refreshes it first (R5), then lands: the pointer on the story's landing PR (it stuck here before)" \
   "$(field "$out" result) $(git --git-dir "$R/parent.git" ls-tree "$L30" app | awk '{ print $3 }')" "landed $M20"
@@ -1061,11 +1065,13 @@ mkworld wsp app
 ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
 story_at_landing
 OTHER=$(push_change app development other.txt "another issue's app work"); pointer development app "$OTHER"
-is "pointer only: development records app past the story's pointer: R5, refresh" "$(nx XX-40)" "refresh refresh script"
-out=$(rp "$MAIN" advance XX-40 --role reviewer)
-is "  …advance refreshes it by the recipe (app at the pointer containing both), nothing left to land: merging" \
-  "$(did "$out"); $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $(nx XX-40)" \
-  "did=refresh XX-40 refreshed; $OTHER; merging merge user"
+is "pointer only: development records app past the story's pointer: R5, the Land's refresh" "$(nx XX-40)" "refresh refresh user"
+S30=$(tip parent "$SB"); out=$(rp "$MAIN" advance XX-40 --role reviewer)
+is "  …advance leaves R5 to the Land (never on every push to development)" "$(did "$out"); $(tip parent "$SB")" "; $S30"
+out=$(lab XX-40)
+is "  …land refreshes it by the recipe (app at the pointer containing both), nothing left to land, no stray branch: merging" \
+  "$(field "$out" result); $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $(nx XX-40); $(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' refs/heads | grep -Ecv '^(development|feature/XX-4[01]-)')" \
+  "nothing; $OTHER; merging merge user; 0"
 
 use ws
 
@@ -1185,6 +1191,65 @@ mkdir -p "$LAB/rv"; (
   rv_check "$LAB/rv" "$(command git rev-parse HEAD)" development; echo $? > "$LAB/rv.rc"
 )
 is "7. an unreadable tree comparison is not a verified refresh" "$([ "$(cat "$LAB/rv.rc")" != 0 ] && echo not-verified || echo verified)" not-verified
+
+# --- 7b. JSW-89 revision 1: more of the same shape, each tested --------------------------------------------------------
+echo "7b. refresh: every git and gh exit on a verdict path checked, land and the keyed create on their other ways out"
+# rv_check: a pointer entry that can't be read is not a verified refresh either.
+(
+  cd "$LAB/rv"; export GIT_CONFIG_GLOBAL="$LAB/rv.gc"; . "$P/machine/refresh.sh"
+  git() { case " $* " in *" ls-tree "*) return 128 ;; esac; command git "$@"; }
+  rv_check "$LAB/rv" "$(command git rev-parse HEAD)" development; echo $? > "$LAB/rv2.rc"
+)
+is "7b. rv_check: an unreadable tree entry is not a verified refresh" "$([ "$(cat "$LAB/rv2.rc")" != 0 ] && echo not-verified || echo verified)" not-verified
+
+# 4b. GitHub refuses the kept verdict: refresh says so and exits 1 (never a verdict lost in silence).
+mkworld r4b
+ctl issue XX-70 Task "Behind"; B70=feature/XX-70-behind
+push_change parent "$B70" work.txt w >/dev/null; ctl pr acme/parent 71 "$B70" development
+ctl status "$(tip parent "$B70")" jsw/review success "v1 approved · reviewer · run app:601"
+push_change parent development dev.txt moved >/dev/null
+cp "$BIN/gh" "$LAB/gh.orig"
+printf '#!/bin/sh\ncase " $* " in *" -X POST "*"/statuses/"*) echo "gh: HTTP 503" >&2; exit 1 ;; esac\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
+out=$(rf XX-70)
+cp "$LAB/gh.orig" "$BIN/gh"
+is "4b. the kept verdict refused by GitHub: refresh pushed, says so, exit 1" \
+  "$(field "$out" result) $(printf '%s\n' "$out" | grep -c '^error=parent#71: GitHub refused the kept jsw/review') $(printf '%s\n' "$out" | tail -1)" "refreshed 1 exit=1"
+
+# 3b. land (R5): the story conflicts with development in a member: its refresh feature, once; land lands nothing.
+mkworld r3b app
+ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app "$R41" core/models.py story >/dev/null; ctl pr acme/app 12 "$R41" "$RSB"; okd "$(tip app "$R41")"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+for r in parent app; do ctl status "$(tip $r $RSB)" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 "$RSB" development; ctl pr acme/parent 30 "$RSB" development; for r in parent app; do okd "$(tip $r $RSB)"; done
+pointer development app "$(push_change app development core/models.py dev)"
+is "3b. the story's PRs open, development conflicts in app: R5, the Land's" "$(nx XX-40)" "refresh refresh user"
+S30=$(tip parent "$RSB"); A30=$(tip app "$RSB"); out=$(rp "$MAIN" land XX-40 --role reviewer)
+is "  …land: the refresh feature created, nothing landed, nothing pushed" \
+  "$(field "$out" result) $(field "$out" reason | grep -c 'its refresh feature XX-42 resolves it first') $(tip parent "$RSB") $(tip app "$RSB") $(printf '%s\n' "$out" | tail -1)" \
+  "nothing 1 $S30 $A30 exit=0"
+rp "$MAIN" land XX-40 --role reviewer >/dev/null
+is "  …land again: still one refresh feature" \
+  "$(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))")" 1
+
+# 5b. A create recorded with no issue in Jira's search yet (a crash after the intent, or the search lagging): never a
+# second create while it may settle; once JST_CREATE_SETTLE has passed and its label is still unfound, created once.
+mkworld r5b
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80; SB80=feature/XX-80-solo
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
+DEV=$(push_change parent development core/models.py "dev again")
+intent() { local c; c=$(printf 'jsw created XX-80\n\ncreating=refresh-XX-80-%s %s\n' "${DEV:0:12}" "$1" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+  git --git-dir "$R/parent.git" update-ref refs/jsw/created/XX-80 "$c"; }
+nrefresh() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
+intent "$(date +%s)"
+is "5b. a create recorded a moment ago, its issue not in the search: unknown, nothing created" \
+  "$(rp "$MAIN" advance XX-80 --role assigner | tail -1) $(nrefresh)" "exit=4 0"
+intent "$(( $(date +%s) - 3600 ))"
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+is "  …recorded an hour ago, its label still unfound: created, once" "$(nrefresh)" 1
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"

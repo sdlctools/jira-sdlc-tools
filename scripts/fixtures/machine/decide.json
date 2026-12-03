@@ -1828,25 +1828,25 @@
    }
   },
   {
-   "name": "R5: the story's PRs open, development moved: refreshed before it lands",
+   "name": "R5: the story's PRs open, development moved: its Land refreshes it first, never advance",
    "base": "story",
    "patch": "all_merged | storypr(20; \"OPEN\") | (R(\".\") | .branches[0].merge.result) = \"behind\"",
    "expect": {
     "state": "refresh",
     "action": "refresh",
-    "who": "script",
+    "who": "user",
     "refresh_do": "clean",
-    "reason": "the story's PRs are open and development moved: refresh the story before it lands (R5)"
+    "reason": "the story's PRs are open and development moved: its Land refreshes it first (R5: repos.sh land XX-40)"
    }
   },
   {
-   "name": "R5: with members, the member's story PR merged, development moved (JSW-88 finding B): refresh, not stuck",
+   "name": "R5: with members, the member's story PR merged, development moved (JSW-88 finding B): its Land refreshes it, not stuck",
    "base": "story",
    "patch": "all_merged | storypr(20; \"OPEN\") | set(\"app\"; 20; \"state\"; \"MERGED\") | set(\"app\"; 20; \"merge_oid\"; \"m20\") | set(\"app\"; 20; \"reach\"; \"yes\") | set(\"app\"; 20; \"landed\"; \"no\") | (R(\".\") | .branches[0].merge.result) = \"behind\"",
    "expect": {
     "state": "refresh",
     "action": "refresh",
-    "who": "script",
+    "who": "user",
     "refresh_do": "clean"
    }
   },

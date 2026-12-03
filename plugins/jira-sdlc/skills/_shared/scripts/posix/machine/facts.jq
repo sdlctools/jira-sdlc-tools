@@ -384,7 +384,7 @@ def story_named($F; $C; $S; $si; $features; $own):
         no_features: "no features yet",
         collecting: "\($m) of \($n) features merged: repos.sh story \($S) lists them",
         refresh: "every feature merged; \($F.config.base) moved since: refresh the story from it before QA (R4)",
-        refresh_r5: "the story's PRs are open and \($F.config.base) moved: refresh the story before it lands (R5)",
+        refresh_r5: "the story's PRs are open and \($F.config.base) moved: its Land refreshes it first (R5: repos.sh land \($S))",
         qa_invalid: "the jsw/qa status on \($SB) isn't one this machine posted",
         qa_incomplete: "QA round \($round) couldn't run every plan: decide",
         qa_rounds: "QA failed \($round) rounds (JST_STORY_QA_ROUNDS=\($F.config.rounds)): decide",

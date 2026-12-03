@@ -185,12 +185,13 @@
 #             (branch, worktree, members), cut the story's worktree for QA (from origin's story branch),
 #             correct a feature's parentbranch cache from Jira. did= / remains= / state= lines
 #             (machine/act.sh), and runs the lander for an issue (or a feature) in state landing, and refresh
-#             where the rules ask for it (R1 before a cut, R2 a feature behind its story's branch, R4 and R5
-#             the story). Never in a worktree a run has leased.
+#             where the rules ask the script for it (R1 before a cut, R2 a feature behind its story's branch,
+#             R4 the story, before QA; R5, before it lands, is land's). Never in a worktree a run has leased.
 #   refresh   merge a branch's parent into it (stories-spec.md §7, §8; machine/refresh.sh): a feature's from its
 #             story's branch, a single issue's and a story's from development (each member from the commit
 #             development's workspace records for it), members first, in plumbing (no worktree), each push
-#             leased; an approval re-posted on the new head ("kept over a clean refresh of <sha12>"). A real
+#             leased (a branch with nothing of its own moved, never merged); the verdict re-posted on the new
+#             head ("kept over a clean refresh of <sha12>", an approval or changes requested). A real
 #             conflict pushes nothing anywhere (result=conflict, files=, sensitive=); on a story it creates its
 #             refresh feature (result=refresh-feature, feature=), once. <KEY> defaults to the root's branch's key;
 #             --at the point that asks (R6, by hand, by default; the executor's first step passes R3, which a

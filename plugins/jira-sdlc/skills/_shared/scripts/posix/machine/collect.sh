@@ -8,8 +8,9 @@
 #   Jira    one search, `key = K OR parent = K` (paged to isLast by jira.sh, exit 9 unless complete); a
 #           sub-task's story the same way; the story's comments (jira.sh comment list, checked against
 #           its total).
-#   per repo  one `git fetch --prune origin` (the root's also brings refs/jsw/posted/*, the ledger of the statuses
-#           this machine posted: machine/lock.sh), then one GraphQL query (gh.sh api graphql): the viewer, the
+#   per repo  one `git fetch --prune origin` (the root's, first, also brings refs/jsw/posted/*, the ledger of the
+#           statuses this machine posted: machine/lock.sh, and refs/jsw/created/*, its record of the refresh features
+#           it created, whose ids the Jira search reconciles: machine/refresh.sh), then one GraphQL query (gh.sh api graphql): the viewer, the
 #           base and every known branch as refs (jsw/qa on each tip), the PRs by head for each known
 #           branch, and by base on the story's branch (a merged feature whose branch is gone), with
 #           jsw/review on each PR's head commit.
@@ -46,10 +47,19 @@ MC_COMMENTS_JQ='[.comments[] | {id: (.id | tostring), created: (.created // ""),
 
 mc_err() { awk 'NF { print; exit }' "$ERRF"; }
 
-# mc_search <jql> — jira.sh issue search; the compact issues on stdout, jira.sh's exit code.
+# mc_reconcile <story> — the ids of the refresh features this machine created for <story>, from its own record
+# (refs/jsw/created/<story>, machine/refresh.sh), comma-separated: the search passes them as reconcileIssues, so an
+# issue the machine just created shows even while Jira's search lags (stories-spec §10).
+mc_reconcile() {
+  git -C "$ROOT" log -1 --format=%B "refs/jsw/created/$1" 2>/dev/null | sed -n 's/^created=[^ ]* [^ ]* \([0-9][0-9]*\)$/\1/p' \
+    | tail -n 50 | paste -sd, -
+}
+
+# mc_search <jql> [<story>] — jira.sh issue search (reconciled with <story>'s record); the compact issues on stdout,
+# jira.sh's exit code.
 mc_search() {
   local out rc
-  out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" 2>"$ERRF"); rc=$?
+  out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" ${2:+--reconcile "$(mc_reconcile "$2")"} 2>"$ERRF"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$out" | jq -c "$MC_ISSUES_JQ"
 }
@@ -64,7 +74,7 @@ MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN=""
 mc_jira() {
   local key="$1" first rc self sub parent ptype type story="" all cm
   printf '[]' > "$MC_DIR/jira.json"; printf '{"ok":true,"reason":"","items":[]}' > "$MC_DIR/comments.json"
-  first=$(mc_search "key = $key OR parent = $key"); rc=$?
+  first=$(mc_search "key = $key OR parent = $key" "$key"); rc=$?
   case "$rc" in
     0) ;;
     5) MC_REFUSE="Jira has no issue $key"; return ;;   # JQL naming a key Jira doesn't know is a 400
@@ -78,7 +88,7 @@ mc_jira() {
     parent=$(printf '%s' "$self" | jq -r '.parent // ""'); ptype=$(printf '%s' "$self" | jq -r '.parent_type // ""')
     [ "$ptype" = Story ] || { MC_REFUSE="$key is a sub-task of ${parent:-no issue}, which isn't a Story"; return; }
     MC_KIND=feature; story=$parent
-    all=$(mc_search "key = $story OR parent = $story"); rc=$?
+    all=$(mc_search "key = $story OR parent = $story" "$story"); rc=$?
     case "$rc" in
       0) ;;
       9) MC_JIRA_UNKNOWN="Jira: $(mc_err | sed 's/^jira: incomplete: //')"; printf '%s' "$first" > "$MC_DIR/jira.json"; MC_STORY=$story; MC_KEYS=$key; return ;;
@@ -237,16 +247,26 @@ mc_ci_for() {
 }
 
 # mc_parent_ref <dir> <role> <repo> <branch> — what a refresh merges in from <branch> (stories-spec §7, §13): the root's
-# origin/<branch>; a member's, the commit the root's <branch> records for it (when the root has that branch and the
-# commit is here), else the member's own origin/<branch>. The root is read first: its pointers are in pointers.json.
+# origin/<branch>; a member's, exactly the commit the root's <branch> records for it, never the member's own tip. Only
+# a root that records no pointer for it at all (it doesn't have <branch>, or not the member) leaves the member's own
+# origin/<branch>. A recorded commit the member doesn't have (after one fetch) can't be merged: 1, its sha on stdout,
+# and the caller reads unknown. The root is read first: its pointers are in pointers.json.
 mc_parent_ref() {
   local sha
   if [ "$2" = member ] && [ -s "$MC_DIR/pointers.json" ]; then
-    sha=$(jq -r --arg b "$4" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
-    if [ -n "$sha" ] && git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; then printf '%s' "$sha"; return; fi
+    sha=$(jq -r --arg b "$4" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json") || { printf 'pointers.json'; return 1; }
+    if [ -n "$sha" ]; then
+      git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null \
+        || { $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
+        || { printf '%s' "$sha"; return 1; }
+      printf '%s' "$sha"; return 0
+    fi
   fi
   printf 'refs/remotes/origin/%s' "$4"
 }
+# mc_parent_error <repo> <branch> <sha> — classify's row for a recorded commit the member doesn't have: an error, read
+# as unknown (never the member's own tip instead).
+mc_parent_error() { printf 'error\t%s: the root'"'"'s %s records %s for it, which it doesn'"'"'t have: read again\t-\t-\n' "$1" "$2" "${3:0:12}"; }
 
 # mc_fail <why> — mc_repo's answer for a repo it couldn't read (its repo, slug and role in scope).
 mc_fail() { jq -nc --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg why "$1" \
@@ -263,9 +283,8 @@ mc_repo() {
   fi
   # The root's one fetch also brings the ledger of statuses the machine posted (machine/lock.sh): a glob refspec, so
   # no ledger yet is no error.
-  if [ "$role" = root ]; then
-    $TMOUT_CMD git -C "$dir" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" 2>"$ERRF" \
-      || { mc_fail "fetch failed: $(mc_err)"; return; }
+  if [ "$role" = root ]; then   # fetched already, before the Jira read (mc_collect)
+    [ -z "$MC_ROOT_FETCH_ERR" ] || { mc_fail "fetch failed: $MC_ROOT_FETCH_ERR"; return; }
   else
     $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
   fi
@@ -319,19 +338,21 @@ EOF
   lines="[]"
   while IFS=$'\t' read -r b k t; do
     [ -n "$b" ] || continue
-    local bb="$base" ahead=null res="" vsdev=""
+    local bb="$base" ahead=null res="" vsdev="" pref
     [ "$k" = "$MC_STORY" ] && bb=$obase                            # the story's own branch: into its base
     [ -n "$MC_STORY" ] && [ "$k" != "$MC_STORY" ] && [ -n "$sb" ] && bb=$sb   # a feature: into the story's
     if [ -n "$t" ] && mc_tip "$dir" "$bb" >/dev/null; then
       ahead=$(git -C "$dir" rev-list --count "refs/remotes/origin/$bb..refs/remotes/origin/$b" 2>/dev/null || echo null)
       # The dry run of a refresh (stories-spec §7): a member's branch against the commit its parent's workspace records
       # for it (from development, what development records, never the member's tip), the root's against its parent.
-      if merge_tree_ok; then res=$(classify "$dir" "refs/remotes/origin/$b" "$(mc_parent_ref "$dir" "$role" "$repo" "$bb")" base)
-      else res="error	git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)	-	-"; fi
+      if ! merge_tree_ok; then res="error	git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)	-	-"
+      elif pref=$(mc_parent_ref "$dir" "$role" "$repo" "$bb"); then res=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
+      else res=$(mc_parent_error "$repo" "$bb" "$pref"); fi
       # A refresh feature merges development into the story: its conflict is with development.
       if [ "$k" != "$MC_STORY" ] && [ -n "$MC_REFRESH_KEYS" ] && case " $MC_REFRESH_KEYS " in *" $k "*) true ;; *) false ;; esac \
          && mc_tip "$dir" "$obase" >/dev/null && merge_tree_ok; then
-        vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$(mc_parent_ref "$dir" "$role" "$repo" "$obase")" base)
+        if pref=$(mc_parent_ref "$dir" "$role" "$repo" "$obase"); then vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
+        else vsdev=$(mc_parent_error "$repo" "$obase" "$pref"); fi
       fi
     fi
     lines=$(printf '%s' "$lines" | jq -c --arg b "$b" --arg k "$k" --arg t "$t" --arg bb "$bb" --argjson a "$ahead" \
@@ -470,11 +491,17 @@ EOF
 }
 
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).
-MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}"
+MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}" MC_ROOT_FETCH_ERR=""
 mc_collect() {
   local list repo role init slug base rest qa rounds wt out
   MC_KEY="$1"; MC_VERB="$2"
   MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH=""
+  # The root's one fetch, first: it also brings the ledger of the statuses this machine posted (machine/lock.sh) and
+  # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob
+  # refspecs, so none yet is no error.
+  MC_ROOT_FETCH_ERR=""
+  $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
+      "+refs/jsw/created/*:refs/jsw/created/*" 2>"$ERRF" || MC_ROOT_FETCH_ERR=$(mc_err)
   mc_jira "$1"
   [ -z "$MC_REFUSE" ] || return 0
   [ -n "$MC_KEYS" ] || MC_KEYS=$1

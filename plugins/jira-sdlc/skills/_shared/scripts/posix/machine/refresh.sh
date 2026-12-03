@@ -6,24 +6,30 @@
 #       the point that asks (R6, by hand, by default; the executor's first step passes R3). What it does is decided,
 #       not written here: machine/rules/refresh.json over the facts collect read (the answer's refresh_do), then:
 #         clean, pointer  merged in plumbing (git merge-tree, commit-tree: no worktree, no checkout), members first,
-#                         each member's branch with the commit its parent's workspace records for it, then the root's,
-#                         each member pointer set to that member's refreshed head (the pointer recipe: a pointer only
-#                         ever the commit that contains both sides); a root with nothing of its own (a feature's, its
-#                         work in members) moves to its parent instead; every push leased on the tip it read. A
-#                         `jsw/review` success on an old head is re-posted on the new one, saying it was kept over a
-#                         clean refresh of the old head (the read verifies it: rv_check below).
+#                         each member's branch with exactly the commit its parent's workspace records for it (one it
+#                         doesn't have reads unknown, never its own tip instead); a branch with nothing of its own
+#                         moves to that commit, never an empty merge. Then the root's, each member pointer the member's
+#                         refreshed head: refreshed now, or by an earlier run whose root push was refused (so a half
+#                         pushed refresh is finished by the next one), or by the recipe the side containing the other.
+#                         A root with nothing of its own (a feature's, its work in members) moves to its parent
+#                         instead. Every push is leased on the tip it read. The `jsw/review` verdict on an old head
+#                         (an approval, or changes requested: never lost) is re-posted on the new one, saying it was
+#                         kept over a clean refresh of the old head (the read verifies it: rv_check below).
 #         conflict        nothing pushed in any repo; the branch reads conflict (files=, sensitive=).
 #         refresh-feature the story conflicts with development: its refresh feature, a sub-task "Refresh: development
-#                         into the story", created once (keyed on the story and development's tip), with the
-#                         assigner's role; advance cuts it from the story's branch.
+#                         into the story", created once: keyed on the story and development's tip, and recorded by the
+#                         machine itself before and after the create (refs/jsw/created/<STORY>, read by the next
+#                         search as reconcileIssues), with the assigner's role. The caller's step ends there; the next
+#                         advance cuts it from the story's branch.
 #         current, waits, skipped, held, unknown   nothing written (held: a run's lease, exit 1; unknown: exit 4).
 #       Under the story's lock (the issue's, with none), as every write. Prints result=, then refreshed=<repo> <old12>
-#       <new12> per repo pushed (members first), kept=<repo>#<pr> <sha12> per approval re-posted, feature=<KEY>,
-#       files= and sensitive= on a conflict, reason=. Exit 0 (refreshed, or nothing to do), 1 held or refused
-#       (error=), 4 unknown.
+#       <new12> per repo pushed (members first), kept=<repo>#<pr> <sha12> <success|failure> per verdict re-posted,
+#       feature=<KEY>, files= and sensitive= on a conflict, reason=. Exit 0 (refreshed, or nothing to do), 1 held or
+#       refused (error=; a verdict GitHub refused to re-post too: review it again), 4 unknown.
 #
 # advance (machine/act.sh) runs it at R1 (the story, before it cuts a ready feature), R2 (a feature behind its story's
-# branch, once no run holds its worktree), R4 and R5 (the story); land (machine/land.sh) at R5.
+# branch, once no run holds its worktree) and R4 (the story, before QA); land (machine/land.sh) at R5, never advance;
+# the executor's step 2 at R3.
 
 RV_WHY=""
 # rv_check <dir> <commit> <base-ref> — is <commit> a verified clean refresh? 0 yes: two parents, the second on
@@ -31,27 +37,34 @@ RV_WHY=""
 # (one of them, or the member's own verified refresh of the branch's commit with the parent's). 1 no (RV_WHY), 2 can't
 # tell (RV_WHY: git failed). Read in <dir>; a pointer is judged in the root's checkout of that member.
 rv_check() {
-  local d="$1" c="$2" base="$3" p1 p2 out rc mt ct path ptr a b m2 mt2
+  local d="$1" c="$2" base="$3" p1 p2 out rc mt ct path ptr a b m2 mt2 diff lt
   RV_WHY=""
   p2=$(git -C "$d" rev-parse -q --verify "$c^2" 2>/dev/null) || { RV_WHY="it isn't a merge"; return 1; }
-  p1=$(git -C "$d" rev-parse -q --verify "$c^1" 2>/dev/null)
+  p1=$(git -C "$d" rev-parse -q --verify "$c^1" 2>/dev/null) || { RV_WHY="its first parent can't be read"; return 2; }
   ! git -C "$d" rev-parse -q --verify "$c^3" >/dev/null 2>&1 || { RV_WHY="it merges more than two parents"; return 1; }
   git -C "$d" merge-base --is-ancestor "$p2" "$base" 2>/dev/null \
     || { RV_WHY="its second parent ${p2:0:12} isn't on ${base#refs/remotes/}"; return 1; }
   out=$(git -C "$d" merge-tree --write-tree --name-only --no-messages "$p1" "$p2" 2>/dev/null); rc=$?
   [ "$rc" -le 1 ] || { RV_WHY="git merge-tree failed on its parents"; return 2; }
-  mt=$(printf '%s\n' "$out" | head -1); ct=$(git -C "$d" rev-parse "$c^{tree}" 2>/dev/null)
+  mt=$(printf '%s\n' "$out" | head -1)
+  ct=$(git -C "$d" rev-parse -q --verify "$c^{tree}" 2>/dev/null) || { RV_WHY="its tree can't be read"; return 2; }
+  [ -n "$mt" ] || { RV_WHY="git merge-tree wrote no tree"; return 2; }
   # merge-tree writes "ours" for a conflicted path, so only a clean merge may stop here
   [ "$rc" -eq 0 ] && [ "$mt" = "$ct" ] && return 0
-  # Every path where it isn't git's merge, and every conflicted one, must be a member pointer the recipe set.
-  for path in $( { git -C "$d" diff-tree -r --name-only --no-renames "$mt" "$ct" 2>/dev/null
-                   [ "$rc" -eq 1 ] && printf '%s\n' "$out" | tail -n +2; } | awk 'NF && !s[$0]++'); do
-    ptr=$(git -C "$d" ls-tree "$c" -- "$path" 2>/dev/null | awk '$1 == "160000" { print $3 }')
+  # Every path where it isn't git's merge, and every conflicted one, must be a member pointer the recipe set. The
+  # comparison is read first and its exit checked: a diff that failed lists nothing, and nothing would read verified.
+  diff=$(git -C "$d" diff-tree -r --name-only --no-renames "$mt" "$ct" 2>/dev/null) \
+    || { RV_WHY="git diff-tree failed comparing its tree with git's merge"; return 2; }
+  for path in $( { printf '%s\n' "$diff"; [ "$rc" -eq 1 ] && printf '%s\n' "$out" | tail -n +2; } | awk 'NF && !s[$0]++'); do
+    lt=$(git -C "$d" ls-tree "$c" -- "$path" 2>/dev/null) || { RV_WHY="its $path entry can't be read"; return 2; }
+    ptr=$(printf '%s\n' "$lt" | awk '$1 == "160000" { print $3 }')
     [ -n "$ptr" ] || { RV_WHY="its tree isn't the merge of its two parents ($path)"; return 1; }
     [ "$(git -C "$d/$path" rev-parse --show-toplevel 2>/dev/null)" = "$d/$path" ] \
       || { RV_WHY="$path isn't checked out here, so its pointer can't be checked"; return 2; }
-    a=$(git -C "$d" ls-tree "$p1" -- "$path" | awk '$1 == "160000" { print $3 }')
-    b=$(git -C "$d" ls-tree "$p2" -- "$path" | awk '$1 == "160000" { print $3 }')
+    a=$(git -C "$d" ls-tree "$p1" -- "$path" 2>/dev/null) && b=$(git -C "$d" ls-tree "$p2" -- "$path" 2>/dev/null) \
+      || { RV_WHY="its parents' $path entries can't be read"; return 2; }
+    a=$(printf '%s\n' "$a" | awk '$1 == "160000" { print $3 }'); b=$(printf '%s\n' "$b" | awk '$1 == "160000" { print $3 }')
+    [ -n "$a" ] && [ -n "$b" ] || { RV_WHY="$path isn't a member pointer on both sides"; return 1; }
     if [ "$ptr" = "$a" ] && rv_contains "$d/$path" "$b" "$a"; then continue; fi
     if [ "$ptr" = "$b" ] && rv_contains "$d/$path" "$a" "$b"; then continue; fi
     # the member's own refresh: a merge of <b> (what the parent records) into a commit that contains <a>, its tree
@@ -103,25 +116,92 @@ rf_push() {
   git -C "$1" update-ref "refs/remotes/origin/$2" "$4" 2>/dev/null
 }
 
-# rf_keep <slug> <label> <pr> <old> <new> <description> — re-post an approval on the new head (§7, §10).
+# rf_keep <slug> <label> <pr> <state> <old> <new> <description> — re-post a verdict on the new head (§7, §10): an
+# approval, or changes requested (a verdict is never lost to a refresh). 0 posted, 1 GitHub refused it (RF_KEEP_ERR).
+RF_KEEP_ERR=""
 rf_keep() {
   local desc out
-  desc="$(printf '%s' "$6" | sed 's/ · kept over a clean refresh of [0-9a-f]\{12\}$//') · kept over a clean refresh of ${4:0:12}"
-  if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$1/statuses/$5" -f state=success -f context=jsw/review -f description="$desc" 2>"$ERRF"); then
-    mlock_posted "$5 jsw/review $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
-    rf_say "kept=$2#$3 ${5:0:12}"
-  else
-    printf 'repos: refreshed %s, but GitHub refused the kept jsw/review: %s (review it again)\n' "$2" "$(mc_err)" >&2
+  desc="$(printf '%s' "$7" | sed 's/ · kept over a clean refresh of [0-9a-f]\{12\}$//') · kept over a clean refresh of ${5:0:12}"
+  if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$1/statuses/$6" -f state="$4" -f context=jsw/review -f description="$desc" 2>"$ERRF") \
+     && printf '%s' "$out" | jq -e --arg s "$4" --arg d "$desc" '.state == $s and .description == $d' >/dev/null 2>&1; then
+    mlock_posted "$6 jsw/review $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
+    rf_say "kept=$2#$3 ${6:0:12} $4"
+    return 0
   fi
+  RF_KEEP_ERR="$2#$3: GitHub refused the kept jsw/review ($(mc_err))"
+  return 1
+}
+
+# The machine's own record of the refresh features it creates (stories-spec §10, §12: a key per create, and reads
+# after writes): refs/jsw/created/<STORY> on the root's origin, a commit (the empty tree) whose message holds one
+# `creating=<create-key> <epoch>` line before each create and one `created=<create-key> <KEY> <id>` line after it,
+# pushed at once, under the story's lock. collect brings it with the root's fetch, and passes the created issues' ids
+# to Jira's search (reconcileIssues), so a search that lags still shows them; a create whose intent is recorded with no
+# result isn't made again until JST_CREATE_SETTLE seconds (default 600) have passed with its label still unfound.
+rc_lines() { git -C "$ROOT" log -1 --format=%B "refs/jsw/created/$1" 2>/dev/null | grep -E '^(creating|created)='; }
+# rc_add <story> <line> — append one line to the record, pushed leased on the one read; 1 when the push failed.
+rc_add() {
+  local ref="refs/jsw/created/$1" old lines c
+  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 1
+  old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
+  if [ -n "$old" ]; then
+    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 1
+    lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null | grep -E '^(creating|created)=')
+  else lines=""; fi
+  c=$(printf 'jsw created %s\n\n%s\n%s\n' "$1" "$lines" "$2" | git -C "$ROOT" commit-tree "$(git -C "$ROOT" mktree </dev/null)" 2>"$ERRF") \
+    || return 1
+  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>"$ERRF" || return 1
+  git -C "$ROOT" update-ref "$ref" "$c" 2>/dev/null
+}
+rc_settle() { local t; t=$(cfg JST_CREATE_SETTLE || true); case "$t" in ''|*[!0-9]*) t=600 ;; esac; printf '%s' "$t"; }
+
+# rf_create_feature <story> <files> — its refresh feature, created at most once (above). 0 created or found (RF_FK),
+# 1 refused (RF_REASON), 4 can't tell yet (a create recorded, its issue not in Jira's search yet: read again).
+RF_FK=""
+rf_create_feature() {
+  local sk="$1" ckey line since found id
+  RF_FK=""
+  ckey="refresh-$sk-$(mc_tip "$ROOT" "$BASE_BRANCH" | cut -c1-12)"
+  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/jsw/created/$sk:refs/jsw/created/$sk" 2>/dev/null   # none yet: no ref
+  line=$(rc_lines "$sk" | grep "^created=$ckey " | tail -1)
+  if [ -n "$line" ]; then RF_FK=$(printf '%s' "$line" | cut -d' ' -f2); return 0; fi
+  line=$(rc_lines "$sk" | grep "^creating=$ckey " | tail -1)
+  if [ -n "$line" ]; then   # a create that may have happened: its label, and wait while Jira's search may still lag
+    found=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "labels = \"jsw-key-$ckey\" ORDER BY created ASC" --fields key 2>"$ERRF") \
+      || { RF_REASON="Jira can't say whether $ckey was created: $(mc_err)"; return 4; }
+    found=$(printf '%s' "$found" | jq -r '.issues[0].key // empty')
+    since=$(printf '%s' "$line" | cut -d' ' -f2); case "$since" in ''|*[!0-9]*) since=0 ;; esac
+    if [ -z "$found" ] && [ $(( $(mlock_now) - since )) -lt "$(rc_settle)" ]; then
+      RF_REASON="its refresh feature ($ckey) was being created $(( $(mlock_now) - since ))s ago and Jira's search doesn't show it yet: read again"
+      return 4
+    fi
+  fi
+  if [ -z "${found:-}" ]; then
+    rc_add "$sk" "creating=$ckey $(mlock_now)" || { RF_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1; }
+    printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
+      "$BASE_BRANCH" "$sk" "$2" > "$MC_DIR/refresh.desc"
+    found=$(bash "$JIRA_SH" --role assigner issue create --project "$(cfg PROJECT_KEY)" --type Subtask --parent "$sk" \
+              --summary "Refresh: development into the story" --desc-file "$MC_DIR/refresh.desc" --create-key "$ckey" 2>"$ERRF") \
+      || { RF_REASON="its refresh feature couldn't be created: $(mc_err)"; return 1; }
+  fi
+  id=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$found" --fields summary 2>/dev/null | jq -r '.id // empty')
+  rc_add "$sk" "created=$ckey $found ${id:--}" \
+    || printf 'repos: created %s, but the record of it could not be kept (%s): the next read waits for Jira'"'"'s search\n' "$found" "$(mc_err)" >&2
+  RF_FK=$found
+  return 0
 }
 
 # refresh_act <KEY> — one refresh of KEY, from the facts in $MC_DIR (collect's). 0 something written (RF_DID), 10
 # nothing to do, 1 held or refused (RF_REASON), 4 unknown, 75 a push refused (read again). RF_RESULT and RF_OUT.
+# RF_CREATED is set when it created (or found) a refresh feature: the caller ends its step there.
+RF_CREATED=""
 refresh_act() {
-  local key="$1" u state sk sb ckey summary desc fk repo role slug dir b tip par res new label n st rdesc rbase
-  local mnew="" old p1 p2 out rc idx tree m a ptr t changed=""
-  RF_RESULT="" RF_OUT="" RF_REASON="" RF_DID=""
-  u=$(rf_plan "$key"); state=$(printf '%s' "$u" | jq -r '.refresh_do // "unknown"')
+  local key="$1" u state repo role slug dir b tip par new label n st rdesc old p1 p2 out rc idx tree m a ptr t
+  local changed="" names cands pr pa pb
+  RF_RESULT="" RF_OUT="" RF_REASON="" RF_DID="" RF_CREATED=""
+  u=$(rf_plan "$key") || { RF_REASON="decide failed (a bug)"; return 1; }
+  state=$(printf '%s' "$u" | jq -r '.refresh_do // empty')
+  [ -n "$state" ] || { RF_REASON="no refresh plan for $key (a bug)"; return 1; }
   RF_RESULT=$state; RF_REASON=$(printf '%s' "$u" | jq -r '.refresh_why // ""')
   case "$state" in
     unknown) return 4 ;;
@@ -132,35 +212,37 @@ refresh_act() {
       [ -z "$(printf '%s' "$u" | jq -r '.refresh_sensitive // ""')" ] || rf_say "sensitive=$(printf '%s' "$u" | jq -r .refresh_sensitive)"
       return 10 ;;
     refresh-feature)
-      sk=$key
-      summary="Refresh: development into the story"
-      ckey="refresh-$sk-$(mc_tip "$ROOT" "$BASE_BRANCH" | cut -c1-12)"
-      printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
-        "$BASE_BRANCH" "$sk" "$(printf '%s' "$u" | jq -r '.refresh_files | join("; ")')" > "$MC_DIR/refresh.desc"
-      fk=$(bash "$JIRA_SH" --role assigner issue create --project "$(cfg PROJECT_KEY)" --type Subtask --parent "$sk" \
-             --summary "$summary" --desc-file "$MC_DIR/refresh.desc" --create-key "$ckey" 2>"$ERRF") \
-        || { RF_REASON="its refresh feature couldn't be created: $(mc_err)"; return 1; }
-      rf_say "feature=$fk"; RF_DID="refresh-feature $fk"
+      rf_create_feature "$key" "$(printf '%s' "$u" | jq -r '.refresh_files | join("; ")')"; rc=$?
+      [ "$rc" -eq 0 ] || return "$rc"
+      rf_say "feature=$RF_FK"; RF_DID="refresh-feature $RF_FK"; RF_CREATED=$RF_FK
       return 0 ;;
     clean|pointer) ;;
     *) RF_REASON="refresh: no act for $state (a bug)"; return 1 ;;
   esac
-  # The dry run again, members first, before anything is pushed: a conflict found now pushes nothing anywhere.
+  # The dry run again, members first, before anything is pushed: a conflict found now pushes nothing anywhere. Each
+  # member gets exactly the commit its parent's workspace records for it: a branch with nothing of its own moves to it
+  # (no empty merge commit), one with work of its own merges it.
   : > "$MC_DIR/refresh.plan"
   while IFS=$'\t' read -r repo role slug b tip par; do
     [ -n "$repo" ] || continue
     dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
     [ "$role" = member ] || continue
-    par=$(mc_parent_ref "$dir" member "$repo" "$par")
-    git -C "$dir" merge-base --is-ancestor "$par" "$tip" 2>/dev/null && continue    # it has it already
-    new=$(rf_merge "$dir" "$tip" "$par" "$key: refresh from $(printf '%s' "$u" | jq -r '.base // "its parent"')") \
-      || { RF_RESULT=conflict; RF_REASON="refreshing $repo conflicts (it merged clean when read): nothing pushed; read again"; return 1; }
+    pr=$(mc_parent_ref "$dir" member "$repo" "$par") \
+      || { RF_RESULT=unknown; RF_REASON="the root's $par records ${pr:0:12} for $repo, which it doesn't have: read again"; return 4; }
+    if git -C "$dir" merge-base --is-ancestor "$pr" "$tip" 2>/dev/null; then continue; fi   # it has it already
+    if git -C "$dir" merge-base --is-ancestor "$tip" "$pr" 2>/dev/null; then new=$(git -C "$dir" rev-parse "$pr^{commit}") \
+         || { RF_RESULT=unknown; RF_REASON="$repo: ${pr:0:12} can't be read: read again"; return 4; }
+    else
+      new=$(rf_merge "$dir" "$tip" "$pr" "$key: refresh from $(printf '%s' "$u" | jq -r '.base // "its parent"')") \
+        || { RF_RESULT=conflict; RF_REASON="refreshing $repo conflicts (it merged clean when read): nothing pushed; read again"; return 1; }
+    fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$repo" "$slug" "$b" "$tip" "$new" >> "$MC_DIR/refresh.plan"
   done <<EOF
 $(rf_targets "$key")
 EOF
-  # The root: development (or the story's branch) merged in, each member pointer the member's refreshed head, or by
-  # the recipe the side that contains the other.
+  # The root: its parent merged in, each member pointer the member's refreshed head: refreshed now (the plan), or
+  # already by an earlier run whose root push was refused (its branch's tip, a refresh of the two pointers), or by the
+  # recipe the side that contains the other.
   while IFS=$'\t' read -r repo role slug b tip par; do
     [ "$repo" = . ] || continue
     p1=$tip; p2=$(mc_tip "$ROOT" "$par") || { RF_REASON="origin has no $par"; return 1; }
@@ -170,41 +252,61 @@ EOF
       [ "$p1" = "$p2" ] || printf '.\t%s\t%s\t%s\t%s\n' "$slug" "$b" "$p1" "$p2" >> "$MC_DIR/refresh.plan"
       continue
     fi
-    [ -s "$MC_DIR/refresh.plan" ] || ! git -C "$ROOT" merge-base --is-ancestor "$p2" "$p1" || continue
     out=$(git -C "$ROOT" merge-tree --write-tree --name-only --no-messages "$p1" "$p2" 2>/dev/null); rc=$?
     [ "$rc" -le 1 ] || { RF_REASON="git merge-tree failed on the root"; return 1; }
     idx="$MC_DIR/refresh.index"; rm -f "$idx"
     GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$(printf '%s\n' "$out" | head -1)" || { RF_REASON="git read-tree failed"; return 1; }
-    for m in $(printf '%s\n' "$out" | tail -n +2 | awk 'NF') $(cut -f1 "$MC_DIR/refresh.plan"); do
-      case " $changed " in *" $m "*) continue ;; esac; changed="$changed $m"
+    names=$(printf '%s\n' "$out" | tail -n +2 | awk 'NF')
+    [ "$rc" -eq 1 ] || names=""
+    # every member the merge must judge: its conflicted pointers, the members refreshed now, and the members with this
+    # key's branch (one refreshed by an earlier run)
+    cands=$( { printf '%s\n' "$names"; cut -f1 "$MC_DIR/refresh.plan"; rf_targets "$key" | awk -F'\t' '$2 == "member" { print $1 }'; } | awk 'NF && !s[$0]++')
+    for m in $cands; do
       case " $MC_MEMBERS " in *" $m "*) ;; *) RF_RESULT=conflict; RF_REASON="refreshing the root conflicts in $m, which isn't a member pointer: nothing pushed; read again"; return 1 ;; esac
+      pa=$(land_ptr "$p1" "$m"); pb=$(land_ptr "$p2" "$m")
       ptr=$(awk -F'\t' -v r="$m" '$1 == r { print $5 }' "$MC_DIR/refresh.plan")
-      if [ -z "$ptr" ]; then   # not refreshed: a pointer conflict, one side containing the other
-        a=$(land_ptr "$p1" "$m"); b=$(land_ptr "$p2" "$m")
-        [ -n "$a" ] && [ -n "$b" ] || { RF_RESULT=conflict; RF_REASON="refreshing the root conflicts in $m: nothing pushed; read again"; return 1; }
-        if rv_contains "$ROOT/$m" "$b" "$a"; then ptr=$a; elif rv_contains "$ROOT/$m" "$a" "$b"; then ptr=$b
-        else RF_RESULT=conflict; RF_REASON="the root's $m pointers ${a:0:12} and ${b:0:12} contain neither the other: nothing pushed"; return 1; fi
+      if [ -z "$ptr" ] && [ -n "$pa" ] && [ -n "$pb" ]; then
+        t=$(rf_targets "$key" | awk -F'\t' -v r="$m" '$1 == r { print $5 }')
+        # its branch, refreshed already: what the parent records, or a refresh of it (a merge of it, containing ours)
+        if [ -n "$t" ] && { [ "$t" = "$pb" ] || [ "$(git -C "$ROOT/$m" rev-parse -q --verify "$t^2" 2>/dev/null)" = "$pb" ]; } \
+           && rv_contains "$ROOT/$m" "$pa" "$t" && rv_contains "$ROOT/$m" "$pb" "$t"; then ptr=$t; fi
+      fi
+      if [ -z "$ptr" ]; then
+        case "
+$names
+" in *"
+$m
+"*) ;; *) continue ;; esac   # no conflict there, nothing refreshed: git's merge stands
+        [ -n "$pa" ] && [ -n "$pb" ] || { RF_RESULT=conflict; RF_REASON="refreshing the root conflicts in $m: nothing pushed; read again"; return 1; }
+        if rv_contains "$ROOT/$m" "$pb" "$pa"; then ptr=$pa; elif rv_contains "$ROOT/$m" "$pa" "$pb"; then ptr=$pb
+        else RF_RESULT=conflict; RF_REASON="the root's $m pointers ${pa:0:12} and ${pb:0:12} contain neither the other: nothing pushed"; return 1; fi
       fi
       GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$ptr,$m" 2>/dev/null \
         || { RF_RESULT=conflict; RF_REASON="the root conflicts in $m, which isn't a member pointer: nothing pushed; read again"; return 1; }
+      changed="$changed $m"
     done
-    tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree); rm -f "$idx"
+    tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree) || { RF_REASON="git write-tree failed"; return 1; }
+    rm -f "$idx"
+    # the root has its parent and every pointer is already what it would set: nothing to commit (never an empty merge)
+    if git -C "$ROOT" merge-base --is-ancestor "$p2" "$p1" 2>/dev/null && [ "$tree" = "$(git -C "$ROOT" rev-parse "$p1^{tree}")" ]; then continue; fi
     new=$(git -C "$ROOT" commit-tree "$tree" -p "$p1" -p "$p2" -m "$key: refresh from $par") || { RF_REASON="git commit-tree failed"; return 1; }
     printf '.\t%s\t%s\t%s\t%s\n' "$slug" "$b" "$p1" "$new" >> "$MC_DIR/refresh.plan"
   done <<EOF
 $(rf_targets "$key")
 EOF
   [ -s "$MC_DIR/refresh.plan" ] || { RF_RESULT=current; return 10; }
-  # Push, members first (the root names their new heads), each leased on the tip it read.
+  # Push, members first (the root names their new heads), each leased on the tip it read. A refused push stops here:
+  # the repos pushed so far are refreshed, and the next run finishes the rest (the root takes their tips).
   while IFS=$'\t' read -r repo slug b old new; do
     dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
     rf_push "$dir" "$b" "$old" "$new" || return $?
     label=$(if [ "$repo" = . ]; then printf '%s' "${slug##*/}"; else printf '%s' "$repo"; fi)
     rf_say "refreshed=$label ${old:0:12} ${new:0:12}"; RF_DID="${RF_DID:+$RF_DID }$label:${old:0:12}->${new:0:12}"
-    # A jsw/review success on the old head, kept on the new one (the script says why; the read verifies it).
+    # The verdict on the old head, kept on the new one (the script says why; the read verifies it): an approval and
+    # changes requested alike. One GitHub refuses is said, and the refresh reads refused (exit 1): review it again.
     while IFS=$'\t' read -r n st rdesc; do
       [ -n "$n" ] || continue
-      [ "$st" = success ] && rf_keep "$slug" "$label" "$n" "$old" "$new" "$rdesc"
+      case "$st" in success|failure) rf_keep "$slug" "$label" "$n" "$st" "$old" "$new" "$rdesc" || RF_REASON="$RF_KEEP_ERR: review it again" ;; esac
     done <<EOF2
 $(jq -r --arg r "$repo" --arg k "$key" --arg o "$old" --argjson rows "$(printf '%s' "$u" | jq -c '.rows // []')" '
     .repos[] | select(.repo == $r) | .prs[] | select(.key == $k and .state == "OPEN" and (.last_oid == $o or .head_oid == $o))
@@ -214,6 +316,7 @@ $(jq -r --arg r "$repo" --arg k "$key" --arg o "$old" --argjson rows "$(printf '
 EOF2
   done < "$MC_DIR/refresh.plan"
   RF_RESULT=refreshed; RF_DID="refreshed $RF_DID"
+  case "$RF_REASON" in *": review it again") return 1 ;; esac
   return 0
 }
 
