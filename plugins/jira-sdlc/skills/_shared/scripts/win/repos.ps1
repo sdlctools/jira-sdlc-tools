@@ -67,13 +67,13 @@ function Stop-Usage {
     exit 2
 }
 
-$Verbs = 'strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record'
+$Verbs = 'strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh'
 $Verb = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 if (-not $Verb) { Stop-Usage "a verb is required — one of: $Verbs" }
-if ($Verb -notin @('strategy', 'list', 'prs', 'gate', 'conflicts', 'resolutions', 'since', 'land', 'provision', 'sync', 'push', 'open-prs', 'remove-check', 'plan', 'cut', 'next', 'story', 'advance', 'lease', 'record')) { Stop-Usage "unknown verb '$Verb' — one of: $Verbs" }
-# The story machine (next, story, advance, lease, record, and the lander, land: stories-spec.md §13, Q6) is POSIX only
+if ($Verb -notin @('strategy', 'list', 'prs', 'gate', 'conflicts', 'resolutions', 'since', 'land', 'provision', 'sync', 'push', 'open-prs', 'remove-check', 'plan', 'cut', 'next', 'story', 'advance', 'lease', 'record', 'refresh')) { Stop-Usage "unknown verb '$Verb' — one of: $Verbs" }
+# The story machine (next, story, advance, lease, record, refresh, and the lander, land: stories-spec.md §13, Q6) is POSIX only
 # for now: Linux and macOS.
-if ($Verb -in @('next', 'story', 'advance', 'lease', 'record', 'land')) { Stop-Usage "$Verb is POSIX only for now (the story machine, stories-spec.md §13): run posix/repos.sh from bash on Linux or macOS" }
+if ($Verb -in @('next', 'story', 'advance', 'lease', 'record', 'refresh', 'land')) { Stop-Usage "$Verb is POSIX only for now (the story machine, stories-spec.md §13): run posix/repos.sh from bash on Linux or macOS" }
 $OptBranch = ''; $OptState = 'all'; $OptBase = ''; $OptCheck = $false; $OptRole = ''; $OptKey = ''
 $OptAdd = ''; $OptTitle = ''; $OptBody = ''; $OptAgainst = ''; $OptRepo = ''; $OptCommit = ''
 $i = 1
@@ -387,7 +387,8 @@ function Test-ContainsOther {   # one commit contains the other (a fast-forward)
 
 function Test-SensitivePath { param([string]$Path)   # a path a human resolves, grant or not (JSW-33)
     return ($Path -eq 'stack' -or $Path -like '.jst/*' -or $Path -like 'stack.d/*' -or $Path -like '.github/workflows/*' -or
-            $Path -like 'migrations/*' -or $Path -like '*/migrations/*')
+            $Path -like 'migrations/*' -or $Path -like '*/migrations/*' -or
+            $Path -ceq '.gitmodules' -or $Path -clike '*credential*' -or $Path -clike '*.pem')   # JSW-89: the one list (stories-spec.md §8)
 }
 
 function Get-FileMarks { param([string]$Dir, [string]$Mb, [string]$Path)   # 'sensitive', 'recipe <name>' or ''; throws when git fails

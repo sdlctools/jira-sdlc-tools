@@ -185,9 +185,15 @@ same file (a local env may override each, as any plain key):
 | `<JST_QA>` | Story QA: `off` (none), `reported` (runs, shown at Land, a failure doesn't hold), `required` (must pass before Land, or the user's recorded override) | `reported` |
 | `<JST_STORY_QA_ROUNDS>` | failed QA rounds before nothing more is automatic (the story reads `stopped code=qa-rounds`) | `3` |
 | `<JST_CI_REQUIRED>` | the CI every PR into `DEFAULT_BASE_BRANCH` must pass: space-separated `<repo>:<workflow file or name>` items (`.` or a bare workflow is the root's), e.g. `.:validator.yml jira-sdlc-web:ci.yml`. A listed workflow with no run yet is pending; empty is no CI gate | empty |
-| `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch | empty |
+| `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch (the workflow must run on PRs into story branches: a `pull_request` trigger on `feature/**`, the owner's choice) | empty |
 | `<JST_LOCK_TTL>` | seconds after which a story's lock (`refs/jsw/lock/<STORY>` on origin) is stale, taken over and reported | `600` |
 | `<JST_LEASE_TTL>` | seconds after which a run's worktree lease (`repos.sh lease`) is stale | `21600` |
+| `<JST_CREATE_SETTLE>` | seconds a refresh feature's create, recorded by the machine (`refs/jsw/created/<STORY>`) but not yet in Jira's search, holds a second create: after it, with its label still unfound, the create never happened and the next one goes ahead (`stories-spec.md` §10) | `600` |
+
+statuscheck's `ci_required` and `ci_required_features` rows check each listed workflow is one of its repo's (by its
+file under `.github/workflows/`, or its `name:`), read from the checkout: a gate waits for a listed workflow until it
+has run, so a misspelled one would hold every merge (WARN). This repo's own `.jst/jira-sdlc-tools.env` declares its
+lists as an example.
 
 ## Required (in `.jst/jira-sdlc-tools.local.env`)
 

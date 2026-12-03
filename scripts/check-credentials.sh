@@ -125,6 +125,17 @@ is "  jst_cred reads the project's own value" "$(src "$LAB/own" jst_cred JIRA_EX
 is "  gh.sh passes the project's PAT" "$(keep "$(ghwho "$LAB/own")")" own
 has "  credentials row: project .jst/" "$(keep "$(credrow "$LAB/own")")" "| credentials | OK | project .jst/"
 contract_run statuscheck credentials-project scc "$LAB/own"
+# The CI a gate waits for (JSW-89, stories-spec.md §10): each workflow listed in .jst/ is one of its repo's, checked in
+# the checkout (by file or by its name:); empty is no gate (INFO); one not found, or a repo not checked out, WARNs.
+scci() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| ci_required'; return "$rc"; }
+mkdir -p "$LAB/own/.github/workflows"; printf 'name: Validator\non: [pull_request]\n' > "$LAB/own/.github/workflows/validator.yml"
+printf 'JST_CI_REQUIRED=validator.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck ci-required scci "$LAB/own"
+sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"
+printf 'JST_CI_REQUIRED=Validator nosuch.yml\nJST_CI_REQUIRED_FEATURES=validator.yml app:ci.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck ci-required-missing scci "$LAB/own"
+sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"; rm -rf "$LAB/own/.github" "$LAB/own/.jst/jira-sdlc-tools.env.bak"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"

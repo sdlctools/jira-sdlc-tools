@@ -7,7 +7,8 @@
 # every kind of issue, read in full every time (one Jira search, one GraphQL query and one fetch per repo, an Actions
 # read per open head a declared CI gate rules on). Key=value lines, in this order: key, kind (single, feature or story;
 # - when Jira couldn't say), story (a feature's story, else -), branch (- when none), base, state, action, who, code,
-# from, refresh (eager or at-gates), behind (yes or no; - with no branch, and once landing, merged or unknown),
+# from, refresh (eager or at-gates), behind (yes or no: what a refresh would bring in, a member against the commit its
+# parent's workspace records for it, JSW-89; - with no branch, and once landing, merged or unknown),
 # blocked_by (what it waits for, comma-separated, else -: the features it depends on, an issue outside the story it
 # depends on, or the story itself while it has no branch), notice (ready-for-done, else -), reason (one line for a
 # person, never parsed); then every repo of the set as TSV after its header, `repo slug pr state base head review
@@ -68,13 +69,33 @@ who=user
 code=-
 from=-
 refresh=at-gates
-behind=yes
+behind=no
 blocked_by=-
 notice=-
 reason=a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last
 repo	slug	pr	state	base	head	review	ci
 .	acme/parent	4	OPEN	development	8b48c758838e	success	-
 app	acme/app	11	OPEN	development	0123456789ab	success	green
+exit=0
+
+=== single-behind
+key=XX-70
+kind=single
+story=-
+branch=feature/XX-70-behind
+base=development
+state=approved
+action=merge
+who=user
+code=-
+from=-
+refresh=at-gates
+behind=yes
+blocked_by=-
+notice=-
+reason=a jsw/review success covers every head: merge parent#71
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	71	OPEN	development	cd44500f56a8	success	-
 exit=0
 
 === landing
@@ -258,7 +279,7 @@ who=-
 code=-
 from=-
 refresh=at-gates
-behind=yes
+behind=no
 blocked_by=-
 notice=-
 reason=1 of 4 features merged: repos.sh story XX-40 lists them
@@ -284,7 +305,7 @@ blocked_by=-
 notice=-
 reason=QA passed and a jsw/review success covers the story's heads: land it into development (user.sh land)
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	30	OPEN	development	3030303030ab	success	-
+.	acme/parent	30	OPEN	development	3f02a3fba367	success	-
 app	acme/app	20	OPEN	development	abcdef012345	success	green
 exit=0
 

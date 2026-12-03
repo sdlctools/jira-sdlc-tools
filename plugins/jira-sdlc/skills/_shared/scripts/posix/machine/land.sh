@@ -195,8 +195,10 @@ EOF
 # land_shape_json <commit> <base> — land_shape as JSON (collect's facts): {sha, key, moves: {member: sha}, base:
 # [members], want: <base>} (want: what a moved pointer's PR must have merged into, decide's lander_moves_ok: the story's
 # branch when <base> is one, else each member's own base), or nothing when it isn't one.
-land_shape_json() {
-  land_shape "$1" "$2" || return 1
+land_shape_json() {   # 0 a lander commit (its JSON), 1 not one, 2 can't tell (land_shape's unknown: JSW-89)
+  local rc
+  land_shape "$1" "$2"; rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" --arg w "${2:--}" '
     split("\n") | map(select(length > 0) | split("\t"))
     | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]], want: $w}'
@@ -204,12 +206,16 @@ land_shape_json() {
 
 # land_chain_json <commit> <base> — the lander commits from <commit> down its first parents, then the first one that
 # isn't: {chain: [land_shape_json…], covers: <sha>}; nothing when <commit> itself isn't one.
-land_chain_json() {
-  local c="$1" one chain="[]" n=0
-  while [ "$n" -lt 20 ] && one=$(land_shape_json "$c" "$2"); do
+land_chain_json() {   # 0 a chain (its JSON), 1 none, 2 can't tell: a failed read is never "no chain" (JSW-89)
+  local c="$1" one chain="[]" n=0 rc
+  while [ "$n" -lt 20 ]; do
+    one=$(land_shape_json "$c" "$2"); rc=$?
+    [ "$rc" -le 1 ] || return 2
+    [ "$rc" -eq 0 ] || break
     chain=$(printf '%s' "$chain" | jq -c --argjson o "$one" '. + [$o]')
-    c=$(git -C "$ROOT" rev-parse -q --verify "$c^1") || break
     n=$((n + 1))
+    c=$(git -C "$ROOT" rev-parse -q --verify "$c^1" 2>/dev/null)
+    case $? in 0) ;; 1) break ;; *) return 2 ;; esac
   done
   [ "$n" -gt 0 ] || return 1
   jq -nc --argjson ch "$chain" --arg cv "$c" '{chain: $ch, covers: $cv}'
@@ -398,7 +404,7 @@ EOF
 
 # --- the lander ------------------------------------------------------------------------------------------------
 
-L_KEY="" L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON=""
+L_KEY="" L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON="" L_LAST="" L_PRE=""
 
 # land_contains <member> <a> <b> — 0 when <b> contains <a> (read in the member's checkout, fetched once if needed).
 land_contains() {
@@ -545,7 +551,7 @@ Jira: https://$jurl/browse/$key}"
 land_say() {
   printf 'result=%s\nkey=%s\nbranch=%s\ncommit=%s\nmembers=%s\npr=%s\n' "$1" "$L_KEY" "$L_BRANCH" "$L_COMMIT" "${L_MEMBERS:--}" "$L_PR"
   [ -z "$L_RECORD" ] || printf 'record=%s\n' "$L_RECORD"
-  printf 'reason=%s\n' "$L_REASON"
+  printf 'reason=%s%s\n' "${L_PRE:-}" "$L_REASON"
   exit "$2"
 }
 
@@ -556,11 +562,16 @@ land_unit() {
 }
 
 v_land() {
-  local round rc u
+  local round rc u k list
   [ -n "$OPT_CHECK" ] && v_land_check
   mc_requires; mc_scratch
   L_KEY=$OPT_KEY
-  if [ -z "$(s_list | awk -F'\t' 'NR > 1 && $2 == "member"')" ]; then
+  # A single repo: its PR's merge is the landing, so nothing here (a single-repo story's R5 refresh is the user's
+  # Land, user.sh land: stories-spec §11, step 4). A list a failed read emptied is unknown, never "a single repo"
+  # (JSW-104's s_list: error=).
+  list=$(s_list 2>"$ERRF") || {
+    L_REASON="the project's repos can't be read ($(printf '%s\n' "$list" | sed -n 's/^error=//p' | head -1)): read again"; land_say unknown 4; }
+  if [ -z "$(printf '%s\n' "$list" | awk -F'\t' 'NR > 1 && $2 == "member"')" ]; then
     L_REASON="a single repo: its PR's merge is the landing"; land_say nothing 0
   fi
   for round in 1 2 3; do
@@ -571,6 +582,37 @@ v_land() {
     fi
     u=$(land_unit "$OPT_KEY")
     [ "$(printf '%s' "$u" | jq -r .state)" = unknown ] && { L_REASON="$(printf '%s' "$u" | jq -r .reason): read again"; land_say unknown 4; }
+    # A verdict carried over a verified clean refresh, not posted on it yet (a re-post GitHub refused): posted first, then
+    # read again, so the landing PR's head is covered by what is on GitHub (JSW-89).
+    if jq -e '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null)] | length > 0' "$MC_DIR/facts.json" >/dev/null; then
+      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      RF_OUT="" RF_REASON=""
+      for k in $(jq -r '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null) | .key] | unique | .[]' "$MC_DIR/facts.json"); do
+        rf_carry "$k" || { mlock_release; L_REASON="$RF_REASON"; land_say refused 1; }
+      done
+      mlock_release
+      continue
+    fi
+    # R5 (stories-spec §7): a story whose base moved under its open PRs is refreshed before it lands (the rules give it to
+    # the Land: refresh by user), then read again. Every way out says its result: a refused refresh is refused, a
+    # refresh feature created ends the landing (the story waits for it).
+    if [ "$(printf '%s' "$u" | jq -r '"\(.state) \(.action) \(.who)"')" = "refresh refresh user" ]; then
+      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      refresh_act "$OPT_KEY"; rc=$?
+      mlock_release
+      L_LAST=$rc
+      if [ -n "$RF_CREATED" ]; then
+        L_REASON="$OPT_KEY conflicts with $BASE_BRANCH: its refresh feature $RF_CREATED resolves it first (R5), then it lands"; land_say nothing 0
+      fi
+      case "$rc" in
+        0)  L_PRE="refreshed from $BASE_BRANCH first (R5: ${RF_DID#refreshed }); "; continue ;;
+        75) continue ;;
+        4)  if [ -n "$RF_PENDING" ]; then L_REASON="$OPT_KEY waits for its refresh feature before it lands: $RF_REASON"; land_say nothing 0; fi
+            L_REASON="$RF_REASON: read again"; land_say unknown 4 ;;
+        10) L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh says $RF_RESULT: $RF_REASON"; land_say nothing 0 ;;
+        *)  L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh was refused ($RF_RESULT): $RF_REASON"; land_say refused 1 ;;
+      esac
+    fi
     if [ "$(printf '%s' "$u" | jq -r .state)" = landing ]; then
       mlock_take landing || { L_REASON=$MLOCK_ERR; land_say refused 1; }
     fi
@@ -582,4 +624,8 @@ v_land() {
       *)  mlock_release; land_say refused 1 ;;
     esac
   done
+  # three rounds and still not landed: every round's refresh (R5) push was refused, or the story kept moving
+  if [ "${L_LAST:-}" = 75 ]; then L_REASON="the R5 refresh's push was refused $LAND_ROUNDS times (${RF_REASON:-the branch moved}): read again"
+  else L_REASON="${L_REASON:-it moved under every one of $LAND_ROUNDS reads}: read again"; fi
+  land_say refused 1
 }

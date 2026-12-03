@@ -310,6 +310,15 @@ bash scripts/check-contracts.sh [--no-delegate]
 # search or comment list, or the fakes.
 bash scripts/check-machine.sh [--bash32]
 
+# the story machine's failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never
+# writes): each git, GitHub and Jira call of next, story, refresh, land, advance and the refresh-feature create fails
+# in turn, and the command must answer as healthy or unknown (never another verdict), and never leave a world a
+# healthy rerun doesn't reach; with members, the healthy run with git told to hide pointer moves (submodule.<m>.ignore,
+# diff.ignoreSubmodules) must answer and write the same. Minutes per sweep, so not in the default run: CI's machine-sweep job runs each one.
+# Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
+# story-next, story-refresh, land, create).
+bash scripts/check-machine.sh --sweep [<name>…]
+
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),
 # the conversation id on every call and a bound token refused from another

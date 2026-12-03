@@ -24,7 +24,9 @@ on:
   push:
     branches: [development, main]
   pull_request:
-    branches: [development, main]
+    # feature/**: a story's branch, which its features' PRs target (stories-spec §10, D13: jira-sdlc's own repos run
+    # their gates on feature PRs too)
+    branches: [development, main, 'feature/**']
 
 permissions:
   contents: read
@@ -71,12 +73,50 @@ jobs:
   contracts:
     name: Contracts with the jira-sdlc web app
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # JSW-104's failure sweeps (each git call failing in turn) took it past 10 (615 s); JSW-89 adds more
+    # check-contracts.sh runs check-repos, check-credentials and check-machine at
+    # once (its time is check-machine's, the slowest), and two issues took it past
+    # 10 minutes: JSW-104's failure sweeps (each git call failing in turn: 615 s),
+    # and JSW-89's refresh scenarios (10 minutes cancelled it at 94e6e65; measured
+    # 6 min 24 s locally on 20 cores, its three checks at once). The bound leaves
+    # room for a 2-core runner, where the three share two cores.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           # check-repos.sh (run by check-contracts.sh) compares statuscheck's
           # table with the base commit's: it needs origin/development.
           fetch-depth: 0
-      - name: check-contracts.sh (with check-repos.sh and check-credentials.sh)
+      - name: check-contracts.sh (with check-repos.sh, check-credentials.sh and check-machine.sh)
         run: bash scripts/check-contracts.sh
+
+  machine-sweep:
+    # The story machine's failure sweep (JSW-89, the JSW-104 rule): every git,
+    # GitHub and Jira call of a command fails in turn, and the command must
+    # answer unknown (or as healthy), never another verdict, and never write
+    # what a healthy run wouldn't. Minutes per command, so its own job, one
+    # per sweep, in parallel (scripts/check-machine.sh --sweep <name>).
+    # The long ones split by SWEEP_SHARD (every nth call); measured locally with seven sweeps sharing one machine:
+    # land about 23 min, feature-advance 15, the rest 2 to 6.
+    name: Machine failure sweep (${{ matrix.sweep }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sweep: feature-next}
+          - {sweep: feature-refresh}
+          - {sweep: feature-advance, shard: 0/2}
+          - {sweep: feature-advance, shard: 1/2}
+          - {sweep: story-next}
+          - {sweep: story-refresh}
+          - {sweep: land, shard: 0/3}
+          - {sweep: land, shard: 1/3}
+          - {sweep: land, shard: 2/3}
+          - {sweep: create}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-machine.sh --sweep ${{ matrix.sweep }}
+        env:
+          SWEEP_SHARD: ${{ matrix.shard }}
+        run: bash scripts/check-machine.sh --sweep "${{ matrix.sweep }}"

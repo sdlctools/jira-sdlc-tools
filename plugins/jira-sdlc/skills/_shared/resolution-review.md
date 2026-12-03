@@ -63,7 +63,7 @@ All must pass to approve:
    both sides. A migration renumbered onto the base's leaf has its
    dependencies updated, and no two leaves share a number.
 6. **Sensitive paths** (`.jst/`, `stack`, `stack.d/`, `.github/workflows/`,
-   migrations): resolved in a `by=hand` merge, or by the agent only when a
+   migrations, `.gitmodules`, credentials): resolved in a `by=hand` merge, or by the agent only when a
    human chose it. The pause's card says which. A sensitive file the agent
    resolved under a grant alone is a finding.
 

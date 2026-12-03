@@ -302,14 +302,15 @@ both); a list's first rule whose condition holds wins, over the named facts `mac
 |  | 5. `commits-no-pr` | `set.bare` | → `stopped`, `decide` by user, code `commits-no-pr` |
 |  | 6. `merged-ready` | `set.all_merged` and `set.landed` and not `issue.done` | → `merged`, notice `ready-for-done` |
 |  | 7. `merged` | `set.all_merged` and `set.landed` | → `merged` |
-|  | 8. `merged-changes` | `set.any_merged` and `review.any_failure` | → `in-progress`, `execute` by model |
-|  | 9. `merging-red` | `set.any_merged` and `review.all_success` and `ci.red` | → `merging`, `execute` by model |
-|  | 10. `merging` | `set.any_merged` and `review.all_success` | → `merging`, `merge` by user |
-|  | 11. `half-merged-moved` | `set.any_merged` | → `stopped`, `decide` by user, code `half-merged` |
-|  | 12. `changes` | `review.any_failure` | → `in-progress`, `execute` by model |
-|  | 13. `approved-red` | `review.all_success` and `ci.red` | → `in-progress`, `execute` by model |
-|  | 14. `approved` | `review.all_success` | → `approved`, `merge` by user |
-|  | 15. `in-review` | always | → `in-review`, `review` by model |
+|  | 8. `refresh-broke-gates` | `review.kept_broken` | → `stopped`, `decide` by user, code `refresh-broke-gates` |
+|  | 9. `merged-changes` | `set.any_merged` and `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 10. `merging-red` | `set.any_merged` and `review.all_success` and `ci.red` | → `merging`, `execute` by model |
+|  | 11. `merging` | `set.any_merged` and `review.all_success` | → `merging`, `merge` by user |
+|  | 12. `half-merged-moved` | `set.any_merged` | → `stopped`, `decide` by user, code `half-merged` |
+|  | 13. `changes` | `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 14. `approved-red` | `review.all_success` and `ci.red` | → `in-progress`, `execute` by model |
+|  | 15. `approved` | `review.all_success` | → `approved`, `merge` by user |
+|  | 16. `in-review` | always | → `in-review`, `review` by model |
 | `top` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
 |  | 2. `stop` | `stops` is `stopped` | as `stops`, `decide` by user |
 |  | 3. `l1-stopped` | `l1` is `stopped` | as `l1` |
@@ -364,16 +365,61 @@ ______________________________________________________________________
 
 | # | When | Direction | Enforced by |
 | -- | -- | -- | -- |
-| R1 | before a feature is cut | story ← development, then cut from it | `cut` runs it; a conflict creates the refresh feature and the cut proceeds from the current story branch |
-| R2 | right after a feature lands: every other open feature (eager policy) | feature ← story | `advance`; a feature a run is working in waits for its lease to end |
-| R3 | when an executor starts or resumes on a feature | feature ← story | the executor's first step calls `refresh` |
-| R4 | before story QA | story ← development, then the story worktree moved to it | cutting the story worktree runs it |
-| R5 | before the story lands | story ← development if it moved since QA | `land`; what happens to QA is the project setting `JST_STORY_QA_ON_REFRESH` (§10) |
-| R6 | any time, by hand | by where it runs | `repos.sh refresh`; `./stack update` calls it |
+| R1 | before a feature is cut | story ← development, then cut from it | `advance`, before its cut (layer 2's `r1-before-cut`); a conflict creates the refresh feature and the cut proceeds from the current story branch |
+| R2 | right after a feature lands: every other open feature (eager policy) | feature ← story | `advance` (layer 2's `eager-refresh`); a feature a run is working in waits for its lease to end (`r2-leased`) |
+| R3 | when an executor starts or resumes on a feature | feature ← story | the executor's first step calls `repos.sh refresh --at R3`; a single issue or a story is skipped (`r3-at-gates`) |
+| R4 | before story QA | story ← development, then the story worktree moved to it | `advance` (layer 2's `refresh`), before it cuts the story worktree |
+| R5 | before the story lands | story ← development if it moved since QA | `land` (layer 2's `r5-before-land`, once the story's own PRs are open: `refresh` by user, the Land's, never `advance`'s); what happens to QA is the project setting `JST_STORY_QA_ON_REFRESH` (§10, step 3d) |
+| R6 | any time, by hand | by where it runs | `repos.sh refresh [<KEY>]` (the key of the branch it runs on by default) |
 
 - **Never** in a worktree a run holds, and **never** automatically on every push to `development`.
 - A verified clean refresh **keeps** a review approval (`jsw/review` is re-posted on the new head by the script, which
-  states why in its description); a resolved conflict needs the resolution review.
+  states why in its description: `… · kept over a clean refresh of <sha12>`); a resolved conflict needs the
+  resolution review. A kept approval holds only while the refresh verifies, on every read: the head's first parent is
+  the commit it names, its second is on the parent branch, its tree is git's merge of the two (a member pointer the
+  commit that contains both sides, or the member's own verified refresh of them), and CI isn't red on it; else
+  `stopped code=refresh-broke-gates` (layer 1).
+- **The plumbing:** the dry run is `git merge-tree` in each repo (a member against the commit its parent's workspace
+  records, so a member's tip that hasn't landed yet never comes in), the merge a `git commit-tree` of that tree pushed
+  with a lease on the tip it read: no worktree and no checkout, so it runs from any checkout. A worktree on the branch
+  catches up with `git merge --ff-only` (the executor's step 2).
+
+What one refresh does is `machine/rules/refresh.json`'s, over the same named facts as layer 1 (generated here as §6's;
+never edit between the markers):
+
+<!-- machine-table: refresh states -->
+
+| State | Means | Next action, by whom | Exit |
+| -- | -- | -- | -- |
+| `current` | nothing to bring in: it has its parent's commits, or it merged, or it has no branch |  | 0 |
+| `clean` | merges clean: merged in plumbing and pushed, members first; a `jsw/review` success on the old head kept on the new one | `push` by script | 0 |
+| `pointer` | only member pointers conflict, one side containing the other or the member's own refresh clean: each set to the commit that contains both, pushed | `push` by script | 0 |
+| `conflict` | a real conflict: nothing pushed in any repo; the branch reads `conflict` (layer 1), its files listed and sensitive paths flagged | `resolve` by model (or the user) | 0 |
+| `refresh-feature` | the story conflicts with development: a refresh feature "Refresh: development into the story" is created (once, keyed) and cut from the story's branch; nothing pushed | `create` by script | 0 |
+| `waits` | the story's refresh feature is open: development comes in through it, nothing pushed |  | 0 |
+| `held` | a run holds its worktree's lease: never refreshed under it (refreshed once the lease ends) |  | 1 |
+| `skipped` | asked at R3 for a single issue or a story: those are refreshed at gates |  | 0 |
+| `unknown` | Jira or GitHub couldn't answer completely: nothing written | `retry` | 4 |
+
+<!-- /machine-table -->
+
+<!-- machine-table: refresh rules -->
+
+| List | Rule | When | Then |
+| -- | -- | -- | -- |
+| `refresh` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
+|  | 2. `merged` | `set.all_merged` | → `current` |
+|  | 3. `no-branch` | not `set.has_branch` | → `current` |
+|  | 4. `r3-at-gates` | `refresh.at_r3` and not `key.feature` | → `skipped` |
+|  | 5. `held` | `refresh.held` | → `held` |
+|  | 6. `current` | not `refresh.due` | → `current` |
+|  | 7. `story-waits` | `key.story` and `refresh.feature_open` | → `waits` |
+|  | 8. `story-conflict` | `key.story` and `refresh.conflict` | → `refresh-feature`, `create` by script |
+|  | 9. `conflict` | `refresh.conflict` | → `conflict`, `resolve` by model |
+|  | 10. `pointer` | `refresh.pointer` | → `pointer`, `push` by script |
+|  | 11. `clean` | always | → `clean`, `push` by script |
+
+<!-- /machine-table -->
 
 ```mermaid
 sequenceDiagram
@@ -468,7 +514,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 | `blocked` | a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists |  | 3 |
 | `planned` | the Story and its features exist in Jira, no story branch | `cut` by script | 0 |
 | `collecting` | features still open (including refresh and fixes features) |  | 0 |
-| `refresh` | every feature merged, `development` not yet in | `refresh` by script | 0 |
+| `refresh` | every feature merged, `development` not yet in | `refresh` by user, `refresh` by script | 0 |
 | `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
 | `failed` | a QA round failed | `confirm-fixes` by user (or an away box) | 0 |
 | `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
@@ -488,10 +534,12 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 6. `waits` | `deps.waiting` | → `blocked` |
 |  | 7. `ready` | `l1` is `ready` | as `l1` |
 |  | 8. `lifecycle` | always | as `l1` |
-| `feature-answer` (each of features) | 1. `eager-refresh` | (`feature` is `in-review` or `feature` is `approved`) and `branch.behind` | as `feature`, `refresh` by script |
-|  | 2. `blocked` | `feature` is `blocked` and not `deps.outside` and `story.branch` | as `feature` |
-|  | 3. `ready` | `feature` is `ready` | as `feature` |
-|  | 4. `as-read` | always | as `feature` |
+| `feature-answer` (each of features) | 1. `r2-leased` | (`feature` is `in-progress` or `feature` is `in-review` or `feature` is `approved`) and `branch.behind` and `branch.leased` | as `feature` |
+|  | 2. `eager-refresh` | (`feature` is `in-progress` or `feature` is `in-review` or `feature` is `approved`) and `branch.behind` | as `feature`, `refresh` by script |
+|  | 3. `blocked` | `feature` is `blocked` and not `deps.outside` and `story.branch` | as `feature` |
+|  | 4. `r1-before-cut` | `feature` is `ready` and `story.behind` and not `story.refreshing` | as `feature`, `refresh` by script |
+|  | 5. `ready` | `feature` is `ready` | as `feature` |
+|  | 6. `as-read` | always | as `feature` |
 | `l2` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
 |  | 2. `feature-unknown` | `features.any_unknown` | → `unknown`, `retry` |
 |  | 3. `own-unknown` | `own` is `unknown` | as `own` |
@@ -501,17 +549,18 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 7. `done-not-merged` | `issue.done` and `own.none_merged` and `own.none_open` | → `stopped`, code `done-not-merged` |
 |  | 8. `no-features` | `features.none` | → `collecting` |
 |  | 9. `collecting` | not `features.all_merged` | → `collecting` |
-|  | 10. `refresh` | `story.behind` | → `refresh`, `refresh` by script |
-|  | 11. `qa-invalid` | `qa.any_invalid` | → `stopped`, `decide` by user, code `record-invalid` |
-|  | 12. `qa-off` | `qa.off` | as `own` |
-|  | 13. `qa-passed` | `qa.all_passed` | as `own` |
-|  | 14. `qa-incomplete` | `qa.any_incomplete` | → `stopped`, `decide` by user, code `qa-incomplete` |
-|  | 15. `qa-reported` | `qa.any_failed` and `qa.reported` | as `own` |
-|  | 16. `qa-rounds` | `qa.any_failed` and `qa.rounds_spent` | → `stopped`, `decide` by user, code `qa-rounds` |
-|  | 17. `qa-failed` | `qa.any_failed` | → `failed`, `confirm-fixes` by user |
-|  | 18. `own-prs-open` | `own.has_prs` | as `own` |
-|  | 19. `qa` | `story.worktree` | → `qa`, `qa` by model |
-|  | 20. `qa-cut` | always | → `qa`, `cut` by script |
+|  | 10. `r5-before-land` | `story.behind` and `own.has_prs` | → `refresh`, `refresh` by user |
+|  | 11. `refresh` | `story.behind` | → `refresh`, `refresh` by script |
+|  | 12. `qa-invalid` | `qa.any_invalid` | → `stopped`, `decide` by user, code `record-invalid` |
+|  | 13. `qa-off` | `qa.off` | as `own` |
+|  | 14. `qa-passed` | `qa.all_passed` | as `own` |
+|  | 15. `qa-incomplete` | `qa.any_incomplete` | → `stopped`, `decide` by user, code `qa-incomplete` |
+|  | 16. `qa-reported` | `qa.any_failed` and `qa.reported` | as `own` |
+|  | 17. `qa-rounds` | `qa.any_failed` and `qa.rounds_spent` | → `stopped`, `decide` by user, code `qa-rounds` |
+|  | 18. `qa-failed` | `qa.any_failed` | → `failed`, `confirm-fixes` by user |
+|  | 19. `own-prs-open` | `own.has_prs` | as `own` |
+|  | 20. `qa` | `story.worktree` | → `qa`, `qa` by model |
+|  | 21. `qa-cut` | always | → `qa`, `cut` by script |
 | `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own` acts `execute` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
 |  | 2. `approved` | `l2` passed to `own` and `own` is `approved` | as `l2` |
 |  | 3. `as-l2` | always | as `l2` |
@@ -610,6 +659,23 @@ ______________________________________________________________________
   `unknown` and is read again, never acted on. The lock's release records each status posted (commit, context, id,
   `createdAt`) so the next process can compare. Jira's search is eventually consistent too: after its own Jira write,
   the next search passes the written issues' ids in `reconcileIssues` (measured: Jira accepts it).
+
+- **The machine's own records on origin**, beside the commit statuses: none is bound to a commit, so each is a ref on
+  the root's origin (a commit of the empty tree whose message holds its lines), written under the story's lock with
+  a lease on the one read, and brought by collect's one fetch of the root:
+
+  | Ref | Holds | Read by |
+  | -- | -- | -- |
+  | `refs/jsw/lock/<STORY>`, `refs/jsw/lock/landing` | the lock: its holder and since when (§12) | every writer |
+  | `refs/jsw/posted/<STORY>` | each status this machine posted (`posted=<sha> <context> <id> <createdAt>`) | collect: a read that doesn't show it yet is `unknown` |
+  | `refs/jsw/created/<STORY>` | each refresh feature it creates (§8): `creating=<create-key> <epoch>` pushed **before** the Jira create, `created=<create-key> <KEY> <id> <epoch>` after it | collect (the ids, for `reconcileIssues`) and the next create |
+
+  `refs/jsw/created` is a write-ahead note about an issue that may not exist yet, found by story, so a re-run never
+  makes a second refresh feature whatever Jira's search shows: a create recorded with no result, or whose issue the
+  search doesn't show yet, holds every later create for that story until `JST_CREATE_SETTLE` seconds (default 600)
+  have passed with its label still unfound; then it never happened, and the next create goes ahead. A pending create
+  holds only the create: the step's other actions (the cuts) go on (a story's conflict never blocks new cuts). Like
+  the lock and the ledger, it is trusted as git's credential is (whoever can push to origin), never a verdict.
 
 - **CI** is read through the Actions API (`/actions/runs?head_sha=…`), with the token's existing "Actions" permission
   (a fine-grained token has no "Checks" permission); one read per head a gate is about to rule on.
@@ -719,8 +785,10 @@ sequenceDiagram
   it works across stations. A stale lock expires after a stated time and is reported.
 - **A worktree lease**: a run writes one at start and clears it at end; the app and `advance` honour it; a lost run's
   lease is cleared by the app's liveness sweep or by age.
-- **Every Jira create carries a key** (the plan's hash and ordinal; the QA round), looked up before creating, so a
-  re-run never makes a second story, feature or fixes feature.
+- **Every Jira create carries a key** (the plan's hash and ordinal; the QA round; a refresh feature's story and
+  `development`'s tip), looked up before creating, so a re-run never makes a second story, feature, fixes feature or
+  refresh feature; the refresh feature's create is also recorded by the machine itself (`refs/jsw/created`, §10), so
+  the look-up never depends on Jira's search being current.
 - **Failures:** a rejected push means "read again"; an `unknown` read stops every write on that story; a partial read
   is `unknown`: a Jira search without a final `isLast: true` page (a short page is not the end), a comment list whose
   `total` exceeds what came back, a GraphQL answer with `errors` (HTTP 200 with partial data; the script parses

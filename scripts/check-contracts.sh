@@ -347,7 +347,7 @@ for c in $(cases machine-rules); do
         [inputs] | .[] | extra("declaration"; .), (.states[] | extra("state"; .)), (.actions[] | extra("action"; .)),
           (.lists[] | extra("list"; .), (.rules[] | extra("rule"; .), (.when | conds | extra("condition"; .)))),
           (.annotations[] | extra("annotation"; .), (.when | conds | extra("condition"; .)))' "$RULES"/*.json | sort -u | paste -sd';' -) ;;
-    layer*-facts)
+    *-facts)
       f="$RULES/${c%-facts}.json"
       [ -f "$f" ] || { no "contract machine-rules/$c: no $f"; continue; }
       read_=$(jq -r 'def facts: if type == "string" then . elif type == "object" then ((.all // .any // [.not // empty])[] | facts) else empty end;
@@ -361,10 +361,16 @@ for c in $(cases machine-rules); do
 done
 
 # --- the checks that build repos.sh's and statuscheck's fixtures ---------------------------
+# The three run at once (JSW-89: the contracts job's time is the slowest of them, check-machine's, not their sum): each in
+# its own scratch lab, each case's line appended to CONTRACT_LOG in one short write.
 if [ -n "$DELEGATE" ]; then
   for s in check-repos check-credentials check-machine; do
+    ( bash "$ROOT/scripts/$s.sh" > "$LAB/$s.out" 2>&1; echo "$?" > "$LAB/$s.rc" ) &
+  done
+  wait
+  for s in check-repos check-credentials check-machine; do
     echo "3. (via scripts/$s.sh)"
-    if bash "$ROOT/scripts/$s.sh" > "$LAB/$s.out" 2>&1; then ok "scripts/$s.sh passes"
+    if [ "$(cat "$LAB/$s.rc" 2>/dev/null)" = 0 ]; then ok "scripts/$s.sh passes"
     else no "scripts/$s.sh fails:"; grep -E '^  FAIL|^[^ ]' "$LAB/$s.out" | tail -40 | sed 's/^/      /'; fi
   done
 fi

@@ -37,6 +37,26 @@ import urllib.parse
 STATE = os.environ.get("FAKE_STATE", "")
 
 
+def api_fault(what):
+    """The failure sweep (JSW-89, beside JSW-104's FAKE_GIT_NTH): FAKE_API_NTH=<n> makes the nth call to GitHub or Jira
+    fail as a server error would, counted in $FAKE_GIT_DIR/api-n (each call traced to api-trace, and api-failed written
+    when one was failed). 0 counts and fails none."""
+    nth, d = os.environ.get("FAKE_API_NTH"), os.environ.get("FAKE_GIT_DIR")
+    if not nth or not d:
+        return False
+    path = os.path.join(d, "api-n")
+    n = (int(open(path).read() or 0) if os.path.exists(path) else 0) + 1
+    with open(path, "w") as f:
+        f.write(str(n))
+    with open(os.path.join(d, "api-trace"), "a") as f:
+        f.write(f"{n} {what}\n")
+    if str(n) != nth:
+        return False
+    with open(os.path.join(d, "api-failed"), "w") as f:
+        f.write(f"{n} {what}\n")
+    return True
+
+
 def load(name, default):
     path = os.path.join(STATE, name)
     if not os.path.exists(path):
@@ -127,6 +147,9 @@ def gh_graphql(query):
 
 
 def gh_main(args):
+    if api_fault("gh " + " ".join(args)[:200]):
+        print("gh: HTTP 502: Bad Gateway (injected)", file=sys.stderr)
+        return 1
     if os.environ.get("GH_TOKEN", "") != "fake-token":
         print("fake gh: GH_TOKEN is not the project's PAT", file=sys.stderr)
         return 4
@@ -299,6 +322,8 @@ def curl_main(args):
         sys.stdout.write(str(code))
         return 0
 
+    if api_fault(f"jira {method} {url.partition('/rest/api/3')[2][:150]}"):
+        return say(503, {"errorMessages": ["fake Jira: unavailable (injected)"]})
     if 'user = "' not in cfg:
         return say(401, {"message": "fake curl: no credential on stdin"})
     path, _, q = url.partition("/rest/api/3")[2].partition("?")
