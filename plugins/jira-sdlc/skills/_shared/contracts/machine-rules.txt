@@ -4,18 +4,20 @@
 # source: skills/_shared/scripts/posix/machine/facts.jq
 # source: skills/_shared/scripts/posix/machine/rules/layer1.json
 # source: skills/_shared/scripts/posix/machine/rules/layer2.json
-# parser: none (Settle, jira-sdlc-machines, reads the declarations: its engine, generators and simulator; the app's machine, JSW-92, will)
+# parser: none (nothing reads it yet: Settle, jira-sdlc-machines, still runs its own copies of the spike's rules; backlog item 192 points it at these files, and the app's machine, JSW-92, will read them too)
 # checked-by: scripts/check-contracts.sh
 # what: the story machine as a declaration (JSW-103, idea 24, stories-spec.md §5): machine/rules/layer1.json and
 # layer2.json are ordered rule lists over named facts, evaluated by machine/eval.jq over machine/facts.jq's facts.
-# Case `format`: the keys each part of a declaration may have, one part per line (`<part>: <keys>`): what eval.jq
-# reads. A condition is true, false, a fact's name, or an object with one of all, any, not (Kleene, over conditions)
-# or layer with is (another list's outcome is that state) or via (its rule passed to that list). Cases `layer1-facts`
-# and `layer2-facts`: every named fact the declaration's conditions read, `<name><TAB><what it means>`. A fact is
-# true, false or null (unknown: the read it depends on was incomplete; never false for that reason). `repo.*` facts
-# are each repo's (the stops list, `each: repos`), `deps.*`, `branch.behind` and layer 2's `story.branch` also each
-# feature's (`each: features`). A rule that reads a fact null reads `unknown` (it might have held); the `unknown`
-# rules (`read.complete` false) come first, as today's precedence.
+# Written for the readers to come (Settle's engine, generators and simulator; the app's machine): today only the
+# plugin's own scripts read these files. Case `format`: the keys each part of a declaration may have, one part per
+# line (`<part>: <keys>`): what eval.jq reads. A condition is true, false, a fact's name, or an object with one of
+# all, any, not (Kleene, over conditions) or layer with is (another list's outcome is that state), action (its action
+# is that one) or via (its rule passed to that list). Cases `layer1-facts` and `layer2-facts`: every named fact the
+# declaration's conditions read, `<name><TAB><what it means>`. A fact is true, false or null (unknown: the read it
+# depends on was incomplete; never false for that reason), and once its scope's `read.complete` is true it is never
+# null (check-machine.sh 2c): the `unknown` rules (`read.complete` false) come first, as today's precedence, so no
+# rule past them reads unknown. `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`,
+# `branch.behind` and layer 2's `story.branch` also each feature's (`each: features`).
 
 === format
 declaration: id about version states actions lists annotations result
@@ -23,7 +25,7 @@ state: id parent entry exit exit_code means
 action: id owner policy
 list: id about each combine rules
 rule: id when target use action who code from reason append notice
-condition: all any not layer is via
+condition: all any not layer is action via
 annotation: id when unless_state append
 
 === layer1-facts

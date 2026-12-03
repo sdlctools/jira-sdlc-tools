@@ -27,15 +27,17 @@ table() {
            elif has("any") then "(" + ([.any[] | c] | join(" or ")) + ")"
            elif has("not") then "not \(.not | c)"
            elif has("is") then "\(.layer | code) is \(.is | code)"
+           elif has("action") then "\(.layer | code) acts \(.action | code)"
            else "\(.layer | code) passed to \(.via | code)" end;
     . as $d
     | if $what == "states" then
-        "| State | Means | Next action | Who | Exit |", "| -- | -- | -- | -- | -- |",
+        "| State | Means | Next action, by whom | Exit |", "| -- | -- | -- | -- |",
+        # each (action, who) pair once, in rule order: no action reads as another one, by whom
         ($d.states[] | .id as $s
-         | [$d.lists[].rules[] | select(.target == $s)] as $by
-         | ([$by[] | .action // "-"] | unique | map(select(. != "-"))) as $a
-         | ([$by[] | .who // "-"] | unique | map(select(. != "-"))) as $w
-         | "| \($s | code) | \(.means) | \(if ($a | length) > 0 then ($a | map(code) | join(", ")) else "" end) | \($w | join(", ")) | \(.exit_code) |")
+         | ([$d.lists[].rules[] | select(.target == $s and (.action // "-") != "-")
+             | "\(.action | code)" + (if (.who // "-") != "-" then " by \(.who)" else "" end)]
+            | reduce .[] as $p ([]; if any(.[]; . == $p) then . else . + [$p] end)) as $acts
+         | "| \($s | code) | \(.means) | \($acts | join(", ")) | \(.exit_code) |")
       else
         "| List | Rule | When | Then |", "| -- | -- | -- | -- |",
         ($d.lists[] as $l | $l.rules | to_entries[] | .key as $i | .value

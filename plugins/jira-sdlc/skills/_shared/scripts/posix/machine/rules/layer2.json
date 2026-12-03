@@ -63,7 +63,7 @@
       {"id": "qa-cut",           "target": "qa",         "when": true, "action": "cut", "who": "script", "reason": "qa_cut"}
     ]},
     {"id": "story", "about": "the composition: layer 2 until the gate, then the story's own branch by layer 1, said as a story's", "rules": [
-      {"id": "review-whole", "use": "l2", "when": {"all": [{"layer": "l2", "via": "own"}, {"layer": "own", "is": "in-progress"}, "own.none_merged", "own.none_open"]}, "action": "review", "who": "model", "reason": "review_whole"},
+      {"id": "review-whole", "use": "l2", "when": {"all": [{"layer": "l2", "via": "own"}, {"layer": "own", "is": "in-progress"}, {"layer": "own", "action": "execute"}, "own.none_merged", "own.none_open"]}, "action": "review", "who": "model", "reason": "review_whole"},
       {"id": "approved",     "use": "l2", "when": {"all": [{"layer": "l2", "via": "own"}, {"layer": "own", "is": "approved"}]}, "reason": "approved_story"},
       {"id": "as-l2",        "use": "l2", "when": true}
     ]}

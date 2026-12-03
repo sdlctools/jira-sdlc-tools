@@ -13,7 +13,7 @@
 #               override it). reason and append name a text of the scope (append adds to the outcome's reason).
 #               code and from: a literal, or "$name" (a param of the scope) or "$list.field" (another list's).
 #   condition   true | false | "<fact>" | {all: [c…]} | {any: [c…]} | {not: c} | {layer: <list>, is: <state>}
-#               | {layer: <list>, via: <list>}
+#               | {layer: <list>, action: <action>} | {layer: <list>, via: <list>}
 #   annotation  {id, when, unless_state, append}: appended to the result's reason when it holds.
 #
 # Three-valued (Kleene): a fact is true, false or null (unknown: the read it depends on was incomplete). all, any and
@@ -42,6 +42,7 @@ def cond($c; $facts; $layers):
     | if $l == null then false
       elif $l.state == "unknown" and $l.unknown_rule != null then (if $c.is == "unknown" then true else null end)
       elif ($c | has("is")) then $l.state == $c.is
+      elif ($c | has("action")) then $l.action == $c.action
       else $l.via == $c.via end
   else error("bad condition: \($c)") end;
 

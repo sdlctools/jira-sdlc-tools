@@ -227,8 +227,9 @@ flowchart TB
   true, false, or unknown when the read was incomplete), `machine/rules/layer1.json` and `layer2.json` are ordered
   rule lists over them (States, Rules, Actions; §6's and §9's tables are generated from them), `machine/eval.jq` is
   the generic evaluator (the first rule whose condition holds wins; a condition still unknown reads `unknown`) and
-  `machine/answer.jq` composes the layers and shapes the answer. A new rule is a line in a list, not code; the app's
-  machine reads the same rules (JSW-92). The format and the facts' names: `contracts/machine-rules.txt`.
+  `machine/answer.jq` composes the layers and shapes the answer. A new rule is a line in a list, not code. The app's
+  machine (JSW-92) and Settle (backlog item 192) are to read the same rules; today only the plugin does. The format
+  and the facts' names: `contracts/machine-rules.txt`.
 - **Why two layers:** one branched machine is easy to get wrong; two machines would carry the same rules twice
   (today's `plan` and `gate` are effectively two machines over the same branches and already disagree).
 - **Single issues move onto layer 1 in this build** (Q2): the reviewer and the landing queue are one track for every
@@ -268,18 +269,18 @@ both); a list's first rule whose condition holds wins, over the named facts `mac
 
 <!-- machine-table: layer1 states -->
 
-| State | Means | Next action | Who | Exit |
-| -- | -- | -- | -- | -- |
-| `ready` | nothing in its way, no branch yet | `cut` | script | 0 |
-| `in-progress` | a branch, no PR; or changes requested; or CI red on an approval | `execute` | model | 0 |
-| `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` | model | 0 |
-| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` | user | 0 |
-| `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute`, `merge` | model, user | 0 |
-| `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` | script | 0 |
-| `merged` | the PR merged **and** its merge commit reachable from the base's current tip; "ready for Done" notice |  |  | 0 |
-| `conflict` | a refresh found a real conflict; remembers the state it came from (`from=`) | `resolve` | model | 0 |
-| `stopped` | a case no rule covers; `code=` says which | `decide` | user | 5 |
-| `unknown` | Jira or GitHub couldn't answer completely: retry; never read as "none"; no writes | `retry` |  | 4 |
+| State | Means | Next action, by whom | Exit |
+| -- | -- | -- | -- |
+| `ready` | nothing in its way, no branch yet | `cut` by script | 0 |
+| `in-progress` | a branch, no PR; or changes requested; or CI red on an approval | `execute` by model | 0 |
+| `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` by model | 0 |
+| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` by user | 0 |
+| `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute` by model, `merge` by user | 0 |
+| `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` by script | 0 |
+| `merged` | the PR merged **and** its merge commit reachable from the base's current tip; "ready for Done" notice |  | 0 |
+| `conflict` | a refresh found a real conflict; remembers the state it came from (`from=`) | `resolve` by model | 0 |
+| `stopped` | a case no rule covers; `code=` says which | `decide` by user | 5 |
+| `unknown` | Jira or GitHub couldn't answer completely: retry; never read as "none"; no writes | `retry` | 4 |
 
 <!-- /machine-table -->
 
@@ -462,16 +463,16 @@ from the features, QA record and findings), review the whole, approved, Land, la
 
 <!-- machine-table: layer2 states -->
 
-| State | Means | Next action | Who | Exit |
-| -- | -- | -- | -- | -- |
-| `blocked` | a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists |  |  | 3 |
-| `planned` | the Story and its features exist in Jira, no story branch | `cut` | script | 0 |
-| `collecting` | features still open (including refresh and fixes features) |  |  | 0 |
-| `refresh` | every feature merged, `development` not yet in | `refresh` | script | 0 |
-| `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `cut`, `qa` | model, script | 0 |
-| `failed` | a QA round failed | `confirm-fixes` | user | 0 |
-| `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` | user | 5 |
-| `unknown` | Jira or GitHub couldn't answer completely, for the story or a feature | `retry` |  | 4 |
+| State | Means | Next action, by whom | Exit |
+| -- | -- | -- | -- |
+| `blocked` | a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists |  | 3 |
+| `planned` | the Story and its features exist in Jira, no story branch | `cut` by script | 0 |
+| `collecting` | features still open (including refresh and fixes features) |  | 0 |
+| `refresh` | every feature merged, `development` not yet in | `refresh` by script | 0 |
+| `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
+| `failed` | a QA round failed | `confirm-fixes` by user | 0 |
+| `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
+| `unknown` | Jira or GitHub couldn't answer completely, for the story or a feature | `retry` | 4 |
 
 <!-- /machine-table -->
 
@@ -511,7 +512,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 18. `own-prs-open` | `own.has_prs` | as `own` |
 |  | 19. `qa` | `story.worktree` | → `qa`, `qa` by model |
 |  | 20. `qa-cut` | always | → `qa`, `cut` by script |
-| `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
+| `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own` acts `execute` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
 |  | 2. `approved` | `l2` passed to `own` and `own` is `approved` | as `l2` |
 |  | 3. `as-l2` | always | as `l2` |
 

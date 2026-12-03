@@ -183,8 +183,6 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
   | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED")
       | {l: rlabel(.r), m: ((if $kind == "refresh" then .branch.vs_dev else .branch.merge end) // {})}
       | select(.m.result == "conflict") | "\(.l): \(.m.files)"]) as $conflicts
-  | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED")
-      | ((if $kind == "refresh" then .branch.vs_dev else .branch.merge end) // {}) | .result // ""] | any(. == "error")) as $merge_error
   | ([$open[] | review_of(.r; .eff)]) as $rv
   | ([$open[] | .eff | select(.head_oid != .last_oid or (stale(.) != null))] | length == 0) as $review_read
   | ([$open[] | select((.eff.ci // "") | startswith("unknown"))] | length == 0) as $ci_read
@@ -215,7 +213,9 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         "review.any_failure": known($READ and $review_read; ($rv | index("failure")) != null),
         "review.all_success": known($READ and $review_read; ($rv | all(. == "success"))),
         "ci.red":             known($READ and $ci_read; ($red | length) > 0),
-        "conflict.any":       known($READ and ($merge_error | not); ($conflicts | length) > 0)
+        # a failed dry-run merge isn't a conflict: against the base it is an incomplete read (vunknown, the gate); a
+        # refresh feature's against development (vs_dev) is no read the gate waits for, and decides nothing (JSW-103)
+        "conflict.any":       known($READ; ($conflicts | length) > 0)
       },
       params: {
         branch: $branch,
