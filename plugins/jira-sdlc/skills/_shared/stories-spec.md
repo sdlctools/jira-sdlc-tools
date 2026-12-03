@@ -274,11 +274,11 @@ both); a list's first rule whose condition holds wins, over the named facts `mac
 | `ready` | nothing in its way, no branch yet | `cut` by script | 0 |
 | `in-progress` | a branch, no PR; or changes requested; or CI red on an approval | `execute` by model | 0 |
 | `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` by model | 0 |
-| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` by user | 0 |
-| `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute` by model, `merge` by user | 0 |
+| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` by user (or a grant) | 0 |
+| `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute` by model, `merge` by user (or a grant) | 0 |
 | `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` by script | 0 |
 | `merged` | the PR merged **and** its merge commit reachable from the base's current tip; "ready for Done" notice |  | 0 |
-| `conflict` | a refresh found a real conflict; remembers the state it came from (`from=`) | `resolve` by model | 0 |
+| `conflict` | a refresh found a real conflict; remembers the state it came from (`from=`) | `resolve` by model (or the user) | 0 |
 | `stopped` | a case no rule covers; `code=` says which | `decide` by user | 5 |
 | `unknown` | Jira or GitHub couldn't answer completely: retry; never read as "none"; no writes | `retry` | 4 |
 
@@ -470,7 +470,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 | `collecting` | features still open (including refresh and fixes features) |  | 0 |
 | `refresh` | every feature merged, `development` not yet in | `refresh` by script | 0 |
 | `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
-| `failed` | a QA round failed | `confirm-fixes` by user | 0 |
+| `failed` | a QA round failed | `confirm-fixes` by user (or an away box) | 0 |
 | `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
 | `unknown` | Jira or GitHub couldn't answer completely, for the story or a feature | `retry` | 4 |
 

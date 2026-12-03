@@ -35,7 +35,8 @@ table() {
         # each (action, who) pair once, in rule order: no action reads as another one, by whom
         ($d.states[] | .id as $s
          | ([$d.lists[].rules[] | select(.target == $s and (.action // "-") != "-")
-             | "\(.action | code)" + (if (.who // "-") != "-" then " by \(.who)" else "" end)]
+             | .action as $a | ([$d.actions[] | select(.id == $a) | .also // empty] | first) as $also
+            | "\(.action | code)" + (if (.who // "-") != "-" then " by \(.who)" else "" end) + (if $also then " (\($also))" else "" end)]
             | reduce .[] as $p ([]; if any(.[]; . == $p) then . else . + [$p] end)) as $acts
          | "| \($s | code) | \(.means) | \($acts | join(", ")) | \(.exit_code) |")
       else

@@ -17,7 +17,7 @@
     {"id": "cut",           "owner": "plugin", "policy": "script, idempotent (repos.sh advance): the story's branch, or its QA worktree"},
     {"id": "refresh",       "owner": "plugin", "policy": "script (repos.sh advance): the story from development (R4); a feature from its story's branch"},
     {"id": "qa",            "owner": "app",    "policy": "start the QA runs once per round"},
-    {"id": "confirm-fixes", "owner": "app",    "policy": "the user's (or an away box): a card, once per round"},
+    {"id": "confirm-fixes", "owner": "app",    "policy": "the user's (or an away box): a card, once per round", "also": "or an away box"},
     {"id": "review",        "owner": "app",    "policy": "start the reviewer run once per head"},
     {"id": "decide",        "owner": "app",    "policy": "the user's: a card, once per code"},
     {"id": "retry",         "owner": "plugin", "policy": "read again; never writes"},

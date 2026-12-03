@@ -19,9 +19,9 @@
     {"id": "cut",      "owner": "plugin", "policy": "script, idempotent (repos.sh advance)"},
     {"id": "execute",  "owner": "app",    "policy": "start the executor run once per head"},
     {"id": "review",   "owner": "app",    "policy": "start the reviewer run once per head"},
-    {"id": "merge",    "owner": "app",    "policy": "the user's (or a grant's): notify once per head; never automatic"},
+    {"id": "merge",    "owner": "app",    "policy": "the user's (or a grant's): notify once per head; never automatic", "also": "or a grant"},
     {"id": "land",     "owner": "plugin", "policy": "script, idempotent (repos.sh land KEY)"},
-    {"id": "resolve",  "owner": "app",    "policy": "start the resolver once per conflict"},
+    {"id": "resolve",  "owner": "app",    "policy": "start the resolver once per conflict", "also": "or the user"},
     {"id": "decide",   "owner": "app",    "policy": "the user's: a card, once per code"},
     {"id": "retry",    "owner": "plugin", "policy": "read again; never writes"},
     {"id": "-",        "owner": "-",      "policy": "nothing to do"}

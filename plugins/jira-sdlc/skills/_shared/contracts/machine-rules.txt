@@ -10,19 +10,20 @@
 # layer2.json are ordered rule lists over named facts, evaluated by machine/eval.jq over machine/facts.jq's facts.
 # Written for the readers to come (Settle's engine, generators and simulator; the app's machine): today only the
 # plugin's own scripts read these files. Case `format`: the keys each part of a declaration may have, one part per
-# line (`<part>: <keys>`): what eval.jq reads. A condition is true, false, a fact's name, or an object with one of
-# all, any, not (Kleene, over conditions) or layer with is (another list's outcome is that state), action (its action
-# is that one) or via (its rule passed to that list). Cases `layer1-facts` and `layer2-facts`: every named fact the
-# declaration's conditions read, `<name><TAB><what it means>`. A fact is true, false or null (unknown: the read it
-# depends on was incomplete; never false for that reason), and once its scope's `read.complete` is true it is never
-# null (check-machine.sh 2c): the `unknown` rules (`read.complete` false) come first, as today's precedence, so no
-# rule past them reads unknown. `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`,
-# `branch.behind` and layer 2's `story.branch` also each feature's (`each: features`).
+# line (`<part>: <keys>`): what eval.jq reads (an action's `also`, who else may take it, only the spec's tables do). A
+# condition is true, false, a fact's name, or an object with one of all, any, not (Kleene, over conditions) or layer
+# with is (another list's outcome is that state), action (its action is that one) or via (its rule passed to that
+# list). Cases `layer1-facts` and `layer2-facts`: every named fact the declaration's conditions read,
+# `<name><TAB><what it means>`. A fact is true, false or null (unknown: the read it depends on was incomplete; never
+# false for that reason), and once its scope's `read.complete` is true it is never null (check-machine.sh 2c): the
+# `unknown` rules (`read.complete` false) come first, as today's precedence, so no rule past them reads unknown.
+# `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`, `branch.behind` and layer 2's
+# `story.branch` also each feature's (`each: features`).
 
 === format
 declaration: id about version states actions lists annotations result
 state: id parent entry exit exit_code means
-action: id owner policy
+action: id owner policy also
 list: id about each combine rules
 rule: id when target use action who code from reason append notice
 condition: all any not layer is action via
