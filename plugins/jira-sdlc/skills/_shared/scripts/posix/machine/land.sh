@@ -81,6 +81,8 @@ land_shape() {
     *) LS_ERR="it has $LS_PARENTS parents"; return 1 ;;
   esac
   # Nothing but member pointers differs from what it is built on (its parent, or its parents' merge).
+  # Both diffs pass --ignore-submodules=none: git diff honours submodule.<name>.ignore and diff.ignoreSubmodules, and
+  # with `all` drops a pointer's move from its output, which would pass an unchecked move as a lander's (JSW-104).
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     meta=${line%%	*}; path=${line#*	}
@@ -89,7 +91,7 @@ land_shape() {
     esac
     LS_ERR="it changes $path, which isn't a member pointer"; return 1
   done <<EOF
-$(git -C "$ROOT" diff --raw --no-abbrev --no-renames "$ref" "$c" 2>/dev/null)
+$(git -C "$ROOT" diff --raw --no-abbrev --no-renames --ignore-submodules=none "$ref" "$c" 2>/dev/null)
 EOF
   # The pointers it moves against its first parent: each forward (the new commit contains the old one).
   while IFS= read -r line; do
@@ -108,7 +110,7 @@ EOF
     LS_MOVES="${LS_MOVES}$path	$b	$via
 "
   done <<EOF
-$(git -C "$ROOT" diff --raw --no-abbrev --no-renames "$p1" "$c" 2>/dev/null)
+$(git -C "$ROOT" diff --raw --no-abbrev --no-renames --ignore-submodules=none "$p1" "$c" 2>/dev/null)
 EOF
   [ -n "$LS_MOVES" ] || [ "$LS_PARENTS" = 2 ] || { LS_ERR="it moves no member pointer"; return 1; }
   # Merging the base in, the lander keeps, per pointer, the commit that contains both sides: no pointer may stay

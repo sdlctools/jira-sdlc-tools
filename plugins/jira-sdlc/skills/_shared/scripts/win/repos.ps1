@@ -338,10 +338,10 @@ function Test-MergeTreeOk {   # git has merge-tree --write-tree (2.38)
     return ($maj -gt 2 -or ($maj -eq 2 -and $min -ge 38))
 }
 
-function Get-GitlinksMoved {   # @{path = sha} per member pointer <To> changed since <From>
+function Get-GitlinksMoved {   # @{path = sha} per member pointer <To> changed since <From>, whatever the ignore options say (JSW-104)
     param([string]$Dir, [string]$From, [string]$To)
     $moved = [ordered]@{}
-    foreach ($l in @(& git -C $Dir diff --raw --no-abbrev --no-renames $From $To 2>$null)) {
+    foreach ($l in @(& git -C $Dir diff --raw --no-abbrev --no-renames --ignore-submodules=none $From $To 2>$null)) {
         $parts = ([string]$l) -split "`t", 2
         if ($parts.Count -lt 2) { continue }
         $m = $parts[0] -split ' '

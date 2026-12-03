@@ -527,9 +527,10 @@ merge_tree_ok() {   # git has merge-tree --write-tree (2.38)
   [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 38 ]; }
 }
 
-# gitlinks_moved <dir> <from> <to> — "path\tsha" per member pointer <to> changed since <from>.
+# gitlinks_moved <dir> <from> <to> — "path\tsha" per member pointer <to> changed since <from>. Every one, whatever
+# submodule.<name>.ignore or diff.ignoreSubmodules say: with `all`, git diff drops a pointer's move (JSW-104).
 gitlinks_moved() {
-  git -C "$1" diff --raw --no-abbrev --no-renames "$2" "$3" 2>/dev/null \
+  git -C "$1" diff --raw --no-abbrev --no-renames --ignore-submodules=none "$2" "$3" 2>/dev/null \
     | awk -F'\t' '{ split($1, m, " "); if (m[1] == ":160000" || m[2] == "160000") print $2 "\t" m[4] }'
 }
 
