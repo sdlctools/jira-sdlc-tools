@@ -539,6 +539,48 @@ if ($WtRoot) {
     }
 }
 
+# --- the CI a gate waits for (stories-spec.md §10, D13) -------------------------
+# Twin of statuscheck.sh's block: JST_CI_REQUIRED and JST_CI_REQUIRED_FEATURES,
+# `<repo>:<workflow>` items (a bare one the root's), each a workflow of that
+# repo's checkout here (a file under .github/workflows/, or a workflow's name:).
+function Test-CiWorkflow { param([string]$Dir, [string]$Wf)
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $Dir '.github/workflows') $Wf) -PathType Leaf) { return $true }
+    $wfDir = Join-Path $Dir '.github/workflows'
+    if (-not (Test-Path -LiteralPath $wfDir)) { return $false }
+    $pat = '^name:\s*[''"]?' + [regex]::Escape($Wf) + '[''"]?\s*$'
+    foreach ($f in @(Get-ChildItem -LiteralPath $wfDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.ya?ml$' })) {
+        if (Select-String -LiteralPath $f.FullName -Pattern $pat -CaseSensitive -Quiet) { return $true }
+    }
+    return $false }
+if ($WtRoot) {
+    foreach ($ciKey in @('JST_CI_REQUIRED', 'JST_CI_REQUIRED_FEATURES')) {
+        $ciRow = $ciKey.Substring(4).ToLower()
+        $ciList = (@(([string](Get-Cfg $ciKey)) -split '\s+' | Where-Object { $_ }) -join ' ')
+        if (-not $ciList) {
+            if ($ciKey -eq 'JST_CI_REQUIRED') {
+                $ciBase = if ($BaseBranch) { $BaseBranch } else { 'the base' }
+                Add-Row $ciRow INFO "none: no CI gate on PRs into $ciBase"
+            } else { Add-Row $ciRow INFO "none: no CI gate on feature PRs into a story's branch" }
+            continue
+        }
+        $ciBad = ''; $ciSkip = ''
+        foreach ($ciItem in ($ciList -split ' ')) {
+            if ($ciItem.Contains(':')) { $ciRepo = $ciItem.Substring(0, $ciItem.IndexOf(':')); $ciWf = $ciItem.Substring($ciItem.IndexOf(':') + 1) }
+            else { $ciRepo = '.'; $ciWf = $ciItem }
+            $ciDir = if ($ciRepo -eq '.') { $WtRoot } else { Join-Path $WtRoot $ciRepo }
+            if (-not (Test-Path -LiteralPath (Join-Path $ciDir '.git'))) { $ciSkip += " $ciItem"; continue }
+            if (-not (Test-CiWorkflow $ciDir $ciWf)) { $ciBad += " $ciItem" }
+        }
+        if ($ciBad) {
+            Add-Row $ciRow WARN "no such workflow:$ciBad (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass"
+        } elseif ($ciSkip) {
+            Add-Row $ciRow WARN "$ciList — not checked out here, so unchecked:$ciSkip"
+        } else {
+            Add-Row $ciRow OK $ciList
+        }
+    }
+}
+
 # --- the current branch's PR(s) ------------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

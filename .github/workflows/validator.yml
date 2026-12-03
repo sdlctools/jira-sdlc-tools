@@ -24,7 +24,9 @@ on:
   push:
     branches: [development, main]
   pull_request:
-    branches: [development, main]
+    # feature/**: a story's branch, which its features' PRs target (stories-spec §10, D13: jira-sdlc's own repos run
+    # their gates on feature PRs too)
+    branches: [development, main, 'feature/**']
 
 permissions:
   contents: read

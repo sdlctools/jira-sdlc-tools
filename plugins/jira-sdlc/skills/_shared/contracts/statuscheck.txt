@@ -11,7 +11,11 @@
 # team file (JSW-71), no credentials) names the
 # profile as `profile '<name>'` or by its file. Safe to run from the app only from JST-331 on (plugin f8f30ed): before
 # it, every run logged gh out and in with the project's PAT. The cases keep the title, the header, the credentials
-# row and its remedy: the other rows depend on the machine (Jira and GitHub are unreachable in the check).
+# row and its remedy: the other rows depend on the machine (Jira and GitHub are unreachable in the check). The `ci-*`
+# cases keep the CI gate's two rows instead (JSW-89, stories-spec.md §10, D13): `ci_required` (JST_CI_REQUIRED, every
+# PR into the base) and `ci_required_features` (JST_CI_REQUIRED_FEATURES, every feature PR into a story's branch), each
+# OK naming its workflows, INFO when none is declared (no gate), WARN when one isn't a workflow of its repo's checkout
+# (by file under .github/workflows/, or its name:) or its repo isn't checked out here; never FAIL.
 
 === credentials-project
 ## jira-sdlc statuscheck — no issue key
@@ -72,4 +76,20 @@ exit=1
 |---|---|---|
 | credentials | FAIL | the committed team file .jst/jira-sdlc-tools.env sets credential key(s) (GITHUB_PAT_TOKEN) — refused: that file is shared and must hold no secret |
 - `credentials`: delete them from .jst/jira-sdlc-tools.env, put the credentials in .jst/jira-sdlc-tools.local.env or a credential profile (JST_CREDENTIALS), and rotate any token that was committed — see skills/_shared/project-config.md § Credentials, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== ci-required
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| ci_required | OK | validator.yml |
+| ci_required_features | INFO | none: no CI gate on feature PRs into a story's branch |
+exit=1
+
+=== ci-required-missing
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| ci_required | WARN | no such workflow: nosuch.yml (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass |
+| ci_required_features | WARN | validator.yml app:ci.yml — not checked out here, so unchecked: app:ci.yml |
 exit=1
