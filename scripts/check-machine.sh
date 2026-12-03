@@ -963,6 +963,46 @@ git --git-dir "$R/parent.git" update-ref "refs/heads/$SB" "$STORY_TIP"
 RB=$(relander "$SB" "XX-40: land app" app ours)
 is "  …a merge titled like the lander's keeping app's old pointer: foreign-commit" "$(nx XX-40 code)" foreign-commit
 
+# --- JSW-104: a pointer move git is told to hide ----------------------------------------------------------------------
+# git diff honours submodule.<name>.ignore (the root's config, or its .gitmodules) and diff.ignoreSubmodules: with
+# `all`, a gitlink's change drops out of its output. land --check reads the pointers a commit moves through it, so a
+# project setting either must not turn a hand-made `<KEY>: land` commit into a lander commit (JSW-102's invariant).
+# ignoring <how> <cmd…> — <cmd> with the root's git told to hide the members' pointer moves: `module`
+# submodule.<m>.ignore=all in .git/config, `gitmodules` the same in .gitmodules, `diff` diff.ignoreSubmodules=all.
+ignoring() { local how="$1" m rc; shift
+  for m in app server; do case "$how" in
+    module)     git -C "$MAIN" config "submodule.$m.ignore" all ;;
+    gitmodules) git -C "$MAIN" config -f "$MAIN/.gitmodules" "submodule.$m.ignore" all ;;
+    diff)       git -C "$MAIN" config diff.ignoreSubmodules all ;;
+  esac; done
+  "$@"; rc=$?
+  for m in app server; do git -C "$MAIN" config --unset "submodule.$m.ignore" 2>/dev/null; done
+  git -C "$MAIN" config --unset diff.ignoreSubmodules 2>/dev/null; git -C "$MAIN" checkout -q -- .gitmodules
+  return "$rc"; }
+HIDES="module gitmodules diff"
+echo "JSW-104: land --check with git told to hide member pointer moves ($HIDES)"
+# A hand-made two-parent `<KEY>: land` commit (the re-land's shape: the base merged in) that moves app to a commit
+# pushed straight onto app's base, naming a PR that merged as another commit. The pointer moved is all it changes.
+use wi; git -C "$MAIN" fetch -q origin; DEV=$(tip parent development); DEVAPP=$(git -C "$MAIN" ls-tree "$DEV" app | awk '{ print $3 }')
+D54=$(push_change app development direct4.txt g)   # contains DEV's app pointer: a forward move, on app's base
+W1=$(wicommit "$DEV" "$DEVAPP" "plain work, no lander's")
+H54=$(wicommit "$W1" "$D54" "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${DEVAPP:0:12}" "${D54:0:12}")" "$DEV")
+WANT="check=not-lander: app ${D54:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
+is "JSW-104: a hand-made two-parent land commit moving a pointer no PR merged as: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H54" | tail -1)" "$WANT"
+for how in $HIDES; do
+  is "  …$how hiding the move: still not a lander commit, never lander" "$(ignoring "$how" rpo "$MAIN" land --check --commit "$H54" | tail -1)" "$WANT"
+done
+# The same settings change no genuine lander commit's reading: one parent (XX-50's, wi), two members (XX-9's, wl), the
+# base merged in (XX-11's re-land, wl; XX-9's, wr). The whole answer, each read with the option and without.
+same_reading() { # same_reading <label> <commit> — land --check reads <commit> lander, and the same with each option
+  local plain; plain=$(rpo "$MAIN" land --check --commit "$2")
+  is "  …$1, read plainly: lander" "$(printf '%s\n' "$plain" | tail -1 | cut -d: -f1)" "check=lander"
+  for how in $HIDES; do is "  …$1, $how on: the same reading" "$(ignoring "$how" rpo "$MAIN" land --check --commit "$2")" "$plain"; done; }
+same_reading "XX-50's lander commit (one parent)" "$L50"
+use wl; same_reading "XX-9's lander commit (two members)" "$LC"; same_reading "XX-11's re-land (two parents)" "$R11"
+use wr; same_reading "XX-9's re-land keeping the containing pointer (two parents)" "$(tip parent feature/XX-9-mine)"
+
 use ws
 
 # jira.sh: the paged reads and the keyed create.

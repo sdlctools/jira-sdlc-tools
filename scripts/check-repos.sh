@@ -966,6 +966,15 @@ for port in sh ${PORTS:+ps}; do
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
   is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
+  # JSW-104: git diff hides a pointer's move when told to (submodule.<name>.ignore, in the config or .gitmodules, or
+  # diff.ignoreSubmodules): the pointer both sides moved is still read, and still a gitlink, never a real conflict.
+  for how in config:submodule.app.ignore .gitmodules:submodule.app.ignore config:diff.ignoreSubmodules; do
+    cf="$WL/.gitmodules"; [ "${how%%:*}" = config ] && cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
+    git config -f "$cf" "${how#*:}" all
+    is "conflicts: …with ${how#*:}=all in the ${how%%:*}, still gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+      "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
+    git config -f "$cf" --unset "${how#*:}"; git -C "$WL" checkout -q -- .gitmodules
+  done
   is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"
   is "gate: …on a root PR whose member merged, the lander's: it moves the pointer to the merge commit, which contains both$sfx" \
