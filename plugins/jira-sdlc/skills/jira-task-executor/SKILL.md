@@ -270,7 +270,8 @@ context.
     step 1a provisioned (`git -C <member> …`): `git fetch origin`, then
     `git merge --ff-only origin/<branch>`. Not a fast-forward (commits of
     yours not pushed yet) → `git merge origin/<branch> --no-edit`; a conflict
-    there → stop and ask.
+    there → stop and ask. A branch never pushed (no `origin/<branch>`: the
+    no-assigner recipe doesn't push) has nothing to catch up with: skip it.
 
     One abort is **not** a conflict and is safe to clear yourself: git refuses
     to overwrite *untracked* files, so the first merge after this project

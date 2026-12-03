@@ -18,9 +18,9 @@ steps; until then they keep the commands below.
 into it, members first, in plumbing (a member from the commit its parent's workspace records for it), and pushes it,
 keeping an approval on the new head; a real conflict pushes nothing anywhere. `advance` runs it before a feature is
 cut (R1: the story from development), on a feature behind its story's branch once no run holds its worktree (R2),
-before the story's QA (R4) and before it lands (R5; `repos.sh land` too); the executor's step 2 runs it at R3; by hand
-it is R6. A story that conflicts with development gets a **refresh feature** ("Refresh: development into the story",
-created once by the script), resolved in the executor's resolve mode (`resolve-conflicts.md`) and merged like any
+before the story's QA (R4); `repos.sh land` runs it before the story lands (R5); the executor's step 2 runs it at R3;
+by hand it is R6. A story that conflicts with development gets a **refresh feature** ("Refresh: development into the story",
+created once by the script, which records it in `refs/jsw/created/<STORY>`), resolved in the executor's resolve mode (`resolve-conflicts.md`) and merged like any
 feature: it holds the story's QA and Land, never new cuts.
 `contracts/repos-next.txt` and `repos-story.txt` are their formats; `machine/` under the scripts holds them.
 

@@ -46,7 +46,8 @@ files. For it, read R1 to R7 with these changes:
 - **R1**: the work is `repos.sh conflicts --branch <its branch> --against <DEFAULT_BASE_BRANCH>`'s
   rows against `<DEFAULT_BASE_BRANCH>`, not the base's; `phase=` doesn't apply.
 - **R3**: merge what development's *workspace* records, never a member's own
-  tip: each member with a conflict row,
+  tip, into every member whose branch lacks it (a conflict row or not: the
+  root's pointer needs a commit that contains both sides),
   `git -C <member> merge --no-ff --no-commit "$(git rev-parse origin/<DEFAULT_BASE_BRANCH>:<member>)"`;
   the root, `git merge --no-ff --no-commit origin/<DEFAULT_BASE_BRANCH>`, each
   member pointer then set to that member's merge commit (R4's `gitlink` recipe).
