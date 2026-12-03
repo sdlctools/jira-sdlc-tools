@@ -1865,7 +1865,7 @@
   {
    "name": "refresh: an incomplete read refreshes nothing",
    "base": "single",
-   "patch": "(R(\".\") | .ok, .reason) = (false, \"fetch failed: boom\")",
+   "patch": "(R(\".\") | .ok) = false | (R(\".\") | .reason) = \"fetch failed: boom\"",
    "expect": {
     "refresh_do": "unknown",
     "refresh_act": "retry",
@@ -2045,6 +2045,17 @@
    "expect": {
     "state": "collecting",
     "action": "-"
+   }
+  },
+  {
+   "name": "R5: a single repo — the story's PR open, development moved: next names what acts there (repos.sh refresh; land has nothing to land)",
+   "base": "story",
+   "patch": ".repos |= map(select(.role == \"root\")) | pr(\".\"; 12; \"MERGED\"; \"feature/XX-41-f\"; \"feature/XX-40-the-story\"; \"XX-41\") | pr(\".\"; 13; \"MERGED\"; \"feature/XX-42-f\"; \"feature/XX-40-the-story\"; \"XX-42\") | pr(\".\"; 14; \"MERGED\"; \"feature/XX-43-f\"; \"feature/XX-40-the-story\"; \"XX-43\") | pr(\".\"; 21; \"OPEN\"; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\") | (R(\".\") | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh",
+    "who": "user",
+    "reason": "the story's PR is open and development moved: refresh it before its merge (R5): repos.sh refresh XX-40"
    }
   }
  ],

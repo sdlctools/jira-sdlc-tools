@@ -56,6 +56,8 @@ def review_of($r; $p):   # contract: record-review (contracts/record-review.txt)
   if $p.lander != null and $p.head_review != null then record_of($r; $p.head_review)
   elif $p.lander != null and ($p.lander_ok | not) then "invalid"
   elif $p.lander != null and $p.lander.base then "success"
+  # a verdict carried over a verified clean refresh, not re-posted on it yet: the verdict it carries (collect, JSW-89)
+  elif $p.review == null and $p.carry != null then record_of($r; $p.carry)
   elif $p.review == null then "none"
   else record_of($r; $p.review) end;
 def qa_of($r):
@@ -81,6 +83,7 @@ def machine_context:
      SB: ($ROOT.story_branch // null),
      MEMBERS: ([$F.repos[] | select(.role == "member")] | length > 0),
      UNKNOWN: (if $F.jira.ok | not then $F.jira.reason
+               elif ($F.local.ok // true) | not then $F.local.reason
                elif ($F.story != null and ($F.comments.ok | not)) then $F.comments.reason
                else ([$F.repos[] | select(.ok | not) | .reason] | first) end)};
 
@@ -126,6 +129,7 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
             | "\(prlabel($r; $p)): the jsw/review status posted at \(.created) isn't visible yet (GitHub answered an older one): read again"]
          + [.merged[] | select(.reach == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against origin/\(.base): read again"]
          + [.merged[] | select(.landed == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the workspace's pointer: read again"]
+         + [.merged[] | select(.staged == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the landing branch's pointer: read again"]
          + [.open[] | select((.ci // "") | startswith("unknown")) | "CI: \(.ci | sub("^unknown "; ""))"]
          + [.open[] | select((.kept // {}).ok == null and .kept != null) | "\(prlabel($r; .)): the refresh its approval was kept over can't be checked: read again"]
          + (if .branch.merge.result == "error" then ["\(rlabel($r)): \(.branch.merge.files)"] else [] end)) | first;
@@ -223,7 +227,8 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
   | ([$live[] | .res.result // ""] | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length > 0) as $is_behind
   # An approval the script kept over a clean refresh (collect's kept: that refresh verified on this read) holds only
   # while the refresh verifies and CI isn't red on it (stories-spec §7): else refresh-broke-gates.
-  | ([$open[] | . as $v | .eff | select(.kept != null and review_of($v.r; .) == "success")
+  | ([$open[] | . as $v | .eff | (if .kept == null and .carry != null then . + {kept: {of: (.carry.of | .[0:12]), ok: true, why: ""}} else . end)
+      | select(.kept != null and review_of($v.r; .) == "success")
       | select((.kept.ok == false) or .ci == "red")
       | {l: prlabel($v.r; .), of: .kept.of, why: (if .kept.ok == false then .kept.why else "CI is red on it" end)}]) as $broken
   | {
@@ -384,7 +389,10 @@ def story_named($F; $C; $S; $si; $features; $own):
         no_features: "no features yet",
         collecting: "\($m) of \($n) features merged: repos.sh story \($S) lists them",
         refresh: "every feature merged; \($F.config.base) moved since: refresh the story from it before QA (R4)",
-        refresh_r5: "the story's PRs are open and \($F.config.base) moved: its Land refreshes it first (R5: repos.sh land \($S))",
+        # what acts at R5: the Land (repos.sh land) with members; in a single repo, whose landing is the story PR's merge
+        # (repos.sh land has nothing to land there), the refresh by hand, before that merge
+        refresh_r5: (if $C.MEMBERS then "the story's PRs are open and \($F.config.base) moved: its Land refreshes it first (R5: repos.sh land \($S))"
+                     else "the story's PR is open and \($F.config.base) moved: refresh it before its merge (R5): repos.sh refresh \($S)" end),
         qa_invalid: "the jsw/qa status on \($SB) isn't one this machine posted",
         qa_incomplete: "QA round \($round) couldn't run every plan: decide",
         qa_rounds: "QA failed \($round) rounds (JST_STORY_QA_ROUNDS=\($F.config.rounds)): decide",

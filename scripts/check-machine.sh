@@ -33,6 +33,10 @@ P="$ROOT/plugins/jira-sdlc/skills/_shared/scripts/posix"
 FAKES="$ROOT/scripts/lib/machine_fakes.py"
 FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
+# --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
+# feature-advance, story-next, story-refresh, land, create). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# runs every nth call only (the long sweeps are split across jobs).
+SWEEP=""; SWEEP_ONLY=""; [ "${1:-}" = --sweep ] && { SWEEP=1; shift; SWEEP_ONLY="$*"; }
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
@@ -43,6 +47,14 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1"; diff <(printf '%s\n' "$3"
 LAB=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$LAB"' EXIT
 
+export HOME="$LAB/home"; mkdir -p "$HOME"
+export XDG_CONFIG_HOME="$LAB/xdg" XDG_CACHE_HOME="$LAB/cache"
+mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
+export GIT_CONFIG_NOSYSTEM=1
+# Fixed dates: every commit (a lander's included) is the same from run to run, so a contract case can show one.
+export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:00:00Z"
+
+if [ -z "$SWEEP" ]; then   # sections 1 and 2 (not with --sweep)
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
 MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
@@ -64,12 +76,6 @@ if [ -n "$BASH32" ]; then
   else no "--bash32 needs docker"; fi
 fi
 
-export HOME="$LAB/home"; mkdir -p "$HOME"
-export XDG_CONFIG_HOME="$LAB/xdg" XDG_CACHE_HOME="$LAB/cache"
-mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
-export GIT_CONFIG_NOSYSTEM=1
-# Fixed dates: every commit (a lander's included) is the same from run to run, so a contract case can show one.
-export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:00:00Z"
 
 # --- 2. decide, on its fixtures --------------------------------------------------------------------------------
 echo "2. decide: the fixtures (scripts/fixtures/machine/decide.json)"
@@ -87,9 +93,12 @@ while [ "$i" -lt "$n" ]; do
   printf '%s' "$c" | jq -c '{at: (.at // ""), expect}' > "$LAB/expect-$i.json"
   want=$(printf '%s' "$c" | jq -c .expect)
   # Each expected field, read where the case says: the issue's answer, or (at:) a feature's in the story read.
+  # one answer to compare: a patch that yields several documents (or none) is a broken case, never a pass
+  [ "$(printf '%s\n' "$got" | grep -c .)" = 1 ] || { no "$name — its patch makes $(printf '%s\n' "$got" | grep -c .) answers, not one"; continue; }
   diffs=$(jq -rn --argjson g "$got" --argjson w "$want" --arg at "$(printf '%s' "$c" | jq -r '.at // ""')" '
     (if $at == "" then $g elif $at == "story" then $g.story_read else ($g.story_read.features[] | select(.key == $at)) end) as $x
-    | $w | to_entries[] | select(($x[.key] | tostring) != (.value | tostring)) | "\(.key): want \(.value), got \($x[.key])"')
+    | $w | to_entries[] | select(($x[.key] | tostring) != (.value | tostring)) | "\(.key): want \(.value), got \($x[.key])"') \
+    || { no "$name — its answer can't be compared (jq failed)"; continue; }
   [ -z "$diffs" ] && ok "$name" || no "$name — $(printf '%s' "$diffs" | paste -sd';' -)"
 done
 # Invariant 10: nothing moves an issue to Done — no answer to any fixture has a Done action.
@@ -185,13 +194,27 @@ stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
 [ -z "$stale" ] || no "order_free names pairs that aren't adjacent rules: $(printf '%s' "$stale" | paste -sd' ' -)"
 [ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture's expect, $free order-free (decide.json order_free)"
 
+fi   # sections 1 and 2
+
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
 printf '#!/bin/sh\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
 printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$FAKES" > "$BIN/curl"
-# git, logging each fetch (the reads a story costs), then the real one.
+# git, logging each fetch (the reads a story costs), then the real one. A read that fails must never read as an answer
+# (JSW-104), so calls can be made to fail as git does (128, a fatal line): FAKE_GIT_FAIL, a glob over " <args> ", fails
+# those it matches; FAKE_GIT_NTH=<n> fails the nth call, counted in $FAKE_GIT_DIR/n (each call traced to
+# $FAKE_GIT_DIR/trace, and $FAKE_GIT_DIR/failed written when one was failed).
 REALGIT=$(command -v git)
-printf '#!/bin/sh\ncase " $* " in *" fetch "*) [ -n "${FAKE_STATE:-}" ] && echo "git fetch $*" >> "$FAKE_STATE/calls.log" ;; esac\nexec %s "$@"\n' "$REALGIT" > "$BIN/git"
+cat > "$BIN/git" <<GIT
+#!/bin/sh
+case " \$* " in *" fetch "*) [ -n "\${FAKE_STATE:-}" ] && echo "git fetch \$*" >> "\$FAKE_STATE/calls.log" ;; esac
+[ -n "\${FAKE_GIT_FAIL:-}" ] && case " \$* " in \$FAKE_GIT_FAIL) echo "fatal: injected" >&2; exit 128 ;; esac
+if [ -n "\${FAKE_GIT_NTH:-}" ] && [ "\$1" != --git-dir ]; then   # not the fakes' own reads of "GitHub"'s repos
+  n=\$(( \$(cat "\$FAKE_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAKE_GIT_DIR/n"; echo "\$n \$*" >> "\$FAKE_GIT_DIR/trace"
+  [ "\$n" = "\$FAKE_GIT_NTH" ] && { echo "\$n \$*" > "\$FAKE_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
+fi
+exec $REALGIT "\$@"
+GIT
 chmod +x "$BIN/gh" "$BIN/curl" "$BIN/git"
 export PATH="$BIN:$PATH"
 CREDS='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\nGITHUB_PAT_TOKEN=fake-token\n'
@@ -267,6 +290,181 @@ rp()  { (cd "$1" && shift && bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }   
 rpo() { (cd "$1" && shift && bash "$P/repos.sh" "$@") 2>/dev/null; }                # stdout only
 rpc() { (cd "$1" && shift && bash "$P/repos.sh" "$@"); }                             # as contract_run runs it
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
+
+# --- 9. the failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never writes) --
+# Each scenario's world is built once and kept. The command runs once healthy (its answer; a writing command runs
+# again, and the world after both is the healthy one), counting its git calls (the fake git's FAKE_GIT_NTH, JSW-104's)
+# and its GitHub and Jira calls (the fakes' FAKE_API_NTH). Then each of those calls fails in turn, on the kept world:
+#   - a read-only command (next, story) answers as healthy, or unknown: never another verdict;
+#   - a writing command (refresh, land, advance) answers as healthy, or unknown, pending or refused: never another
+#     success or verdict; and the world it leaves, run again with nothing failing, is the healthy one: a failed call
+#     never pushes, creates or posts what a healthy run wouldn't (an unrecorded tip merged, an empty merge, a second
+#     sub-task, a verdict lost, a landing without R5).
+# The world is restored only when a failed run changed it, and run again only then. Run it with --sweep [<scenario>…]:
+# it takes minutes per scenario, so it is CI's own job (validator.yml, machine-sweep), never the default run.
+sw_state() {   # sw_state — what a run may write: branches and records on every remote, worktrees, PRs, statuses, issues
+  local r ref
+  for r in "$R"/*.git; do
+    git --git-dir "$r" for-each-ref --format="$(basename "$r" .git) %(refname) %(objectname)" refs/heads
+    # the machine's record of its creates: the keys it meant to create (the issues themselves are Jira's, below; a result
+    # line that couldn't be pushed is only a faster read later, never a second issue)
+    for ref in $(git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/created); do
+      git --git-dir "$r" log -1 --format=%B "$ref" | sed -n "s#^creating=\([^ ]*\).*#$ref \1#p" | sort -u
+    done
+  done
+  git -C "$MAIN" worktree list --porcelain | grep -E '^(worktree|branch) ' | sort
+  python3 - "$FAKE_STATE" <<'PY'
+import json, os, sys
+gh = json.load(open(os.path.join(sys.argv[1], "gh.json")))
+for slug, repo in sorted(gh["repos"].items()):
+    for p in sorted(repo["prs"], key=lambda p: p["number"]):
+        print("pr", slug, p["number"], p["state"], p["head"], p["base"], p.get("merge_oid", ""))
+newest = {}
+for sha, rows in gh["statuses"].items():
+    for r in rows:
+        newest[(sha, r["context"])] = (r["state"], r["description"])
+for k in sorted(newest):
+    print("status", k[0], k[1], *newest[k])
+jira = json.load(open(os.path.join(sys.argv[1], "jira.json")))
+for k, i in sorted(jira["issues"].items()):
+    print("issue", k, i["summary"], i.get("parent"), i.get("status"))
+PY
+}
+sw_restore() { rm -rf "$W"; cp -a "$W.sweep" "$W"; }
+# sw_run <git|api|none> <n> <repos.sh args…> — the command with its nth git (or API) call failing; output in SW_OUT.
+SW_OUT="" SW_NAME=""
+sw_run() {
+  local mode="$1" i="$2" d="$LAB/sweepcalls"; shift 2
+  rm -rf "$d"; mkdir -p "$d"
+  case "$mode" in
+    git)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH="$i"; unset FAKE_API_NTH; rp "$MAIN" "$@") ;;
+    api)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_API_NTH="$i"; unset FAKE_GIT_NTH; rp "$MAIN" "$@") ;;
+    *)    SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0 FAKE_API_NTH=0; rp "$MAIN" "$@") ;;
+  esac
+}
+# sw_known <sweep> <failed call> — a known gap outside this issue: the sweep says it on every run and doesn't fail on it.
+# Each names who owns it; take it out when that lands.
+sw_known() {
+  case "$1:$2" in
+    *:*"config -f "*".gitmodules --get-regexp"*)
+      echo "an unreadable .gitmodules reads as no members, a single repo (repos.sh submodules(): JSW-104 rewrites it)" ;;
+    land:*" update-index --cacheinfo "*|land:*" write-tree"*|land:*" commit-tree "*)
+      echo "the lander's land_build commits on a failed update-index, write-tree or commit-tree (JSW-88's lander: filed by the lead)" ;;
+    land:*"context=jsw/land"*)
+      echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
+    *) return 1 ;;
+  esac
+}
+# sw_bad <line> — a violation found: said as known when sw_known names it (checked first, so a known call is never
+# skipped: only what it gets wrong is excused), else added to the sweep's failures.
+sw_bad() {
+  local k
+  if k=$(sw_known "$SW_NAME" "$what"); then printf '  known %s: %s\n' "$k" "$(printf '%s' "$1" | cut -c1-160)"
+  else bad="$bad
+$1"; fi
+}
+# sweep <label> <read|write> <field> <repos.sh args…> — the sweep of one command on the world in use (above).
+sweep() {
+  local label="$1" kind="$2" fld="$3" d="$LAB/sweepcalls" ng na want got mode i n bad="" hit=0 pristine cur healthy what r l known
+  shift 3
+  rm -rf "$W.sweep"; cp -a "$W" "$W.sweep"
+  pristine=$(sw_state)
+  sw_run none 0 "$@"
+  ng=$(cat "$d/n" 2>/dev/null || echo 0); na=$(cat "$d/api-n" 2>/dev/null || echo 0)
+  want=$(field "$SW_OUT" "$fld")
+  [ "$kind" = read ] || rp "$MAIN" "$@" >/dev/null
+  healthy=$(sw_state)
+  [ "$healthy" != "$pristine" ] || [ "$kind" = read ] || no "sweep: $label: the healthy run wrote nothing (a scenario that tests nothing)"
+  sw_restore
+  for mode in git api; do
+    n=$ng; [ "$mode" = api ] && n=$na
+    i=1
+    while [ "$i" -le "$n" ]; do
+      # SWEEP_SHARD=<k>/<n>: only the calls whose number is k modulo n (CI splits the long sweeps across jobs)
+      if [ -n "${SWEEP_SHARD:-}" ] && [ $(( i % ${SWEEP_SHARD#*/} )) -ne "${SWEEP_SHARD%/*}" ]; then i=$((i + 1)); continue; fi
+      sw_run "$mode" "$i" "$@"
+      what=$(cat "$d/failed" "$d/api-failed" 2>/dev/null | head -1 | cut -c1-160)
+      if [ -n "$what" ]; then
+        hit=$((hit + 1)); got=$(field "$SW_OUT" "$fld")
+        # no answer at all (an error, exit non-zero: nothing to read, a refusal to run) is no verdict either
+        [ -n "$got" ] || [ "$(field "$SW_OUT" exit)" = 0 ] || got=unknown
+        case "$kind:$got" in
+          read:"$want"|read:unknown) ;;
+          read:*) sw_bad "$mode $what → $fld=${got:-none} (healthy: $want)" ;;
+          write:"$want"|write:unknown|write:pending|write:refused|write:) ;;
+          write:*) sw_bad "$mode $what → $fld=$got (healthy: $want)" ;;
+        esac
+        if [ "$kind" = write ]; then
+          # A lock whose release failed is left until it goes stale (JST_LOCK_TTL), by design: it expires here at once.
+          for r in "$R"/*.git; do git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/lock | while read -r l; do git --git-dir "$r" update-ref -d "$l"; done; done
+          cur=$(sw_state)
+          if [ "$cur" != "$pristine" ]; then   # it wrote: the next healthy run must finish exactly the healthy result
+            rp "$MAIN" "$@" >/dev/null; cur=$(sw_state)
+            [ "$cur" = "$healthy" ] || { rp "$MAIN" "$@" >/dev/null; cur=$(sw_state); }
+            [ "$cur" = "$healthy" ] || sw_bad "$mode $what → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
+            sw_restore
+          fi
+        fi
+      fi
+      i=$((i + 1))
+    done
+  done
+  sw_restore; rm -rf "$W.sweep"
+  is "sweep: $label${SWEEP_SHARD:+ (shard $SWEEP_SHARD)}: $ng git and $na GitHub/Jira calls, each failing in turn ($hit runs): never another answer, never a write no healthy run makes" "$bad" ""
+}
+# The scenarios. Each builds its world (mkworld), then sweeps its commands.
+# sw_on <name…> — any of these sweeps asked for (every one with no names: --sweep alone)
+sw_on() { local x; [ -n "$SWEEP_ONLY" ] || return 0; for x; do case " $SWEEP_ONLY " in *" $x "*) return 0 ;; esac; done; return 1; }
+sw_okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
+sw_story() {   # sw_story <world> <members…> — XX-40 with XX-41 (app work) merged and landed; XX-43 approved, open
+  local w="$1"; shift
+  mkworld "$w" "$@"
+  ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; ctl issue XX-43 Subtask "The third" XX-40
+  rp "$MAIN" cut XX-40 --role assigner --add "$*" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app feature/XX-43-the-third third.txt third >/dev/null; ctl pr acme/app 14 feature/XX-43-the-third feature/XX-40-the-story
+  sw_okd "$(tip app feature/XX-43-the-third)"
+  push_change app feature/XX-41-the-first first.txt first >/dev/null; ctl pr acme/app 12 feature/XX-41-the-first feature/XX-40-the-story
+  sw_okd "$(tip app feature/XX-41-the-first)"; ctl merge acme/app 12 >/dev/null; land_merge XX-41; }
+sweep_all() {
+  if sw_on feature-next feature-refresh feature-advance; then   # a feature behind its story's branch (R2)
+    sw_story swf app
+    ! sw_on feature-next || SW_NAME=feature-next sweep "next on a feature (XX-43, approved, behind)" read state next XX-43 --role reviewer
+    ! sw_on feature-refresh || SW_NAME=feature-refresh sweep "refresh on a feature (XX-43, members first)" write result refresh XX-43 --role executor
+    ! sw_on feature-advance || SW_NAME=feature-advance sweep "advance on its story (R2: XX-43 refreshed)" write state advance XX-40 --role assigner
+  fi
+  if sw_on story-next story-refresh; then   # every feature merged, development records app past the story (R4, the recipe)
+    sw_story sws app; ctl merge acme/app 14 >/dev/null; land_merge XX-43
+    pointer development app "$(push_change app development other.txt "another issue")"
+    push_change parent development dev.txt "root work" >/dev/null
+    ! sw_on story-next || SW_NAME=story-next sweep "next on a story (refresh, R4)" read state next XX-40 --role reviewer
+    ! sw_on story-next || SW_NAME=story-next sweep "story on it" read state story XX-40 --role reviewer
+    ! sw_on story-refresh || SW_NAME=story-refresh sweep "refresh on a story (members first, the pointer recipe)" write result refresh XX-40 --role executor
+  fi
+  if sw_on land; then      # the story's own PRs open, its member PR merged, development moved: land refreshes (R5)
+    sw_story swl app; ctl merge acme/app 14 >/dev/null; land_merge XX-43
+    for r in parent app; do ctl status "$(tip $r feature/XX-40-the-story)" jsw/qa success "v1 passed · round 1 · run app:2"; done
+    ctl pr acme/app 20 feature/XX-40-the-story development; ctl pr acme/parent 30 feature/XX-40-the-story development
+    for r in parent app; do sw_okd "$(tip $r feature/XX-40-the-story)"; done; ctl merge acme/app 20 >/dev/null
+    push_change parent development notes.txt "root work" >/dev/null
+    SW_NAME=land sweep "land with R5 (the story refreshed, then landed)" write result land XX-40 --role reviewer
+  fi
+  if sw_on create; then    # a single repo: the story conflicts with development: its refresh feature, once
+    mkworld swc; setenv JST_CREATE_SETTLE 0   # a create recorded and never made is made again at once (5b tests the wait)
+    ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80
+    rp "$MAIN" advance XX-80 --role assigner >/dev/null
+    push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+    ctl pr acme/parent 81 feature/XX-81-only-piece feature/XX-80-solo; ctl merge acme/parent 81 >/dev/null
+    push_change parent development core/models.py "dev again" >/dev/null
+    SW_NAME=create sweep "refresh creating a refresh feature" write result refresh XX-80 --role executor
+  fi
+}
+if [ -n "$SWEEP" ]; then
+  echo "9. the failure sweep: each git, GitHub and Jira call failing in turn${SWEEP_ONLY:+ ($SWEEP_ONLY)}"
+  sweep_all
+  echo
+  echo "check-machine: $PASS passed, $FAIL failed"
+  [ "$FAIL" -eq 0 ]; exit
+fi
 
 # --- 3. the contracts, in a workspace with one member (app) ------------------------------------------------------
 echo "3. the contracts: repos-next and repos-story, from the real script"
@@ -1246,8 +1444,8 @@ intent() { local c; c=$(printf 'jsw created XX-80\n\ncreating=refresh-XX-80-%s %
   git --git-dir "$R/parent.git" update-ref refs/jsw/created/XX-80 "$c"; }
 nrefresh() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
 intent "$(date +%s)"
-is "5b. a create recorded a moment ago, its issue not in the search: unknown, nothing created" \
-  "$(rp "$MAIN" advance XX-80 --role assigner | tail -1) $(nrefresh)" "exit=4 0"
+is "5b. a create recorded a moment ago, its issue not in the search: pending, said, nothing created" \
+  "$(rp "$MAIN" advance XX-80 --role assigner | grep -c 'was being created') $(nrefresh)" "1 0"
 intent "$(( $(date +%s) - 3600 ))"
 rp "$MAIN" advance XX-80 --role assigner >/dev/null
 is "  …recorded an hour ago, its label still unfound: created, once" "$(nrefresh)" 1
@@ -1260,8 +1458,8 @@ push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
 ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
 DEV=$(push_change parent development core/models.py "dev again"); intent "$(date +%s)"
 push_change parent development other.txt "development moves on" >/dev/null
-is "5c. a create recorded under an earlier tip, not settled: unknown, nothing created" \
-  "$(rp "$MAIN" advance XX-80 --role assigner | tail -1) $(nrefresh)" "exit=4 0"
+is "5c. a create recorded under an earlier tip, not settled: pending, said, nothing created" \
+  "$(rp "$MAIN" advance XX-80 --role assigner | grep -c 'was being created') $(nrefresh)" "1 0"
 
 # --- 8. JSW-89 re-review (run 493): each failed on 94e6e65 ---------------------------------------------------------
 echo "8. JSW-89 re-review: one git call failing, and the revision's new paths"
@@ -1285,9 +1483,11 @@ rp "$MAIN" advance XX-60 --role assigner >/dev/null
 push_change parent feature/XX-61-base-piece base.txt b >/dev/null; ctl pr acme/parent 41 feature/XX-61-base-piece $SB60; ctl merge acme/parent 41 >/dev/null
 ctl pr acme/parent 90 $SB60 development
 push_change parent development dev.txt moved >/dev/null
-rp "$MAIN" land XX-60 --role reviewer >/dev/null
-is "8a. single repo: the command next names (repos.sh land) refreshes the story, which asks for its review again" \
-  "$(nx XX-60)" "in-review review model"
+# (Revision 2: in a single repo, repos.sh land has nothing to land, so next names what acts there: repos.sh refresh.)
+cmd=$(field "$(rpo "$MAIN" next XX-60 --role reviewer)" reason | sed -n 's/.*: repos\.sh \(refresh XX-60\)$/\1/p')
+is "8a. single repo: next names what acts at R5 (repos.sh refresh: land has nothing to land there)" "$cmd" "refresh XX-60"
+rp "$MAIN" $cmd --role executor >/dev/null
+is "  …which refreshes the story, and its review is asked for again" "$(nx XX-60)" "in-review review model"
 
 # 8b. GitHub refuses one re-post: the next refresh reads current and the verdict is gone for good.
 mkworld v2

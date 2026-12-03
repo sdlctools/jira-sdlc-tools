@@ -131,8 +131,10 @@ EOF
 # land_shape_json <commit> <base> — land_shape as JSON (collect's facts): {sha, key, moves: {member: sha}, base:
 # [members], want: <base>} (want: what a moved pointer's PR must have merged into, decide's lander_moves_ok: the story's
 # branch when <base> is one, else each member's own base), or nothing when it isn't one.
-land_shape_json() {
-  land_shape "$1" "$2" || return 1
+land_shape_json() {   # 0 a lander commit (its JSON), 1 not one, 2 can't tell (land_shape's unknown: JSW-89)
+  local rc
+  land_shape "$1" "$2"; rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" --arg w "${2:--}" '
     split("\n") | map(select(length > 0) | split("\t"))
     | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]], want: $w}'
@@ -140,12 +142,16 @@ land_shape_json() {
 
 # land_chain_json <commit> <base> — the lander commits from <commit> down its first parents, then the first one that
 # isn't: {chain: [land_shape_json…], covers: <sha>}; nothing when <commit> itself isn't one.
-land_chain_json() {
-  local c="$1" one chain="[]" n=0
-  while [ "$n" -lt 20 ] && one=$(land_shape_json "$c" "$2"); do
+land_chain_json() {   # 0 a chain (its JSON), 1 none, 2 can't tell: a failed read is never "no chain" (JSW-89)
+  local c="$1" one chain="[]" n=0 rc
+  while [ "$n" -lt 20 ]; do
+    one=$(land_shape_json "$c" "$2"); rc=$?
+    [ "$rc" -le 1 ] || return 2
+    [ "$rc" -eq 0 ] || break
     chain=$(printf '%s' "$chain" | jq -c --argjson o "$one" '. + [$o]')
-    c=$(git -C "$ROOT" rev-parse -q --verify "$c^1") || break
     n=$((n + 1))
+    c=$(git -C "$ROOT" rev-parse -q --verify "$c^1" 2>/dev/null)
+    case $? in 0) ;; 1) break ;; *) return 2 ;; esac
   done
   [ "$n" -gt 0 ] || return 1
   jq -nc --argjson ch "$chain" --arg cv "$c" '{chain: $ch, covers: $cv}'
@@ -462,7 +468,7 @@ land_unit() {
 }
 
 v_land() {
-  local round rc u
+  local round rc u k
   [ -n "$OPT_CHECK" ] && v_land_check
   mc_requires; mc_scratch
   L_KEY=$OPT_KEY
@@ -479,6 +485,17 @@ v_land() {
     fi
     u=$(land_unit "$OPT_KEY")
     [ "$(printf '%s' "$u" | jq -r .state)" = unknown ] && { L_REASON="$(printf '%s' "$u" | jq -r .reason): read again"; land_say unknown 4; }
+    # A verdict carried over a verified clean refresh, not posted on it yet (a re-post GitHub refused): posted first, then
+    # read again, so the landing PR's head is covered by what is on GitHub (JSW-89).
+    if jq -e '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null)] | length > 0' "$MC_DIR/facts.json" >/dev/null; then
+      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      RF_OUT="" RF_REASON=""
+      for k in $(jq -r '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null) | .key] | unique | .[]' "$MC_DIR/facts.json"); do
+        rf_carry "$k" || { mlock_release; L_REASON="$RF_REASON"; land_say refused 1; }
+      done
+      mlock_release
+      continue
+    fi
     # R5 (stories-spec §7): a story whose base moved under its open PRs is refreshed before it lands (the rules give it to
     # the Land: refresh by user), then read again. Every way out says its result: a refused refresh is refused, a
     # refresh feature created ends the landing (the story waits for it).
@@ -493,7 +510,8 @@ v_land() {
       case "$rc" in
         0)  L_PRE="refreshed from $BASE_BRANCH first (R5: ${RF_DID#refreshed }); "; continue ;;
         75) continue ;;
-        4)  L_REASON="$RF_REASON: read again"; land_say unknown 4 ;;
+        4)  if [ -n "$RF_PENDING" ]; then L_REASON="$OPT_KEY waits for its refresh feature before it lands: $RF_REASON"; land_say nothing 0; fi
+            L_REASON="$RF_REASON: read again"; land_say unknown 4 ;;
         10) L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh says $RF_RESULT: $RF_REASON"; land_say nothing 0 ;;
         *)  L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh was refused ($RF_RESULT): $RF_REASON"; land_say refused 1 ;;
       esac

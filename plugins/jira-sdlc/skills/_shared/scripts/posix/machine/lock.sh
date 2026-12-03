@@ -127,10 +127,11 @@ mledger_write() {
 # lease_file <worktree> — its jsw-lease, in the worktree's own git dir.
 lease_file() { local g; g=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1; printf '%s/jsw-lease' "$g"; }
 
-# lease_read <worktree> — "holder\tsince\tage\tstale" of its lease, nothing when it has none.
+# lease_read <worktree> — "holder\tsince\tage\tstale" of its lease, nothing when it has none; 2 when its git dir can't
+# be read (a failed read is never "no lease": JSW-89).
 lease_read() {
   local f h s a
-  f=$(lease_file "$1") || return 0
+  f=$(lease_file "$1") || return 2
   [ -f "$f" ] || return 0
   h=$(sed -n 's/^holder=//p' "$f"); s=$(sed -n 's/^since=//p' "$f")
   case "$s" in ''|*[!0-9]*) s=0 ;; esac
@@ -139,9 +140,10 @@ lease_read() {
 }
 
 # lease_held <worktree> — 0 when a run holds a fresh lease on it (its holder on stdout).
-lease_held() {
+lease_held() {   # 0 held (its holder on stdout), 1 not, 2 can't tell
   local l
-  l=$(lease_read "$1"); [ -n "$l" ] || return 1
+  l=$(lease_read "$1") || return 2
+  [ -n "$l" ] || return 1
   [ "$(printf '%s' "$l" | cut -f4)" = no ] || return 1
   printf '%s' "$l" | cut -f1
 }

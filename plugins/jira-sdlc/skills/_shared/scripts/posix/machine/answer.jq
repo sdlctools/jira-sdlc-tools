@@ -161,7 +161,11 @@ import "rules/refresh" as $refresh {search: "./"};
        + [$A.rows[] | [.repo, .slug, .pr, .state, .base, .head, .review, .ci] | join("\t")]
        + ["exit=\($A.exit)"]) | join("\n")
     else   # story
-      if $A.kind != "story" or ($A.story_read.features | length) == 0 then
+      # Jira couldn't say what the key is: unknown (exit 4), never "not a story" on a failed read (JSW-89)
+      if $A.kind == "-" then
+        ([ "story=\($A.key)", "branch=-", "state=unknown", "action=retry", "who=-", "code=-", "qa=\($F.config.qa)",
+           "round=0", "rounds=\($F.config.rounds)", "findings=0", "key\tkind\tstate\taction\twho\tcode\tby\treason", "exit=4" ]) | join("\n")
+      elif $A.kind != "story" or ($A.story_read.features | length) == 0 then
         "error=\($A.key) is not a Story with sub-tasks: repos.sh next \($A.key) reads it\nexit=1"
       else
         $A.story_read as $s

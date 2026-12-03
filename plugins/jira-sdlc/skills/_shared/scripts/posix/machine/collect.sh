@@ -51,8 +51,18 @@ mc_err() { awk 'NF { print; exit }' "$ERRF"; }
 # (refs/jsw/created/<story>, machine/refresh.sh), comma-separated: the search passes them as reconcileIssues, so an
 # issue the machine just created shows even while Jira's search lags (stories-spec §10).
 mc_reconcile() {
-  git -C "$ROOT" log -1 --format=%B "refs/jsw/created/$1" 2>/dev/null | sed -n 's/^created=[^ ]* [^ ]* \([0-9][0-9]*\)$/\1/p' \
-    | tail -n 50 | paste -sd, -
+  local msg
+  msg=$(mc_record "refs/jsw/created/$1") || return 1
+  printf '%s\n' "$msg" | sed -n 's/^created=[^ ]* [^ ]* \([0-9][0-9]*\)$/\1/p' | tail -n 50 | paste -sd, -
+}
+
+# mc_record <ref> — the message of the record at <ref> (refs/jsw/…: the machine's own ledgers), empty when there is
+# none; 1 when git can't say (a failed read is never "no record": JSW-89, the JSW-104 rule).
+mc_record() {
+  local c
+  c=$(git -C "$ROOT" rev-parse -q --verify "$1^{commit}" 2>/dev/null)
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  git -C "$ROOT" log -1 --format=%B "$c" 2>/dev/null
 }
 
 # mc_search <jql> [<story>] — jira.sh issue search (reconciled with <story>'s record); the compact issues on stdout,
@@ -61,7 +71,7 @@ mc_search() {
   local out rc rec=""
   # computed first and passed only when there is one: bash 3.2 drops an empty "$(…)" inside ${…:+…}, which left
   # --reconcile without its value
-  [ -z "${2:-}" ] || rec=$(mc_reconcile "$2")
+  if [ -n "${2:-}" ]; then rec=$(mc_reconcile "$2") || { echo "the record of the refresh features this machine created can't be read" > "$ERRF"; return 7; }; fi
   if [ -n "$rec" ]; then
     out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" --reconcile "$rec" 2>"$ERRF"); rc=$?
   else
@@ -121,14 +131,16 @@ mc_jira() {
 # MC_KEYS, then any local branch of one of those keys origin doesn't have ("" tip): a name the PR
 # query can ask about, a branch deleted after its merge included.
 mc_branches() {
-  local keys=" $MC_KEYS " b k t seen=" "
+  local keys=" $MC_KEYS " b k t seen=" " remote local_
+  remote=$(git -C "$1" for-each-ref --format='%(refname:short) %(objectname)' refs/remotes/origin 2>/dev/null) || return 1
+  local_=$(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null) || return 1
   while IFS=' ' read -r b t; do
     [ -n "$b" ] || continue
     b=${b#origin/}; k=$(mc_branch_key "$b")
     case "$keys" in *" $k "*) [ -n "$k" ] || continue ;; *) continue ;; esac
     printf '%s\t%s\t%s\n' "$b" "$k" "$t"; seen="$seen$b "
   done <<EOF
-$(git -C "$1" for-each-ref --format='%(refname:short) %(objectname)' refs/remotes/origin 2>/dev/null)
+$remote
 EOF
   while IFS= read -r b; do
     [ -n "$b" ] || continue
@@ -137,11 +149,17 @@ EOF
     case "$seen" in *" $b "*) continue ;; esac
     printf '%s\t%s\t\n' "$b" "$k"
   done <<EOF
-$(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null)
+$local_
 EOF
 }
 
-mc_tip() { git -C "$1" rev-parse -q --verify "refs/remotes/origin/$2^{commit}" 2>/dev/null; }
+# mc_tip <dir> <branch> — origin/<branch>'s commit: 0 (on stdout), 1 origin has no such branch (git's own answer to
+# rev-parse -q --verify), 2 git couldn't say. A failed read is never "absent" (JSW-89, the JSW-104 rule).
+mc_tip() {
+  local o
+  o=$(git -C "$1" rev-parse -q --verify "refs/remotes/origin/$2^{commit}" 2>/dev/null)
+  case $? in 0) printf '%s\n' "$o" ;; 1) return 1 ;; *) return 2 ;; esac
+}
 
 # mc_query <owner> <name> <refs> <heads> <bases> — the GraphQL query; each list is newline-separated
 # branch names, aliased r<i>, h<i>, s<i> in that order (the answer is mapped back by position).
@@ -295,7 +313,7 @@ mc_repo() {
   else
     $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
   fi
-  br=$(mc_branches "$dir")
+  br=$(mc_branches "$dir") || { mc_fail "its branches can't be listed: read again"; return; }
   if [ -n "$MC_STORY" ]; then
     sb=$(printf '%s\n' "$br" | awk -F'\t' -v k="$MC_STORY" '$2 == k && $3 != "" { print $1 }')
     [ "$(printf '%s' "$sb" | grep -c .)" -le 1 ] || { mc_fail "several branches of $MC_STORY on origin: keep one"; return; }
@@ -322,7 +340,7 @@ mc_repo() {
   # The query's refs against the fetch: a ref that moved between the two reads is unknown (read again).
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    tip=$(mc_tip "$dir" "$r")
+    tip=$(mc_tip "$dir" "$r"); [ "$?" -le 1 ] || { mc_fail "origin/$r can't be read: read again"; return; }
     t=$(printf '%s' "$out" | jq -r --arg r "$r" '.refs[$r].oid // ""')
     [ "$tip" = "$t" ] || { mc_fail "GitHub: $slug: origin/$r moved between the fetch and the query (${tip:0:12} vs ${t:0:12}): read again"; return; }
   done <<EOF
@@ -333,7 +351,9 @@ EOF
   reach="{}"
   while IFS=$'\t' read -r n moid pb; do
     [ -n "$n" ] || continue
-    if ! mc_tip "$dir" "$pb" >/dev/null; then r=gone
+    mc_tip "$dir" "$pb" >/dev/null; rc=$?
+    if [ "$rc" -eq 1 ]; then r=gone
+    elif [ "$rc" -ne 0 ]; then r=unknown
     else git -C "$dir" merge-base --is-ancestor "$moid" "refs/remotes/origin/$pb" 2>/dev/null; rc=$?
       case "$rc" in 0) r=yes ;; 1) r=no ;; *) r=unknown ;; esac
     fi
@@ -345,19 +365,24 @@ EOF
   lines="[]"
   while IFS=$'\t' read -r b k t; do
     [ -n "$b" ] || continue
-    local bb="$base" ahead=null res="" vsdev="" pref
+    local bb="$base" ahead=null res="" vsdev="" pref hrc orc
     [ "$k" = "$MC_STORY" ] && bb=$obase                            # the story's own branch: into its base
     [ -n "$MC_STORY" ] && [ "$k" != "$MC_STORY" ] && [ -n "$sb" ] && bb=$sb   # a feature: into the story's
-    if [ -n "$t" ] && mc_tip "$dir" "$bb" >/dev/null; then
-      ahead=$(git -C "$dir" rev-list --count "refs/remotes/origin/$bb..refs/remotes/origin/$b" 2>/dev/null || echo null)
+    hrc=1; [ -z "$t" ] || { mc_tip "$dir" "$bb" >/dev/null; hrc=$?; }
+    [ "$hrc" -le 1 ] || { mc_fail "origin/$bb can't be read: read again"; return; }
+    if [ "$hrc" -eq 0 ]; then
+      ahead=$(git -C "$dir" rev-list --count "refs/remotes/origin/$bb..refs/remotes/origin/$b" 2>/dev/null) \
+        || { mc_fail "the commits of $b that $bb lacks can't be counted: read again"; return; }
       # The dry run of a refresh (stories-spec §7): a member's branch against the commit its parent's workspace records
       # for it (from development, what development records, never the member's tip), the root's against its parent.
       if ! merge_tree_ok; then res="error	git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)	-	-"
       elif pref=$(mc_parent_ref "$dir" "$role" "$repo" "$bb"); then res=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
       else res=$(mc_parent_error "$repo" "$bb" "$pref"); fi
       # A refresh feature merges development into the story: its conflict is with development.
+      orc=1; mc_tip "$dir" "$obase" >/dev/null; orc=$?
+      [ "$orc" -le 1 ] || { mc_fail "origin/$obase can't be read: read again"; return; }
       if [ "$k" != "$MC_STORY" ] && [ -n "$MC_REFRESH_KEYS" ] && case " $MC_REFRESH_KEYS " in *" $k "*) true ;; *) false ;; esac \
-         && mc_tip "$dir" "$obase" >/dev/null && merge_tree_ok; then
+         && [ "$orc" -eq 0 ] && merge_tree_ok; then
         if pref=$(mc_parent_ref "$dir" "$role" "$repo" "$obase"); then vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
         else vsdev=$(mc_parent_error "$repo" "$obase" "$pref"); fi
       fi
@@ -372,20 +397,29 @@ $br
 EOF
   # The story's branch: its first-parent commits development lacks that no rule covers (invariant 2): not a
   # PR's merge commit into it, and not a verified clean merge of development (its tree merge-tree's).
-  local foreign="[]" c covered
-  if [ -n "$sb" ] && mc_tip "$dir" "$obase" >/dev/null; then
+  local foreign="[]" c covered fl frc shape
+  frc=1; [ -z "$sb" ] || { mc_tip "$dir" "$obase" >/dev/null; frc=$?; }
+  [ "$frc" -le 1 ] || { mc_fail "origin/$obase can't be read: read again"; return; }
+  if [ "$frc" -eq 0 ]; then
     covered=" $(printf '%s' "$out" | jq -r --arg s "$sb" '[.prs[] | select(.state == "MERGED" and .base == $s and (.cross | not)) | .merge_oid // empty] | join(" ")') "
-    for c in $(git -C "$dir" rev-list --first-parent "refs/remotes/origin/$sb" "^refs/remotes/origin/$obase" 2>/dev/null); do
+    fl=$(git -C "$dir" rev-list --first-parent "refs/remotes/origin/$sb" "^refs/remotes/origin/$obase" 2>/dev/null) \
+      || { mc_fail "the commits on $sb that $obase lacks can't be listed: read again"; return; }
+    for c in $fl; do
       case "$covered" in *" $c "*) continue ;; esac
       # A verified refresh (machine/refresh.sh rv_check): development merged in, the tree git's merge of the two, a
       # member pointer only ever the commit that contains both sides (a pointer conflict merge-tree resolves to "ours"
       # is a rollback, not a refresh: JSW-88 review).
-      rv_check "$dir" "$c" "refs/remotes/origin/$obase" && continue
+      rv_check "$dir" "$c" "refs/remotes/origin/$obase"
+      case $? in 0) continue ;; 1) ;; *) mc_fail "can't tell whether ${c:0:12} on $sb is a refresh ($RV_WHY): read again"; return ;; esac
       # A lander commit on the story's branch is no foreign commit (invariant 2): the story's own landing (its pointers
       # moved to its member PRs' merge commits into development, the base merged in on a re-land), by the same rule
       # land --check applies (land_shape, development the base); decide checks its pointers against the members' PRs.
-      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$( [ -n "$MC_MEMBERS" ] && land_shape_json "$c" "$obase" || echo null)" \
-                  '. + [if $s == null then {sha: $c} else $s end]')
+      shape=null
+      if [ -n "$MC_MEMBERS" ]; then
+        shape=$(land_shape_json "$c" "$obase")
+        case $? in 0) ;; 1) shape=null ;; *) mc_fail "can't tell whether ${c:0:12} on $sb is a lander commit: read again"; return ;; esac
+      fi
+      foreign=$(printf '%s' "$foreign" | jq -c --arg c "$c" --argjson s "$shape" '. + [if $s == null then {sha: $c} else $s end]')
     done
   fi
   # A root PR whose head is a lander commit (machine/land.sh): the review that covers it is the first commit under
@@ -395,9 +429,13 @@ EOF
   if [ "$role" = root ] && [ -n "$MC_MEMBERS" ]; then
     while IFS=$'\t' read -r ln lh lb; do
       [ -n "$ln" ] || continue
-      chain=$(land_chain_json "$lh" "$lb") || continue
+      chain=$(land_chain_json "$lh" "$lb")
+      case $? in 0) ;; 1) continue ;; *) mc_fail "can't tell whether #$ln's head is a lander commit: read again"; return ;; esac
       cov=$(printf '%s' "$chain" | jq -r .covers)
-      if mc_tip "$dir" "$lb" >/dev/null && git -C "$dir" merge-base --is-ancestor "$cov" "refs/remotes/origin/$lb" 2>/dev/null; then
+      mc_tip "$dir" "$lb" >/dev/null; rc=$?
+      if [ "$rc" -eq 0 ]; then git -C "$dir" merge-base --is-ancestor "$cov" "refs/remotes/origin/$lb" 2>/dev/null; rc=$?; fi
+      [ "$rc" -le 1 ] || { mc_fail "can't tell whether ${cov:0:12} (under #$ln's lander commit) is on $lb: read again"; return; }
+      if [ "$rc" -eq 0 ]; then
         chain=$(printf '%s' "$chain" | jq -c '. + {base: true, review: null}')
       else
         st=$(mc_commit_status "$slug" "$cov" jsw/review) \
@@ -411,12 +449,15 @@ EOF
   fi
   # An approval the script kept over a clean refresh (machine/refresh.sh) holds while that refresh verifies, read again
   # here every time: the reviewed commit's first parent is the one it names, and rv_check passes against its PR's base.
-  local kept="{}" kn ksha kbase kdesc kof kv
+  local kept="{}" kn ksha kbase kdesc kof kv kp1 krc
   while IFS=$'\t' read -r kn ksha kbase kdesc; do
     [ -n "$kn" ] || continue
     kof=$(printf '%s' "$kdesc" | sed -n 's/.* · kept over a clean refresh of \([0-9a-f]\{12\}\)$/\1/p')
     [ -n "$kof" ] || continue
-    if [ "$(git -C "$dir" rev-parse -q --verify "$ksha^1" 2>/dev/null | cut -c1-12)" != "$kof" ]; then
+    kp1=$(git -C "$dir" rev-parse -q --verify "$ksha^1" 2>/dev/null); krc=$?
+    if [ "$krc" -gt 1 ]; then
+      kv=$(jq -nc --arg of "$kof" '{of: $of, ok: null, why: "its first parent can'"'"'t be read"}')
+    elif [ "${kp1:0:12}" != "$kof" ]; then
       kv=$(jq -nc --arg of "$kof" '{of: $of, ok: false, why: "its first parent isn'"'"'t \($of)"}')
     else
       rv_check "$dir" "$ksha" "refs/remotes/origin/$kbase"
@@ -432,14 +473,38 @@ $(printf '%s' "$out" | jq -r --argjson L "$landers" '.prs[] | select(.state == "
     | (if $L[$n] != null and .review == null then [$n, $L[$n].covers, .base, ($L[$n].review.description // "")]
        else [$n, (.last_oid // .head_oid // ""), .base, (.review.description // "")] end) | @tsv')
 EOF
+  # A verdict carried over a verified clean refresh, not posted on the refresh yet (GitHub refused the re-post, or the
+  # run stopped between its push and the post): an open head with no jsw/review of its own, a two-parent commit
+  # rv_check verifies against its PR's base, reads its first parent's verdict, and the next refresh posts it (finding 4
+  # of run 493: a verdict is never lost to a refresh). One more read per such head; none for any other.
+  local carry="{}" cn csha cbase cp2 cp1 cst
+  while IFS=$'\t' read -r cn csha cbase; do
+    [ -n "$cn" ] || continue
+    cp2=$(git -C "$dir" rev-parse -q --verify "$csha^2" 2>/dev/null)
+    case $? in 0) ;; 1) continue ;; *) mc_fail "#$cn's head can't be read: read again"; return ;; esac
+    rv_check "$dir" "$csha" "refs/remotes/origin/$cbase"
+    case $? in 0) ;; 1) continue ;; *) mc_fail "can't tell whether #$cn's head is a refresh ($RV_WHY): read again"; return ;; esac
+    cp1=$(git -C "$dir" rev-parse -q --verify "$csha^1" 2>/dev/null) || { mc_fail "#$cn's head can't be read: read again"; return; }
+    cst=$(mc_commit_status "$slug" "$cp1" jsw/review) \
+      || { mc_fail "GitHub: $slug: the verdict on ${cp1:0:12}, under #$cn's refresh, can't be read: $(mc_err)"; return; }
+    cst=$(printf '%s' "$cst" | jq -c --arg of "$cp1" 'if .status == null then null else .status + {of: $of} end')
+    [ "$cst" = null ] || carry=$(printf '%s' "$carry" | jq -c --arg n "$cn" --argjson v "$cst" '. + {($n): $v}')
+  done <<EOF
+$(printf '%s' "$out" | jq -r --argjson L "$landers" '.prs[] | select(.state == "OPEN" and (.cross | not) and .review == null and $L[(.number | tostring)] == null)
+    | [(.number | tostring), (.last_oid // .head_oid // ""), .base] | @tsv')
+EOF
   # The root's member pointers, on each base a member PR of ours can target, and on each issue branch of ours (where
   # the lander puts them first: the landing PR's head).
   local pointers="{}" pb mp
   if [ "$role" = root ] && [ -n "$MC_MEMBERS" ]; then
     for pb in $(printf '%s\n%s\n%s\n%s\n' "$base" "$obase" "$sb" "$(printf '%s\n' "$br" | awk -F'\t' '$3 != "" { print $1 }')" | awk 'NF && !s[$0]++'); do
-      mc_tip "$dir" "$pb" >/dev/null || continue
+      mc_tip "$dir" "$pb" >/dev/null; rc=$?
+      [ "$rc" -le 1 ] || { mc_fail "origin/$pb can't be read: read again"; return; }
+      [ "$rc" -eq 0 ] || continue
       for mp in $MC_MEMBERS; do
-        t=$(git -C "$dir" ls-tree "refs/remotes/origin/$pb" -- "$mp" 2>/dev/null | awk '$1 == "160000" { print $3 }')
+        t=$(git -C "$dir" ls-tree "refs/remotes/origin/$pb" -- "$mp" 2>/dev/null) \
+          || { mc_fail "origin/$pb's pointer for $mp can't be read: read again"; return; }
+        t=$(printf '%s\n' "$t" | awk '$1 == "160000" { print $3 }')
         [ -n "$t" ] || continue
         pointers=$(printf '%s' "$pointers" | jq -c --arg b "$pb" --arg m "$mp" --arg t "$t" '.[$b][$m] = $t')
       done
@@ -484,13 +549,13 @@ EOF
   printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
     --argjson staged "$staged" --argjson landers "$landers" \
-    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" '
+    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" --argjson carry "$carry" '
     {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
      story_branch: (if $sb == "" then null else $sb end), story_qa: (if $sb == "" then null else .refs[$sb].qa end),
      branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""),
      prs: [.prs[] | . + {reach: $reach[.number | tostring], landed: $landed[.number | tostring],
-                         staged: $staged[.number | tostring], kept: $kept[.number | tostring],
+                         staged: $staged[.number | tostring], kept: $kept[.number | tostring], carry: $carry[.number | tostring],
                          ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}
                   | (.number | tostring) as $n
                   | if $landers[$n] != null then . + {lander: $landers[$n], head_review: .review, review: $landers[$n].review}
@@ -527,18 +592,23 @@ EOF
   qa=$(cfg JST_QA || true); rounds=$(cfg JST_STORY_QA_ROUNDS || true)
   case "$qa" in off|reported|required) ;; *) qa=reported ;; esac
   case "$rounds" in ''|*[!0-9]*) rounds=3 ;; esac
-  # What this machine posted under the story's lock (or the issue's), as the ledger the root's fetch brought.
-  git -C "$ROOT" log -1 --format=%B "refs/jsw/posted/${MC_STORY:-$1}" 2>/dev/null \
-    | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
+  # What this machine posted under the story's lock (or the issue's), as the ledger the root's fetch brought. Each local
+  # read here is checked: one that fails makes the read incomplete (local.ok false: unknown), never "no ledger", "no
+  # worktree" or "no lease" (JSW-89).
+  local lerr="" msg
+  msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
+  printf '%s\n' "$msg" | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
     > "$MC_DIR/posted.json"
-  wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
-       | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
+  if wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null); then
+    wt=$(printf '%s\n' "$wt" | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
+         | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
+  else lerr="${lerr:-the worktrees cannot be listed}"; wt="{}"; fi
   # The runs' leases (machine/lock.sh): each worktree a run holds now (a stale lease holds nothing), by its path; and the
   # checkout this command runs in (a run's own refresh, R3, runs inside the worktree it holds).
   local leases="{}" lp lh
   while IFS= read -r lp; do
     [ -n "$lp" ] || continue
-    lh=$(lease_held "$lp") || continue
+    lh=$(lease_held "$lp"); case $? in 0) ;; 1) continue ;; *) lerr="${lerr:-the lease of $lp cannot be read}"; continue ;; esac
     leases=$(printf '%s' "$leases" | jq -c --arg p "$lp" --arg h "$lh" '. + {($p): $h}')
   done <<EOF
 $(printf '%s' "$wt" | jq -r '.[]' | sort -u)
@@ -546,11 +616,12 @@ EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
     --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$qa" --argjson rounds "$rounds" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
-    --arg at "${MC_AT:--}" \
+    --arg at "${MC_AT:--}" --arg lerr "$lerr" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
     --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
      config: {base: $base, production: $prod, qa: $qa, rounds: $rounds},
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
-     repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at}' > "$MC_DIR/facts.json"
+     repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at,
+     local: {ok: ($lerr == ""), reason: $lerr}}' > "$MC_DIR/facts.json"
 }

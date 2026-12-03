@@ -153,7 +153,9 @@ act_refresh() {
   case "$rc" in
     0)  act_did "refresh $1 $RF_DID"; return 0 ;;
     75) return 0 ;;
-    4)  return 4 ;;
+    4)  # a pending create holds the create, never the rest of the step (§8: a story's conflict never blocks new cuts)
+        [ -z "$RF_PENDING" ] || { printf 'repos: refresh %s: %s\n' "$1" "$RF_REASON" >&2; return 1; }
+        return 4 ;;
     10) return 1 ;;
     *)  printf 'repos: refresh %s: %s\n' "$1" "$RF_REASON" >&2; return 1 ;;
   esac
@@ -169,6 +171,13 @@ act_round() {
   if [ "$(printf '%s' "$d" | jq -r .state)" = landing ] && [ "$(printf '%s' "$d" | jq -r .kind)" != feature ]; then
     act_land "$(printf '%s' "$d" | jq -r .key)" "$d" && n=$((n + 1))
   fi
+  # A verdict carried over a verified clean refresh and not posted on it yet (a re-post GitHub refused, a run stopped
+  # after its push): posted now, so the next read finds it on the head (JSW-89, finding 4 of run 493).
+  for f in $(jq -r '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null) | .key] | unique | .[]' "$MC_DIR/facts.json"); do
+    RF_OUT="" RF_REASON=""
+    if rf_carry "$f"; then [ -z "$RF_OUT" ] || { act_did "kept $f $(printf '%s' "$RF_OUT" | sed -n 's/^kept=//p' | paste -sd, -)"; n=$((n + 1)); }
+    else printf 'repos: %s\n' "$RF_REASON" >&2; fi
+  done
   [ "$(printf '%s' "$d" | jq -r '.kind')" = single ] && { ACT_N=$n; return 0; }
   for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "landing") | .key'); do
     act_land "$f" "$(printf '%s' "$d" | jq -c --arg k "$f" '.story_read.features[] | select(.key == $k)')" && n=$((n + 1))
@@ -180,7 +189,8 @@ act_round() {
   # A feature's parentbranch is a cache of its Jira parent's branch (gap 9): corrected, never trusted.
   while IFS=$'\t' read -r f b; do
     [ -n "$b" ] && [ -n "$sb" ] || continue
-    pb=$(git -C "$ROOT" config "branch.$b.parentbranch" 2>/dev/null || true)
+    pb=$(git -C "$ROOT" config "branch.$b.parentbranch" 2>/dev/null)
+    case $? in 0|1) ;; *) printf 'repos: branch.%s.parentbranch can'"'"'t be read: left as it is\n' "$b" >&2; continue ;; esac
     if git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null && [ "$pb" != "$sb" ]; then
       git -C "$ROOT" config "branch.$b.parentbranch" "$sb"; act_did "parentbranch $f $b ${pb:-unset} -> $sb"
     fi
