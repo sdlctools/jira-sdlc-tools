@@ -71,7 +71,7 @@ jobs:
   contracts:
     name: Contracts with the jira-sdlc web app
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20   # JSW-104's failure sweeps (each git call failing in turn) took it past 10 (615 s); JSW-89 adds more
     steps:
       - uses: actions/checkout@v6
         with:

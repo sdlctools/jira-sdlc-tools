@@ -267,7 +267,9 @@ bash scripts/check-credentials.sh [--ports]
 # worktrees; the single-repo regression (statuscheck's table must match the
 # base commit's for a project without members, plus exactly one INFO
 # repo_strategy row); repos.sh against golden output; and the repo_strategy /
-# member_repo rows, driven by a fake gh. Run it after touching _jst_root,
+# member_repo rows, driven by a fake gh. Its conflicts sweep (JSW-104) fails each
+# git call classify's verdict reads, one at a time: a failure must show, as error,
+# so a new git call without its exit checked fails it. Run it after touching _jst_root,
 # repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
 bash scripts/check-repos.sh [--ports]
 
@@ -301,7 +303,9 @@ bash scripts/check-contracts.sh [--no-delegate]
 # GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
 # Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
 # stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
-# (refused), and every case of contracts/record-review.txt read back. Run it after touching repos.sh, machine/
+# (refused), and every case of contracts/record-review.txt read back. Its land --check sweep (JSW-104) fails each git
+# call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
+# checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
 # search or comment list, or the fakes.
 bash scripts/check-machine.sh [--bash32]
