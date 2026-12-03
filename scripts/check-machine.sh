@@ -1097,20 +1097,24 @@ GM="* config -f *.gitmodules --get-regexp *"   # every read of .gitmodules' path
 is "  …every read of the member list failing: unknown, never lander" "$(failing "$GM" chk "$HS" | sed 's/: .*//')" "check=unknown"
 # The sweep (below) fails each git call land --check makes on a commit, one at a time: whatever it reads, a failed read
 # is never `lander`, and on a genuine lander commit never `not-lander` either (only unknown, exit 4, or a refusal to
-# run). A git call added later without its exit checked fails it.
+# run). A git call added later without its exit checked fails it. Its commits: three genuine lander commits in the main
+# checkout (one parent; two members; a two-parent re-land, a chain of two), one more in a stale checkout (below: the
+# fetch-then-look-again path), and five hand-made ones.
 # sweep <label> <lander|no> <commit> — what land --check reads plainly (lander, or no: anything but lander), then the
-# same with each of its git calls failing in turn.
-sweep() { local label="$1" want="$2" c="$3" d="$LAB/sweep" n i out ans rc bad="" hit=0
+# same with each of its git calls failing in turn. In $MAIN, read once first so what it fetches is there; with
+# SWEEP_FRESH=<pristine copy> SWEEP_DIR=<checkout>, every run starts from that copy instead (nothing fetched yet).
+sweep() { local label="$1" want="$2" c="$3" d="$LAB/sweep" dir="${SWEEP_DIR:-$MAIN}" n i out ans rc bad="" hit=0
   rm -rf "$d"; mkdir -p "$d"; export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0
-  rpo "$MAIN" land --check --commit "$c" >/dev/null; rm -f "$d/n"   # once to fetch what it needs, then counted
-  out=$(rpo "$MAIN" land --check --commit "$c"); n=$(cat "$d/n")
+  fresh() { [ -z "${SWEEP_FRESH:-}" ] || { rm -rf "$dir"; cp -a "$SWEEP_FRESH" "$dir"; }; }
+  [ -n "${SWEEP_FRESH:-}" ] || rpo "$dir" land --check --commit "$c" >/dev/null   # once to fetch what it needs
+  fresh; rm -f "$d/n" "$d/trace"; out=$(rpo "$dir" land --check --commit "$c"); n=$(cat "$d/n"); cp "$d/trace" "$d/plain-trace"
   ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
   case "$want" in lander) is "sweep: $label, read plainly: lander" "$ans" check=lander ;;
                   *)      is "sweep: $label, read plainly: not lander" "$( [ "$ans" != check=lander ] && echo yes)" yes ;; esac
   i=1
   while [ "$i" -le "$n" ]; do
-    rm -f "$d/n" "$d/failed"; FAKE_GIT_NTH=$i
-    out=$(rpo "$MAIN" land --check --commit "$c"; echo "exit=$?"); rc=${out##*exit=}
+    fresh; rm -f "$d/n" "$d/failed"; FAKE_GIT_NTH=$i
+    out=$(rpo "$dir" land --check --commit "$c"; echo "exit=$?"); rc=${out##*exit=}
     if [ -f "$d/failed" ]; then
       hit=$((hit + 1)); ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
       # gh.sh's project root (_jst_config): its lookup failing falls back to $PWD, here the same project, and only
@@ -1151,6 +1155,30 @@ sweep "XX-9's re-land over its lander commit (two parents, a chain of two)" land
 git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RBW"
 sweep "a hand merge keeping server's old pointer (two parents)" no "$RBW"
 git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RLW"
+
+# JSW-104 revision 3 (re-review run 494).
+# 1. land --check's unknown says why: land_repos's reason, once lost in the $(…) it ran in.
+use wl
+is "JSW-104 r3: land --check's unknown says why: the member list can't be read" "$(failing "$GM" chk "$LC")" \
+  "check=unknown: .gitmodules can't be read: fatal: injected: read again"
+git -C "$MAIN" submodule deinit -q -f server
+is "JSW-104 r3: …a member isn't checked out here" "$(chk "$LC")" \
+  "check=unknown: server isn't checked out here, so its commits can't be read: read again"
+git -C "$MAIN" submodule update -q --init server
+# 2. The fetch-then-look-again path: a checkout cloned before the member PR merged, its root's fetch not recursing into
+# the members, so land --check must fetch app's merge commit before it can read it. Each run of the sweep starts from
+# that checkout as cloned.
+use wi; ST="$W/stale"; ST0="$W/stale0"; rm -rf "$ST" "$ST0"
+git clone -q git@github.com:acme/parent.git "$ST"; git -C "$ST" submodule update -q --init
+cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$ST/.jst/"; git -C "$ST" config fetch.recurseSubmodules false
+mkset XX-52 "Stale checkout" 94; M94=$(ctl merge acme/app 94)
+is "  …XX-52 landed after the stale checkout was cloned" "$(field "$(lab XX-52)" result)" landed
+L52=$(tip parent feature/XX-52-stale-checkout); cp -a "$ST" "$ST0"
+is "  …the stale checkout hasn't app's merge commit" "$(git -C "$ST/app" cat-file -t "$M94" 2>/dev/null || echo missing)" missing
+SWEEP_DIR="$ST" SWEEP_FRESH="$ST0" sweep "XX-52's lander commit, read where app's merge commit must be fetched first" lander "$L52"
+is "  …that sweep took the fetch-then-look-again path (app fetched, then read again)" \
+  "$(grep -E "/stale/app fetch -q origin\$" "$LAB/sweep/plain-trace" | wc -l | tr -d ' ') $(grep -c "/stale/app cat-file --batch-check" "$LAB/sweep/plain-trace")" "1 2"
+rm -rf "$ST" "$ST0"
 
 use ws
 
