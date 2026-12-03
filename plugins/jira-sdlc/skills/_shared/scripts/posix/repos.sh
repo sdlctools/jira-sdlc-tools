@@ -359,10 +359,13 @@ resolve_url() {
 
 # submodules — "<name>\t<path>" per top-level submodule, in .gitmodules order.
 # Names may contain dots, hence the greedy match.
+# 1 when git can't read .gitmodules (git's 1 is "none"): no answer, never "no submodules" (JSW-104).
 submodules() {
+  local out
   [ -f "$ROOT/.gitmodules" ] || return 0
-  git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null \
-    | sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/'
+  out=$(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null)
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  printf '%s\n' "$out" | sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/'
 }
 
 # repo_row <path> <role> <base> <dirty-flags> — one `list` row for a checked-out repo.
@@ -412,7 +415,8 @@ STORY_BASE=""
 set_bases() {
   local pb
   if [ -n "$OPT_BASE" ]; then is_issue_branch "$OPT_BASE" && STORY_BASE=$OPT_BASE; return 0; fi
-  pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null || true)
+  pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null)
+  case $? in 0|1) ;; *) die_usage "git can't read branch.$OPT_BRANCH.parentbranch, so its base can't be told (JSW-104)" ;; esac
   if is_issue_branch "$pb"; then STORY_BASE=$pb; ROOT_BASE=$pb; fi
   return 0
 }
@@ -536,14 +540,35 @@ gitlinks_moved() {
   printf '%s\n' "$out" | awk -F'\t' 'NF { split($1, m, " "); if (m[1] == ":160000" || m[2] == "160000") print $2 "\t" m[4] }'
 }
 
-# contains_other <member-dir> <a> <b> — one commit contains the other (a fast-forward), read in the member.
+# missing_of <dir> <a> <b> — how many of the two commits <dir> lacks (0, 1 or 2); 1 when git fails.
+missing_of() {
+  local out
+  out=$(printf '%s\n%s\n' "$2" "$3" | git -C "$1" cat-file --batch-check='%(objecttype)' 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ] || return 1
+  printf '%s\n' "$out" | awk '$1 != "commit" { n++ } END { print n + 0 }'
+}
+
+# contains_other <member-dir> <a> <b> — one commit contains the other (a fast-forward), read in the member. 0 yes; 1 no:
+# git's own no, a pointer removed, the member not checked out here, or a commit its origin hasn't (after a fetch that
+# worked); 2 when a git read or the fetch fails: classify's error, never a conflict it didn't read (JSW-104).
 contains_other() {
-  [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$1" ] || return 1
+  local top rc miss a b
+  [ -d "$1" ] || return 1
+  top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 2
+  [ "$top" = "$1" ] || return 1
   [ "$2" != "$ZERO_SHA" ] && [ "$3" != "$ZERO_SHA" ] || return 1   # a pointer removed is a real conflict
-  if ! git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || ! git -C "$1" cat-file -e "$3^{commit}" 2>/dev/null; then
-    git -C "$1" fetch -q origin 2>/dev/null
+  miss=$(missing_of "$1" "$2" "$3") || return 2
+  if [ "$miss" != 0 ]; then
+    git -C "$1" fetch -q origin 2>/dev/null || return 2
+    miss=$(missing_of "$1" "$2" "$3") || return 2
+    [ "$miss" = 0 ] || return 1
   fi
-  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null
+  for a in "$2" "$3"; do
+    b=$3; [ "$a" = "$2" ] || b=$2
+    git -C "$1" merge-base --is-ancestor "$a" "$b" 2>/dev/null; rc=$?
+    case "$rc" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+  done
+  return 1
 }
 
 # sensitive_path <path> — a path a human resolves, grant or not (JSW-33): the project's own
@@ -624,7 +649,12 @@ $names
 EOF
   while IFS=$'\t' read -r p a b; do
     [ -n "$p" ] || continue
-    if contains_other "$d/$p" "$a" "$b"; then links="${links:+$links }$p"; else real="${real:+$real }$p"; fi
+    contains_other "$d/$p" "$a" "$b"; rc=$?
+    case "$rc" in
+      0) links="${links:+$links }$p" ;;
+      1) real="${real:+$real }$p" ;;
+      *) printf 'error\t%s: git can'"'"'t tell whether one of its pointers contains the other\t-\t-\n' "$p"; return ;;
+    esac
   done <<EOF
 $moved
 EOF

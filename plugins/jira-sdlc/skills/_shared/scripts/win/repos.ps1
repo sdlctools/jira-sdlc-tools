@@ -158,6 +158,7 @@ function Get-Submodules {  # @{Name; Path} per top-level submodule, in .gitmodul
     $gm = Join-Path $Root '.gitmodules'
     if (-not (Test-Path -LiteralPath $gm)) { return @() }
     $lines = @(& git config -f $gm --get-regexp '^submodule\..*\.path$' 2>$null)
+    if ($LASTEXITCODE -gt 1) { $script:SubmodulesFailed = $true; return @() }   # git's 1 is "none" (JSW-104)
     return @($lines | ForEach-Object {
         if ([string]$_ -match '^submodule\.(.*)\.path (.*)$') { [pscustomobject]@{ Name = $Matches[1]; Path = $Matches[2] } }
     })
@@ -206,6 +207,7 @@ $StoryBase = ''
 function Set-Bases {
     if ($OptBase) { if (Test-IssueBranch $OptBase) { $script:StoryBase = $OptBase }; return }
     $pb = (& git -C $Root config "branch.$($script:OptBranch).parentbranch" 2>$null)
+    if ($LASTEXITCODE -gt 1) { Stop-Usage "git can't read branch.$($script:OptBranch).parentbranch, so its base can't be told (JSW-104)" }
     $pb = if ($pb) { ([string]$pb).Trim() } else { '' }
     if (Test-IssueBranch $pb) { $script:StoryBase = $pb; $script:RootBase = $pb }
 }
@@ -352,18 +354,35 @@ function Get-GitlinksMoved {   # @{path = sha} per member pointer <To> changed s
     return $moved
 }
 
-function Test-ContainsOther {   # one commit contains the other (a fast-forward), read in the member
-    param([string]$Member, [string]$A, [string]$B)
+function Get-MissingOf {   # how many of the two commits <Dir> lacks (0, 1 or 2); $null when git fails (see repos.sh's missing_of)
+    param([string]$Dir, [string]$A, [string]$B)
+    $out = @("$A", "$B" | & git -C $Dir cat-file "--batch-check=%(objecttype)" 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $out.Count -ne 2) { return $null }
+    return @($out | Where-Object { ([string]$_).Trim() -ne 'commit' }).Count
+}
+
+function Test-ContainsOther {   # one commit contains the other (a fast-forward), read in the member; $null when a git read
+    param([string]$Member, [string]$A, [string]$B)   # or the fetch fails (see repos.sh's contains_other, JSW-104)
+    if (-not (Test-Path -LiteralPath $Member -PathType Container)) { return $false }
     $top = (& git -C $Member rev-parse --show-toplevel 2>$null)
-    if (-not $top -or ([string]$top).Trim() -ne $Member) { return $false }
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if (([string]$top).Trim() -ne $Member) { return $false }
     if ($A -eq $ZeroSha -or $B -eq $ZeroSha) { return $false }   # a pointer removed is a real conflict
-    & git -C $Member cat-file -e "$A^{commit}" 2>$null; $okA = ($LASTEXITCODE -eq 0)
-    & git -C $Member cat-file -e "$B^{commit}" 2>$null; $okB = ($LASTEXITCODE -eq 0)
-    if (-not ($okA -and $okB)) { & git -C $Member fetch -q origin 2>$null | Out-Null }
-    & git -C $Member merge-base --is-ancestor $A $B 2>$null
-    if ($LASTEXITCODE -eq 0) { return $true }
-    & git -C $Member merge-base --is-ancestor $B $A 2>$null
-    return ($LASTEXITCODE -eq 0)
+    $miss = Get-MissingOf $Member $A $B
+    if ($null -eq $miss) { return $null }
+    if ($miss -gt 0) {
+        & git -C $Member fetch -q origin 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $miss = Get-MissingOf $Member $A $B
+        if ($null -eq $miss) { return $null }
+        if ($miss -gt 0) { return $false }   # a commit its origin hasn't: never shown to contain
+    }
+    foreach ($pair in @(@($A, $B), @($B, $A))) {
+        & git -C $Member merge-base --is-ancestor $pair[0] $pair[1] 2>$null
+        if ($LASTEXITCODE -eq 0) { return $true }
+        if ($LASTEXITCODE -ne 1) { return $null }
+    }
+    return $false
 }
 
 function Test-SensitivePath { param([string]$Path)   # a path a human resolves, grant or not (JSW-33)
@@ -423,7 +442,9 @@ function Get-ClassifyRead {   # Get-Classify past merge-tree: the pointers, the 
     $real = @(); $links = @()
     foreach ($p in $names) { if ($movedPaths -notcontains [string]$p) { $real += [string]$p } }
     foreach ($m in $moved) {
-        if (Test-ContainsOther "$Dir/$($m.Path)" $m.A $m.B) { $links += $m.Path } else { $real += $m.Path }
+        $co = Test-ContainsOther "$Dir/$($m.Path)" $m.A $m.B
+        if ($null -eq $co) { throw "$($m.Path): git can't tell whether one of its pointers contains the other" }
+        if ($co) { $links += $m.Path } else { $real += $m.Path }
     }
     $sens = @(); $recipe = @()
     foreach ($p in $real) {
@@ -456,8 +477,10 @@ function Get-ConflictRows {   # @{Rows; Rc; OldGit} — the conflicts table's ro
         $dir = if ($r.Repo -eq '.') { $script:Root } else { "$($script:Root)/$($r.Repo)" }
         $ob = "origin/$($r.Base)"
         if ($oldGit) { $rows += "$($r.Repo)`t$ob`terror`tgit $oldGit has no merge-tree --write-tree (needs 2.38 or later)`t-`t-"; $rc = 4; continue }
-        $top = (& git -C $dir rev-parse --show-toplevel 2>$null)
-        if ($r.Repo -ne '.' -and -not ($top -and ([string]$top).Trim() -eq $dir)) { $rows += "$($r.Repo)`t$ob`terror`tnot checked out here, so it can't be read`t-`t-"; $rc = 4; continue }
+        if ($r.Repo -ne '.') {   # a member only, as the bash twin (the root's answer was read by nothing)
+            $top = (& git -C $dir rev-parse --show-toplevel 2>$null)
+            if (-not ($top -and ([string]$top).Trim() -eq $dir)) { $rows += "$($r.Repo)`t$ob`terror`tnot checked out here, so it can't be read`t-`t-"; $rc = 4; continue }
+        }
         # One look at origin's branches, then one fetch of those that exist.
         $lsr = @(& git -C $dir ls-remote --heads origin 2> $ErrFile)
         if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t$ob`terror`tcan't read origin's branches: $(Get-FirstLine $ErrFile)`t-`t-"; $rc = 4; continue }

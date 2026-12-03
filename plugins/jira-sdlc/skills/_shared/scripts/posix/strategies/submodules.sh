@@ -22,7 +22,8 @@ _members_check() {
     ERR="JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project"
     return
   fi
-  all=" $(submodules | cut -f2 | paste -sd' ' -) "
+  all=$(submodules) || { ERR="git can't read .gitmodules"; return; }
+  all=" $(printf '%s\n' "$all" | cut -f2 | paste -sd' ' -) "
   for p in $MEMBERS_CFG; do
     case "$seen" in *" $p "*) ERR="JST_MEMBERS lists '$p' twice"; return ;; esac
     case "$all" in *" $p "*) ;; *) ERR="JST_MEMBERS lists '$p', which isn't a top-level submodule in .gitmodules"; return ;; esac
@@ -42,10 +43,11 @@ s_strategy() {
 
 # member_base <name> — the member's base: its .gitmodules branch, else the
 # project's DEFAULT_BASE_BRANCH. `branch = .` ("same as the superproject")
-# can't name a base, so it reads as `error`.
+# can't name a base, so it reads as `error`; so does a read that fails (git's 1 is "unset": JSW-104).
 member_base() {
   local b
-  b=$(git config -f "$ROOT/.gitmodules" --get "submodule.$1.branch" 2>/dev/null || true)
+  b=$(git config -f "$ROOT/.gitmodules" --get "submodule.$1.branch" 2>/dev/null)
+  case $? in 0|1) ;; *) printf 'error'; return ;; esac
   case "$b" in
     .)  printf 'error' ;;
     "") printf '%s' "${BASE_BRANCH:--}" ;;
@@ -54,9 +56,10 @@ member_base() {
 }
 
 s_list() {
-  local p name url slug root_url
+  local p name url slug root_url sm top
   members_check
   if [ -n "$ERR" ]; then printf 'error=%s\n' "$ERR"; exit 2; fi
+  sm=$(submodules) || { printf 'error=%s\n' "git can't read .gitmodules"; exit 2; }
   printf '%s\n' "$LIST_HEADER"
   # The root's own state, without its submodules: a member on its issue branch
   # always differs from the parent's gitlink, and moving the gitlink is
@@ -64,8 +67,12 @@ s_list() {
   repo_row . root "${BASE_BRANCH:--}" "--ignore-submodules=all"
   root_url=$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)
   for p in $MEMBERS; do
-    name=$(submodules | awk -F'\t' -v p="$p" '$2 == p { print $1; exit }')
-    if [ "$(git -C "$ROOT/$p" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$p" ]; then
+    name=$(printf '%s\n' "$sm" | awk -F'\t' -v p="$p" '$2 == p { print $1; exit }')
+    top=""   # checked out: its own top level (an empty folder answers the root's; a missing one isn't checked out)
+    if [ -d "$ROOT/$p" ]; then
+      top=$(git -C "$ROOT/$p" rev-parse --show-toplevel 2>/dev/null) || { printf 'error=%s\n' "git can't read $p's checkout"; exit 2; }
+    fi
+    if [ "$top" = "$ROOT/$p" ]; then
       repo_row "$p" member "$(member_base "$name")" ""
     else
       url=$(git config -f "$ROOT/.gitmodules" --get "submodule.$name.url" 2>/dev/null || true)
