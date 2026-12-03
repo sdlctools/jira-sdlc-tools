@@ -282,7 +282,9 @@ v_land_check() {
     || { printf 'check=unknown: %s is no commit here (fetched from origin)\n' "$OPT_COMMIT"; exit 4; }
   printf 'commit=%s\n' "$c"
   # The project's repos, read once, every read checked: the members the pointer checks run over, slugs and bases.
-  repos=$(land_repos) || { printf 'check=unknown: %s: read again\n' "$LS_ERR"; exit 4; }
+  # In this shell, not $(…): its reason (LS_ERR) is the unknown's why (contracts/repos-land.txt).
+  land_repos > "$ERRF.repos" || { rm -f "$ERRF.repos"; printf 'check=unknown: %s: read again\n' "$LS_ERR"; exit 4; }
+  repos=$(cat "$ERRF.repos"); rm -f "$ERRF.repos"
   LS_MEMBERS=" $(printf '%s\n' "$repos" | awk -F'\t' '$2 == "member" { printf "%s ", $1 }')"
   slug=$(printf '%s\n' "$repos" | awk -F'\t' '$2 == "root" { print $3 }')
   rec=$(land_record "$slug" "$c") || { printf 'check=unknown: %s: %s\n' "$slug" "$(awk 'NF { print; exit }' "$ERRF")"; exit 4; }
