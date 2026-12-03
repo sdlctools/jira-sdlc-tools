@@ -1,7 +1,8 @@
 # machine/facts.jq — the story machine's named facts (JSW-103, stories-spec.md §5): what machine/collect.sh read,
 # turned into the facts the rules (machine/rules/*.json) decide on. A jq module (`include "facts"`), read by
 # machine/answer.jq. Nothing here decides: the order of the rules, the states, the actions and who are the rules',
-# evaluated by machine/eval.jq. The facts' names are contracts/machine-rules.txt.
+# evaluated by machine/eval.jq.
+# contract: machine-rules (contracts/machine-rules.txt): the facts' names, computed here.
 #
 # A scope, for eval.jq: {facts, text, params, layers?, items?}
 #   facts   three-valued: true, false, or null (unknown): null only when the read the fact depends on was incomplete,

@@ -1,6 +1,6 @@
 {
   "id": "layer1",
-  "about": "Layer 1 (stories-spec.md §6): one branch's PR set across the repos, the same rules for a single issue, each feature and a story's own branch after its QA gate; it never asks what kind of issue it serves. Three lists, in order: stops (the per-repo stops, once per repo, the first repo's), l1 (the lifecycle), top (the precedence over both: unknown > stopped > done-not-merged > conflict > the lifecycle). The facts are machine/facts.jq's (unit_named), evaluated by machine/eval.jq; the format is contracts/machine-rules.txt.",
+  "about": "Layer 1 (stories-spec.md §6): one branch's PR set across the repos, the same rules for a single issue, each feature and a story's own branch after its QA gate; it never asks what kind of issue it serves. Three lists, in order: stops (the per-repo stops, once per repo, the first repo's), l1 (the lifecycle), top (the precedence over both: unknown > stopped > done-not-merged > conflict > the lifecycle). The facts are machine/facts.jq's (unit_named), evaluated by machine/eval.jq; contract: machine-rules (contracts/machine-rules.txt).",
   "version": 1,
   "states": [
     {"id": "ready",       "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "nothing in its way, no branch yet"},

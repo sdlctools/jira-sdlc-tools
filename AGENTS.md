@@ -292,14 +292,17 @@ bash scripts/check-instance.sh
 # prints now. --no-delegate skips the three checks it runs (a few seconds).
 bash scripts/check-contracts.sh [--no-delegate]
 
-# the story machine (JSW-86): repos.sh next, story, advance and lease, and jira.sh's paged reads. decide.jq on its
+# the story machine (JSW-86): repos.sh next, story, advance and lease, and jira.sh's paged reads. The machine's decide
+# (machine/answer.jq: facts.jq's named facts, the ordered rules in machine/rules/*.json, eval.jq; JSW-103) on its
 # fixtures (scripts/fixtures/machine/decide.json: one per row of both state tables, every stopped code and partial
-# read), the repos-next and repos-story contract cases from the real script, and scenarios on real git with
-# stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it
-# all again under Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both
-# layouts: the stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since
-# the review (refused), and every case of contracts/record-review.txt read back. Run it after touching repos.sh,
-# machine/, jira.sh's search or comment list, or the fakes.
+# read, and every rule chosen by one; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
+# repos-next and repos-story contract cases from the real script, and scenarios on real git with stateful fakes of
+# GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
+# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
+# stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
+# (refused), and every case of contracts/record-review.txt read back. Run it after touching repos.sh, machine/
+# (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
+# search or comment list, or the fakes.
 bash scripts/check-machine.sh [--bash32]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token

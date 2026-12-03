@@ -1,6 +1,7 @@
 # machine/eval.jq — the generic evaluator: ordered rule lists over named facts → an outcome (JSW-103, idea 24).
 # A jq module (`include "eval"`), read by machine/answer.jq. It knows the declaration's format and nothing else: no
-# word of what the facts are about. The declaration's format and the facts' names are contracts/machine-rules.txt.
+# word of what the facts are about.
+# contract: machine-rules (contracts/machine-rules.txt): the declaration's format, read here.
 #
 # A declaration (machine/rules/*.json): {id, states, actions, lists, annotations, result}.
 #   list        {id, rules, each?, combine?}: its rules in order, the first whose condition holds wins. With
