@@ -188,10 +188,21 @@ stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
 BIN="$LAB/bin"; mkdir -p "$BIN"
 printf '#!/bin/sh\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
 printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$FAKES" > "$BIN/curl"
-# git, logging each fetch (the reads a story costs), then the real one. FAKE_GIT_FAIL, a glob over " <args> ", makes the
-# calls it matches fail as git does (128, a fatal line): a read that fails must never read as an answer (JSW-104).
+# git, logging each fetch (the reads a story costs), then the real one. A read that fails must never read as an answer
+# (JSW-104), so calls can be made to fail as git does (128, a fatal line): FAKE_GIT_FAIL, a glob over " <args> ", fails
+# those it matches; FAKE_GIT_NTH=<n> fails the nth call, counted in $FAKE_GIT_DIR/n (each call traced to
+# $FAKE_GIT_DIR/trace, and $FAKE_GIT_DIR/failed written when one was failed).
 REALGIT=$(command -v git)
-printf '#!/bin/sh\ncase " $* " in *" fetch "*) [ -n "${FAKE_STATE:-}" ] && echo "git fetch $*" >> "$FAKE_STATE/calls.log" ;; esac\n[ -n "${FAKE_GIT_FAIL:-}" ] && case " $* " in $FAKE_GIT_FAIL) echo "fatal: injected" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$REALGIT" > "$BIN/git"
+cat > "$BIN/git" <<GIT
+#!/bin/sh
+case " \$* " in *" fetch "*) [ -n "\${FAKE_STATE:-}" ] && echo "git fetch \$*" >> "\$FAKE_STATE/calls.log" ;; esac
+[ -n "\${FAKE_GIT_FAIL:-}" ] && case " \$* " in \$FAKE_GIT_FAIL) echo "fatal: injected" >&2; exit 128 ;; esac
+if [ -n "\${FAKE_GIT_NTH:-}" ] && [ "\$1" != --git-dir ]; then   # not the fakes' own reads of "GitHub"'s repos
+  n=\$(( \$(cat "\$FAKE_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAKE_GIT_DIR/n"; echo "\$n \$*" >> "\$FAKE_GIT_DIR/trace"
+  [ "\$n" = "\$FAKE_GIT_NTH" ] && { echo "\$n \$*" > "\$FAKE_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
+fi
+exec $REALGIT "\$@"
+GIT
 chmod +x "$BIN/gh" "$BIN/curl" "$BIN/git"
 export PATH="$BIN:$PATH"
 CREDS='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\nGITHUB_PAT_TOKEN=fake-token\n'
@@ -1066,6 +1077,80 @@ is "  …that hand merge, read plainly: not a lander commit" "$(chk "$RBW" | sed
 RBP2=$(git --git-dir "$R/parent.git" rev-parse "$RBW^2")
 is "  …a hand merge keeping server's old pointer, git ls-tree failing on its second parent: unknown, never lander" \
   "$(failing "* ls-tree $RBP2 *" chk "$RBW" | sed 's/: .*//')" "check=unknown"
+
+# JSW-104 revision 2 (re-review run 491): the reads the last round missed, then every git call swept.
+# 1. The member list (.gitmodules' paths): failing, it was empty, and the rollback guard ran over no member.
+#    A two-parent land commit over a first parent that moved app sideways: app stays behind the base's.
+#    The first parent moves app sideways (to a commit that doesn't contain the base's), the base doesn't touch app: the
+#    parents merge clean, the commit's tree is that merge, and only the rollback guard says no. With the member list
+#    empty it ran over nothing: lander (the sweep below fails that one read on its own).
+use wi; git -C "$MAIN" fetch -q origin
+git --git-dir "$R/app.git" branch -f before-dev "$DEVAPP^"
+SIDE=$(push_change app feature/XX-50-sideways s.txt s before-dev)   # doesn't contain DEV's app pointer
+P1S=$(mkc "$DEV" - "app moved sideways" "app=$SIDE"); P2S=$(mkc "$DEV" - "later work on development" +later.txt)
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$P2S"
+HS=$(git -C "$MAIN" commit-tree "$(git -C "$MAIN" merge-tree --write-tree --no-messages "$P1S" "$P2S" | head -1)" -p "$P1S" -p "$P2S" -m "XX-50: land app")
+git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$HS:refs/heads/t-${HS:0:12}"
+is "JSW-104 r2: a land commit leaving app behind the base it merges in: not a lander commit" "$(chk "$HS")" \
+  "check=not-lander: it leaves app at ${SIDE:0:12}, behind its second parent's ${DEVAPP:0:12}: a lander commit never moves a pointer back"
+GM="* config -f *.gitmodules --get-regexp *"   # every read of .gitmodules' paths
+is "  …every read of the member list failing: unknown, never lander" "$(failing "$GM" chk "$HS" | sed 's/: .*//')" "check=unknown"
+# The sweep (below) fails each git call land --check makes on a commit, one at a time: whatever it reads, a failed read
+# is never `lander`, and on a genuine lander commit never `not-lander` either (only unknown, exit 4, or a refusal to
+# run). A git call added later without its exit checked fails it.
+# sweep <label> <lander|no> <commit> — what land --check reads plainly (lander, or no: anything but lander), then the
+# same with each of its git calls failing in turn.
+sweep() { local label="$1" want="$2" c="$3" d="$LAB/sweep" n i out ans rc bad="" hit=0
+  rm -rf "$d"; mkdir -p "$d"; export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0
+  rpo "$MAIN" land --check --commit "$c" >/dev/null; rm -f "$d/n"   # once to fetch what it needs, then counted
+  out=$(rpo "$MAIN" land --check --commit "$c"); n=$(cat "$d/n")
+  ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
+  case "$want" in lander) is "sweep: $label, read plainly: lander" "$ans" check=lander ;;
+                  *)      is "sweep: $label, read plainly: not lander" "$( [ "$ans" != check=lander ] && echo yes)" yes ;; esac
+  i=1
+  while [ "$i" -le "$n" ]; do
+    rm -f "$d/n" "$d/failed"; FAKE_GIT_NTH=$i
+    out=$(rpo "$MAIN" land --check --commit "$c"; echo "exit=$?"); rc=${out##*exit=}
+    if [ -f "$d/failed" ]; then
+      hit=$((hit + 1)); ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
+      # gh.sh's project root (_jst_config): its lookup failing falls back to $PWD, here the same project, and only
+      # chooses the token GitHub is read with, never what GitHub answers. A genuine commit stays lander; never a
+      # hand-made one.
+      case "$want:$ans:$(cut -d' ' -f2- "$d/failed")" in
+        "lander:check=lander:rev-parse --show-toplevel"|"lander:check=lander:-C "*" rev-parse --show-superproject-working-tree") ans=check=unknown rc=4 ;;
+      esac
+      case "$want:$ans:$rc" in
+        *:check=lander:*) bad="$bad$(cut -c1-150 "$d/failed") → lander
+" ;;
+        lander:check=unknown:4|lander::2|lander::4) ;;
+        lander:*) bad="$bad$(cut -c1-150 "$d/failed") → ${ans:-no answer} (exit $rc)
+" ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  unset FAKE_GIT_NTH FAKE_GIT_DIR
+  is "sweep: $label: each of its $hit git calls failing in turn: never lander$( [ "$want" = lander ] && echo ', never not-lander')" "$bad" ""; }
+sweep "a land commit leaving app behind the base's (two parents)" no "$HS"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"; git -C "$MAIN" fetch -q origin
+sweep "XX-50's lander commit (one parent, its PR named)" lander "$L50"
+sweep "a two-parent land commit moving app to a commit no PR merged as" no "$H54"
+sweep "a two-parent land commit adding a file" no "$H55"
+use wl
+# 2. covers=: whether origin/<base> exists, read with its failure taken for "no such ref".
+is "  …covers=: git rev-parse failing on origin/development: unknown, never covers=<sha>" \
+  "$(failing "* rev-parse -q --verify refs/remotes/origin/development *" chk "$LC" | sed 's/: .*//')" "check=unknown"
+# 3. land_shape_contains: merge-base failing with both commits here (and so after the fetch too) was "doesn't contain".
+is "  …whether app's new pointer contains its old one: git merge-base failing twice: unknown, never not-lander" \
+  "$(failing "*merge-base --is-ancestor $A0 $A61*" chk "$LC" | sed 's/: .*//')" "check=unknown"
+sweep "XX-9's lander commit (two members)" lander "$LC"
+sweep "one parent, two members, server moved to a commit no PR merged as" no "$H9"
+use wr
+is "  …the member list failing on a genuine re-land: unknown" "$(failing "$GM" chk "$RLW" | sed 's/: .*//')" "check=unknown"
+sweep "XX-9's re-land over its lander commit (two parents, a chain of two)" lander "$RLW"
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RBW"
+sweep "a hand merge keeping server's old pointer (two parents)" no "$RBW"
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RLW"
 
 use ws
 
