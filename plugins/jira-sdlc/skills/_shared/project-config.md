@@ -188,6 +188,7 @@ same file (a local env may override each, as any plain key):
 | `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch (the workflow must run on PRs into story branches: a `pull_request` trigger on `feature/**`, the owner's choice) | empty |
 | `<JST_LOCK_TTL>` | seconds after which a story's lock (`refs/jsw/lock/<STORY>` on origin) is stale, taken over and reported | `600` |
 | `<JST_LEASE_TTL>` | seconds after which a run's worktree lease (`repos.sh lease`) is stale | `21600` |
+| `<JST_CREATE_SETTLE>` | seconds a refresh feature's create, recorded by the machine (`refs/jsw/created/<STORY>`) but not yet in Jira's search, holds a second create: after it, with its label still unfound, the create never happened and the next one goes ahead (`stories-spec.md` §10) | `600` |
 
 statuscheck's `ci_required` and `ci_required_features` rows check each listed workflow is one of its repo's (by its
 file under `.github/workflows/`, or its `name:`), read from the checkout: a gate waits for a listed workflow until it

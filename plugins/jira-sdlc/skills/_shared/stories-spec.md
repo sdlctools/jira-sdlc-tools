@@ -660,6 +660,23 @@ ______________________________________________________________________
   `createdAt`) so the next process can compare. Jira's search is eventually consistent too: after its own Jira write,
   the next search passes the written issues' ids in `reconcileIssues` (measured: Jira accepts it).
 
+- **The machine's own records on origin**, beside the commit statuses: none is bound to a commit, so each is a ref on
+  the root's origin (a commit of the empty tree whose message holds its lines), written under the story's lock with
+  a lease on the one read, and brought by collect's one fetch of the root:
+
+  | Ref | Holds | Read by |
+  | -- | -- | -- |
+  | `refs/jsw/lock/<STORY>`, `refs/jsw/lock/landing` | the lock: its holder and since when (§12) | every writer |
+  | `refs/jsw/posted/<STORY>` | each status this machine posted (`posted=<sha> <context> <id> <createdAt>`) | collect: a read that doesn't show it yet is `unknown` |
+  | `refs/jsw/created/<STORY>` | each refresh feature it creates (§8): `creating=<create-key> <epoch>` pushed **before** the Jira create, `created=<create-key> <KEY> <id> <epoch>` after it | collect (the ids, for `reconcileIssues`) and the next create |
+
+  `refs/jsw/created` is a write-ahead note about an issue that may not exist yet, found by story, so a re-run never
+  makes a second refresh feature whatever Jira's search shows: a create recorded with no result, or whose issue the
+  search doesn't show yet, holds every later create for that story until `JST_CREATE_SETTLE` seconds (default 600)
+  have passed with its label still unfound; then it never happened, and the next create goes ahead. A pending create
+  holds only the create: the step's other actions (the cuts) go on (a story's conflict never blocks new cuts). Like
+  the lock and the ledger, it is trusted as git's credential is (whoever can push to origin), never a verdict.
+
 - **CI** is read through the Actions API (`/actions/runs?head_sha=…`), with the token's existing "Actions" permission
   (a fine-grained token has no "Checks" permission); one read per head a gate is about to rule on.
 
@@ -768,8 +785,10 @@ sequenceDiagram
   it works across stations. A stale lock expires after a stated time and is reported.
 - **A worktree lease**: a run writes one at start and clears it at end; the app and `advance` honour it; a lost run's
   lease is cleared by the app's liveness sweep or by age.
-- **Every Jira create carries a key** (the plan's hash and ordinal; the QA round), looked up before creating, so a
-  re-run never makes a second story, feature or fixes feature.
+- **Every Jira create carries a key** (the plan's hash and ordinal; the QA round; a refresh feature's story and
+  `development`'s tip), looked up before creating, so a re-run never makes a second story, feature, fixes feature or
+  refresh feature; the refresh feature's create is also recorded by the machine itself (`refs/jsw/created`, §10), so
+  the look-up never depends on Jira's search being current.
 - **Failures:** a rejected push means "read again"; an `unknown` read stops every write on that story; a partial read
   is `unknown`: a Jira search without a final `isLast: true` page (a short page is not the end), a comment list whose
   `total` exceeds what came back, a GraphQL answer with `errors` (HTTP 200 with partial data; the script parses
