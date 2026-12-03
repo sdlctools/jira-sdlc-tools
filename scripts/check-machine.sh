@@ -112,6 +112,49 @@ unchosen=$(sort -u "$LAB/chosen" | comm -13 - <(sort -u "$LAB/declared"))
 tables=$(bash "$ROOT/scripts/gen-machine-tables.sh" --check 2>&1) && ok "stories-spec.md's state and rule tables are the rules' (gen-machine-tables.sh)" \
   || no "stories-spec.md's tables: $tables"
 
+# --- 2c. no unknown past the gate --------------------------------------------------------------------------------
+# The unknown policy (stories-spec §10): a read is complete or unknown, and the gate rule (read.complete) says which.
+# Past it every fact is true or false: a null one would make a rule read unknown on a complete read (JSW-103 review).
+echo "2c. no fact is unknown once its scope's read is complete"
+i=0; : > "$LAB/nulls"
+while [ "$i" -lt "$n" ]; do
+  i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
+  jq -r -f "$P/machine/answer.jq" --arg view nulls "$f" | sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" >> "$LAB/nulls"
+done
+[ -s "$LAB/nulls" ] && no "a fact null past the gate: $(sort -u "$LAB/nulls" | head -5 | paste -sd';' -)" \
+  || ok "no fact is null past the gate, in any scope of the $n fixtures"
+
+# --- 2d. the rules' order is pinned ------------------------------------------------------------------------------
+# A list's order is behaviour: swapping two adjacent rules must change some fixture's whole answer, unless the pair is
+# listed in decide.json's order_free (`<declaration>/<list>/<rule>|<rule>`) with the reason no input tells them apart.
+echo "2d. swapping any two adjacent rules changes some fixture's answer (or the pair is order-free, with its reason)"
+i=0; : > "$LAB/fixtures.ndjson"
+while [ "$i" -lt "$n" ]; do i=$((i + 1)); [ -f "$LAB/case-$i.json" ] && cat "$LAB/case-$i.json" >> "$LAB/fixtures.ndjson"; done
+jq -c -f "$P/machine/answer.jq" --arg view decision "$LAB/fixtures.ndjson" > "$LAB/order-base" 2>&1
+rm -rf "$LAB/swap"; cp -R "$P/machine" "$LAB/swap"
+jq -r '.order_free // {} | keys[]' "$FIXTURES/decide.json" | sort > "$LAB/order-free"
+pinned=0; free=0; ofail=$FAIL; : > "$LAB/order-seen"
+for r in "$P"/machine/rules/*.json; do
+  rf="$LAB/swap/rules/$(basename "$r")"
+  decl=$(jq -r .id "$r")
+  jq -r '.lists | to_entries[] | .key as $li | .value as $l | range(0; ($l.rules | length) - 1) as $i
+         | "\($li) \($i) \($l.id) \($l.rules[$i].id)|\($l.rules[$i + 1].id)"' "$r" > "$LAB/pairs"
+  while read -r li ri lid pair; do
+    name="$decl/$lid/$pair"; printf '%s\n' "$name" >> "$LAB/order-seen"
+    jq --argjson l "$li" --argjson i "$ri" '.lists[$l].rules |= (.[0:$i] + [.[$i + 1], .[$i]] + .[$i + 2:])' "$r" > "$rf"
+    if jq -c -f "$LAB/swap/answer.jq" --arg view decision "$LAB/fixtures.ndjson" 2>&1 | cmp -s - "$LAB/order-base"; then changed=""; else changed=1; fi
+    listed=""; grep -qxF "$name" "$LAB/order-free" && listed=1
+    if [ -n "$changed" ] && [ -n "$listed" ]; then no "$name: listed order-free, but swapping it changes a fixture's answer"
+    elif [ -n "$changed" ]; then pinned=$((pinned + 1))
+    elif [ -n "$listed" ]; then free=$((free + 1))
+    else no "$name: swapping them changes no fixture's answer (a fixture that tells them apart, or order_free with the reason)"; fi
+  done < "$LAB/pairs"
+  cp "$r" "$rf"
+done
+stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
+[ -z "$stale" ] || no "order_free names pairs that aren't adjacent rules: $(printf '%s' "$stale" | paste -sd' ' -)"
+[ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture, $free order-free (decide.json order_free)"
+
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
 printf '#!/bin/sh\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"

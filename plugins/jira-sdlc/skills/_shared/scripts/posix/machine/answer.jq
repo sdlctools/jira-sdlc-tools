@@ -7,7 +7,8 @@
 # `decision` is the whole answer as JSON (what advance acts on and the fixtures compare); `next` and `story` render it
 # as the contract files repos-next.txt and repos-story.txt say, ending with an `exit=<code>` line the caller turns
 # into its exit; `rules` lists the rules that made the answer, one `<declaration>/<list>/<rule>` per line (the
-# fixtures' coverage).
+# fixtures' coverage); `nulls` every fact still null past its scope's gate (read.complete true), one
+# `<declaration> <key>: <fact>` per line: none may be, since a rule reading one would answer unknown on a complete read.
 #
 # The decision is a declaration (idea 24, design C): machine/facts.jq names the facts, machine/rules/layer1.json and
 # layer2.json order the rules over them, machine/eval.jq evaluates them, and this file only composes the layers and
@@ -27,8 +28,14 @@ import "rules/layer2" as $layer2 {search: "./"};
 | $C.I as $I
 | $C.SB as $SB
 
+# the facts of a scope and of its items still null when its gate (read.complete) holds
+| def nulls($decl; $k; $n):
+    if $n.facts["read.complete"] == true then
+      [($n.facts, ($n.items // {} | .[][] | .facts)) | to_entries[] | select(.value == null) | "\($decl) \($k): \(.key)"] | unique
+    else [] end;
+
 # unit($k; $kind; $done; $summary) — the layer-1 answer for key $k (blocked is layer 2's), its outcome as _d
-| def unit($k; $kind; $done; $summary):
+  def unit($k; $kind; $done; $summary):
     unit_named($F; $C; $k; $kind; $done; $summary) as $n
     | evaluate($L1; $n) as $e
     | $e.result as $d
@@ -41,7 +48,7 @@ import "rules/layer2" as $layer2 {search: "./"};
                 else $n.params.behind end),
        merged_labels: $n.params.merged_labels,
        rows: $n.params.rows,
-       _d: $d};
+       _d: $d, _nulls: nulls("layer1"; $k; $n)};
 
   def story_answer($S):
     ($I[$S] // {key: $S, summary: "", done: false, blocked_by: []}) as $si
@@ -76,11 +83,12 @@ import "rules/layer2" as $layer2 {search: "./"};
                                elif .code == "closed-pr" then "\(.key) its PR was closed without merging"
                                elif (.outer | length) > 0 then "\(.key) depends on \(.outer | andjoin), which \(if (.outer | length) == 1 then "is" else "are" end) not in the story"
                                else empty end],
-       features: $features, _d: $r};
+       features: $features, _d: $r,
+       _nulls: (nulls("layer2"; $S; $n2) + $own._nulls + [$base[]._nulls[]])};
 
   def exit_of($s): ([($L1.states + $L2.states)[] | select(.id == $s) | .exit_code] | first) // 0;
   def ready_for_done: if .notice == "ready-for-done" then .reason += ": ready for Done" else . end;
-  def plain: del(._d, ._answer) | if .features then .features |= map(del(._d, ._answer)) else . end;
+  def plain: del(._d, ._answer, ._nulls) | if .features then .features |= map(del(._d, ._answer, ._nulls)) else . end;
 
 # --- the answer ------------------------------------------------------------------------------------------
   (if $F.kind == "story" then
@@ -90,12 +98,12 @@ import "rules/layer2" as $layer2 {search: "./"};
         state: $a.state, action: $a.action, who: $a.who, code: $a.code, from: $a.from, refresh: "at-gates",
         behind: $a.behind, blocked_by: "-", reason: $a.reason, rows: $a.rows,
         notice: $a._d.notice, story_read: ($a | plain),
-        _paths: ([$a._d.path] + [$a.features[]._d.path])}
+        _paths: ([$a._d.path] + [$a.features[]._d.path]), _nulls: $a._nulls}
      | ready_for_done
    elif $F.kind == "feature" then
      story_answer($F.story) as $a
      | ([$a.features[] | select(.key == $F.key)] | first) as $u
-     | if $u == null then {key: $F.key, kind: "feature", refused: "\($F.key) isn't a sub-task of \($F.story) in Jira", _paths: []}
+     | if $u == null then {key: $F.key, kind: "feature", refused: "\($F.key) isn't a sub-task of \($F.story) in Jira", _paths: [], _nulls: $a._nulls}
        else
          $u._answer as $o
          | {key: $F.key, kind: "feature", story: $F.story, branch: ($u.branch // "-"), base: ($SB // "-"),
@@ -103,24 +111,25 @@ import "rules/layer2" as $layer2 {search: "./"};
             behind: $u.behind, blocked_by: (if ($u.by | length) > 0 then ($u.by | join(",")) else "-" end),
             reason: $o.reason, rows: $u.rows, notice: $o.notice,
             moves: $u.moves, land_base: $u.land_base, story_read: ($a | plain),
-            _paths: ([$o.path, $a._d.path] + [$a.features[]._d.path])}
+            _paths: ([$o.path, $a._d.path] + [$a.features[]._d.path]), _nulls: $a._nulls}
        end
    elif $F.kind == "-" then
      {key: $F.key, kind: "-", story: "-", branch: "-", base: $F.config.base, state: "unknown", action: "retry", who: "-",
       code: "-", from: "-", refresh: "-", behind: "-", blocked_by: "-", reason: $F.jira.reason, notice: "-",
       rows: [$F.repos[] | {repo, slug, pr: "-", state: (if .ok then "none" else "error" end), base: "-", head: "-", review: "-", ci: "-"}],
-      _paths: []}
+      _paths: [], _nulls: []}
    else
      unit($F.key; "single"; ($I[$F.key].done // false); ($I[$F.key].summary // "")) as $u
      | {key: $F.key, kind: "single", story: "-", branch: ($u.branch // "-"),
         base: (([$F.repos[] | select(.role == "root") | .base] | first) // $F.config.base),
         state: $u.state, action: $u.action, who: $u.who, code: $u.code, from: $u.from, refresh: "at-gates",
         behind: $u.behind, blocked_by: "-", reason: $u.reason, rows: $u.rows, notice: $u._d.notice,
-        moves: $u.moves, land_base: $u.land_base, _paths: [$u._d.path]}
+        moves: $u.moves, land_base: $u.land_base, _paths: [$u._d.path], _nulls: $u._nulls}
      | ready_for_done
    end) as $A0
-  | ($A0 | del(._paths) | . + {exit: (if .refused then 1 else exit_of(.state) end)}) as $A
+  | ($A0 | del(._paths, ._nulls) | . + {exit: (if .refused then 1 else exit_of(.state) end)}) as $A
   | if $view == "rules" then [$A0._paths[][]] | unique | .[]
+    elif $view == "nulls" then $A0._nulls | unique | .[]
     elif $view == "decision" then $A
     elif $A.refused then "error=\($A.refused)\nexit=1"
     elif $view == "next" then

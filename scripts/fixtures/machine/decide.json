@@ -1238,6 +1238,30 @@
    "at": "XX-45"
   },
   {
+   "name": "refresh feature: the dry-run merge with development failed — its layer-1 state stands (no unknown past the gate)",
+   "base": "story",
+   "at": "XX-45",
+   "patch": "addissue(\"XX-45\"; \"Refresh: development into the story\") | (R(\"app\") | .branches) += [{name: \"feature/XX-45-r\", key: \"XX-45\", tip: \"t\", base: \"x\", ahead: 1, merge: {result: \"clean\", files: \"-\"}, vs_dev: {result: \"error\", files: \"git merge-tree failed: x\"}}] | pr(\"app\"; 20; \"OPEN\"; \"feature/XX-45-r\"; \"feature/XX-40-the-story\"; \"XX-45\")",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model",
+    "reason": "app#20 open, no jsw/review success on its head"
+   }
+  },
+  {
+   "name": "refresh feature: a conflict in one repo isn't hidden by a failed dry-run merge in another",
+   "base": "story",
+   "at": "XX-45",
+   "patch": "addissue(\"XX-45\"; \"Refresh: development into the story\") | (R(\"app\") | .branches) += [{name: \"feature/XX-45-r\", key: \"XX-45\", tip: \"t\", base: \"x\", ahead: 1, merge: {result: \"clean\", files: \"-\"}, vs_dev: {result: \"error\", files: \"git merge-tree failed: x\"}}] | (R(\".\") | .branches) += [{name: \"feature/XX-45-r\", key: \"XX-45\", tip: \"t\", base: \"x\", ahead: 1, merge: {result: \"clean\", files: \"-\"}, vs_dev: {result: \"conflict\", files: \"core/models.py\"}}]",
+   "expect": {
+    "state": "conflict",
+    "action": "resolve",
+    "from": "in-progress",
+    "reason": "Refresh: development into the story conflicts in parent: core/models.py"
+   }
+  },
+  {
    "name": "L2: planned — no story branch: the script cuts it",
    "base": "story",
    "patch": "(.repos[] | .story_branch) = null | (.repos[] | .branches) = []",
