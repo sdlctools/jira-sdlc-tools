@@ -785,6 +785,57 @@ chmod +x "$LAB/oldgit/git"
 mkdir -p "$LAB/nofetch"   # a git that can't reach any origin: ls-remote fails, the rest is real
 printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access origin" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/nofetch/git"
 chmod +x "$LAB/nofetch/git"
+# A git whose calls fail as git does (128, a fatal line) (JSW-104): those matching FAIL_GIT (a glob over " <args> "), or
+# the FAIL_GIT_NTH-th, counted in $FAIL_GIT_DIR/n (each call traced, $FAIL_GIT_DIR/failed written when one was failed).
+mkdir -p "$LAB/failgit"
+cat > "$LAB/failgit/git" <<GIT
+#!/usr/bin/env bash
+[ -n "\${FAIL_GIT:-}" ] && case " \$* " in \$FAIL_GIT) echo "fatal: injected" >&2; exit 128 ;; esac
+if [ -n "\${FAIL_GIT_NTH:-}" ]; then
+  n=\$(( \$(cat "\$FAIL_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAIL_GIT_DIR/n"; echo "\$n \$*" >> "\$FAIL_GIT_DIR/trace"
+  [ "\$n" = "\$FAIL_GIT_NTH" ] && { echo "\$n \$*" > "\$FAIL_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
+fi
+exec "$REAL_GIT" "\$@"
+GIT
+chmod +x "$LAB/failgit/git"
+failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@"; rc=$?; RP_PRE=""; unset FAIL_GIT; return "$rc"; }   # failing <glob> <cmd…>
+# csweep <label> <dir> <conflicts args…> — `conflicts` read plainly, then with each of its git calls failing in turn
+# (the port in $port): a failure shows (the output changes), and every row it changes reads `error`, never another
+# result (clean, behind, gitlink, conflict); a row of the plain run that a failure drops counts as changed, unless its
+# repo reads error (a repo that can't be read at all is one error row, its other rows not printed). The calls whose output `conflicts` never reads (s_list's slug, branch,
+# dirty and ahead columns), and <off> (a glob, `-` for none: a read this case doesn't use), may fail unseen; a run that
+# exits other than 0 or 4 failed as a whole, which is seen. A git call
+# added later without its exit checked fails it. csweep <label> <dir> <off> <conflicts args…>
+csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call bad="" hit=0; shift 3
+  rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
+  rp "$port" "$dir" conflicts "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
+  plain=$(rp "$port" "$dir" conflicts "$@"); n=$(cat "$d/n"); printf '%s\n' "$plain" > "$d/plain"
+  i=1
+  while [ "$i" -le "$n" ]; do
+    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" conflicts "$@")
+    if [ -f "$d/failed" ]; then
+      hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
+      if [ "$out" = "$plain" ]; then   # unseen: allowed only for a read this run doesn't use
+        case " $call " in
+          *" config --get remote.origin.url "*|*" remote get-url origin "*|*" branch --show-current "*|*" status --porcelain"*|*" rev-list --count @{u}..HEAD "*) ;;
+          $off) ;;
+          *) bad="$bad$call → unseen
+" ;;
+        esac
+      elif case "$out" in *exit=0|*exit=4) false ;; *) true ;; esac; then
+        :   # the run failed as a whole (another exit): a failed read, seen; what it printed is no table
+      else
+        bad="$bad$(printf '%s\n' "$out" | awk -F'\t' -v c="$call" 'NR == FNR { if (NF >= 3) p[$1 FS $2] = $3; next }
+          NF >= 3 { seen[$1 FS $2] = 1; if ($3 == "error") err[$1] = 1; else if (p[$1 FS $2] != $3) print c " → " $1 " " $3 }
+          END { for (k in p) if (!(k in seen)) { split(k, f, FS); if (!(f[1] in err)) print c " → " f[1] " " f[2] " dropped" } }' "$d/plain" -)"
+        case "$bad" in *[!$'\n']) bad="$bad
+" ;; esac
+      fi
+    fi
+    i=$((i + 1))
+  done
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
+  is "sweep: conflicts, $label: each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
 SNH=$(printf 'commit\tkind')
@@ -942,6 +993,20 @@ for port in sh ${PORTS:+ps}; do
   is "conflicts: a migration the merge base has, only edited, is sensitive, never the recipe$sfx" \
     "$(rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\tcore/migrations/0002_ours.py\tcore/migrations/0002_ours.py\t-')"
+  # JSW-104 revision 1: a git read classify makes that fails is an error row, never read as an answer: the migrations a
+  # side added (a clash missed: behind), whether the merge base has a migration (absent: the recipe, not sensitive),
+  # whether the base is already in (behind).
+  is "conflicts: …git diff-tree failing: error, never the clash missed$sfx" "$(failing "* diff-tree *" rp $port "$W4" conflicts | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit diff-tree failed: fatal: injected\t-\t-')"
+  is "conflicts: …git failing to read the merge base's migration: error, never the recipe$sfx" \
+    "$(failing "*0002_ours.py*" rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit ls-tree failed: fatal: injected\t-\t-')"
+  is "conflicts: …git merge-base --is-ancestor failing: error, never behind$sfx" \
+    "$(failing "* merge-base --is-ancestor *" rp $port "$W4" conflicts --branch "$C6" | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit merge-base failed: fatal: injected\t-\t-')"
+  # server has no branch of these issues: it takes no part, and its base is never read.
+  csweep "one migration number under two names, against the base and another branch" "$W4" "* --get submodule.server.branch *" --against "$C5"
+  csweep "a migration the merge base has, edited (sensitive)" "$W4" "* --get submodule.server.branch *" --branch "$C8"
 
   # Member pointers (P16). Another issue's landing moved app's pointer on the root's base to A1;
   # this issue's app PR merged after it, so its merge commit MC contains A1.
@@ -969,6 +1034,29 @@ for port in sh ${PORTS:+ps}; do
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
   is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
+  # JSW-104: git diff hides a pointer's move when told to (submodule.<name>.ignore, in the config or .gitmodules, or
+  # diff.ignoreSubmodules): the pointer both sides moved is still read, and still a gitlink, never a real conflict.
+  for how in config:submodule.app.ignore .gitmodules:submodule.app.ignore config:diff.ignoreSubmodules; do
+    cf="$WL/.gitmodules"; [ "${how%%:*}" = config ] && cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
+    git config -f "$cf" "${how#*:}" all
+    is "conflicts: …with ${how#*:}=all in the ${how%%:*}, still gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+      "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
+    git config -f "$cf" --unset "${how#*:}"; git -C "$WL" checkout -q -- .gitmodules
+  done
+  # JSW-104 revision 1 (review run 487): a git diff that fails prints nothing, which read as "no pointer moved": behind.
+  cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
+  git config -f "$cf" diff.orderFile no-such-orderfile
+  is "conflicts: …diff.orderFile naming a missing file (git diff exits 128): error, never behind$sfx" \
+    "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+    "$(printf '.\torigin/development\terror\tgit diff failed: fatal: failed to read orderfile '"'"'no-such-orderfile'"'"': No such file or directory\t-\t-')"
+  git config -f "$cf" --unset diff.orderFile
+  # JSW-104 revision 2: the containment check failing (git merge-base, both commits here) read as a conflict: now error.
+  is "conflicts: …whether one pointer contains the other, git merge-base failing: error, never conflict$sfx" \
+    "$(failing "* merge-base --is-ancestor *" rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+    "$(printf '.\torigin/development\terror\tapp: git can'"'"'t tell whether one of its pointers contains the other\t-\t-')"
+  # Neither member has a branch of these two issues: neither takes part, and their bases are never read.
+  csweep "a pointer both sides moved, one containing the other (gitlink)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-14-ff
+  csweep "pointers that diverged (conflict)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-15-diverged
   is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"
   is "gate: …on a root PR whose member merged, the lander's: it moves the pointer to the merge commit, which contains both$sfx" \

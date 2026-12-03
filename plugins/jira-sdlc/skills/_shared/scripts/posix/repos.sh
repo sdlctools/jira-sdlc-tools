@@ -379,10 +379,13 @@ resolve_url() {
 
 # submodules — "<name>\t<path>" per top-level submodule, in .gitmodules order.
 # Names may contain dots, hence the greedy match.
+# 1 when git can't read .gitmodules (git's 1 is "none"): no answer, never "no submodules" (JSW-104).
 submodules() {
+  local out
   [ -f "$ROOT/.gitmodules" ] || return 0
-  git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null \
-    | sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/'
+  out=$(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null)
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  printf '%s\n' "$out" | sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/'
 }
 
 # repo_row <path> <role> <base> <dirty-flags> — one `list` row for a checked-out repo.
@@ -432,7 +435,8 @@ STORY_BASE=""
 set_bases() {
   local pb
   if [ -n "$OPT_BASE" ]; then is_issue_branch "$OPT_BASE" && STORY_BASE=$OPT_BASE; return 0; fi
-  pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null || true)
+  pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null)
+  case $? in 0|1) ;; *) die_usage "git can't read branch.$OPT_BRANCH.parentbranch, so its base can't be told (JSW-104)" ;; esac
   if is_issue_branch "$pb"; then STORY_BASE=$pb; ROOT_BASE=$pb; fi
   return 0
 }

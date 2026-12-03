@@ -1163,6 +1163,214 @@ git --git-dir "$R/parent.git" update-ref "refs/heads/$SB" "$STORY_TIP"
 RB=$(relander "$SB" "XX-40: land app" app ours)
 is "  …a merge titled like the lander's keeping app's old pointer: foreign-commit" "$(nx XX-40 code)" foreign-commit
 
+# --- JSW-104: a pointer move git is told to hide ----------------------------------------------------------------------
+# git diff honours submodule.<name>.ignore (the root's config, or its .gitmodules) and diff.ignoreSubmodules: with
+# `all`, a gitlink's change drops out of its output. land --check reads the pointers a commit moves through it, so a
+# project setting either must not turn a hand-made `<KEY>: land` commit into a lander commit (JSW-102's invariant).
+# ignoring <how> <cmd…> — <cmd> with the root's git told to hide the members' pointer moves: `module`
+# submodule.<m>.ignore=all in .git/config, `gitmodules` the same in .gitmodules, `diff` diff.ignoreSubmodules=all.
+ignoring() { local how="$1" m rc; shift
+  for m in ${IGNORE_MEMBERS:-app server}; do case "$how" in
+    module)     git -C "$MAIN" config "submodule.$m.ignore" all ;;
+    gitmodules) git -C "$MAIN" config -f "$MAIN/.gitmodules" "submodule.$m.ignore" all ;;
+    diff)       git -C "$MAIN" config diff.ignoreSubmodules all ;;
+  esac; done
+  "$@"; rc=$?
+  for m in app server; do git -C "$MAIN" config --unset "submodule.$m.ignore" 2>/dev/null; done
+  git -C "$MAIN" config --unset diff.ignoreSubmodules 2>/dev/null; git -C "$MAIN" checkout -q -- .gitmodules
+  return "$rc"; }
+HIDES="module gitmodules diff"
+echo "JSW-104: land --check with git told to hide member pointer moves ($HIDES)"
+# A hand-made two-parent `<KEY>: land` commit (the re-land's shape: the base merged in) that moves app to a commit
+# pushed straight onto app's base, naming a PR that merged as another commit. The pointer moved is all it changes.
+use wi; git -C "$MAIN" fetch -q origin; DEV=$(tip parent development); DEVAPP=$(git -C "$MAIN" ls-tree "$DEV" app | awk '{ print $3 }')
+D54=$(push_change app development direct4.txt g)   # contains DEV's app pointer: a forward move, on app's base
+W1=$(wicommit "$DEV" "$DEVAPP" "plain work, no lander's")
+H54=$(wicommit "$W1" "$D54" "$(printf 'XX-50: land app\n\n- app: %s → %s (app#90, merged)' "${DEVAPP:0:12}" "${D54:0:12}")" "$DEV")
+WANT="check=not-lander: app ${D54:0:12} is no PR's merge commit: app#90 merged as ${M90:0:12}"
+is "JSW-104: a hand-made two-parent land commit moving a pointer no PR merged as: not a lander commit" \
+  "$(rpo "$MAIN" land --check --commit "$H54" | tail -1)" "$WANT"
+for how in $HIDES; do
+  is "  …$how hiding the move: still not a lander commit, never lander" "$(ignoring "$how" rpo "$MAIN" land --check --commit "$H54" | tail -1)" "$WANT"
+done
+# The same settings change no genuine lander commit's reading: one parent (XX-50's, wi), two members (XX-9's, wl), the
+# base merged in (XX-11's re-land, wl; XX-9's, wr). The whole answer, each read with the option and without.
+same_reading() { # same_reading <label> <commit> — land --check reads <commit> lander, and the same with each option
+  local plain; plain=$(rpo "$MAIN" land --check --commit "$2")
+  is "  …$1, read plainly: lander" "$(printf '%s\n' "$plain" | tail -1 | cut -d: -f1)" "check=lander"
+  for how in $HIDES; do is "  …$1, $how on: the same reading" "$(ignoring "$how" rpo "$MAIN" land --check --commit "$2")" "$plain"; done; }
+same_reading "XX-50's lander commit (one parent)" "$L50"
+use wl; same_reading "XX-9's lander commit (two members)" "$LC"; same_reading "XX-11's re-land (two parents)" "$R11"
+use wr; same_reading "XX-9's re-land keeping the containing pointer (two parents)" "$(tip parent feature/XX-9-mine)"
+
+# One parent, two members, one of them hidden (submodule.server.ignore=all only): the hidden move is still checked.
+# mkc <parent> <parent2|-> <message> <member=sha | +file>… — a root commit on <parent> (the tree <parent2>'s when given),
+# moving each member to its sha and adding each file, pushed to its own branch.
+mkc() { local p="$1" p2="$2" msg="$3" i="$LAB/t.idx" c e; shift 3; [ "$p2" = - ] && p2=""; rm -f "$i"
+  GIT_INDEX_FILE="$i" git -C "$MAIN" read-tree "${p2:-$p}"
+  for e; do case "$e" in
+    +*) GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --add --cacheinfo "100644,$(echo x | git -C "$MAIN" hash-object -w --stdin),${e#+}" ;;
+    *)  GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --cacheinfo "160000,${e#*=},${e%%=*}" ;;
+  esac; done
+  c=$(git -C "$MAIN" commit-tree "$(GIT_INDEX_FILE="$i" git -C "$MAIN" write-tree)" -p "$p" ${p2:+-p "$p2"} -m "$msg")
+  git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$c:refs/heads/t-${c:0:12}"; echo "$c"; }
+use wl; git -C "$MAIN" fetch -q origin
+LC1=$(git -C "$MAIN" rev-parse "$LC^1"); A0=$(git -C "$MAIN" ls-tree "$LC1" app | awk '{ print $3 }'); S0=$(git -C "$MAIN" ls-tree "$LC1" server | awk '{ print $3 }')
+A61=$(git -C "$MAIN" ls-tree "$LC" app | awk '{ print $3 }'); S62=$(git -C "$MAIN" ls-tree "$LC" server | awk '{ print $3 }')
+SU=$(push_change server feature/XX-9-unmerged u.txt u)   # off server's base: forward from S0, merged by no PR
+H9=$(mkc "$LC1" - "$(printf 'XX-9: land app server\n\n- app: %s → %s (app#61, merged)\n- server: %s → %s (server#62, merged)' \
+  "${A0:0:12}" "${A61:0:12}" "${S0:0:12}" "${SU:0:12}")" "app=$A61" "server=$SU")
+WANT9="check=not-lander: server ${SU:0:12} is no PR's merge commit: server#62 merged as ${S62:0:12}"
+for how in module gitmodules; do
+  is "  …one parent, app's genuine move and server's hidden ($how, server only): not a lander commit" \
+    "$(IGNORE_MEMBERS=server ignoring "$how" rpo "$MAIN" land --check --commit "$H9" | tail -1)" "$WANT9"
+done
+
+# A git read that fails prints nothing; its exit status, not its empty output, is the answer (JSW-104 revision 1,
+# review run 487). Each case reads `unknown` (exit 4), never a verdict: a broken config, then each git call failing.
+# configured <key> <value> <cmd…> — <cmd> with <key> set in the root's config.
+configured() { local k="$1" v="$2" rc; shift 2; git -C "$MAIN" config "$k" "$v"; "$@"; rc=$?; git -C "$MAIN" config --unset "$k"; return "$rc"; }
+failing() { local g="$1" rc; shift; FAKE_GIT_FAIL="$g"; export FAKE_GIT_FAIL; "$@"; rc=$?; unset FAKE_GIT_FAIL; return "$rc"; }   # failing <glob> <cmd…>
+chk() { rpo "$MAIN" land --check --commit "$1" | tail -1; }
+use wi; git -C "$MAIN" fetch -q origin
+H55=$(mkc "$W1" "$DEV" "XX-50: land app" +evil.sh)   # the re-land's shape, carrying a file nobody reviewed
+is "JSW-104 r1: a two-parent land commit adding a file: not a lander commit" "$(chk "$H55")" "check=not-lander: it changes evil.sh, which isn't a member pointer"
+for c in "$H54" "$H55"; do
+  is "  …${c:0:7}: diff.orderFile naming a missing file (git diff exits 128): unknown, never lander" \
+    "$(configured diff.orderFile no-such-orderfile chk "$c" | sed 's/: .*//')" "check=unknown"
+done
+for kv in diff.algorithm=bogus diff.context=bogus diff.renames=bogus; do
+  is "  …$kv (git log, git diff fail): unknown, never not-lander on a read that failed" \
+    "$(configured "${kv%%=*}" "${kv#*=}" chk "$H54" | sed 's/: .*//')" "check=unknown"
+done
+is "  …git merge-base failing on whether the pointer is on app's origin/development: unknown" \
+  "$(failing "*merge-base --is-ancestor $M90 refs/remotes/origin/development*" chk "$L50" | sed 's/: .*//')" "check=unknown"
+ORPHAN=$(git -C "$MAIN" commit-tree "$(git -C "$MAIN" rev-parse "$DEV^{tree}")" -m "no history")
+H56=$(mkc "$ORPHAN" "$DEV" "XX-50: land app")
+is "  …two parents that share no history: a complete no (git merge-tree can't merge them)" "$(chk "$H56")" \
+  "check=not-lander: its two parents share no history: git merge-tree can't merge them"
+use wl
+is "  …git merge-base failing on whether the chain's first commit is on the base (covers=): unknown" \
+  "$(failing "*merge-base --is-ancestor $LC1 refs/remotes/origin/development*" chk "$LC" | sed 's/: .*//')" "check=unknown"
+use wr; RLW=$(tip parent feature/XX-9-mine); RP2=$(git --git-dir "$R/parent.git" rev-parse "$RLW^2")
+for g in "* rev-list --parents *" "*merge-base --is-ancestor $RP2 refs/remotes/origin/development*" "* merge-tree *" "* ls-tree $RP2 *"; do
+  is "  …XX-9's re-land, git failing on '${g//\*/}': unknown" "$(failing "$g" chk "$RLW" | sed 's/: .*//')" "check=unknown"
+done
+# The ls-tree of the second parent guards a rollback: failing, it read as "no pointer there" and passed a hand merge
+# keeping server's old pointer as a lander commit.
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$LT9"   # on XX-9's own lander commit, as C above
+RBW=$(relander feature/XX-9-mine "XX-9: land server" server ours); git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RLW"
+is "  …that hand merge, read plainly: not a lander commit" "$(chk "$RBW" | sed 's/[0-9a-f]\{12\}/<sha>/g')" \
+  "check=not-lander: it leaves server at <sha>, behind its second parent's <sha>: a lander commit never moves a pointer back"
+RBP2=$(git --git-dir "$R/parent.git" rev-parse "$RBW^2")
+is "  …a hand merge keeping server's old pointer, git ls-tree failing on its second parent: unknown, never lander" \
+  "$(failing "* ls-tree $RBP2 *" chk "$RBW" | sed 's/: .*//')" "check=unknown"
+
+# JSW-104 revision 2 (re-review run 491): the reads the last round missed, then every git call swept.
+# 1. The member list (.gitmodules' paths): failing, it was empty, and the rollback guard ran over no member.
+#    A two-parent land commit over a first parent that moved app sideways: app stays behind the base's.
+#    The first parent moves app sideways (to a commit that doesn't contain the base's), the base doesn't touch app: the
+#    parents merge clean, the commit's tree is that merge, and only the rollback guard says no. With the member list
+#    empty it ran over nothing: lander (the sweep below fails that one read on its own).
+use wi; git -C "$MAIN" fetch -q origin
+git --git-dir "$R/app.git" branch -f before-dev "$DEVAPP^"
+SIDE=$(push_change app feature/XX-50-sideways s.txt s before-dev)   # doesn't contain DEV's app pointer
+P1S=$(mkc "$DEV" - "app moved sideways" "app=$SIDE"); P2S=$(mkc "$DEV" - "later work on development" +later.txt)
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$P2S"
+HS=$(git -C "$MAIN" commit-tree "$(git -C "$MAIN" merge-tree --write-tree --no-messages "$P1S" "$P2S" | head -1)" -p "$P1S" -p "$P2S" -m "XX-50: land app")
+git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$HS:refs/heads/t-${HS:0:12}"
+is "JSW-104 r2: a land commit leaving app behind the base it merges in: not a lander commit" "$(chk "$HS")" \
+  "check=not-lander: it leaves app at ${SIDE:0:12}, behind its second parent's ${DEVAPP:0:12}: a lander commit never moves a pointer back"
+GM="* config -f *.gitmodules --get-regexp *"   # every read of .gitmodules' paths
+is "  …every read of the member list failing: unknown, never lander" "$(failing "$GM" chk "$HS" | sed 's/: .*//')" "check=unknown"
+# The sweep (below) fails each git call land --check makes on a commit, one at a time: whatever it reads, a failed read
+# is never `lander`, and on a genuine lander commit never `not-lander` either (only unknown, exit 4, or a refusal to
+# run). A git call added later without its exit checked fails it. Its commits: three genuine lander commits in the main
+# checkout (one parent; two members; a two-parent re-land, a chain of two), one more in a stale checkout (below: the
+# fetch-then-look-again path), and five hand-made ones.
+# sweep <label> <lander|no> <commit> — what land --check reads plainly (lander, or no: anything but lander), then the
+# same with each of its git calls failing in turn. In $MAIN, read once first so what it fetches is there; with
+# SWEEP_FRESH=<pristine copy> SWEEP_DIR=<checkout>, every run starts from that copy instead (nothing fetched yet).
+sweep() { local label="$1" want="$2" c="$3" d="$LAB/sweep" dir="${SWEEP_DIR:-$MAIN}" n i out ans rc bad="" hit=0
+  rm -rf "$d"; mkdir -p "$d"; export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0
+  fresh() { [ -z "${SWEEP_FRESH:-}" ] || { rm -rf "$dir"; cp -a "$SWEEP_FRESH" "$dir"; }; }
+  [ -n "${SWEEP_FRESH:-}" ] || rpo "$dir" land --check --commit "$c" >/dev/null   # once to fetch what it needs
+  fresh; rm -f "$d/n" "$d/trace"; out=$(rpo "$dir" land --check --commit "$c"); n=$(cat "$d/n"); cp "$d/trace" "$d/plain-trace"
+  ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
+  case "$want" in lander) is "sweep: $label, read plainly: lander" "$ans" check=lander ;;
+                  *)      is "sweep: $label, read plainly: not lander" "$( [ "$ans" != check=lander ] && echo yes)" yes ;; esac
+  i=1
+  while [ "$i" -le "$n" ]; do
+    fresh; rm -f "$d/n" "$d/failed"; FAKE_GIT_NTH=$i
+    out=$(rpo "$dir" land --check --commit "$c"; echo "exit=$?"); rc=${out##*exit=}
+    if [ -f "$d/failed" ]; then
+      hit=$((hit + 1)); ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
+      # gh.sh's project root (_jst_config): its lookup failing falls back to $PWD, here the same project, and only
+      # chooses the token GitHub is read with, never what GitHub answers. A genuine commit stays lander; never a
+      # hand-made one.
+      case "$want:$ans:$(cut -d' ' -f2- "$d/failed")" in
+        "lander:check=lander:rev-parse --show-toplevel"|"lander:check=lander:-C "*" rev-parse --show-superproject-working-tree") ans=check=unknown rc=4 ;;
+      esac
+      case "$want:$ans:$rc" in
+        *:check=lander:*) bad="$bad$(cut -c1-150 "$d/failed") → lander
+" ;;
+        lander:check=unknown:4|lander::2|lander::4) ;;
+        lander:*) bad="$bad$(cut -c1-150 "$d/failed") → ${ans:-no answer} (exit $rc)
+" ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  unset FAKE_GIT_NTH FAKE_GIT_DIR
+  is "sweep: $label: each of its $hit git calls failing in turn: never lander$( [ "$want" = lander ] && echo ', never not-lander')" "$bad" ""; }
+sweep "a land commit leaving app behind the base's (two parents)" no "$HS"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"; git -C "$MAIN" fetch -q origin
+sweep "XX-50's lander commit (one parent, its PR named)" lander "$L50"
+sweep "a two-parent land commit moving app to a commit no PR merged as" no "$H54"
+sweep "a two-parent land commit adding a file" no "$H55"
+use wl
+# 2. covers=: whether origin/<base> exists, read with its failure taken for "no such ref".
+is "  …covers=: git rev-parse failing on origin/development: unknown, never covers=<sha>" \
+  "$(failing "* rev-parse -q --verify refs/remotes/origin/development *" chk "$LC" | sed 's/: .*//')" "check=unknown"
+# 3. land_shape_contains: merge-base failing with both commits here (and so after the fetch too) was "doesn't contain".
+is "  …whether app's new pointer contains its old one: git merge-base failing twice: unknown, never not-lander" \
+  "$(failing "*merge-base --is-ancestor $A0 $A61*" chk "$LC" | sed 's/: .*//')" "check=unknown"
+sweep "XX-9's lander commit (two members)" lander "$LC"
+sweep "one parent, two members, server moved to a commit no PR merged as" no "$H9"
+use wr
+is "  …the member list failing on a genuine re-land: unknown" "$(failing "$GM" chk "$RLW" | sed 's/: .*//')" "check=unknown"
+sweep "XX-9's re-land over its lander commit (two parents, a chain of two)" lander "$RLW"
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RBW"
+sweep "a hand merge keeping server's old pointer (two parents)" no "$RBW"
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RLW"
+
+# JSW-104 revision 3 (re-review run 494).
+# 1. land --check's unknown says why: land_repos's reason, once lost in the $(…) it ran in.
+use wl
+is "JSW-104 r3: land --check's unknown says why: the member list can't be read" "$(failing "$GM" chk "$LC")" \
+  "check=unknown: .gitmodules can't be read: fatal: injected: read again"
+git -C "$MAIN" submodule deinit -q -f server
+is "JSW-104 r3: …a member isn't checked out here" "$(chk "$LC")" \
+  "check=unknown: server isn't checked out here, so its commits can't be read: read again"
+git -C "$MAIN" submodule update -q --init server
+# 2. The fetch-then-look-again path: a checkout cloned before the member PR merged, its root's fetch not recursing into
+# the members, so land --check must fetch app's merge commit before it can read it. Each run of the sweep starts from
+# that checkout as cloned.
+# development's tip in this world is a hand-made `XX-50: land app` commit (above), which a chain over it would reach and
+# rightly refuse: XX-52 is built on a plain commit instead.
+use wi; ST="$W/stale"; ST0="$W/stale0"; rm -rf "$ST" "$ST0"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$W1"
+git clone -q git@github.com:acme/parent.git "$ST"; git -C "$ST" submodule update -q --init
+cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$ST/.jst/"; git -C "$ST" config fetch.recurseSubmodules false
+mkset XX-52 "Stale checkout" 94; M94=$(ctl merge acme/app 94)
+is "  …XX-52 landed after the stale checkout was cloned" "$(field "$(lab XX-52)" result)" landed
+L52=$(tip parent feature/XX-52-stale-checkout); cp -a "$ST" "$ST0"
+is "  …the stale checkout hasn't app's merge commit" "$(git -C "$ST/app" cat-file -t "$M94" 2>/dev/null || echo missing)" missing
+SWEEP_DIR="$ST" SWEEP_FRESH="$ST0" sweep "XX-52's lander commit, read where app's merge commit must be fetched first" lander "$L52"
+is "  …that sweep took the fetch-then-look-again path (app fetched, then read again)" \
+  "$(grep -E "/stale/app fetch -q origin\$" "$LAB/sweep/plain-trace" | wc -l | tr -d ' ') $(grep -c "/stale/app cat-file --batch-check" "$LAB/sweep/plain-trace")" "1 2"
+rm -rf "$ST" "$ST0"; git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
+
 # --- 6. refresh (JSW-89, stories-spec.md §7, §8): R1–R6, members first, the pointer recipe, refresh features ---------
 echo "6. refresh: clean (the approval kept), refresh-broke-gates, a conflict pushes nothing anywhere, a story's conflict a refresh feature (once), a story with members that stuck at refresh"
 rf() { rp "$MAIN" refresh "$@" --role executor; }
