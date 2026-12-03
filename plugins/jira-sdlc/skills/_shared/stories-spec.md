@@ -223,6 +223,13 @@ flowchart TB
 - **Layer 2** is the only place that knows children, order, findings and story QA.
 - **Composition rule:** a story shows layer-2 states until its QA gate is passed, then exactly its own branch's
   layer-1 state.
+- **Decide is a declaration** (JSW-103, idea 24): `machine/facts.jq` names the facts collect read (three-valued:
+  true, false, or unknown when the read was incomplete), `machine/rules/layer1.json` and `layer2.json` are ordered
+  rule lists over them (States, Rules, Actions; §6's and §9's tables are generated from them), `machine/eval.jq` is
+  the generic evaluator (the first rule whose condition holds wins; a condition still unknown reads `unknown`) and
+  `machine/answer.jq` composes the layers and shapes the answer. A new rule is a line in a list, not code. The app's
+  machine (JSW-92) and Settle (backlog item 192) are to read the same rules; today only the plugin does. The format
+  and the facts' names: `contracts/machine-rules.txt`.
 - **Why two layers:** one branched machine is easy to get wrong; two machines would carry the same rules twice
   (today's `plan` and `gate` are effectively two machines over the same branches and already disagree).
 - **Single issues move onto layer 1 in this build** (Q2): the reviewer and the landing queue are one track for every
@@ -254,18 +261,64 @@ stateDiagram-v2
   conflict --> approved: resolved and resolution approved, from approved
 ```
 
-| State | Means | Next action | Who |
+The states and the rules are `machine/rules/layer1.json`'s (JSW-103: the machine is a declaration, §5): these two
+tables are generated from it (`scripts/gen-machine-tables.sh`; never edit between the markers). Three lists, in
+order: `stops` (each repo's PRs, the first repo with a stop), `l1` (the lifecycle) and `top` (the precedence over
+both); a list's first rule whose condition holds wins, over the named facts `machine/facts.jq` computes
+(three-valued: a fact whose read was incomplete is unknown, and a rule it decides reads `unknown`).
+
+<!-- machine-table: layer1 states -->
+
+| State | Means | Next action, by whom | Exit |
 | -- | -- | -- | -- |
-| `ready` | nothing in its way, no branch yet | `cut` | script |
-| `in-progress` | a branch, no PR | `execute` | model |
-| `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` | model |
-| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` | user, or grant |
-| `merging` | some PRs of the set merged, others not yet | `merge` the rest, in order | user, or grant |
-| `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` (the lander) | script |
-| `merged` | the PR merged **and** its merge commit reachable from the base's current tip | none; "ready for Done" notice |  |
-| `conflict` | a refresh found a real conflict; remembers the state it came from | `resolve` | model or user |
-| `stopped` | a case no rule covers; `code=` says which (below) | `decide` | user |
-| `unknown` | Jira or GitHub couldn't answer completely | retry; never read as "none"; no writes on this story |  |
+| `ready` | nothing in its way, no branch yet | `cut` by script | 0 |
+| `in-progress` | a branch, no PR; or changes requested; or CI red on an approval | `execute` by model | 0 |
+| `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` by model | 0 |
+| `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` by user (or a grant) | 0 |
+| `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute` by model, `merge` by user (or a grant) | 0 |
+| `landing` | with members: member PRs merged, the workspace pointers not yet moved | `land` by script | 0 |
+| `merged` | the PR merged **and** its merge commit reachable from the base's current tip; "ready for Done" notice |  | 0 |
+| `conflict` | a refresh found a real conflict; remembers the state it came from (`from=`) | `resolve` by model (or the user) | 0 |
+| `stopped` | a case no rule covers; `code=` says which | `decide` by user | 5 |
+| `unknown` | Jira or GitHub couldn't answer completely: retry; never read as "none"; no writes | `retry` | 4 |
+
+<!-- /machine-table -->
+
+<!-- machine-table: layer1 rules -->
+
+| List | Rule | When | Then |
+| -- | -- | -- | -- |
+| `stops` (each of repos) | 1. `several-open` | `repo.several_open` | → `stopped`, code `several-open` |
+|  | 2. `off-base-open` | `repo.open_off_base` | → `stopped`, code `off-base` |
+|  | 3. `reopened-after-merge` | `repo.reopened` | → `stopped`, code `reopened-after-merge` |
+|  | 4. `merged-not-in-base` | `repo.merged_unreachable` | → `stopped`, code `merged-not-in-base` |
+|  | 5. `off-base-merged` | `repo.merged_off_base` | → `stopped`, code `off-base` |
+|  | 6. `closed-pr` | `repo.closed_only` | → `stopped`, code `closed-pr` |
+|  | 7. `record-invalid` | `repo.record_invalid` | → `stopped`, code `record-invalid` |
+| `l1` | 1. `ready` | `set.no_pr` and not `set.has_branch` | → `ready`, `cut` by script |
+|  | 2. `no-pr` | `set.no_pr` | → `in-progress`, `execute` by model |
+|  | 3. `half-merged-root` | `mem.any` and `mem.all_merged` and not `set.landed` and not `root.open` and `root.merged` | → `stopped`, `decide` by user, code `half-merged` |
+|  | 4. `landing` | `mem.any` and `mem.all_merged` and (not `set.landed` and (not `set.staged` or not `root.open`) or `set.reland`) | → `landing`, `land` by script |
+|  | 5. `commits-no-pr` | `set.bare` | → `stopped`, `decide` by user, code `commits-no-pr` |
+|  | 6. `merged-ready` | `set.all_merged` and `set.landed` and not `issue.done` | → `merged`, notice `ready-for-done` |
+|  | 7. `merged` | `set.all_merged` and `set.landed` | → `merged` |
+|  | 8. `merged-changes` | `set.any_merged` and `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 9. `merging-red` | `set.any_merged` and `review.all_success` and `ci.red` | → `merging`, `execute` by model |
+|  | 10. `merging` | `set.any_merged` and `review.all_success` | → `merging`, `merge` by user |
+|  | 11. `half-merged-moved` | `set.any_merged` | → `stopped`, `decide` by user, code `half-merged` |
+|  | 12. `changes` | `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 13. `approved-red` | `review.all_success` and `ci.red` | → `in-progress`, `execute` by model |
+|  | 14. `approved` | `review.all_success` | → `approved`, `merge` by user |
+|  | 15. `in-review` | always | → `in-review`, `review` by model |
+| `top` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
+|  | 2. `stop` | `stops` is `stopped` | as `stops`, `decide` by user |
+|  | 3. `l1-stopped` | `l1` is `stopped` | as `l1` |
+|  | 4. `done-not-merged` | `issue.done` and not `l1` is `merged` and not `set.any_open` and not `set.any_merged` | → `stopped`, `decide` by user, code `done-not-merged` |
+|  | 5. `conflict` | `conflict.any` and (`l1` is `in-progress` or `l1` is `in-review` or `l1` is `approved`) | → `conflict`, `resolve` by model |
+|  | 6. `lifecycle` | always | as `l1` |
+| annotation | `done-early` | `issue.done` and `set.any_merged`, unless `merged` or `unknown` | its reason adds `done_early` |
+
+<!-- /machine-table -->
 
 `stopped` codes include: `closed-pr`, `off-base`, `several-open`, `commits-no-pr`, `half-merged`,
 `merged-not-in-base` (a deleted or force-pushed base), `foreign-commit` (a commit on a story branch that is not a
@@ -402,15 +455,68 @@ stateDiagram-v2
   branch --> [*]: the story's own branch follows layer 1
 ```
 
-| Story state | Means | Next action | Who |
+The story's states and rules are `machine/rules/layer2.json`'s, generated here as §6's: `feature` (a feature's
+`blocked` over its layer-1 state), `feature-answer` (what `next` says of a feature on its own: the eager refresh),
+`l2` (the story until its QA gate) and `story` (the composition). **After the QA gate** (an `l2` rule that passes to
+`own`, the story's own branch): the story's own branch, by layer 1: open the story's PRs (body written by the script
+from the features, QA record and findings), review the whole, approved, Land, landing, merged.
+
+<!-- machine-table: layer2 states -->
+
+| State | Means | Next action, by whom | Exit |
 | -- | -- | -- | -- |
-| `planned` | the Story and its features exist in Jira, no story branch | cut the story branch | script |
-| `collecting` | features still open (including refresh and fixes features) | per feature (layer 1) |  |
-| `refresh` | every feature merged, `development` not yet in | refresh (R4) | script |
-| `qa` | current, QA due (`JST_QA` = reported or required) | cut the story worktree (with an instance), one QA run per feature plan, plus the open findings | script, then model |
-| `failed` | a QA round failed | confirm a fixes feature (group, split or leave items out), or dismiss findings | **user** (or an away box) |
-| `stopped` | the round limit reached; QA couldn't run (incomplete, no browser, no plans); see layer-1 codes | decide | user |
-| after the QA gate | the story's own branch, by layer 1: open the story's PRs (body written by the script from the features, QA record and findings), review the whole, approved, Land, landing, merged | layer 1 |  |
+| `blocked` | a feature it depends on isn't merged (or is outside the story, or the story has no branch yet), whether or not its own branch exists |  | 3 |
+| `planned` | the Story and its features exist in Jira, no story branch | `cut` by script | 0 |
+| `collecting` | features still open (including refresh and fixes features) |  | 0 |
+| `refresh` | every feature merged, `development` not yet in | `refresh` by script | 0 |
+| `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
+| `failed` | a QA round failed | `confirm-fixes` by user (or an away box) | 0 |
+| `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
+| `unknown` | Jira or GitHub couldn't answer completely, for the story or a feature | `retry` | 4 |
+
+<!-- /machine-table -->
+
+<!-- machine-table: layer2 rules -->
+
+| List | Rule | When | Then |
+| -- | -- | -- | -- |
+| `feature` (each of features) | 1. `unknown` | `l1` is `unknown` | as `l1` |
+|  | 2. `stopped` | `l1` is `stopped` | as `l1` |
+|  | 3. `merged` | `l1` is `merged` | as `l1` |
+|  | 4. `outside` | `deps.outside` | → `blocked` |
+|  | 5. `no-story-branch` | not `story.branch` | → `blocked` |
+|  | 6. `waits` | `deps.waiting` | → `blocked` |
+|  | 7. `ready` | `l1` is `ready` | as `l1` |
+|  | 8. `lifecycle` | always | as `l1` |
+| `feature-answer` (each of features) | 1. `eager-refresh` | (`feature` is `in-review` or `feature` is `approved`) and `branch.behind` | as `feature`, `refresh` by script |
+|  | 2. `blocked` | `feature` is `blocked` and not `deps.outside` and `story.branch` | as `feature` |
+|  | 3. `ready` | `feature` is `ready` | as `feature` |
+|  | 4. `as-read` | always | as `feature` |
+| `l2` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
+|  | 2. `feature-unknown` | `features.any_unknown` | → `unknown`, `retry` |
+|  | 3. `own-unknown` | `own` is `unknown` | as `own` |
+|  | 4. `planned` | not `story.branch` | → `planned`, `cut` by script |
+|  | 5. `foreign-commit` | `story.foreign` | → `stopped`, `decide` by user, code `foreign-commit` |
+|  | 6. `own-merged` | `own` is `merged` | as `own` |
+|  | 7. `done-not-merged` | `issue.done` and `own.none_merged` and `own.none_open` | → `stopped`, code `done-not-merged` |
+|  | 8. `no-features` | `features.none` | → `collecting` |
+|  | 9. `collecting` | not `features.all_merged` | → `collecting` |
+|  | 10. `refresh` | `story.behind` | → `refresh`, `refresh` by script |
+|  | 11. `qa-invalid` | `qa.any_invalid` | → `stopped`, `decide` by user, code `record-invalid` |
+|  | 12. `qa-off` | `qa.off` | as `own` |
+|  | 13. `qa-passed` | `qa.all_passed` | as `own` |
+|  | 14. `qa-incomplete` | `qa.any_incomplete` | → `stopped`, `decide` by user, code `qa-incomplete` |
+|  | 15. `qa-reported` | `qa.any_failed` and `qa.reported` | as `own` |
+|  | 16. `qa-rounds` | `qa.any_failed` and `qa.rounds_spent` | → `stopped`, `decide` by user, code `qa-rounds` |
+|  | 17. `qa-failed` | `qa.any_failed` | → `failed`, `confirm-fixes` by user |
+|  | 18. `own-prs-open` | `own.has_prs` | as `own` |
+|  | 19. `qa` | `story.worktree` | → `qa`, `qa` by model |
+|  | 20. `qa-cut` | always | → `qa`, `cut` by script |
+| `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own` acts `execute` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
+|  | 2. `approved` | `l2` passed to `own` and `own` is `approved` | as `l2` |
+|  | 3. `as-l2` | always | as `l2` |
+
+<!-- /machine-table -->
 
 **Abandoning a story** is the user's, by hand (D15); the machine has no command for it. The instruction:
 

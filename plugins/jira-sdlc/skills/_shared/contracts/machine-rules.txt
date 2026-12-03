@@ -1,0 +1,82 @@
+# contract: machine-rules
+# kind: file
+# source: skills/_shared/scripts/posix/machine/eval.jq
+# source: skills/_shared/scripts/posix/machine/facts.jq
+# source: skills/_shared/scripts/posix/machine/rules/layer1.json
+# source: skills/_shared/scripts/posix/machine/rules/layer2.json
+# parser: none (nothing reads it yet: Settle, jira-sdlc-machines, still runs its own copies of the spike's rules; backlog item 192 points it at these files, and the app's machine, JSW-92, will read them too)
+# checked-by: scripts/check-contracts.sh
+# what: the story machine as a declaration (JSW-103, idea 24, stories-spec.md §5): machine/rules/layer1.json and
+# layer2.json are ordered rule lists over named facts, evaluated by machine/eval.jq over machine/facts.jq's facts.
+# Written for the readers to come (Settle's engine, generators and simulator; the app's machine): today only the
+# plugin's own scripts read these files. Case `format`: the keys each part of a declaration may have, one part per
+# line (`<part>: <keys>`): what eval.jq reads (an action's `also`, who else may take it, only the spec's tables do). A
+# condition is true, false, a fact's name, or an object with one of all, any, not (Kleene, over conditions) or layer
+# with is (another list's outcome is that state), action (its action is that one) or via (its rule passed to that
+# list). Cases `layer1-facts` and `layer2-facts`: every named fact the declaration's conditions read,
+# `<name><TAB><what it means>`. A fact is true, false or null (unknown: the read it depends on was incomplete; never
+# false for that reason), and once its scope's `read.complete` is true it is never null (check-machine.sh 2c): the
+# `unknown` rules (`read.complete` false) come first, as today's precedence, so no rule past them reads unknown.
+# `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`, `branch.behind` and layer 2's
+# `story.branch` also each feature's (`each: features`).
+
+=== format
+declaration: id about version states actions lists annotations result
+state: id parent entry exit exit_code means
+action: id owner policy also
+list: id about each combine rules
+rule: id when target use action who code from reason append notice
+condition: all any not layer is action via
+annotation: id when unless_state append
+
+=== layer1-facts
+read.complete	the read is complete: Jira, every repo, and every head, merge commit, posted status and CI read of the key (two-valued)
+issue.done	Done in Jira
+set.no_pr	no PR of the set, in any repo
+set.has_branch	the issue's branch exists in a repo
+set.bare	a repo of the set has commits and no PR while another has one
+set.any_open	a PR of the set is open
+set.any_merged	a PR of the set merged
+set.all_merged	every PR of the set merged
+set.landed	every merged member PR's merge commit is in the pointer the root's base records
+set.staged	every merged member PR's merge commit is on the root's branch (the lander's)
+set.reland	the root's landing PR conflicts with its base by a pointer alone (another landing moved it)
+mem.any	a member takes part
+mem.all_merged	every member PR of the set merged
+root.open	the root's own PR is open
+root.merged	the root's own PR merged
+review.any_failure	a jsw/review failure on an open head
+review.all_success	a jsw/review success covers every open head
+ci.red	CI red on an open head
+conflict.any	the branch conflicts with what it is refreshed from, in a repo whose PR hasn't merged
+repo.several_open	(each repo) several PRs of the key open
+repo.open_off_base	(each repo) its open PR targets another base than the key's
+repo.reopened	(each repo) a PR open after one merged into the key's base
+repo.merged_unreachable	(each repo) a merged PR's merge commit isn't on its base (or the base is gone)
+repo.merged_off_base	(each repo) merged into another base than the key's, none open
+repo.closed_only	(each repo) closed without merging, none open or merged
+repo.record_invalid	(each repo) a jsw/review status on an open head this machine didn't post
+
+=== layer2-facts
+read.complete	the read is complete: Jira, the story's comments and every repo (two-valued)
+issue.done	the story is Done in Jira
+features.any_unknown	a feature's layer-1 state is unknown
+features.none	the story has no features
+features.all_merged	every feature's layer-1 state is merged
+story.branch	the story's branch exists (also each feature's)
+story.foreign	a commit on the story's branch is no feature's merge, lander commit or verified refresh
+story.behind	the story's branch lacks development's commits, in a repo whose story PR hasn't merged
+story.worktree	the story's QA worktree exists
+own.none_merged	none of the story's own PRs merged
+own.none_open	none of the story's own PRs open
+own.has_prs	a story PR open or merged (the gate passed the old way, before the QA record)
+qa.off	JST_QA is off
+qa.reported	JST_QA is reported
+qa.any_invalid	a jsw/qa status on the story's branch this machine didn't post
+qa.all_passed	a jsw/qa success on every head QA covers
+qa.any_incomplete	a jsw/qa error (QA couldn't run every plan)
+qa.any_failed	a jsw/qa failure
+qa.rounds_spent	the QA rounds reached JST_STORY_QA_ROUNDS
+deps.outside	(each feature) it depends on an issue outside the story
+deps.waiting	(each feature) a feature of the story it depends on isn't merged
+branch.behind	(each feature) its branch lacks its story branch's commits

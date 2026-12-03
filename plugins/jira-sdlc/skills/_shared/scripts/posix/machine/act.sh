@@ -21,7 +21,9 @@
 # `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts only through
 # git and GitHub (the lander opens the landing PR and posts jsw/land); nothing here writes to Jira.
 
-MACHINE_JQ="$SC_DIR/machine/decide.jq"
+# The machine's decide (JSW-103): answer.jq composes facts.jq's named facts, the ordered rules in rules/*.json and
+# eval.jq (jq modules, found next to it); land.sh reads it through the same variable.
+MACHINE_JQ="$SC_DIR/machine/answer.jq"
 
 mc_requires() {
   command -v jq >/dev/null 2>&1 || die_usage "jq is required (the machine's decide is jq): install it"
