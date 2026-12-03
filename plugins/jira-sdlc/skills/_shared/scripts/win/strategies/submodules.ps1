@@ -9,7 +9,9 @@ function Test-Members {  # sets $script:Members, $script:Pinned, $script:Err; bo
         $script:Err = 'JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project'
         return
     }
+    $script:SubmodulesFailed = $false
     $all = @(@(Get-Submodules) | ForEach-Object { $_.Path })
+    if ($script:SubmodulesFailed) { $script:Err = "git can't read .gitmodules"; return }
     $seen = @()
     foreach ($p in @($MembersCfg -split '\s+' | Where-Object { $_ })) {
         if ($seen -contains $p) { $script:Err = "JST_MEMBERS lists '$p' twice"; break }
@@ -30,9 +32,10 @@ function s_strategy {
     if ($script:Err) { Write-Output "error=$($script:Err)"; exit 2 }
 }
 
-function Get-MemberBase {  # .gitmodules branch, else DEFAULT_BASE_BRANCH; `branch = .` reads as `error`
+function Get-MemberBase {  # .gitmodules branch, else DEFAULT_BASE_BRANCH; `branch = .` reads as `error`, as does a failed read (JSW-104)
     param([string]$Name)
     $b = (& git config -f (Join-Path $Root '.gitmodules') --get "submodule.$Name.branch" 2>$null)
+    if ($LASTEXITCODE -gt 1) { return 'error' }   # git's 1 is "unset"
     $b = if ($b) { ([string]$b).Trim() } else { '' }
     if ($b -eq '.') { return 'error' }
     if (-not $b) { if ($BaseBranch) { return $BaseBranch } else { return '-' } }
@@ -48,11 +51,17 @@ function s_list {
     Write-Output (Get-RepoRow '.' 'root' $b @('--ignore-submodules=all'))
     $rootUrl = (& git -C $Root remote get-url origin 2>$null)
     $rootUrl = if ($rootUrl) { ([string]$rootUrl).Trim() } else { '' }
+    $script:SubmodulesFailed = $false
     $subs = @(Get-Submodules)
+    if ($script:SubmodulesFailed) { Write-Output "error=git can't read .gitmodules"; exit 2 }
     foreach ($p in $script:Members) {
         $name = (@($subs | Where-Object { $_.Path -eq $p }) | Select-Object -First 1).Name
-        $top = (& git -C "$Root/$p" rev-parse --show-toplevel 2>$null)
-        $top = if ($top) { ([string]$top).Trim() } else { '' }
+        $top = ''   # checked out: its own top level (see the bash twin)
+        if (Test-Path -LiteralPath "$Root/$p" -PathType Container) {
+            $top = (& git -C "$Root/$p" rev-parse --show-toplevel 2>$null)
+            if ($LASTEXITCODE -ne 0) { Write-Output "error=git can't read $p's checkout"; exit 2 }
+            $top = if ($top) { ([string]$top).Trim() } else { '' }
+        }
         if ($top -eq "$Root/$p") {
             Write-Output (Get-RepoRow $p 'member' (Get-MemberBase $name) @())
         } else {
