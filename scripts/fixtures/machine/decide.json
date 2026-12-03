@@ -1049,7 +1049,8 @@
    "base": "story",
    "patch": ".comments.ok = false | .comments.reason = \"Jira: 2 of 3 comments on XX-40 came back\"",
    "expect": {
-    "state": "unknown"
+    "state": "unknown",
+    "reason": "Jira: 2 of 3 comments on XX-40 came back"
    }
   },
   {
@@ -1151,7 +1152,8 @@
     "action": "cut",
     "who": "script",
     "refresh": "eager",
-    "base": "feature/XX-40-the-story"
+    "base": "feature/XX-40-the-story",
+    "reason": "every feature it depends on has merged: cut it from the story branch"
    }
   },
   {
@@ -1181,7 +1183,8 @@
    "expect": {
     "state": "blocked",
     "blocked_by": "XX-41,XX-40",
-    "base": "-"
+    "base": "-",
+    "reason": "the story XX-40 has no branch yet: repos.sh advance XX-40 cuts it"
    }
   },
   {
@@ -1311,7 +1314,8 @@
    "patch": "merged_f(\"XX-41\"; 12)",
    "expect": {
     "state": "ready",
-    "action": "cut"
+    "action": "cut",
+    "reason": "every feature it depends on has merged"
    },
    "at": "XX-42"
   },
@@ -1494,7 +1498,8 @@
     "state": "approved",
     "action": "merge",
     "who": "user",
-    "exit": 0
+    "exit": 0,
+    "reason": "QA passed and a jsw/review success covers the story's heads: land it into development (user.sh land)"
    }
   },
   {

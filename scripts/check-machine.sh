@@ -125,7 +125,9 @@ nulls_of() {
   : > "$2"
   while [ "$i" -lt "$n" ]; do
     i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
-    jq -r -f "$1/answer.jq" --arg view nulls "$f" 2>&1 | sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" >> "$2"
+    # the view's own exit first (never lost in a pipe): a view that fails reports its error, and 2c fails
+    jq -r -f "$1/answer.jq" --arg view nulls "$f" > "$LAB/null.one" 2>&1 || { sed -n "${i}p" "$LAB/case-names" | cat - "$LAB/null.one" > "$2"; return 1; }
+    sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" "$LAB/null.one" >> "$2"
   done
 }
 if ! nulls_of "$P/machine" "$LAB/nulls"; then no "the nulls view fails: $(head -3 "$LAB/nulls" | paste -sd';' -)"
