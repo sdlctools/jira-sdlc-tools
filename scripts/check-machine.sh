@@ -1168,7 +1168,10 @@ git -C "$MAIN" submodule update -q --init server
 # 2. The fetch-then-look-again path: a checkout cloned before the member PR merged, its root's fetch not recursing into
 # the members, so land --check must fetch app's merge commit before it can read it. Each run of the sweep starts from
 # that checkout as cloned.
+# development's tip in this world is a hand-made `XX-50: land app` commit (above), which a chain over it would reach and
+# rightly refuse: XX-52 is built on a plain commit instead.
 use wi; ST="$W/stale"; ST0="$W/stale0"; rm -rf "$ST" "$ST0"
+git --git-dir "$R/parent.git" update-ref refs/heads/development "$W1"
 git clone -q git@github.com:acme/parent.git "$ST"; git -C "$ST" submodule update -q --init
 cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$ST/.jst/"; git -C "$ST" config fetch.recurseSubmodules false
 mkset XX-52 "Stale checkout" 94; M94=$(ctl merge acme/app 94)
@@ -1178,7 +1181,7 @@ is "  …the stale checkout hasn't app's merge commit" "$(git -C "$ST/app" cat-f
 SWEEP_DIR="$ST" SWEEP_FRESH="$ST0" sweep "XX-52's lander commit, read where app's merge commit must be fetched first" lander "$L52"
 is "  …that sweep took the fetch-then-look-again path (app fetched, then read again)" \
   "$(grep -E "/stale/app fetch -q origin\$" "$LAB/sweep/plain-trace" | wc -l | tr -d ' ') $(grep -c "/stale/app cat-file --batch-check" "$LAB/sweep/plain-trace")" "1 2"
-rm -rf "$ST" "$ST0"
+rm -rf "$ST" "$ST0"; git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
 
 use ws
 

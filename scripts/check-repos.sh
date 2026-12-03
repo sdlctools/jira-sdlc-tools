@@ -798,7 +798,8 @@ chmod +x "$LAB/failgit/git"
 failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@"; rc=$?; RP_PRE=""; unset FAIL_GIT; return "$rc"; }   # failing <glob> <cmd…>
 # csweep <label> <dir> <conflicts args…> — `conflicts` read plainly, then with each of its git calls failing in turn
 # (the port in $port): a failure shows (the output changes), and every row it changes reads `error`, never another
-# result (clean, behind, gitlink, conflict); a row of the plain run that a failure drops counts as changed. The calls whose output `conflicts` never reads (s_list's slug, branch,
+# result (clean, behind, gitlink, conflict); a row of the plain run that a failure drops counts as changed, unless its
+# repo reads error (a repo that can't be read at all is one error row, its other rows not printed). The calls whose output `conflicts` never reads (s_list's slug, branch,
 # dirty and ahead columns), and <off> (a glob, `-` for none: a read this case doesn't use), may fail unseen; a run that
 # exits other than 0 or 4 failed as a whole, which is seen. A git call
 # added later without its exit checked fails it. csweep <label> <dir> <off> <conflicts args…>
@@ -822,8 +823,8 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
         :   # the run failed as a whole (another exit): a failed read, seen; what it printed is no table
       else
         bad="$bad$(printf '%s\n' "$out" | awk -F'\t' -v c="$call" 'NR == FNR { if (NF >= 3) p[$1 FS $2] = $3; next }
-          NF >= 3 { seen[$1 FS $2] = 1; if ($3 != "error" && p[$1 FS $2] != $3) print c " → " $1 " " $3 }
-          END { for (k in p) if (!(k in seen)) { split(k, f, FS); print c " → " f[1] " " f[2] " dropped" } }' "$d/plain" -)"
+          NF >= 3 { seen[$1 FS $2] = 1; if ($3 == "error") err[$1] = 1; else if (p[$1 FS $2] != $3) print c " → " $1 " " $3 }
+          END { for (k in p) if (!(k in seen)) { split(k, f, FS); if (!(f[1] in err)) print c " → " f[1] " " f[2] " dropped" } }' "$d/plain" -)"
         case "$bad" in *[!$'\n']) bad="$bad
 " ;; esac
       fi
