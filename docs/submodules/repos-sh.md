@@ -16,6 +16,7 @@ bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>] [--check]
                      [--add <paths>] [--title <t>] [--body-file <f>] [--against <branch>…]
 bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 bash repos.sh next|story|advance <KEY> --role <role>
+bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6]
 bash repos.sh lease take|clear|show [--holder <h>]
 ```
 
@@ -52,6 +53,7 @@ nothing else to work on it (`land` reads the base from the story machine).
 | `next <KEY> --role <r>` | the story machine (JSW-86): one issue's state and next action as key=value fields, then TSV `repo slug pr state base head review ci` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt)). POSIX only | 0; 3 blocked; 5 stopped; 4 unknown; 1 + `error=` |
 | `story <STORY> --role <r>` | a story, its waits (`waiting=`), open findings (`finding=`), then TSV `key kind state action who code by reason` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-story.txt)) | 0; 4 unknown; 1 + `error=` |
 | `advance <KEY> --role <r>` | `did=` per action taken under the story's lock (`refs/jsw/lock/<STORY>` on origin), `remains=` per action left, `state=` | 0; 4 unknown (nothing written); 1 + `error=` (locked, or refused) |
+| `refresh [<KEY>] --role <r> [--at R1…R6]` | merges the branch's parent into it (JSW-89, the spec's §7, §8): a feature's story branch, else development; members first, each from the commit its parent's workspace records for it; in plumbing, each push leased on the tip it read; an approval re-posted on the new head (`… · kept over a clean refresh of <sha12>`). `result=` (refreshed, current, conflict, refresh-feature, waits, skipped, held), `refreshed=<repo> <old12> <new12>`, `kept=<repo>#<pr> <sha12>`, `feature=` (a story's refresh feature, created once), `files=` and `sensitive=` (a conflict: nothing pushed anywhere), `reason=`. `advance` runs it at R1, R2, R4, R5, `land` at R5, the executor's step 2 at R3. POSIX only | 0; 1 + `error=` (`held`: a run's lease, or refused); 4 unknown |
 | `lease take\|clear\|show [--holder <h>]` | a run's lease on the worktree it works in (`jsw-lease` in the worktree's git dir); `advance` never acts in a leased one | 0; 1 + `error=` when another run holds it |
 | `record review approved\|changes-requested [<KEY>] --role <r>` | the reviewer's verdict as the `jsw/review` commit status on every open PR head of the set, each the HEAD checked out in this worktree (JSW-87, [the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt)): `recorded=<repo>#<pr> <sha12> <state> <createdAt>` per status, then `record=<description>`; the run named from `JSW_RUN` (the web app's) or `CLAUDE_CODE_SESSION_ID`. The lock's release keeps what it posted (`refs/jsw/posted/<STORY>`), so a read that doesn't show it yet is `unknown`. POSIX only | 0; 4 unknown (nothing posted); 1 + `error=` (refused, or a post failed) |
 Usage errors print to stderr only, and exit 2.

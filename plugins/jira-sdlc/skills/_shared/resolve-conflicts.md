@@ -35,6 +35,27 @@ the answer doesn't settle it, on anything outside this mode's scope:
 A guess at a resolution is worse than a pause, because the next step merges
 it.
 
+**A refresh feature** (JSW-89, `stories-spec.md` §8) is the one other shape: a
+story's sub-task "Refresh: development into the story", which `repos.sh refresh`
+creates when the story conflicts with `<DEFAULT_BASE_BRANCH>`. Its branch is cut
+from the story's, so the gate (against its base) reads no conflict: its
+conflict is with `<DEFAULT_BASE_BRANCH>`. `repos.sh next <KEY> --role executor`
+reads `kind=refresh` and `state=conflict`, its `reason=` naming each repo and its
+files. For it, read R1 to R7 with these changes:
+
+- **R1**: the work is `repos.sh conflicts --branch <its branch> --against <DEFAULT_BASE_BRANCH>`'s
+  rows against `<DEFAULT_BASE_BRANCH>`, not the base's; `phase=` doesn't apply.
+- **R3**: merge what development's *workspace* records, never a member's own
+  tip: each member with a conflict row,
+  `git -C <member> merge --no-ff --no-commit "$(git rev-parse origin/<DEFAULT_BASE_BRANCH>:<member>)"`;
+  the root, `git merge --no-ff --no-commit origin/<DEFAULT_BASE_BRANCH>`, each
+  member pointer then set to that member's merge commit (R4's `gitlink` recipe).
+- **R7**: `repos.sh next <KEY>` must read anything but `conflict`. Then open
+  its PRs into the story's branch (step 10's `open-prs`) and move it to
+  `<STATUS_IN_REVIEW>` (step 11): nothing else will, and it is reviewed and
+  merged like any feature. It blocks the story's QA and its Land until it
+  merges, never new cuts.
+
 ## R1. Read the pause
 
 ```bash
@@ -50,7 +71,7 @@ bash "$S/repos.sh" conflicts --branch "$(git branch --show-current)"
   `sensitive` and `recipe`. Rows against another issue's branch are warnings
   only: leave them.
 - **Sensitive** files (`.jst/`, `stack`, `stack.d/`, `.github/workflows/`,
-  migrations; the `sensitive` column is the plugin's reading, so don't keep
+  migrations, `.gitmodules`, credentials; the `sensitive` column is the plugin's reading, so don't keep
   your own list) are a human's to resolve. Resolve one only when the notes
   hold the line `sensitive=yes`, which means a human chose the agent for it.
   Otherwise end with

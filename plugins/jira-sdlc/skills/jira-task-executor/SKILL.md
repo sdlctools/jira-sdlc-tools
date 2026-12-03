@@ -135,7 +135,7 @@ note below**:
 | `worktree` | INFO: *linked worktree* (`.git` is a file) vs. *main checkout* (`.git` is a directory). **Anything but a linked worktree → stop**: this skill runs only from an issue's own worktree. `cd` into the one `jira-task-assigner` created (`worktree-<KEY>`) and rerun |
 | `branch` | INFO: base branch vs. `feature/*`/`hotfix/*` issue branch (`../_shared/jira-api-reference.md` §12) vs. neither. **Anything but an issue branch → stop** (same remedy) — sitting on `<DEFAULT_BASE_BRANCH>` means you're not in an issue's worktree |
 | `issue_key` | the key derived from the branch name — becomes `<KEY>` for the rest of the run |
-| `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — consumed by step 2's stale-branch merge (step 10's resolver reads it for itself) |
+| `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
 | `production_branch` | INFO: `<PRODUCTION_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
 | `bootstrap` | INFO either way: whether this project ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
 | `stack`, `instance` | INFO (WARN on a double claim): whether `./stack` follows the stack contract, and this worktree's claimed N, or none yet. `stack contract 1` → step 1a assigns N and the hook starts the instance |
@@ -240,60 +240,46 @@ context.
         and runs `repos.sh plan <PARENT_KEY> --role executor`: its own line
         **`blocked` → stop**, quoting that line.
 
-02. **Bring the worktree branch current.** Discovery already guaranteed you're
-    on `<KEY>`'s own issue branch inside its own linked worktree, so there is
-    nothing to locate or create here. (An issue with no branch/worktree yet is
-    provisioned *before* this skill runs, by `../_shared/jira-api-reference.md`
-    §12's no-assigner recipe.)
-    What the branch *can* be is **stale**: the branch it was created from may
-    have moved since — most commonly another feature merging into the story's
-    branch. Read the parent from Discovery's `parent_branch` row rather
-    than re-running the `git config` lookup.
+02. **Refresh first (R3), then bring the worktree current.** Discovery already
+    guaranteed you're on `<KEY>`'s own issue branch inside its own linked
+    worktree (an issue with no branch/worktree yet is provisioned *before* this
+    skill runs, by `../_shared/jira-api-reference.md` §12's no-assigner recipe).
+    What the branch *can* be is **stale**: the branch it was cut from may have
+    moved since, most commonly another feature merging into the story's branch.
+    Bringing it in is the machine's refresh (`../_shared/stories-spec.md` §7),
+    never a hand merge:
 
-    - **Set** → merge the parent's *remote* state — merging the local ref
-      would silently miss anything that landed on origin after this
-      worktree was created. A never-pushed parent has no remote ref, and
-      `git merge origin/…` then fails with an unknown-revision error that
-      reads like a broken repo, so decide which ref to merge rather than
-      guessing:
+    ```bash
+    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only: the story machine (stories-spec.md §13)
+    bash "$S/repos.sh" refresh --at R3 --role executor; echo "refresh exit: $?"
+    ```
 
-      ```bash
-      git fetch origin
-      if git rev-parse --verify --quiet origin/<parent-branch> >/dev/null; then
-        git merge origin/<parent-branch> --no-edit
-      else
-        git merge <parent-branch> --no-edit   # never pushed — no remote ref to merge
-      fi
-      ```
+    A **feature** gets its story's branch merged in (members first, in plumbing,
+    pushed); a single issue or a story is refreshed at gates, so R3 skips it.
+    (POSIX only: on Windows `win/repos.ps1` refuses it, exit 2, so skip it and
+    say so in the report.) Act on `result=`:
 
-      If the merge conflicts, stop and ask the user to resolve — don't
-      attempt to resolve merge conflicts automatically (that is resolve
-      mode's job, and only when a run asks for it).
+    - `refreshed`, `current`, `skipped`, `waits` → go on.
+    - `conflict` (`files=`, `sensitive=`) → stop and ask: resolving a conflict
+      is resolve mode's job, and only when a run asks for it.
+    - `held` (exit 1) → another run holds this worktree: stop and say so.
+    - `unknown` (exit 4) → run it once more; still unknown → stop and relay
+      its `reason=`.
 
-      One abort is **not** a conflict and is safe to clear yourself: git
-      refuses to overwrite *untracked* files, so the first merge after this
-      project commits its `.jst/` folder (jst-install 4d's recommended first
-      task) dies with `error: The following untracked working tree files would be overwritten by merge`
-      naming paths under `.jst/`. Those are `ensure_local_env`'s provisioning
-      copies — it materialises `.jst/.gitignore` and `.jst/jira-sdlc-tools.env`
-      untracked in a worktree cut before that commit, and git now wants the
-      same paths for the committed originals. It can't drop them itself: it
-      runs at step 1, where statuscheck still has to read them. So delete
-      exactly the paths git named and merge again — git then places the
-      tracked copies, and step 1's script restores anything still missing on
-      the next run. **Only when every named path is under `.jst/`**; a named
-      path anywhere else is real work, so stop and ask.
+    Then catch the worktree up with origin, in the root and in each member
+    step 1a provisioned (`git -C <member> …`): `git fetch origin`, then
+    `git merge --ff-only origin/<branch>`. Not a fast-forward (commits of
+    yours not pushed yet) → `git merge origin/<branch> --no-edit`; a conflict
+    there → stop and ask.
 
-    - **Unset** (the branch predates the parentbranch convention, or
-      wasn't created by the assigner) → skip the merge, but flag in the
-      final report that you proceeded on a possibly-stale worktree branch.
-      Don't stop to ask which branch the PR should target — step 10's
-      resolver handles an unset parentbranch (Jira comment, then env
-      default).
-
-    Then bring the member repos current with their own bases — nothing to do
-    for a single repo: `bash "$S/repos.sh" sync`. `conflict=` names the repo
-    and `files=`: stop and ask, the same rule as the root's.
+    One abort is **not** a conflict and is safe to clear yourself: git refuses
+    to overwrite *untracked* files, so the first merge after this project
+    commits its `.jst/` folder dies with
+    `error: The following untracked working tree files would be overwritten by merge`
+    naming paths under `.jst/`: `ensure_local_env`'s provisioning copies, which
+    it can't drop itself (statuscheck still reads them at step 1). Delete
+    exactly the paths git named and merge again. **Only when every named path is
+    under `.jst/`**; a named path anywhere else is real work, so stop and ask.
 
 03. **Transition the issue to `<STATUS_IN_PROGRESS>`** — unless step 1b's
     `status` already reads it, which is the normal state on a re-run after a

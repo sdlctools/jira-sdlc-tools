@@ -11,7 +11,17 @@ The target design is [stories-spec.md](stories-spec.md); until its build deletes
 and next action as fields (`state=`, `action=`, `who=`, `code=`; exit 3 blocked, 5 stopped, 4 unknown),
 `repos.sh story <STORY> --role <r>` a story's features, waits and findings, and `repos.sh advance <KEY> --role <r>`
 performs, under the story's lock, the script's due actions built so far (cut the story's branch, a ready feature, the
-story's QA worktree). The skills move onto them in the build's later steps; until then they keep the commands below.
+story's QA worktree, the lander, and refresh where the rules ask for it). The skills move onto them in the build's later
+steps; until then they keep the commands below.
+
+**Refresh** (JSW-89, the spec's §7, §8): `repos.sh refresh [<KEY>] --role <r> [--at R1…R6]` merges a branch's parent
+into it, members first, in plumbing (a member from the commit its parent's workspace records for it), and pushes it,
+keeping an approval on the new head; a real conflict pushes nothing anywhere. `advance` runs it before a feature is
+cut (R1: the story from development), on a feature behind its story's branch once no run holds its worktree (R2),
+before the story's QA (R4) and before it lands (R5; `repos.sh land` too); the executor's step 2 runs it at R3; by hand
+it is R6. A story that conflicts with development gets a **refresh feature** ("Refresh: development into the story",
+created once by the script), resolved in the executor's resolve mode (`resolve-conflicts.md`) and merged like any
+feature: it holds the story's QA and Land, never new cuts.
 `contracts/repos-next.txt` and `repos-story.txt` are their formats; `machine/` under the scripts holds them.
 
 ## What a story is
@@ -128,10 +138,10 @@ A feature is a leaf issue whose base is the story's branch. At step 1b, with a
 `PARENT_KEY`, run `repos.sh plan <PARENT_KEY> --role executor` and find this
 issue's line: **`blocked` → stop**, quoting the line (its branch was cut by hand
 ahead of its blockers; building on code that lacks them is what the order
-prevents). Any other state → carry on. Step 2 then merges the latest
-`origin/<story branch>` (the worktree's `parentbranch`), and `repos.sh sync`
-does the same in each member; the PRs target the story's branch in every repo
-(`pr_base.sh` reads it from `parentbranch`).
+prevents). Any other state → carry on. Step 2's refresh (R3) then merges the
+story's branch into it, members first (each from the commit the story's branch
+records for it); the PRs target the story's branch in every repo (`pr_base.sh`
+reads it from `parentbranch`).
 
 ## Reviewing (`jira-task-reviewer`)
 
