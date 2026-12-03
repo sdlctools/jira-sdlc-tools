@@ -383,9 +383,11 @@ EOF
       # A refresh feature merges development into the story: its conflict is with development.
       orc=1; mc_tip "$dir" "$obase" >/dev/null; orc=$?
       [ "$orc" -le 1 ] || { mc_fail "origin/$obase can't be read: read again"; return; }
+      # A git whose version can't be read (or is too old) is a read that failed here too, never no conflict (JSW-89 r4).
       if [ "$k" != "$MC_STORY" ] && [ -n "$MC_REFRESH_KEYS" ] && case " $MC_REFRESH_KEYS " in *" $k "*) true ;; *) false ;; esac \
-         && [ "$orc" -eq 0 ] && merge_tree_ok; then
-        if pref=$(mc_parent_ref "$dir" "$role" "$repo" "$obase"); then vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
+         && [ "$orc" -eq 0 ]; then
+        if ! merge_tree_ok; then vsdev="error	git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)	-	-"
+        elif pref=$(mc_parent_ref "$dir" "$role" "$repo" "$obase"); then vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$pref" base)
         else vsdev=$(mc_parent_error "$repo" "$obase" "$pref"); fi
       fi
     fi

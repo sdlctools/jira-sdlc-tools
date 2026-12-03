@@ -56,7 +56,9 @@ rv_check() {
   [ "$rc" -eq 0 ] && [ "$mt" = "$ct" ] && return 0
   # Every path where it isn't git's merge, and every conflicted one, must be a member pointer the recipe set. The
   # comparison is read first and its exit checked: a diff that failed lists nothing, and nothing would read verified.
-  diff=$(git -C "$d" diff-tree -r --name-only --no-renames "$mt" "$ct" 2>/dev/null) \
+  # --ignore-submodules=none: diff-tree honours submodule.<name>.ignore (the config or .gitmodules), and with `all`
+  # drops a pointer's move, which would pass a pointer nobody checked as verified (JSW-104's rule, JSW-89 revision 4).
+  diff=$(git -C "$d" diff-tree -r --name-only --no-renames --ignore-submodules=none "$mt" "$ct" 2>/dev/null) \
     || { RV_WHY="git diff-tree failed comparing its tree with git's merge"; return 2; }
   for path in $( { printf '%s\n' "$diff"; [ "$rc" -eq 1 ] && printf '%s\n' "$out" | tail -n +2; } | awk 'NF && !s[$0]++'); do
     lt=$(git -C "$d" ls-tree "$c" -- "$path" 2>/dev/null) || { RV_WHY="its $path entry can't be read"; return 2; }

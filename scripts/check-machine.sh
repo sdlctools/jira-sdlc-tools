@@ -290,6 +290,36 @@ rp()  { (cd "$1" && shift && bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }   
 rpo() { (cd "$1" && shift && bash "$P/repos.sh" "$@") 2>/dev/null; }                # stdout only
 rpc() { (cd "$1" && shift && bash "$P/repos.sh" "$@"); }                             # as contract_run runs it
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
+# git diff and diff-tree honour submodule.<name>.ignore (the root's config, or its .gitmodules), and git diff
+# diff.ignoreSubmodules: with `all`, a gitlink's change drops out of their output (JSW-104; diff-tree in rv_check, JSW-89
+# revision 4). No such setting may change a verdict.
+# ignoring <how> <cmd…> — <cmd> with the root's git told to hide the members' pointer moves: `module`
+# submodule.<m>.ignore=all in .git/config, `gitmodules` the same in .gitmodules, `diff` diff.ignoreSubmodules=all.
+ignoring() { local how="$1" m rc; shift
+  for m in ${IGNORE_MEMBERS:-app server}; do case "$how" in
+    module)     git -C "$MAIN" config "submodule.$m.ignore" all ;;
+    gitmodules) git -C "$MAIN" config -f "$MAIN/.gitmodules" "submodule.$m.ignore" all ;;
+    diff)       git -C "$MAIN" config diff.ignoreSubmodules all ;;
+  esac; done
+  "$@"; rc=$?
+  for m in app server; do git -C "$MAIN" config --unset "submodule.$m.ignore" 2>/dev/null; done
+  git -C "$MAIN" config --unset diff.ignoreSubmodules 2>/dev/null; git -C "$MAIN" checkout -q -- .gitmodules
+  return "$rc"; }
+HIDES="module gitmodules diff"
+# relander <branch> <subject> <member> <keep: ours|theirs|containing|sha> — a two-parent commit on origin's <branch>: the
+# base (development) merged in, the tree git's merge with <member>'s pointer set as asked. `containing` is what the
+# lander itself writes (the pointer that contains both sides); `ours` keeps the branch's pointer (a rollback).
+relander() {
+  local d="$LAB/rl" p1 p2 a b keep; rm -rf "$d"; git clone -q "$R/parent.git" "$d"; git -C "$d" checkout -q -B t "origin/$1"
+  p1=$(git -C "$d" rev-parse HEAD); p2=$(git -C "$d" rev-parse origin/development)
+  git -C "$d" read-tree "$(git -C "$d" merge-tree --write-tree --no-messages "$p1" "$p2" | head -1)"
+  a=$(git -C "$d" rev-parse "$p1:$3"); b=$(git -C "$d" rev-parse "$p2:$3")
+  case "$4" in ours) keep=$a ;; theirs) keep=$b ;;
+    containing) if git --git-dir "$R/$3.git" merge-base --is-ancestor "$a" "$b"; then keep=$b; else keep=$a; fi ;;
+    *) keep=$4 ;; esac   # a sha: the pointer the lander sets (its PR's merge commit)
+  git -C "$d" update-index --cacheinfo "160000,$keep,$3"
+  c=$(git -C "$d" commit-tree "$(git -C "$d" write-tree)" -p "$p1" -p "$p2" -m "$2")
+  git -C "$d" push -q -f origin "$c:refs/heads/$1"; echo "$c"; rm -rf "$d"; }
 
 # --- 9. the failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never writes) --
 # Each scenario's world is built once and kept. The command runs once healthy (its answer; a writing command runs
@@ -363,17 +393,35 @@ $1"; fi
 }
 # sweep <label> <read|write> <field> <repos.sh args…> — the sweep of one command on the world in use (above).
 sweep() {
-  local label="$1" kind="$2" fld="$3" d="$LAB/sweepcalls" ng na want got mode i n bad="" hit=0 pristine cur healthy what r l known
+  local label="$1" kind="$2" fld="$3" d="$LAB/sweepcalls" ng na want whole got out how mode i n bad="" hit=0 pristine cur healthy what r l known
   shift 3
   rm -rf "$W.sweep"; cp -a "$W" "$W.sweep"
   pristine=$(sw_state)
   sw_run none 0 "$@"
   ng=$(cat "$d/n" 2>/dev/null || echo 0); na=$(cat "$d/api-n" 2>/dev/null || echo 0)
-  want=$(field "$SW_OUT" "$fld")
+  want=$(field "$SW_OUT" "$fld"); whole=$SW_OUT
   [ "$kind" = read ] || rp "$MAIN" "$@" >/dev/null
   healthy=$(sw_state)
   [ "$healthy" != "$pristine" ] || [ "$kind" = read ] || no "sweep: $label: the healthy run wrote nothing (a scenario that tests nothing)"
   sw_restore
+  # No git config hides a pointer move from a verdict (JSW-104; rv_check, JSW-89 revision 4): with members, the healthy
+  # run again with the root's git told to hide their moves each way (ignoring) gives the same answer (a read command's
+  # whole output) and reaches the same world. Once per sweep, not per shard.
+  if [ -f "$MAIN/.gitmodules" ] && { [ -z "${SWEEP_SHARD:-}" ] || [ "${SWEEP_SHARD%/*}" = 0 ]; }; then
+    for how in $HIDES; do
+      out=$(ignoring "$how" rp "$MAIN" "$@"); got=$(field "$out" "$fld")
+      if [ "$kind" = read ] && [ "$out" != "$whole" ]; then bad="$bad
+$how hiding pointer moves → another answer: $(diff <(printf '%s\n' "$whole") <(printf '%s\n' "$out") | grep '^[<>]' | head -2 | paste -sd' ' -)"
+      elif [ "$got" != "$want" ]; then bad="$bad
+$how hiding pointer moves → $fld=$got (healthy: $want)"; fi
+      if [ "$kind" = write ]; then
+        ignoring "$how" rp "$MAIN" "$@" >/dev/null; cur=$(sw_state)
+        [ "$cur" = "$healthy" ] || bad="$bad
+$how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
+        sw_restore
+      fi
+    done
+  fi
   for mode in git api; do
     n=$ng; [ "$mode" = api ] && n=$na
     i=1
@@ -430,6 +478,16 @@ sweep_all() {
     ! sw_on feature-refresh || SW_NAME=feature-refresh sweep "refresh on a feature (XX-43, members first)" write result refresh XX-43 --role executor
     ! sw_on feature-advance || SW_NAME=feature-advance sweep "advance on its story (R2: XX-43 refreshed)" write state advance XX-40 --role assigner
   fi
+  if sw_on feature-next; then   # a single repo: a refresh feature, its conflict with development (vs_dev, JSW-89 r4)
+    mkworld swx
+    ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80
+    rp "$MAIN" advance XX-80 --role assigner >/dev/null
+    push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+    ctl pr acme/parent 81 feature/XX-81-only-piece feature/XX-80-solo; ctl merge acme/parent 81 >/dev/null
+    push_change parent development core/models.py "dev again" >/dev/null
+    rp "$MAIN" advance XX-80 --role assigner >/dev/null; rp "$MAIN" advance XX-80 --role assigner >/dev/null   # XX-82, cut
+    SW_NAME=feature-next sweep "next on a refresh feature (XX-82, conflicts with development)" read state next XX-82 --role reviewer
+  fi
   if sw_on story-next story-refresh; then   # every feature merged, development records app past the story (R4, the recipe)
     sw_story sws app; ctl merge acme/app 14 >/dev/null; land_merge XX-43
     pointer development app "$(push_change app development other.txt "another issue")"
@@ -437,6 +495,12 @@ sweep_all() {
     ! sw_on story-next || SW_NAME=story-next sweep "next on a story (refresh, R4)" read state next XX-40 --role reviewer
     ! sw_on story-next || SW_NAME=story-next sweep "story on it" read state story XX-40 --role reviewer
     ! sw_on story-refresh || SW_NAME=story-refresh sweep "refresh on a story (members first, the pointer recipe)" write result refresh XX-40 --role executor
+  fi
+  if sw_on story-next; then   # a hand merge of development on the story's branch, app at a commit nobody reviewed (r4)
+    sw_story swh app; ctl merge acme/app 14 >/dev/null; land_merge XX-43
+    push_change parent development dev.txt "root work" >/dev/null
+    relander feature/XX-40-the-story "Merge development into the story" app "$(push_change app side-unreviewed u.txt u)" >/dev/null
+    SW_NAME=story-next sweep "next on a story (a hand merge pointing app at an unreviewed commit: foreign-commit)" read state next XX-40 --role reviewer
   fi
   if sw_on land; then      # the story's own PRs open, its member PR merged, development moved: land refreshes (R5)
     sw_story swl app; ctl merge acme/app 14 >/dev/null; land_merge XX-43
@@ -1102,20 +1166,7 @@ is "  …a re-land keeping a pointer that can't be shown to contain the base's: 
 git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
 
 # --- the second review (JSW-88, reviewer run 447) ---------------------------------------------------------------------
-# relander <branch> <subject> <member> <keep: ours|theirs|containing> — a two-parent commit on origin's <branch>: the base
-# (development) merged in, the tree git's merge with <member>'s pointer set as asked. `containing` is what the lander
-# itself writes (the pointer that contains both sides); `ours` keeps the branch's pointer (a rollback).
-relander() {
-  local d="$LAB/rl" p1 p2 a b keep; rm -rf "$d"; git clone -q "$R/parent.git" "$d"; git -C "$d" checkout -q -B t "origin/$1"
-  p1=$(git -C "$d" rev-parse HEAD); p2=$(git -C "$d" rev-parse origin/development)
-  git -C "$d" read-tree "$(git -C "$d" merge-tree --write-tree --no-messages "$p1" "$p2" | head -1)"
-  a=$(git -C "$d" rev-parse "$p1:$3"); b=$(git -C "$d" rev-parse "$p2:$3")
-  case "$4" in ours) keep=$a ;; theirs) keep=$b ;;
-    containing) if git --git-dir "$R/$3.git" merge-base --is-ancestor "$a" "$b"; then keep=$b; else keep=$a; fi ;;
-    *) keep=$4 ;; esac   # a sha: the pointer the lander sets (its PR's merge commit)
-  git -C "$d" update-index --cacheinfo "160000,$keep,$3"
-  c=$(git -C "$d" commit-tree "$(git -C "$d" write-tree)" -p "$p1" -p "$p2" -m "$2")
-  git -C "$d" push -q -f origin "$c:refs/heads/$1"; echo "$c"; rm -rf "$d"; }
+# (relander: with the helpers, above)
 # C. A hand merge titled like the lander's, keeping the branch's old pointer: it would roll back another landing.
 mkworld wr app server
 mkset XX-9 "Mine" 61; B9=feature/XX-9-mine
@@ -1163,22 +1214,8 @@ RB=$(relander "$SB" "XX-40: land app" app ours)
 is "  …a merge titled like the lander's keeping app's old pointer: foreign-commit" "$(nx XX-40 code)" foreign-commit
 
 # --- JSW-104: a pointer move git is told to hide ----------------------------------------------------------------------
-# git diff honours submodule.<name>.ignore (the root's config, or its .gitmodules) and diff.ignoreSubmodules: with
-# `all`, a gitlink's change drops out of its output. land --check reads the pointers a commit moves through it, so a
-# project setting either must not turn a hand-made `<KEY>: land` commit into a lander commit (JSW-102's invariant).
-# ignoring <how> <cmd…> — <cmd> with the root's git told to hide the members' pointer moves: `module`
-# submodule.<m>.ignore=all in .git/config, `gitmodules` the same in .gitmodules, `diff` diff.ignoreSubmodules=all.
-ignoring() { local how="$1" m rc; shift
-  for m in ${IGNORE_MEMBERS:-app server}; do case "$how" in
-    module)     git -C "$MAIN" config "submodule.$m.ignore" all ;;
-    gitmodules) git -C "$MAIN" config -f "$MAIN/.gitmodules" "submodule.$m.ignore" all ;;
-    diff)       git -C "$MAIN" config diff.ignoreSubmodules all ;;
-  esac; done
-  "$@"; rc=$?
-  for m in app server; do git -C "$MAIN" config --unset "submodule.$m.ignore" 2>/dev/null; done
-  git -C "$MAIN" config --unset diff.ignoreSubmodules 2>/dev/null; git -C "$MAIN" checkout -q -- .gitmodules
-  return "$rc"; }
-HIDES="module gitmodules diff"
+# land --check reads the pointers a commit moves through git diff, so a project hiding them (ignoring, above) must not
+# turn a hand-made `<KEY>: land` commit into a lander commit (JSW-102's invariant).
 echo "JSW-104: land --check with git told to hide member pointer moves ($HIDES)"
 # A hand-made two-parent `<KEY>: land` commit (the re-land's shape: the base merged in) that moves app to a commit
 # pushed straight onto app's base, naming a PR that merged as another commit. The pointer moved is all it changes.
@@ -1813,6 +1850,47 @@ for f in "$BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: err
 done
 out=$(rp "$MAIN" land XX-40 --role reviewer)
 is "  …while the same land, nothing failing, refreshes (R5) and lands" "$(field "$out" result)" landed
+
+# --- 11. JSW-89 revision 4 (review runs 487, 503): each failed on d6269b9 ---------------------------------------------
+# No git config may hide a pointer move from a verdict (JSW-104's rule, met in rv_check), and a failed read is unknown,
+# never a state (a refresh feature's conflict with development).
+echo "11. rv_check with git told to hide member pointer moves ($HIDES); a refresh feature's failed conflict read"
+# 11a. An approved PR, then a hand merge of development setting app to a commit nobody reviewed: no verified refresh,
+# so no approval carried over it, read or posted.
+mkworld y1 app
+ctl issue XX-95 Task "Hidden"; B95=feature/XX-95-hidden
+push_change parent "$B95" work.txt w >/dev/null; ctl pr acme/parent 95 "$B95" development; okd "$(tip parent "$B95")"
+push_change parent development dev.txt moved >/dev/null
+U95=$(push_change app side-unreviewed u.txt "nobody reviewed this")
+H95=$(relander "$B95" "Merge development into $B95" app "$U95")
+plain=$(nx XX-95)
+is "11a. a hand merge pointing app at an unreviewed commit: no approval carried over it" "$plain" "in-review review model"
+for how in $HIDES; do is "  …$how hiding the move: the same reading" "$(ignoring "$how" nx XX-95)" "$plain"; done
+for how in $HIDES; do
+  ignoring "$how" rf XX-95 >/dev/null
+  is "  …refresh, $how hiding the move: no jsw/review posted on it" "$(review_desc "$H95" 2>/dev/null)" ""
+done
+# 11b. The same hand merge on a story's branch: a foreign commit, whatever git is told to hide.
+mkworld y2 app; one_in
+push_change parent development dev.txt moved >/dev/null
+U40=$(push_change app side-unreviewed u.txt "nobody reviewed this")
+relander "$VSB" "Merge development into $VSB" app "$U40" >/dev/null
+is "11b. a hand merge on the story's branch pointing app at an unreviewed commit: foreign-commit" "$(nx XX-40 state code)" "stopped foreign-commit"
+for how in $HIDES; do is "  …$how hiding the move: still foreign-commit" "$(ignoring "$how" nx XX-40 state code)" "stopped foreign-commit"; done
+# 11c. A single repo: the story conflicts with development, its refresh feature cut. The feature's conflict is with
+# development (vs_dev): a read of it that fails is unknown, never "no conflict" (in-progress, execute).
+mkworld y3
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece feature/XX-80-solo; ctl merge acme/parent 81 >/dev/null
+push_change parent development core/models.py "dev again" >/dev/null
+rp "$MAIN" advance XX-80 --role assigner >/dev/null; rp "$MAIN" advance XX-80 --role assigner >/dev/null
+is "11c. the refresh feature XX-82 conflicts with development: conflict, resolve" "$(nx XX-82 state action)" "conflict resolve"
+for g in merge-base merge-tree; do
+  gitfail '*" '"$g"' "*"refs/remotes/origin/feature/XX-82-"*" refs/remotes/origin/development "*'; got=$(nx XX-82 state action); gitok
+  is "  …its $g against development failing: unknown, never in-progress" "$got" "unknown retry"
+done
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"

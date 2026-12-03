@@ -132,7 +132,10 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
          + [.merged[] | select(.staged == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the landing branch's pointer: read again"]
          + [.open[] | select((.ci // "") | startswith("unknown")) | "CI: \(.ci | sub("^unknown "; ""))"]
          + [.open[] | select((.kept // {}).ok == null and .kept != null) | "\(prlabel($r; .)): the refresh its approval was kept over can't be checked: read again"]
-         + (if .branch.merge.result == "error" then ["\(rlabel($r)): \(.branch.merge.files)"] else [] end)) | first;
+         + (if .branch.merge.result == "error" then ["\(rlabel($r)): \(.branch.merge.files)"] else [] end)
+         # a refresh feature's conflict is read against development (vs_dev): that read failing is unknown too, never
+         # "no conflict" (JSW-89 revision 4)
+         + (if $kind == "refresh" and .branch.vs_dev.result == "error" then ["\(rlabel($r)): \(.branch.vs_dev.files)"] else [] end)) | first;
     def review_read: [.open[] | select(.head_oid != .last_oid or (stale(.) != null))] | length == 0;
     # one repo's PRs, for the per-repo stops (rules/layer1.json, list stops)
     def repo_named:
@@ -253,8 +256,8 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         "review.any_failure": known($READ and $review_read; ($rv | index("failure")) != null),
         "review.all_success": known($READ and $review_read; ($rv | all(. == "success"))),
         "ci.red":             known($READ and $ci_read; ($red | length) > 0),
-        # a failed dry-run merge isn't a conflict: against the base it is an incomplete read (vunknown, the gate); a
-        # refresh feature's against development (vs_dev) is no read the gate waits for, and decides nothing (JSW-103)
+        # a failed dry-run merge isn't a conflict: it is an incomplete read (vunknown, the gate), against the base, and
+        # for a refresh feature against development too (vs_dev, whose conflict this is: JSW-89 revision 4)
         "conflict.any":       known($READ; ($conflicts | length) > 0),
         "review.kept_broken": known($READ and $review_read and $ci_read; ($broken | length) > 0),
         # refresh (rules/refresh.json)
