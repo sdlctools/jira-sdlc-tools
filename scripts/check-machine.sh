@@ -83,6 +83,7 @@ while [ "$i" -lt "$n" ]; do
   got=$(printf '%s' "$facts" | jq -c -f "$P/machine/answer.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
   printf '%s\n' "$got" >> "$LAB/answers.jsonl"
   printf '%s\n' "$facts" > "$LAB/case-$i.json"; printf '%s\n' "$name" >> "$LAB/case-names"
+  printf '%s' "$c" | jq -c '{at: (.at // ""), expect}' > "$LAB/expect-$i.json"
   want=$(printf '%s' "$c" | jq -c .expect)
   # Each expected field, read where the case says: the issue's answer, or (at:) a feature's in the story read.
   diffs=$(jq -rn --argjson g "$got" --argjson w "$want" --arg at "$(printf '%s' "$c" | jq -r '.at // ""')" '
@@ -118,20 +119,40 @@ tables=$(bash "$ROOT/scripts/gen-machine-tables.sh" --check 2>&1) && ok "stories
 # The unknown policy (stories-spec §10): a read is complete or unknown, and the gate rule (read.complete) says which.
 # Past it every fact is true or false: a null one would make a rule read unknown on a complete read (JSW-103 review).
 echo "2c. no fact is unknown once its scope's read is complete"
-i=0; : > "$LAB/nulls"
-while [ "$i" -lt "$n" ]; do
-  i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
-  jq -r -f "$P/machine/answer.jq" --arg view nulls "$f" | sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" >> "$LAB/nulls"
-done
-[ -s "$LAB/nulls" ] && no "a fact null past the gate: $(sort -u "$LAB/nulls" | head -5 | paste -sd';' -)" \
-  || ok "no fact is null past the gate, in any scope of the $n fixtures"
+# nulls_of <machine dir> <out> — the nulls view on every fixture, one `<case>: <null>` line each into <out>
+nulls_of() {
+  local i=0 f
+  : > "$2"
+  while [ "$i" -lt "$n" ]; do
+    i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
+    jq -r -f "$1/answer.jq" --arg view nulls "$f" 2>&1 | sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" >> "$2"
+  done
+}
+if ! nulls_of "$P/machine" "$LAB/nulls"; then no "the nulls view fails: $(head -3 "$LAB/nulls" | paste -sd';' -)"
+elif [ -s "$LAB/nulls" ]; then no "a fact null past the gate: $(sort -u "$LAB/nulls" | head -5 | paste -sd';' -)"
+else ok "no fact is null past the gate, in any scope of the $n fixtures"; fi
+# The check checks: a nulls view that fails is a failure, never an empty list (JSW-103 review 2).
+rm -rf "$LAB/planted"; cp -R "$P/machine" "$LAB/planted"
+sed 's/elif $view == "nulls" then /elif $view == "nulls" then error("planted") | /' "$P/machine/answer.jq" > "$LAB/planted/answer.jq"
+if ! grep -q 'error("planted")' "$LAB/planted/answer.jq"; then no "2c's self-test: couldn't plant an error in the nulls view"
+elif nulls_of "$LAB/planted" "$LAB/planted.out"; then no "2c passes when the nulls view fails (an error planted in it)"
+else ok "2c fails when the nulls view fails (an error planted in it)"; fi
 
 # --- 2d. the rules' order is pinned ------------------------------------------------------------------------------
-# A list's order is behaviour: swapping two adjacent rules must change some fixture's whole answer, unless the pair is
-# listed in decide.json's order_free (`<declaration>/<list>/<rule>|<rule>`) with the reason no input tells them apart.
-echo "2d. swapping any two adjacent rules changes some fixture's answer (or the pair is order-free, with its reason)"
-i=0; : > "$LAB/fixtures.ndjson"
-while [ "$i" -lt "$n" ]; do i=$((i + 1)); [ -f "$LAB/case-$i.json" ] && cat "$LAB/case-$i.json" >> "$LAB/fixtures.ndjson"; done
+# A list's order is behaviour: swapping two adjacent rules must fail some fixture's expect (what the fixtures pin, not
+# merely some field of an answer), unless the pair is listed in decide.json's order_free
+# (`<declaration>/<list>/<rule>|<rule>`) with the reason no input tells them apart, and then no answer may change.
+echo "2d. swapping any two adjacent rules fails some fixture's expect (or the pair is order-free, with its reason)"
+i=0; : > "$LAB/fixtures.ndjson"; : > "$LAB/expects.ndjson"
+while [ "$i" -lt "$n" ]; do i=$((i + 1)); [ -f "$LAB/case-$i.json" ] && cat "$LAB/case-$i.json" >> "$LAB/fixtures.ndjson" && cat "$LAB/expect-$i.json" >> "$LAB/expects.ndjson"; done
+# broken <answers> — how many fixtures' expect fields the answers fail (the same reading as section 2's)
+broken() {
+  jq -n --slurpfile e "$LAB/expects.ndjson" --slurpfile a "$1" '
+    [range(0; $e | length) as $i | $e[$i] as $c | $a[$i] as $g
+     | (if $c.at == "" then $g elif $c.at == "story" then $g.story_read
+        else ([$g.story_read.features[]? | select(.key == $c.at)] | first) end) as $x
+     | select([$c.expect | to_entries[] | select(($x[.key] | tostring) != (.value | tostring))] | length > 0)] | length'
+}
 jq -c -f "$P/machine/answer.jq" --arg view decision "$LAB/fixtures.ndjson" > "$LAB/order-base" 2>&1
 rm -rf "$LAB/swap"; cp -R "$P/machine" "$LAB/swap"
 jq -r '.order_free // {} | keys[]' "$FIXTURES/decide.json" | sort > "$LAB/order-free"
@@ -144,18 +165,22 @@ for r in "$P"/machine/rules/*.json; do
   while read -r li ri lid pair; do
     name="$decl/$lid/$pair"; printf '%s\n' "$name" >> "$LAB/order-seen"
     jq --argjson l "$li" --argjson i "$ri" '.lists[$l].rules |= (.[0:$i] + [.[$i + 1], .[$i]] + .[$i + 2:])' "$r" > "$rf"
-    if jq -c -f "$LAB/swap/answer.jq" --arg view decision "$LAB/fixtures.ndjson" 2>&1 | cmp -s - "$LAB/order-base"; then changed=""; else changed=1; fi
+    jq -c -f "$LAB/swap/answer.jq" --arg view decision "$LAB/fixtures.ndjson" > "$LAB/order-swapped" 2>&1
+    if cmp -s "$LAB/order-swapped" "$LAB/order-base"; then changed=""; else changed=1; fi
+    nb=$(broken "$LAB/order-swapped" 2>/dev/null || echo error)
     listed=""; grep -qxF "$name" "$LAB/order-free" && listed=1
-    if [ -n "$changed" ] && [ -n "$listed" ]; then no "$name: listed order-free, but swapping it changes a fixture's answer"
-    elif [ -n "$changed" ]; then pinned=$((pinned + 1))
-    elif [ -n "$listed" ]; then free=$((free + 1))
+    if [ -n "$listed" ]; then
+      [ -n "$changed" ] && no "$name: listed order-free, but swapping it changes a fixture's answer" || free=$((free + 1))
+    elif [ "$nb" = error ]; then no "$name: swapped, the answers can't be read: $(head -c 200 "$LAB/order-swapped")"
+    elif [ "$nb" -gt 0 ]; then pinned=$((pinned + 1))
+    elif [ -n "$changed" ]; then no "$name: swapping them changes an answer, but no fixture's expect (add the field that tells them apart)"
     else no "$name: swapping them changes no fixture's answer (a fixture that tells them apart, or order_free with the reason)"; fi
   done < "$LAB/pairs"
   cp "$r" "$rf"
 done
 stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
 [ -z "$stale" ] || no "order_free names pairs that aren't adjacent rules: $(printf '%s' "$stale" | paste -sd' ' -)"
-[ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture, $free order-free (decide.json order_free)"
+[ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture's expect, $free order-free (decide.json order_free)"
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
