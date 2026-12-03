@@ -15,7 +15,7 @@
   "actions": [
     {"id": "announce",      "owner": "app",    "policy": "the app's: show the move, once per entry"},
     {"id": "cut",           "owner": "plugin", "policy": "script, idempotent (repos.sh advance): the story's branch, or its QA worktree"},
-    {"id": "refresh",       "owner": "plugin", "policy": "script (repos.sh advance): the story from development (R4); a feature from its story's branch"},
+    {"id": "refresh",       "owner": "plugin", "policy": "script (repos.sh advance, repos.sh refresh): the story from development before a cut (R1) and before QA (R4); a feature from its story's branch once its worktree is free (R2). Before the story lands (R5) it is the Land's: repos.sh land refreshes first, never advance on every push to development"},
     {"id": "qa",            "owner": "app",    "policy": "start the QA runs once per round"},
     {"id": "confirm-fixes", "owner": "app",    "policy": "the user's (or an away box): a card, once per round", "also": "or an away box"},
     {"id": "review",        "owner": "app",    "policy": "start the reviewer run once per head"},
@@ -34,9 +34,11 @@
       {"id": "ready",            "use": "l1",         "when": {"layer": "l1", "is": "ready"}, "reason": "deps_merged"},
       {"id": "lifecycle",        "use": "l1",         "when": true}
     ]},
-    {"id": "feature-answer", "each": "features", "combine": "all", "about": "a feature asked about on its own (repos.sh next): its base is its story's branch, refreshed eagerly", "rules": [
-      {"id": "eager-refresh", "use": "feature", "when": {"all": [{"any": [{"layer": "feature", "is": "in-review"}, {"layer": "feature", "is": "approved"}]}, "branch.behind"]}, "action": "refresh", "who": "script", "append": "behind_story"},
+    {"id": "feature-answer", "each": "features", "combine": "all", "about": "a feature asked about on its own (repos.sh next): its base is its story's branch, refreshed eagerly once its worktree is free (R2), and the story refreshed from development before it is cut (R1)", "rules": [
+      {"id": "r2-leased",     "use": "feature", "when": {"all": [{"any": [{"layer": "feature", "is": "in-progress"}, {"layer": "feature", "is": "in-review"}, {"layer": "feature", "is": "approved"}]}, "branch.behind", "branch.leased"]}, "append": "behind_leased"},
+      {"id": "eager-refresh", "use": "feature", "when": {"all": [{"any": [{"layer": "feature", "is": "in-progress"}, {"layer": "feature", "is": "in-review"}, {"layer": "feature", "is": "approved"}]}, "branch.behind"]}, "action": "refresh", "who": "script", "append": "behind_story"},
       {"id": "blocked",       "use": "feature", "when": {"all": [{"layer": "feature", "is": "blocked"}, {"not": "deps.outside"}, "story.branch"]}, "append": "into_story"},
+      {"id": "r1-before-cut", "use": "feature", "when": {"all": [{"layer": "feature", "is": "ready"}, "story.behind", {"not": "story.refreshing"}]}, "action": "refresh", "who": "script", "append": "r1"},
       {"id": "ready",         "use": "feature", "when": {"layer": "feature", "is": "ready"}, "append": "cut_from_story"},
       {"id": "as-read",       "use": "feature", "when": true}
     ]},
@@ -50,6 +52,7 @@
       {"id": "done-not-merged",  "target": "stopped",    "when": {"all": ["issue.done", "own.none_merged", "own.none_open"]}, "code": "done-not-merged", "reason": "done_not_merged"},
       {"id": "no-features",      "target": "collecting", "when": "features.none", "reason": "no_features"},
       {"id": "collecting",       "target": "collecting", "when": {"not": "features.all_merged"}, "reason": "collecting"},
+      {"id": "r5-before-land",   "target": "refresh",    "when": {"all": ["story.behind", "own.has_prs"]}, "action": "refresh", "who": "user", "reason": "refresh_r5"},
       {"id": "refresh",          "target": "refresh",    "when": "story.behind", "action": "refresh", "who": "script", "reason": "refresh"},
       {"id": "qa-invalid",       "target": "stopped",    "when": "qa.any_invalid", "action": "decide", "who": "user", "code": "record-invalid", "reason": "qa_invalid"},
       {"id": "qa-off",           "use": "own",           "when": "qa.off"},

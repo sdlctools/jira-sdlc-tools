@@ -56,6 +56,8 @@ def review_of($r; $p):   # contract: record-review (contracts/record-review.txt)
   if $p.lander != null and $p.head_review != null then record_of($r; $p.head_review)
   elif $p.lander != null and ($p.lander_ok | not) then "invalid"
   elif $p.lander != null and $p.lander.base then "success"
+  # a verdict carried over a verified clean refresh, not re-posted on it yet: the verdict it carries (collect, JSW-89)
+  elif $p.review == null and $p.carry != null then record_of($r; $p.carry)
   elif $p.review == null then "none"
   else record_of($r; $p.review) end;
 def qa_of($r):
@@ -81,6 +83,7 @@ def machine_context:
      SB: ($ROOT.story_branch // null),
      MEMBERS: ([$F.repos[] | select(.role == "member")] | length > 0),
      UNKNOWN: (if $F.jira.ok | not then $F.jira.reason
+               elif ($F.local.ok // true) | not then $F.local.reason
                elif ($F.story != null and ($F.comments.ok | not)) then $F.comments.reason
                else ([$F.repos[] | select(.ok | not) | .reason] | first) end)};
 
@@ -126,8 +129,13 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
             | "\(prlabel($r; $p)): the jsw/review status posted at \(.created) isn't visible yet (GitHub answered an older one): read again"]
          + [.merged[] | select(.reach == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against origin/\(.base): read again"]
          + [.merged[] | select(.landed == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the workspace's pointer: read again"]
+         + [.merged[] | select(.staged == "unknown") | "\(prlabel($r; .))'s merge commit can't be checked against the landing branch's pointer: read again"]
          + [.open[] | select((.ci // "") | startswith("unknown")) | "CI: \(.ci | sub("^unknown "; ""))"]
-         + (if .branch.merge.result == "error" then ["\(rlabel($r)): \(.branch.merge.files)"] else [] end)) | first;
+         + [.open[] | select((.kept // {}).ok == null and .kept != null) | "\(prlabel($r; .)): the refresh its approval was kept over can't be checked: read again"]
+         + (if .branch.merge.result == "error" then ["\(rlabel($r)): \(.branch.merge.files)"] else [] end)
+         # a refresh feature's conflict is read against development (vs_dev): that read failing is unknown too, never
+         # "no conflict" (JSW-89 revision 4)
+         + (if $kind == "refresh" and .branch.vs_dev.result == "error" then ["\(rlabel($r)): \(.branch.vs_dev.files)"] else [] end)) | first;
     def review_read: [.open[] | select(.head_oid != .last_oid or (stale(.) != null))] | length == 0;
     # one repo's PRs, for the per-repo stops (rules/layer1.json, list stops)
     def repo_named:
@@ -151,7 +159,21 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
            closed_only: (if (.closed | length) > 0 then "\(prlabel($r; .closed[0])) was closed without merging" else "" end),
            record_invalid: (if (.open | length) > 0 then "the jsw/review status on \(prlabel($r; .open[0])) isn't one this machine posted" else "" end)}};
 
-  [$F.repos[] | select(.ok) | view(.)] as $V
+  [$F.repos[] | select(.ok) | view(.)] as $V0
+  # Refresh, members first (stories-spec §7, §13): each member's branch is merged with what its parent's workspace
+  # records for it (collect's dry run), then the root's pointer is set to the member's refreshed head. So a root
+  # conflict in member pointers alone, each member's own merge clean, is the pointer recipe's, not a conflict.
+  | ([$V0[] | select(.r.role == "member") | .r.repo]) as $mnames
+  # ($f: .merge, against the branch's parent; .vs_dev, a refresh feature's against development)
+  | def rejudge($f):
+      if .r.role == "root" and ((.branch[$f].result // "") == "conflict") then
+        (.branch[$f].files | split(" ") | map(select(length > 0))) as $fs
+        | if ($fs | length) > 0
+             and ($fs | all(. as $p | ($mnames | index($p)) != null
+                  and ([$V0[] | select(.r.repo == $p and .has_branch and ((.branch[$f].result // "") == "clean" or (.branch[$f].result // "") == "behind"))] | length > 0)))
+          then .branch[$f] + {result: "gitlink", recipe: ($fs | map("member-refresh:" + .) | join(" "))} else .branch[$f] end
+      else (.branch[$f] // null) end;
+    ($V0 | map(.res = rejudge("merge") | .vsd = rejudge("vs_dev"))) as $V
   # With members, the set is every member that takes part plus the root when it does (its own commits get their own
   # PR, which merges last: item 168). The member PRs merge first, then the lander moves the workspace's pointers
   # straight onto the root's base (landing), then the root's PR merges (merging) — one merge decision for the set.
@@ -181,16 +203,37 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
   # a refresh feature is refreshed from development, so its own conflicts are against it; any other branch's are
   # against its base
   | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED")
-      | {l: rlabel(.r), m: ((if $kind == "refresh" then .branch.vs_dev else .branch.merge end) // {})}
+      | {l: rlabel(.r), m: ((if $kind == "refresh" then .vsd else .res end) // {})}
       | select(.m.result == "conflict") | "\(.l): \(.m.files)"]) as $conflicts
+  # what a refresh from its parent finds, in each repo whose PR hasn't merged (rules/refresh.json)
+  | [$V[] | select(.has_branch and (.eff.state // "") != "MERGED")] as $live
+  | ([$live[] | select(.res.result == "conflict") | "\(rlabel(.r)): \(.res.files)"]) as $rconf
+  | ([$live[] | select(.res.result == "gitlink") | rlabel(.r)]) as $rptr
+  | ([$live[] | select(.res.result == "conflict") | .res.sensitive // "-" | select(. != "-")] | join(" ")) as $rsens
+  # A run's lease on the branch's worktree (machine/lock.sh): held, unless this command runs inside that worktree (the
+  # run's own executor, R3).
+  | (($F.worktrees // {})[$branch // ""] // null) as $wtpath
+  | (if $wtpath != null and (($F.leases // {})[$wtpath] // null) != null and $wtpath != ($F.here // "")
+     then $F.leases[$wtpath] else null end) as $held
+  # the story's refresh feature still open: a refresh-kind sub-task with no PR merged in any repo
+  | (if $F.story != null and $k == $F.story then
+       ([$F.jira.issues[] | select(.subtask and .parent == $F.story and (kindof == "refresh")) | .key as $rk
+         | select([$F.repos[] | select(.ok) | .prs[] | select(.key == $rk and .state == "MERGED")] | length == 0) | $rk] | first)
+     else null end) as $ropen
+  | ([$V[] | .exp] | first // "its parent") as $parent
   | ([$open[] | review_of(.r; .eff)]) as $rv
   | ([$open[] | .eff | select(.head_oid != .last_oid or (stale(.) != null))] | length == 0) as $review_read
   | ([$open[] | select((.eff.ci // "") | startswith("unknown"))] | length == 0) as $ci_read
   | ([$open[] | select(.eff.ci == "red") | prlabel(.r; .eff)]) as $red
   | ([$open[] | select(.eff.ci == "pending") | prlabel(.r; .eff)]) as $pend
   # behind: the base has commits the branch lacks (in any repo whose PR hasn't merged); - with no branch
-  | ([$V[] | select(.has_branch and (.eff.state // "") != "MERGED") | .branch.merge.result // ""]
-     | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length > 0) as $is_behind
+  | ([$live[] | .res.result // ""] | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length > 0) as $is_behind
+  # An approval the script kept over a clean refresh (collect's kept: that refresh verified on this read) holds only
+  # while the refresh verifies and CI isn't red on it (stories-spec §7): else refresh-broke-gates.
+  | ([$open[] | . as $v | .eff | (if .kept == null and .carry != null then . + {kept: {of: (.carry.of | .[0:12]), ok: true, why: ""}} else . end)
+      | select(.kept != null and review_of($v.r; .) == "success")
+      | select((.kept.ok == false) or .ci == "red")
+      | {l: prlabel($v.r; .), of: .kept.of, why: (if .kept.ok == false then .kept.why else "CI is red on it" end)}]) as $broken
   | {
       key: $k,
       facts: {
@@ -213,12 +256,23 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         "review.any_failure": known($READ and $review_read; ($rv | index("failure")) != null),
         "review.all_success": known($READ and $review_read; ($rv | all(. == "success"))),
         "ci.red":             known($READ and $ci_read; ($red | length) > 0),
-        # a failed dry-run merge isn't a conflict: against the base it is an incomplete read (vunknown, the gate); a
-        # refresh feature's against development (vs_dev) is no read the gate waits for, and decides nothing (JSW-103)
-        "conflict.any":       known($READ; ($conflicts | length) > 0)
+        # a failed dry-run merge isn't a conflict: it is an incomplete read (vunknown, the gate), against the base, and
+        # for a refresh feature against development too (vs_dev, whose conflict this is: JSW-89 revision 4)
+        "conflict.any":       known($READ; ($conflicts | length) > 0),
+        "review.kept_broken": known($READ and $review_read and $ci_read; ($broken | length) > 0),
+        # refresh (rules/refresh.json)
+        "refresh.due":        known($READ; $is_behind),
+        "refresh.conflict":   known($READ; ($rconf | length) > 0),
+        "refresh.pointer":    known($READ; ($rptr | length) > 0),
+        "refresh.held":       known($READ; $held != null),
+        "refresh.at_r3":      (($F.at // "-") == "R3"),
+        "refresh.feature_open": known($F.jira.ok; $ropen != null),
+        "key.feature":        ($kind == "feature" or $kind == "refresh" or $kind == "fixes"),
+        "key.story":          ($kind == "story")
       },
       params: {
         branch: $branch,
+        held: $held, worktree: $wtpath, refresh_files: $rconf, refresh_sensitive: $rsens,
         behind: (if $branch == null then "-" elif $is_behind then "yes" else "no" end),
         moves: $moves, land_base: (if ($mmerged | length) > 0 then $mmerged[0].eff.base else null end),
         merged_labels: [$merged[] | prlabel(.r; .eff)],
@@ -263,7 +317,18 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         done_not_merged: "Done in Jira, nothing merged: take it out of the story, or reopen it",
         conflict: (if $kind == "refresh" then "\($summary) conflicts in \($conflicts | join("; "))"
                    else "refreshing from \($P[0].exp) conflicts in \($conflicts | join("; "))" end),
-        done_early: " (Jira moved it to Done before the landing)"
+        done_early: " (Jira moved it to Done before the landing)",
+        refresh_broke_gates: (if ($broken | length) > 0 then "\($broken[0].l)'s approval was kept over a clean refresh of \($broken[0].of), but \($broken[0].why): review it again" else "" end),
+        r_merged: "merged: nothing to refresh",
+        r_no_branch: "no branch yet: nothing to refresh",
+        r_skipped: "R3 is a feature's: a single issue or a story is refreshed at gates (by hand: repos.sh refresh \($k))",
+        r_held: "its worktree (\($wtpath // "-")) is leased by \($held // "-"): never refreshed under a run (it is once the lease ends)",
+        r_current: "it has every commit of \($parent) already: nothing to refresh",
+        r_waits: "its refresh feature \($ropen // "-") is open: development comes in through it",
+        r_story_conflict: "refreshing from \($parent) conflicts in \($rconf | join("; ")): a refresh feature resolves it (Refresh: development into the story)",
+        r_conflict: "refreshing from \($parent) conflicts in \($rconf | join("; ")): nothing pushed; resolve it",
+        r_pointer: "only member pointers differ (\($rptr | andjoin)): merged, each pointer the commit that contains both sides, members first",
+        r_clean: "merges clean with \($parent): merged and pushed, members first"
       },
       items: {repos: [$V[] | repo_named]}
     };
@@ -327,6 +392,10 @@ def story_named($F; $C; $S; $si; $features; $own):
         no_features: "no features yet",
         collecting: "\($m) of \($n) features merged: repos.sh story \($S) lists them",
         refresh: "every feature merged; \($F.config.base) moved since: refresh the story from it before QA (R4)",
+        # what acts at R5: the Land (repos.sh land) with members; in a single repo, whose landing is the story PR's merge
+        # (repos.sh land has nothing to land there), the refresh by hand, before that merge
+        refresh_r5: (if $C.MEMBERS then "the story's PRs are open and \($F.config.base) moved: its Land refreshes it first (R5: repos.sh land \($S))"
+                     else "the story's PR is open and \($F.config.base) moved: refresh it before its merge (R5): repos.sh refresh \($S)" end),
         qa_invalid: "the jsw/qa status on \($SB) isn't one this machine posted",
         qa_incomplete: "QA round \($round) couldn't run every plan: decide",
         qa_rounds: "QA failed \($round) rounds (JST_STORY_QA_ROUNDS=\($F.config.rounds)): decide",
@@ -344,7 +413,12 @@ def story_named($F; $C; $S; $si; $features; $own):
              "deps.outside":  (($outer | length) > 0),
              "deps.waiting":  (($inner | length) > 0),
              "story.branch":  ($SB != null),
-             "branch.behind": ($u.behind == "yes")},
+             "branch.behind": ($u.behind == "yes"),
+             # R1: the story behind development, unless its refresh feature (any open one) brings development in
+             "story.behind":  known($READ; $vsdev),
+             "story.refreshing": ([$features[] | select(.kind == "refresh" and .state != "merged")] | length > 0),
+             # R2: a run holds its worktree (refreshed once the lease ends)
+             "branch.leased": ($u.held != null)},
            params: {by: ($inner + $outer + $nob), outer: $outer},
            layers: {l1: $u._d},
            text: {
@@ -354,6 +428,8 @@ def story_named($F; $C; $S; $si; $features; $own):
              blocked_no_branch: "the story \($S) has no branch yet: repos.sh advance \($S) cuts it",
              waits: ("waits for \($inner | andjoin)" + (if $u.cycle then " (a cycle: remove one of its links)" else "" end)),
              behind_story: "; behind \($SB): refresh it first",
+             behind_leased: "; behind \($SB): refreshed once the run working in it ends (R2)",
+             r1: ": refresh the story from \($F.config.base) first (R1), then cut it from the story branch",
              into_story: " to merge into the story branch",
              cut_from_story: ": cut it from the story branch"}}]}
     };

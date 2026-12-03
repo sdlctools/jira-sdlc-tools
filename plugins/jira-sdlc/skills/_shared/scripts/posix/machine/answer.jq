@@ -20,9 +20,11 @@ include "facts" {search: "./"};
 include "eval" {search: "./"};
 import "rules/layer1" as $layer1 {search: "./"};
 import "rules/layer2" as $layer2 {search: "./"};
+import "rules/refresh" as $refresh {search: "./"};
 
 ($layer1::layer1[0]) as $L1
 | ($layer2::layer2[0]) as $L2
+| ($refresh::refresh[0]) as $RF
 | machine_input as $F
 | ($F | machine_context) as $C
 | $C.I as $I
@@ -39,6 +41,8 @@ import "rules/layer2" as $layer2 {search: "./"};
     unit_named($F; $C; $k; $kind; $done; $summary) as $n
     | evaluate($L1; $n) as $e
     | $e.result as $d
+    # what a refresh of it would do now (rules/refresh.json), over the same scope
+    | evaluate($RF; $n).result as $rf
     | {key: $k, state: $d.state, action: $d.action, who: $d.who, code: $d.code, from: $d.from,
        reason: $d.reason, branch: $n.params.branch, done: $done,
        # what the lander moves (machine/land.sh), onto the root's branch the member PRs merged into
@@ -48,7 +52,10 @@ import "rules/layer2" as $layer2 {search: "./"};
                 else $n.params.behind end),
        merged_labels: $n.params.merged_labels,
        rows: $n.params.rows,
-       _d: $d, _nulls: nulls("layer1"; $k; $n)};
+       held: $n.params.held, worktree: $n.params.worktree,
+       refresh_do: $rf.state, refresh_act: $rf.action, refresh_who: $rf.who, refresh_why: $rf.reason,
+       refresh_files: $n.params.refresh_files, refresh_sensitive: $n.params.refresh_sensitive,
+       _d: $d, _rf: $rf, _nulls: nulls("layer1"; $k; $n)};
 
   def story_answer($S):
     ($I[$S] // {key: $S, summary: "", done: false, blocked_by: []}) as $si
@@ -66,6 +73,8 @@ import "rules/layer2" as $layer2 {search: "./"};
        | $u + {by: (if $o.state == "blocked" then $n2.items.features[$i].params.by else [] end),
                outer: (if $o.state == "blocked" then $n2.items.features[$i].params.outer else [] end)}
             + {state: $o.state, action: $o.action, who: $o.who, code: $o.code, from: $o.from, reason: $o.reason,
+               # what `next` says of it on its own (the eager refresh, R2; the story refreshed before its cut, R1): advance acts on it
+               answer: ($it["feature-answer"] | {state, action, who, reason}),
                _d: $o, _answer: $it["feature-answer"]}] as $features
     | (($e.lists.l2.via // "") == "own") as $gate
     | $e.result as $r
@@ -83,12 +92,20 @@ import "rules/layer2" as $layer2 {search: "./"};
                                elif .code == "closed-pr" then "\(.key) its PR was closed without merging"
                                elif (.outer | length) > 0 then "\(.key) depends on \(.outer | andjoin), which \(if (.outer | length) == 1 then "is" else "are" end) not in the story"
                                else empty end],
-       features: $features, _d: $r,
+       features: $features, _d: $r, _own: $own,
+       # what a refresh of the story's own branch would do now (rules/refresh.json): R1, R4, R5 act on it
+       own_refresh: ({refresh_do: $own.refresh_do, refresh_act: $own.refresh_act, refresh_who: $own.refresh_who,
+                      refresh_why: $own.refresh_why, refresh_files: $own.refresh_files,
+                      refresh_sensitive: $own.refresh_sensitive, base: $F.config.base}),
        _nulls: (nulls("layer2"; $S; $n2) + $own._nulls + [$base[]._nulls[]])};
 
   def exit_of($s): ([($L1.states + $L2.states)[] | select(.id == $s) | .exit_code] | first) // 0;
   def ready_for_done: if .notice == "ready-for-done" then .reason += ": ready for Done" else . end;
-  def plain: del(._d, ._answer, ._nulls) | if .features then .features |= map(del(._d, ._answer, ._nulls)) else . end;
+  def plain: del(._d, ._answer, ._nulls, ._rf, ._own) | if .features then .features |= map(del(._d, ._answer, ._nulls, ._rf)) else . end;
+  # the refresh plan's fields, copied onto an answer from its unit
+  def refresh_of($u): {refresh_do: $u.refresh_do, refresh_act: $u.refresh_act, refresh_who: $u.refresh_who,
+                       refresh_why: $u.refresh_why, refresh_files: $u.refresh_files, refresh_sensitive: $u.refresh_sensitive,
+                       held: $u.held, worktree: $u.worktree};
 
 # --- the answer ------------------------------------------------------------------------------------------
   (if $F.kind == "story" then
@@ -97,8 +114,9 @@ import "rules/layer2" as $layer2 {search: "./"};
         moves: (if $a.layer == 1 then $a.moves else [] end), land_base: (if $a.layer == 1 then $a.land_base else null end),
         state: $a.state, action: $a.action, who: $a.who, code: $a.code, from: $a.from, refresh: "at-gates",
         behind: $a.behind, blocked_by: "-", reason: $a.reason, rows: $a.rows,
-        notice: $a._d.notice, story_read: ($a | plain),
-        _paths: ([$a._d.path] + [$a.features[]._d.path]), _nulls: $a._nulls}
+        notice: $a._d.notice, story_read: ($a | plain)}
+     + refresh_of($a._own)
+     + {_paths: ([$a._d.path, $a._own._rf.path] + [$a.features[] | ._d.path, ._rf.path]), _nulls: $a._nulls}
      | ready_for_done
    elif $F.kind == "feature" then
      story_answer($F.story) as $a
@@ -110,8 +128,9 @@ import "rules/layer2" as $layer2 {search: "./"};
             state: $o.state, action: $o.action, who: $o.who, code: $o.code, from: $o.from, refresh: "eager",
             behind: $u.behind, blocked_by: (if ($u.by | length) > 0 then ($u.by | join(",")) else "-" end),
             reason: $o.reason, rows: $u.rows, notice: $o.notice,
-            moves: $u.moves, land_base: $u.land_base, story_read: ($a | plain),
-            _paths: ([$o.path, $a._d.path] + [$a.features[]._d.path]), _nulls: $a._nulls}
+            moves: $u.moves, land_base: $u.land_base, story_read: ($a | plain)}
+         + refresh_of($u)
+         + {_paths: ([$o.path, $a._d.path, $a._own._rf.path] + [$a.features[] | ._d.path, ._rf.path]), _nulls: $a._nulls}
        end
    elif $F.kind == "-" then
      {key: $F.key, kind: "-", story: "-", branch: "-", base: $F.config.base, state: "unknown", action: "retry", who: "-",
@@ -124,7 +143,9 @@ import "rules/layer2" as $layer2 {search: "./"};
         base: (([$F.repos[] | select(.role == "root") | .base] | first) // $F.config.base),
         state: $u.state, action: $u.action, who: $u.who, code: $u.code, from: $u.from, refresh: "at-gates",
         behind: $u.behind, blocked_by: "-", reason: $u.reason, rows: $u.rows, notice: $u._d.notice,
-        moves: $u.moves, land_base: $u.land_base, _paths: [$u._d.path], _nulls: $u._nulls}
+        moves: $u.moves, land_base: $u.land_base}
+     + refresh_of($u)
+     + {_paths: [$u._d.path, $u._rf.path], _nulls: $u._nulls}
      | ready_for_done
    end) as $A0
   | ($A0 | del(._paths, ._nulls) | . + {exit: (if .refused then 1 else exit_of(.state) end)}) as $A
@@ -140,7 +161,11 @@ import "rules/layer2" as $layer2 {search: "./"};
        + [$A.rows[] | [.repo, .slug, .pr, .state, .base, .head, .review, .ci] | join("\t")]
        + ["exit=\($A.exit)"]) | join("\n")
     else   # story
-      if $A.kind != "story" or ($A.story_read.features | length) == 0 then
+      # Jira couldn't say what the key is: unknown (exit 4), never "not a story" on a failed read (JSW-89)
+      if $A.kind == "-" then
+        ([ "story=\($A.key)", "branch=-", "state=unknown", "action=retry", "who=-", "code=-", "qa=\($F.config.qa)",
+           "round=0", "rounds=\($F.config.rounds)", "findings=0", "key\tkind\tstate\taction\twho\tcode\tby\treason", "exit=4" ]) | join("\n")
+      elif $A.kind != "story" or ($A.story_read.features | length) == 0 then
         "error=\($A.key) is not a Story with sub-tasks: repos.sh next \($A.key) reads it\nexit=1"
       else
         $A.story_read as $s

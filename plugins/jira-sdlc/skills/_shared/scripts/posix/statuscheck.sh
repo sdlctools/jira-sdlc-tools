@@ -590,6 +590,43 @@ if [ -n "$WT_ROOT" ]; then
   fi
 fi
 
+# --- the CI a gate waits for (stories-spec.md §10, D13) -------------------------
+# JST_CI_REQUIRED (every PR into the base) and JST_CI_REQUIRED_FEATURES (every
+# feature PR into a story's branch): `<repo>:<workflow>` items, a bare one the
+# root's. A gate waits for a listed workflow until it has run, so each must be a
+# workflow of that repo, read from its checkout here (a file under
+# .github/workflows/, or a workflow's name:): a misspelled one would hold every
+# merge. Empty: no gate there. No network.
+ci_has() { # ci_has <repo-dir> <workflow> — a workflow file of that name, or a workflow named so
+  [ -f "$1/.github/workflows/$2" ] && return 0
+  grep -qxE "name:[[:space:]]*['\"]?$2['\"]?[[:space:]]*" "$1"/.github/workflows/*.yml "$1"/.github/workflows/*.yaml 2>/dev/null
+}
+if [ -n "$WT_ROOT" ]; then
+  for CI_KEY in JST_CI_REQUIRED JST_CI_REQUIRED_FEATURES; do
+    CI_ROW=$(printf '%s' "${CI_KEY#JST_}" | tr 'A-Z' 'a-z')
+    CI_LIST=$(cfg "$CI_KEY" || true); CI_LIST=$(printf '%s' "$CI_LIST" | xargs 2>/dev/null || true)
+    if [ -z "$CI_LIST" ]; then
+      if [ "$CI_KEY" = JST_CI_REQUIRED ]; then row "$CI_ROW" INFO "none: no CI gate on PRs into ${BASE_BRANCH:-the base}"
+      else row "$CI_ROW" INFO "none: no CI gate on feature PRs into a story's branch"; fi
+      continue
+    fi
+    CI_BAD="" CI_SKIP=""
+    for CI_ITEM in $CI_LIST; do
+      case "$CI_ITEM" in *:*) CI_REPO=${CI_ITEM%%:*}; CI_WF=${CI_ITEM#*:} ;; *) CI_REPO=.; CI_WF=$CI_ITEM ;; esac
+      CI_DIR="$WT_ROOT"; [ "$CI_REPO" = . ] || CI_DIR="$WT_ROOT/$CI_REPO"
+      if [ ! -e "$CI_DIR/.git" ]; then CI_SKIP="$CI_SKIP $CI_ITEM"; continue; fi
+      ci_has "$CI_DIR" "$CI_WF" || CI_BAD="$CI_BAD $CI_ITEM"
+    done
+    if [ -n "$CI_BAD" ]; then
+      row "$CI_ROW" WARN "no such workflow:$CI_BAD (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass"
+    elif [ -n "$CI_SKIP" ]; then
+      row "$CI_ROW" WARN "$CI_LIST — not checked out here, so unchecked:$CI_SKIP"
+    else
+      row "$CI_ROW" OK "$CI_LIST"
+    fi
+  done
+fi
+
 # --- the current branch's PR(s) ----------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

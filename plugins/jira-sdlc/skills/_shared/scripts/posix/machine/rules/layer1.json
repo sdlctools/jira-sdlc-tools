@@ -44,6 +44,7 @@
       {"id": "commits-no-pr",     "target": "stopped",     "when": "set.bare", "action": "decide", "who": "user", "code": "commits-no-pr", "reason": "commits_no_pr"},
       {"id": "merged-ready",      "target": "merged",      "when": {"all": ["set.all_merged", "set.landed", {"not": "issue.done"}]}, "reason": "merged", "notice": "ready-for-done"},
       {"id": "merged",            "target": "merged",      "when": {"all": ["set.all_merged", "set.landed"]}, "reason": "merged"},
+      {"id": "refresh-broke-gates", "target": "stopped",   "when": "review.kept_broken", "action": "decide", "who": "user", "code": "refresh-broke-gates", "reason": "refresh_broke_gates"},
       {"id": "merged-changes",    "target": "in-progress", "when": {"all": ["set.any_merged", "review.any_failure"]}, "action": "execute", "who": "model", "reason": "merged_changes"},
       {"id": "merging-red",       "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success", "ci.red"]}, "action": "execute", "who": "model", "reason": "merging"},
       {"id": "merging",           "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success"]}, "action": "merge", "who": "user", "reason": "merging"},
