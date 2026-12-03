@@ -1,5 +1,5 @@
 {
- "about": "Fixtures for the story machine's decide, machine/answer.jq (scripts/check-machine.sh; every rule of machine/rules/*.json chosen by one): a case's facts are its base, patched by `prelude + patch` (jq); expect names fields of decide's answer — the issue's, or with at: the story read's (story) or a feature's (its key).",
+ "about": "Fixtures for the story machine's decide, machine/answer.jq (scripts/check-machine.sh; every rule of machine/rules/*.json chosen by one): a case's facts are its base, patched by `prelude + patch` (jq); expect names fields of decide's answer — the issue's, or with at: the story read's (story) or a feature's (its key). order_free: the adjacent rule pairs no input tells apart, each with its reason (check-machine 2d: every other adjacent pair is pinned by a fixture whose answer changes when the two swap).",
  "prelude": "def R($r): .repos[] | select(.repo == $r);\ndef pr($r; $n; $st; $head; $base; $key): (R($r) | .prs) += [{number: $n, state: $st, head: $head, base: $base, key: $key, cross: false,\n  head_oid: \"h\\($n)\", last_oid: \"h\\($n)\", merge_oid: (if $st == \"MERGED\" then \"m\\($n)\" else null end), review: null,\n  reach: (if $st == \"MERGED\" then \"yes\" else null end), landed: (if $st == \"MERGED\" then \"yes\" else null end), ci: null}];\ndef P($r; $n): R($r) | .prs[] | select(.number == $n);\ndef set($r; $n; $f; $v): (P($r; $n) | .[$f]) = $v;\ndef approve($r; $n): (P($r; $n) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef reject($r; $n): (P($r; $n) | .review) = {state: \"failure\", description: \"v1 changes requested · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef br($r; $name; $key; $result): (R($r) | .branches) += [{name: $name, key: $key, tip: \"t\", base: \"x\", ahead: 1,\n  merge: {result: $result, files: \"README.md\", sensitive: \"-\", recipe: \"-\"}, vs_dev: null}];\ndef fbr($r; $k; $result): br($r; \"feature/\\($k)-f\"; $k; $result);\ndef merged_f($k; $n): pr(\"app\"; $n; \"MERGED\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k);\ndef open_f($k; $n): pr(\"app\"; $n; \"OPEN\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k) | fbr(\"app\"; $k; \"clean\");\ndef all_merged: merged_f(\"XX-41\"; 12) | merged_f(\"XX-42\"; 13) | merged_f(\"XX-43\"; 14);\ndef J($k; $f; $v): (.jira.issues[] | select(.key == $k) | .[$f]) = $v;\ndef addissue($k; $summary): .jira.issues += [{key: $k, summary: $summary, type: \"Subtask\", subtask: true, parent: \"XX-40\", parent_type: \"Story\", status: \"To Do\", done: false, blocked_by: []}];\ndef qa($st; $d): (.repos[] | .story_qa) = {state: $st, description: $d, creator: \"bot\"};\ndef storypr($n; $st): pr(\"app\"; $n; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\") | pr(\".\"; $n + 1; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\");\ndef mbr: fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[-1].ahead) = 0 | fbr(\"app\"; \"XX-5\"; \"clean\") | fbr(\"server\"; \"XX-5\"; \"clean\");\ndef rootwork: (R(\".\") | .branches[-1].ahead) = 2;\ndef lander($n; $base; $moves): (P(\".\"; $n) | .lander) = {chain: [{sha: \"l\\($n)\", key: \"XX-5\", moves: $moves, base: []}], covers: \"c\\($n)\", base: $base, review: null};",
  "bases": {
   "single": {
@@ -1550,6 +1550,223 @@
     "reason": "1 of 3 features merged: repos.sh story XX-40 lists them",
     "exit": 0
    }
+  },
+  {
+   "name": "order layer1/l1/landing|commits-no-pr: every member PR merged, the root's own commits with no PR: landing first (the lander opens its PR)",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\"app\"; 11; \"landed\"; \"no\") | rootwork",
+   "expect": {
+    "state": "landing",
+    "action": "land",
+    "who": "script",
+    "code": "-"
+   }
+  },
+  {
+   "name": "order layer1/l1/commits-no-pr … merged-changes: a member merged, changes requested on another, the root's commits with no PR: commits-no-pr before merged-changes",
+   "base": "members",
+   "patch": "mbr | rootwork | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 7)",
+   "expect": {
+    "state": "stopped",
+    "action": "decide",
+    "who": "user",
+    "code": "commits-no-pr",
+    "reason": "parent has commits and no PR, while app#11 and server#7 has one: open the missing PR (repos.sh open-prs)"
+   }
+  },
+  {
+   "name": "order layer1/stops/merged-not-in-base|off-base-merged: a PR merged into another base, its merge commit not on it: merged-not-in-base first",
+   "base": "single",
+   "patch": "pr(\".\"; 4; \"MERGED\"; \"feature/XX-5-f\"; \"main\"; \"XX-5\") | set(\".\"; 4; \"reach\"; \"no\")",
+   "expect": {
+    "state": "stopped",
+    "code": "merged-not-in-base",
+    "reason": "parent#4 merged, but its merge commit isn't on origin/main"
+   }
+  },
+  {
+   "name": "order layer1/stops/off-base-open|reopened-after-merge: merged into its base, then a PR open off base from the same branch: off-base first",
+   "base": "single",
+   "patch": "pr(\".\"; 3; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"main\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "off-base",
+    "reason": "parent#4 targets main, but its base is development"
+   }
+  },
+  {
+   "name": "order layer1/stops/reopened-after-merge|merged-not-in-base: merged, its merge commit gone from the base, and a PR open again: reopened-after-merge first",
+   "base": "single",
+   "patch": "pr(\".\"; 3; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | set(\".\"; 3; \"reach\"; \"no\") | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "stopped",
+    "code": "reopened-after-merge",
+    "reason": "parent#3 merged, and parent#4 is open from the same branch: a merged issue is final, a fix is a new issue"
+   }
+  },
+  {
+   "name": "order layer1/top/done-not-merged|conflict: Done in Jira, a branch with no PR that conflicts with its base: done-not-merged before conflict",
+   "base": "single",
+   "patch": "fbr(\".\"; \"XX-5\"; \"conflict\") | J(\"XX-5\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "action": "decide",
+    "code": "done-not-merged"
+   }
+  },
+  {
+   "name": "order layer2/feature/merged|outside: a merged feature that depends on an issue outside the story: merged, not blocked",
+   "base": "story",
+   "at": "XX-43",
+   "patch": "merged_f(\"XX-43\"; 14) | J(\"XX-43\"; \"blocked_by\"; [\"XX-99\"])",
+   "expect": {
+    "state": "merged",
+    "reason": "merged into feature/XX-40-the-story (app#14)"
+   }
+  },
+  {
+   "name": "order layer2/feature/outside|no-story-branch: no story branch yet, a feature depending on an issue outside it: the outside dependency named first",
+   "base": "story",
+   "at": "XX-43",
+   "patch": "(.repos[] | .story_branch) = null | (.repos[] | .branches) = [] | J(\"XX-43\"; \"blocked_by\"; [\"XX-99\"])",
+   "expect": {
+    "state": "blocked",
+    "reason": "depends on XX-99, which is not in the story: remove the link in Jira"
+   }
+  },
+  {
+   "name": "order layer2/l2/collecting|refresh: a feature merged, development moved: collecting until every feature merged, then refresh",
+   "base": "story",
+   "at": "story",
+   "patch": "merged_f(\"XX-41\"; 12) | (.repos[] | .branches[0].merge.result) = \"behind\"",
+   "expect": {
+    "state": "collecting",
+    "action": "-",
+    "reason": "1 of 3 features merged: repos.sh story XX-40 lists them"
+   }
+  },
+  {
+   "name": "order layer2/l2/done-not-merged|no-features: a story with no features, Done in Jira: closed without landing",
+   "base": "story",
+   "at": "story",
+   "patch": ".jira.issues |= map(select(.subtask | not)) | J(\"XX-40\"; \"done\"; true)",
+   "expect": {
+    "state": "stopped",
+    "code": "done-not-merged"
+   }
+  },
+  {
+   "name": "order layer2/l2/feature-unknown|own-unknown: a feature's read and the story's own both incomplete: the feature named first",
+   "base": "story",
+   "patch": "merged_f(\"XX-41\"; 12) | set(\"app\"; 12; \"reach\"; \"unknown\") | storypr(20; \"OPEN\") | set(\"app\"; 20; \"last_oid\"; \"h99\")",
+   "expect": {
+    "state": "unknown",
+    "reason": "XX-41: app#12's merge commit can't be checked against origin/feature/XX-40-the-story: read again"
+   }
+  },
+  {
+   "name": "order layer2/l2/foreign-commit|own-merged: the story landed, a foreign commit on its branch: stopped foreign-commit",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | storypr(20; \"MERGED\") | (R(\".\") | .foreign) = [\"abc\"]",
+   "expect": {
+    "state": "stopped",
+    "code": "foreign-commit"
+   }
+  },
+  {
+   "name": "order layer2/l2/own-prs-open|qa: the story's own PRs open (no QA record), its worktree there: the open PRs pass the gate",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "layer": 1
+   }
+  },
+  {
+   "name": "order layer2/l2/own-unknown|planned: no story branch, the story's own read incomplete: unknown first",
+   "base": "story",
+   "at": "story",
+   "patch": "(.repos[] | .story_branch) = null | (.repos[] | .branches) = [] | storypr(20; \"OPEN\") | set(\"app\"; 20; \"last_oid\"; \"h99\")",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "layer": 1
+   }
+  },
+  {
+   "name": "order layer2/l2/planned|foreign-commit: the workspace's story branch not cut, a member's has a foreign commit (a cut that stopped half-way): planned first",
+   "base": "story",
+   "at": "story",
+   "patch": "(R(\".\") | .story_branch) = null | (R(\".\") | .branches) = [] | (R(\"app\") | .foreign) = [\"abc\"]",
+   "expect": {
+    "state": "planned",
+    "action": "cut"
+   }
+  },
+  {
+   "name": "order layer2/l2/qa-incomplete|qa-reported: QA reported, one plan incomplete and another failed: stopped qa-incomplete",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | (R(\".\") | .story_qa) = {state: \"error\", description: \"v1 incomplete · round 1 · run app:415\", creator: \"bot\"} | (R(\"app\") | .story_qa) = {state: \"failure\", description: \"v1 failed · round 1 · run app:415\", creator: \"bot\"}",
+   "expect": {
+    "state": "stopped",
+    "code": "qa-incomplete"
+   }
+  },
+  {
+   "name": "order layer2/l2/qa-invalid|qa-off: QA off, a jsw/qa record the bot didn't post: stopped record-invalid",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.qa = \"off\" | qa(\"success\"; \"v1 passed · round 1 · run app:415\") | (.repos[] | .story_qa.creator) = \"someone\"",
+   "expect": {
+    "state": "stopped",
+    "code": "record-invalid"
+   }
+  },
+  {
+   "name": "order layer2/l2/qa-reported|qa-rounds: QA reported, failed at the round limit: a reported failure doesn't hold the story",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.rounds = 1 | qa(\"failure\"; \"v1 failed · round 1 · run app:415\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "review",
+    "layer": 1
+   }
+  },
+  {
+   "name": "order layer2/l2/refresh|qa-invalid: development moved, and an invalid jsw/qa record: refresh first",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | (.repos[] | .branches[0].merge.result) = \"behind\" | qa(\"success\"; \"v1 passed · round 1 · run app:415\") | (.repos[] | .story_qa.creator) = \"someone\"",
+   "expect": {
+    "state": "refresh",
+    "action": "refresh"
+   }
   }
- ]
+ ],
+ "order_free": {
+  "layer1/stops/several-open|off-base-open": "disjoint: several-open needs two or more open PRs, off-base-open exactly one",
+  "layer1/stops/off-base-merged|closed-pr": "disjoint: off-base-merged needs a merged PR, closed-pr none",
+  "layer1/stops/closed-pr|record-invalid": "disjoint: closed-pr needs no open PR, record-invalid a status on an open one",
+  "layer1/l1/no-pr|half-merged-root": "disjoint: root.merged puts the root's merged PR in the set, so the set has a PR (no set.no_pr)",
+  "layer1/l1/commits-no-pr|merged-ready": "disjoint: a repo of the set without a PR (set.bare) means not every one merged (set.all_merged)",
+  "layer1/l1/merged|merged-changes": "disjoint: every PR merged leaves none open, so no changes requested on one",
+  "layer1/l1/merged-changes|merging-red": "disjoint: a failure on an open head (review.any_failure) and a success on every one (review.all_success)",
+  "layer1/l1/half-merged-moved|changes": "disjoint where they stand: merged-changes, above both, takes every input with a PR merged and changes requested",
+  "layer1/l1/changes|approved-red": "disjoint: a failure on an open head and a success on every one",
+  "layer1/top/l1-stopped|done-not-merged": "disjoint where they stand: l1 stops only with a PR merged (half-merged) or one in the set (commits-no-pr); done-not-merged needs none open or merged, and a closed one alone is the stop rule's closed-pr, above both",
+  "layer2/feature/unknown|stopped": "disjoint: l1 is one state; an unknown l1 is the gate's, never a Kleene unknown (check-machine 2c), so `is stopped` can't read unknown",
+  "layer2/feature/stopped|merged": "disjoint: l1 is one state",
+  "layer2/feature-answer/eager-refresh|blocked": "disjoint: the feature is in-review or approved, or blocked",
+  "layer2/feature-answer/blocked|ready": "disjoint: the feature is blocked or ready",
+  "layer2/l2/no-features|collecting": "disjoint: no features means every one merged (0 of 0), so not collecting's",
+  "layer2/l2/own-merged|done-not-merged": "disjoint: the story's own branch merged means a PR of its set merged (own.none_merged false)",
+  "layer2/l2/qa-off|qa-passed": "the same outcome: both pass the gate to own",
+  "layer2/l2/qa-passed|qa-incomplete": "disjoint: a success on every QA head, and an error on one",
+  "layer2/story/review-whole|approved": "disjoint: own is in-progress or approved"
+ }
 }

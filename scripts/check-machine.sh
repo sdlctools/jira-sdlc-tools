@@ -8,7 +8,9 @@
 #      jq expression) and the states and actions decide (machine/answer.jq over facts.jq, rules/*.json and eval.jq)
 #      must give: one per (state, event) row of both state tables (§6, §9), every stopped code, every partial read,
 #      the precedence, and the invariants decide can show; and one per rule: every rule of rules/*.json is chosen by
-#      some fixture (JSW-103), and the spec's tables are the ones the rules generate (scripts/gen-machine-tables.sh).
+#      some fixture (JSW-103), the spec's tables are the ones the rules generate (scripts/gen-machine-tables.sh), no
+#      fact is null once its read is complete (past the gate), and every adjacent pair of rules is pinned: swapping
+#      the two changes some fixture's answer, or decide.json's order_free says why no input tells them apart.
 #   3. the contracts: every case of contracts/repos-next.txt and repos-story.txt, printed by the real
 #      repos.sh against real git and the stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a
 #      workspace with members, the case's world built step by step as a story really runs.

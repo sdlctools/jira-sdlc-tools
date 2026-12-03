@@ -295,7 +295,8 @@ bash scripts/check-contracts.sh [--no-delegate]
 # the story machine (JSW-86): repos.sh next, story, advance and lease, and jira.sh's paged reads. The machine's decide
 # (machine/answer.jq: facts.jq's named facts, the ordered rules in machine/rules/*.json, eval.jq; JSW-103) on its
 # fixtures (scripts/fixtures/machine/decide.json: one per row of both state tables, every stopped code and partial
-# read, and every rule chosen by one; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
+# read, every rule chosen by one, and each adjacent pair of rules pinned by one or listed order-free with its reason;
+# no fact null past the read.complete gate; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
 # repos-next and repos-story contract cases from the real script, and scenarios on real git with stateful fakes of
 # GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
 # Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
