@@ -1250,6 +1250,17 @@ is "5b. a create recorded a moment ago, its issue not in the search: unknown, no
 intent "$(( $(date +%s) - 3600 ))"
 rp "$MAIN" advance XX-80 --role assigner >/dev/null
 is "  …recorded an hour ago, its label still unfound: created, once" "$(nrefresh)" 1
+# 5c. The intent recorded under an earlier development tip (a crash, then development moved): another key now, but the
+# earlier create may still show up, so nothing is created while it may settle.
+mkworld r5c
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80; SB80=feature/XX-80-solo
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
+DEV=$(push_change parent development core/models.py "dev again"); intent "$(date +%s)"
+push_change parent development other.txt "development moves on" >/dev/null
+is "5c. a create recorded under an earlier tip, not settled: unknown, nothing created" \
+  "$(rp "$MAIN" advance XX-80 --role assigner | tail -1) $(nrefresh)" "exit=4 0"
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"

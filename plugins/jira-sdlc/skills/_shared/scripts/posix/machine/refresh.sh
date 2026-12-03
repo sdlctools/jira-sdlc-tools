@@ -159,23 +159,32 @@ rc_settle() { local t; t=$(cfg JST_CREATE_SETTLE || true); case "$t" in ''|*[!0-
 # 1 refused (RF_REASON), 4 can't tell yet (a create recorded, its issue not in Jira's search yet: read again).
 RF_FK=""
 rf_create_feature() {
-  local sk="$1" ckey line since found id
+  local sk="$1" ckey line since found="" id tip k pend
   RF_FK=""
-  ckey="refresh-$sk-$(mc_tip "$ROOT" "$BASE_BRANCH" | cut -c1-12)"
+  tip=$(mc_tip "$ROOT" "$BASE_BRANCH") || { RF_REASON="origin has no $BASE_BRANCH"; return 4; }
+  ckey="refresh-$sk-${tip:0:12}"
   $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/jsw/created/$sk:refs/jsw/created/$sk" 2>/dev/null   # none yet: no ref
   line=$(rc_lines "$sk" | grep "^created=$ckey " | tail -1)
   if [ -n "$line" ]; then RF_FK=$(printf '%s' "$line" | cut -d' ' -f2); return 0; fi
-  line=$(rc_lines "$sk" | grep "^creating=$ckey " | tail -1)
-  if [ -n "$line" ]; then   # a create that may have happened: its label, and wait while Jira's search may still lag
-    found=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "labels = \"jsw-key-$ckey\" ORDER BY created ASC" --fields key 2>"$ERRF") \
-      || { RF_REASON="Jira can't say whether $ckey was created: $(mc_err)"; return 4; }
+  # Every create recorded with no result, this key's or an earlier one's (development may have moved since): it may
+  # have happened. Its label is looked up; found → that is the story's refresh feature; not found while it may still
+  # settle → wait (unknown, nothing created); settled and unfound → it never happened.
+  pend=$(rc_lines "$sk" | sed -n 's/^creating=\([^ ]*\) \([0-9]*\)$/\1 \2/p' | while read -r k since; do
+           rc_lines "$sk" | grep -q "^created=$k " || printf '%s %s\n' "$k" "$since"; done)
+  while read -r k since; do
+    [ -n "$k" ] || continue
+    found=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "labels = \"jsw-key-$k\" ORDER BY created ASC" --fields key 2>"$ERRF") \
+      || { RF_REASON="Jira can't say whether $k was created: $(mc_err)"; return 4; }
     found=$(printf '%s' "$found" | jq -r '.issues[0].key // empty')
-    since=$(printf '%s' "$line" | cut -d' ' -f2); case "$since" in ''|*[!0-9]*) since=0 ;; esac
-    if [ -z "$found" ] && [ $(( $(mlock_now) - since )) -lt "$(rc_settle)" ]; then
-      RF_REASON="its refresh feature ($ckey) was being created $(( $(mlock_now) - since ))s ago and Jira's search doesn't show it yet: read again"
+    [ -z "$found" ] || { ckey=$k; break; }
+    case "$since" in ''|*[!0-9]*) since=0 ;; esac
+    if [ $(( $(mlock_now) - since )) -lt "$(rc_settle)" ]; then
+      RF_REASON="its refresh feature ($k) was being created $(( $(mlock_now) - since ))s ago and Jira's search doesn't show it yet: read again"
       return 4
     fi
-  fi
+  done <<EOF
+$pend
+EOF
   if [ -z "${found:-}" ]; then
     rc_add "$sk" "creating=$ckey $(mlock_now)" || { RF_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1; }
     printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
