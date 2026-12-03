@@ -58,8 +58,15 @@ mc_reconcile() {
 # mc_search <jql> [<story>] — jira.sh issue search (reconciled with <story>'s record); the compact issues on stdout,
 # jira.sh's exit code.
 mc_search() {
-  local out rc
-  out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" ${2:+--reconcile "$(mc_reconcile "$2")"} 2>"$ERRF"); rc=$?
+  local out rc rec=""
+  # computed first and passed only when there is one: bash 3.2 drops an empty "$(…)" inside ${…:+…}, which left
+  # --reconcile without its value
+  [ -z "${2:-}" ] || rec=$(mc_reconcile "$2")
+  if [ -n "$rec" ]; then
+    out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" --reconcile "$rec" 2>"$ERRF"); rc=$?
+  else
+    out=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "$1" --fields "$MC_FIELDS" 2>"$ERRF"); rc=$?
+  fi
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$out" | jq -c "$MC_ISSUES_JQ"
 }
