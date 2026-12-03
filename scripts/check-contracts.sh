@@ -347,7 +347,7 @@ for c in $(cases machine-rules); do
         [inputs] | .[] | extra("declaration"; .), (.states[] | extra("state"; .)), (.actions[] | extra("action"; .)),
           (.lists[] | extra("list"; .), (.rules[] | extra("rule"; .), (.when | conds | extra("condition"; .)))),
           (.annotations[] | extra("annotation"; .), (.when | conds | extra("condition"; .)))' "$RULES"/*.json | sort -u | paste -sd';' -) ;;
-    layer*-facts)
+    *-facts)
       f="$RULES/${c%-facts}.json"
       [ -f "$f" ] || { no "contract machine-rules/$c: no $f"; continue; }
       read_=$(jq -r 'def facts: if type == "string" then . elif type == "object" then ((.all // .any // [.not // empty])[] | facts) else empty end;

@@ -9,9 +9,12 @@
 #                  a feature's parentbranch cache from Jira, and run the lander (machine/land.sh, JSW-88) for the
 #                  issue, or any feature of its story, in state landing: a crash between a member merge and the
 #                  pointers is finished here. It reads again after acting, up to three rounds, so a feature that
-#                  became ready is cut in the same run. Refresh and the Jira reconcile are added by the steps that
-#                  build them: until then advance names them in `remains=`. An unknown read changes nothing
-#                  (exit 4); a held lock changes nothing (exit 1).
+#                  became ready is cut in the same run. And refresh (machine/refresh.sh, JSW-89) where the rules ask
+#                  for it: the story before a ready feature is cut (R1: whatever it finds, the cut proceeds from the
+#                  current story branch), a feature behind its story's branch once no run holds its worktree (R2),
+#                  the story before QA (R4) and before it lands (R5). The Jira reconcile is added by the step that
+#                  builds it: until then advance names it in `remains=`. An unknown read changes nothing (exit 4); a
+#                  held lock changes nothing (exit 1).
 #
 #   record review approved|changes-requested [<KEY>]
 #                  the reviewer's verdict as the jsw/review commit status on each open PR head (below).
@@ -138,9 +141,23 @@ act_land() {
   esac
 }
 
+# act_refresh <KEY> — refresh KEY (machine/refresh.sh) from this round's facts. 0 it wrote something (or a push was
+# refused: read again), 4 an unknown read, 1 nothing written (said on stderr when refused).
+act_refresh() {
+  local rc
+  refresh_act "$1"; rc=$?
+  case "$rc" in
+    0)  act_did "refresh $1 $RF_DID"; return 0 ;;
+    75) return 0 ;;
+    4)  return 4 ;;
+    10) return 1 ;;
+    *)  printf 'repos: refresh %s: %s\n' "$1" "$RF_REASON" >&2; return 1 ;;
+  esac
+}
+
 # act_round — one pass: decide, then every due script action this step has. Prints how many it took.
 act_round() {
-  local d sk sb st ac f n=0 b pb
+  local d sk sb st ac f n=0 b pb r1 rc
   d=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
   ACT_DECISION=$d
   case "$(printf '%s' "$d" | jq -r .state)" in unknown) return 4 ;; esac
@@ -166,8 +183,30 @@ act_round() {
   done <<EOF
 $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.branch != null) | [.key, .branch] | @tsv')
 EOF
+  # Refresh, where the rules ask (stories-spec §7). The story first, before QA (R4) or before it lands (R5): the next
+  # round reads it again.
+  if [ "$st" = refresh ] && [ "$ac" = refresh ]; then
+    act_refresh "$sk"; rc=$?
+    [ "$rc" -eq 4 ] && return 4
+    [ "$rc" -eq 0 ] && { ACT_N=$((n + 1)); return 0; }
+  fi
+  # R1: the story refreshed before a ready feature is cut. Whatever it finds (clean, a conflict that becomes its refresh
+  # feature, a lease), the cut proceeds from the current story branch: the next round when the refresh wrote, now when
+  # it didn't.
+  r1=$(printf '%s' "$d" | jq -r '[.story_read.features[] | select(.state == "ready" and .answer.action == "refresh") | .key] | join(" ")')
+  if [ -n "$r1" ]; then
+    act_refresh "$sk"; rc=$?
+    [ "$rc" -eq 4 ] && return 4
+    [ "$rc" -eq 0 ] && { ACT_N=$((n + 1)); return 0; }
+  fi
   for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "ready" and .action == "cut") | .key'); do
     act_cut_feature "$f" "$sb"; n=$((n + 1))
+  done
+  # R2: each feature behind its story's branch (eager), its worktree free (the rules leave a leased one alone).
+  for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state != "ready" and .answer.action == "refresh" and .answer.who == "script") | .key'); do
+    act_refresh "$f"; rc=$?
+    [ "$rc" -eq 4 ] && return 4
+    [ "$rc" -eq 0 ] && n=$((n + 1))
   done
   if [ "$st" = qa ] && [ "$ac" = cut ]; then act_story_worktree "$sk" "$sb"; n=$((n + 1)); fi
   ACT_N=$n

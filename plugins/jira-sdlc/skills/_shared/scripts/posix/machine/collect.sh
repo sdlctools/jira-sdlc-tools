@@ -24,7 +24,9 @@
 # its base's tip (merge-base --is-ancestor: yes, no, unknown, or gone when the base no longer exists), each
 # branch against its base (repos.sh's classify: clean, behind, conflict, gitlink, error) and commits ahead,
 # the first-parent commits on a story's branch that no rule covers (foreign), and each member pointer the
-# root's bases record, with whether a merged member PR has landed there.
+# root's bases record, with whether a merged member PR has landed there. Refresh's (JSW-89): each branch's merge is
+# the dry run of its refresh (a member against the commit its parent's workspace records for it), an approval kept over
+# a clean refresh is verified again (machine/refresh.sh rv_check), and the runs' worktree leases are read.
 #
 # Requires: git ≥ 2.38 (merge-tree --write-tree), jq. bash 3.2-safe (no declare -A, no mapfile).
 
@@ -234,6 +236,18 @@ mc_ci_for() {
   printf '%s' "$out"
 }
 
+# mc_parent_ref <dir> <role> <repo> <branch> — what a refresh merges in from <branch> (stories-spec §7, §13): the root's
+# origin/<branch>; a member's, the commit the root's <branch> records for it (when the root has that branch and the
+# commit is here), else the member's own origin/<branch>. The root is read first: its pointers are in pointers.json.
+mc_parent_ref() {
+  local sha
+  if [ "$2" = member ] && [ -s "$MC_DIR/pointers.json" ]; then
+    sha=$(jq -r --arg b "$4" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
+    if [ -n "$sha" ] && git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; then printf '%s' "$sha"; return; fi
+  fi
+  printf 'refs/remotes/origin/%s' "$4"
+}
+
 # mc_fail <why> — mc_repo's answer for a repo it couldn't read (its repo, slug and role in scope).
 mc_fail() { jq -nc --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg why "$1" \
               '{repo: $r, slug: $s, role: $ro, ok: false, reason: $why, branches: [], prs: []}'; }
@@ -310,12 +324,14 @@ EOF
     [ -n "$MC_STORY" ] && [ "$k" != "$MC_STORY" ] && [ -n "$sb" ] && bb=$sb   # a feature: into the story's
     if [ -n "$t" ] && mc_tip "$dir" "$bb" >/dev/null; then
       ahead=$(git -C "$dir" rev-list --count "refs/remotes/origin/$bb..refs/remotes/origin/$b" 2>/dev/null || echo null)
-      if merge_tree_ok; then res=$(classify "$dir" "refs/remotes/origin/$b" "refs/remotes/origin/$bb" base)
+      # The dry run of a refresh (stories-spec §7): a member's branch against the commit its parent's workspace records
+      # for it (from development, what development records, never the member's tip), the root's against its parent.
+      if merge_tree_ok; then res=$(classify "$dir" "refs/remotes/origin/$b" "$(mc_parent_ref "$dir" "$role" "$repo" "$bb")" base)
       else res="error	git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)	-	-"; fi
       # A refresh feature merges development into the story: its conflict is with development.
       if [ "$k" != "$MC_STORY" ] && [ -n "$MC_REFRESH_KEYS" ] && case " $MC_REFRESH_KEYS " in *" $k "*) true ;; *) false ;; esac \
          && mc_tip "$dir" "$obase" >/dev/null && merge_tree_ok; then
-        vsdev=$(classify "$dir" "refs/remotes/origin/$b" "refs/remotes/origin/$obase" base)
+        vsdev=$(classify "$dir" "refs/remotes/origin/$b" "$(mc_parent_ref "$dir" "$role" "$repo" "$obase")" base)
       fi
     fi
     lines=$(printf '%s' "$lines" | jq -c --arg b "$b" --arg k "$k" --arg t "$t" --arg bb "$bb" --argjson a "$ahead" \
@@ -328,18 +344,15 @@ $br
 EOF
   # The story's branch: its first-parent commits development lacks that no rule covers (invariant 2): not a
   # PR's merge commit into it, and not a verified clean merge of development (its tree merge-tree's).
-  local foreign="[]" c p1 p2 mt covered
+  local foreign="[]" c covered
   if [ -n "$sb" ] && mc_tip "$dir" "$obase" >/dev/null; then
     covered=" $(printf '%s' "$out" | jq -r --arg s "$sb" '[.prs[] | select(.state == "MERGED" and .base == $s and (.cross | not)) | .merge_oid // empty] | join(" ")') "
     for c in $(git -C "$dir" rev-list --first-parent "refs/remotes/origin/$sb" "^refs/remotes/origin/$obase" 2>/dev/null); do
       case "$covered" in *" $c "*) continue ;; esac
-      p1=$(git -C "$dir" rev-parse -q --verify "$c^1" 2>/dev/null); p2=$(git -C "$dir" rev-parse -q --verify "$c^2" 2>/dev/null)
-      # A clean refresh: git merges the two with no conflict at all (a pointer conflict merge-tree resolves to "ours"
-      # is a rollback, not a refresh: JSW-88 review), and the commit's tree is that merge.
-      if [ -n "$p2" ] && git -C "$dir" merge-base --is-ancestor "$p2" "refs/remotes/origin/$obase" 2>/dev/null \
-         && mt=$(git -C "$dir" merge-tree --write-tree "$p1" "$p2" 2>/dev/null); then
-        [ "$(printf '%s\n' "$mt" | head -1)" = "$(git -C "$dir" rev-parse "$c^{tree}")" ] && continue
-      fi
+      # A verified refresh (machine/refresh.sh rv_check): development merged in, the tree git's merge of the two, a
+      # member pointer only ever the commit that contains both sides (a pointer conflict merge-tree resolves to "ours"
+      # is a rollback, not a refresh: JSW-88 review).
+      rv_check "$dir" "$c" "refs/remotes/origin/$obase" && continue
       # A lander commit on the story's branch is no foreign commit (invariant 2): the story's own landing (its pointers
       # moved to its member PRs' merge commits into development, the base merged in on a re-land), by the same rule
       # land --check applies (land_shape, development the base); decide checks its pointers against the members' PRs.
@@ -368,6 +381,29 @@ EOF
 $(printf '%s' "$out" | jq -r '.prs[] | select(.state == "OPEN" and (.cross | not) and .key != null) | [(.number | tostring), .head_oid, .base] | @tsv')
 EOF
   fi
+  # An approval the script kept over a clean refresh (machine/refresh.sh) holds while that refresh verifies, read again
+  # here every time: the reviewed commit's first parent is the one it names, and rv_check passes against its PR's base.
+  local kept="{}" kn ksha kbase kdesc kof kv
+  while IFS=$'\t' read -r kn ksha kbase kdesc; do
+    [ -n "$kn" ] || continue
+    kof=$(printf '%s' "$kdesc" | sed -n 's/.* · kept over a clean refresh of \([0-9a-f]\{12\}\)$/\1/p')
+    [ -n "$kof" ] || continue
+    if [ "$(git -C "$dir" rev-parse -q --verify "$ksha^1" 2>/dev/null | cut -c1-12)" != "$kof" ]; then
+      kv=$(jq -nc --arg of "$kof" '{of: $of, ok: false, why: "its first parent isn'"'"'t \($of)"}')
+    else
+      rv_check "$dir" "$ksha" "refs/remotes/origin/$kbase"
+      case "$?" in
+        0) kv=$(jq -nc --arg of "$kof" '{of: $of, ok: true, why: ""}') ;;
+        1) kv=$(jq -nc --arg of "$kof" --arg w "$RV_WHY" '{of: $of, ok: false, why: $w}') ;;
+        *) kv=$(jq -nc --arg of "$kof" --arg w "$RV_WHY" '{of: $of, ok: null, why: $w}') ;;
+      esac
+    fi
+    kept=$(printf '%s' "$kept" | jq -c --arg n "$kn" --argjson v "$kv" '. + {($n): $v}')
+  done <<EOF
+$(printf '%s' "$out" | jq -r --argjson L "$landers" '.prs[] | select(.state == "OPEN" and (.cross | not)) | (.number | tostring) as $n
+    | (if $L[$n] != null and .review == null then [$n, $L[$n].covers, .base, ($L[$n].review.description // "")]
+       else [$n, (.last_oid // .head_oid // ""), .base, (.review.description // "")] end) | @tsv')
+EOF
   # The root's member pointers, on each base a member PR of ours can target, and on each issue branch of ours (where
   # the lander puts them first: the landing PR's head).
   local pointers="{}" pb mp
@@ -420,13 +456,13 @@ EOF
   printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
     --argjson staged "$staged" --argjson landers "$landers" \
-    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" '
+    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" '
     {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
      story_branch: (if $sb == "" then null else $sb end), story_qa: (if $sb == "" then null else .refs[$sb].qa end),
      branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""),
      prs: [.prs[] | . + {reach: $reach[.number | tostring], landed: $landed[.number | tostring],
-                         staged: $staged[.number | tostring],
+                         staged: $staged[.number | tostring], kept: $kept[.number | tostring],
                          ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}
                   | (.number | tostring) as $n
                   | if $landers[$n] != null then . + {lander: $landers[$n], head_review: .review, review: $landers[$n].review}
@@ -434,7 +470,7 @@ EOF
 }
 
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).
-MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB=""
+MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}"
 mc_collect() {
   local list repo role init slug base rest qa rounds wt out
   MC_KEY="$1"; MC_VERB="$2"
@@ -463,13 +499,24 @@ EOF
     > "$MC_DIR/posted.json"
   wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
        | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
+  # The runs' leases (machine/lock.sh): each worktree a run holds now (a stale lease holds nothing), by its path; and the
+  # checkout this command runs in (a run's own refresh, R3, runs inside the worktree it holds).
+  local leases="{}" lp lh
+  while IFS= read -r lp; do
+    [ -n "$lp" ] || continue
+    lh=$(lease_held "$lp") || continue
+    leases=$(printf '%s' "$leases" | jq -c --arg p "$lp" --arg h "$lh" '. + {($p): $h}')
+  done <<EOF
+$(printf '%s' "$wt" | jq -r '.[]' | sort -u)
+EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
     --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$qa" --argjson rounds "$rounds" \
-    --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" \
+    --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
+    --arg at "${MC_AT:--}" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
     --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
      config: {base: $base, production: $prod, qa: $qa, rounds: $rounds},
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
-     repos: $repos, posted: $posted[0], worktrees: $worktrees}' > "$MC_DIR/facts.json"
+     repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at}' > "$MC_DIR/facts.json"
 }

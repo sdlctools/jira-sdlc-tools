@@ -1754,8 +1754,7 @@
   },
   {
    "name": "R1: a feature ready, the story behind development: the story refreshed first, then the cut",
-   "base": "story",
-   "at": "XX-42",
+   "base": "feature",
    "patch": "merged_f(\"XX-41\"; 12) | (R(\".\") | .branches[0].merge.result) = \"behind\"",
    "expect": {
     "state": "ready",
@@ -1766,8 +1765,7 @@
   },
   {
    "name": "R1: the story's refresh feature open: the cut proceeds from the current story branch",
-   "base": "story",
-   "at": "XX-42",
+   "base": "feature",
    "patch": "merged_f(\"XX-41\"; 12) | (R(\".\") | .branches[0].merge) = {result: \"conflict\", files: \"core/models.py\", sensitive: \"-\", recipe: \"-\"} | addissue(\"XX-45\"; \"Refresh: development into the story\")",
    "expect": {
     "state": "ready",
@@ -2008,7 +2006,7 @@
     "action": "decide",
     "who": "user",
     "code": "refresh-broke-gates",
-    "reason": ".#4's approval was kept over a clean refresh of 0123456789ab, but its tree isn't the merge of its two parents: review it again"
+    "reason": "parent#4's approval was kept over a clean refresh of 0123456789ab, but its tree isn't the merge of its two parents: review it again"
    }
   },
   {
@@ -2056,7 +2054,6 @@
   "layer1/stops/closed-pr|record-invalid": "disjoint: closed-pr needs no open PR, record-invalid a status on an open one",
   "layer1/l1/no-pr|half-merged-root": "disjoint: root.merged puts the root's merged PR in the set, so the set has a PR (no set.no_pr)",
   "layer1/l1/commits-no-pr|merged-ready": "disjoint: a repo of the set without a PR (set.bare) means not every one merged (set.all_merged)",
-  "layer1/l1/merged|merged-changes": "disjoint: every PR merged leaves none open, so no changes requested on one",
   "layer1/l1/merged-changes|merging-red": "disjoint: a failure on an open head (review.any_failure) and a success on every one (review.all_success)",
   "layer1/l1/half-merged-moved|changes": "disjoint where they stand: merged-changes, above both, takes every input with a PR merged and changes requested",
   "layer1/l1/changes|approved-red": "disjoint: a failure on an open head and a success on every one",

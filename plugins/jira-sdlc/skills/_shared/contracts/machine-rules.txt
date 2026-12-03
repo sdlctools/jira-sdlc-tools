@@ -4,21 +4,24 @@
 # source: skills/_shared/scripts/posix/machine/facts.jq
 # source: skills/_shared/scripts/posix/machine/rules/layer1.json
 # source: skills/_shared/scripts/posix/machine/rules/layer2.json
+# source: skills/_shared/scripts/posix/machine/rules/refresh.json
 # parser: none (nothing reads it yet: Settle, jira-sdlc-machines, still runs its own copies of the spike's rules; backlog item 192 points it at these files, and the app's machine, JSW-92, will read them too)
 # checked-by: scripts/check-contracts.sh
-# what: the story machine as a declaration (JSW-103, idea 24, stories-spec.md §5): machine/rules/layer1.json and
-# layer2.json are ordered rule lists over named facts, evaluated by machine/eval.jq over machine/facts.jq's facts.
+# what: the story machine as a declaration (JSW-103, idea 24, stories-spec.md §5): machine/rules/layer1.json,
+# layer2.json and refresh.json (JSW-89: what one refresh does, §7) are ordered rule lists over named facts, evaluated
+# by machine/eval.jq over machine/facts.jq's facts.
 # Written for the readers to come (Settle's engine, generators and simulator; the app's machine): today only the
 # plugin's own scripts read these files. Case `format`: the keys each part of a declaration may have, one part per
 # line (`<part>: <keys>`): what eval.jq reads (an action's `also`, who else may take it, only the spec's tables do). A
 # condition is true, false, a fact's name, or an object with one of all, any, not (Kleene, over conditions) or layer
 # with is (another list's outcome is that state), action (its action is that one) or via (its rule passed to that
 # list). Cases `layer1-facts` and `layer2-facts`: every named fact the declaration's conditions read,
-# `<name><TAB><what it means>`. A fact is true, false or null (unknown: the read it depends on was incomplete; never
+# `<name><TAB><what it means>` (and `refresh-facts`, refresh.json's: evaluated over layer 1's scope, one key's PR set).
+# A fact is true, false or null (unknown: the read it depends on was incomplete; never
 # false for that reason), and once its scope's `read.complete` is true it is never null (check-machine.sh 2c): the
 # `unknown` rules (`read.complete` false) come first, as today's precedence, so no rule past them reads unknown.
-# `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`, `branch.behind` and layer 2's
-# `story.branch` also each feature's (`each: features`).
+# `repo.*` facts are each repo's (the stops list, `each: repos`); `deps.*`, `branch.*` and layer 2's `story.branch`,
+# `story.behind` and `story.refreshing` also each feature's (`each: features`).
 
 === format
 declaration: id about version states actions lists annotations result
@@ -48,6 +51,7 @@ root.merged	the root's own PR merged
 review.any_failure	a jsw/review failure on an open head
 review.all_success	a jsw/review success covers every open head
 ci.red	CI red on an open head
+review.kept_broken	a jsw/review success kept over a clean refresh, on an open head, whose refresh doesn't verify (tree, parents) or has CI red on it
 conflict.any	the branch conflicts with what it is refreshed from, in a repo whose PR hasn't merged
 repo.several_open	(each repo) several PRs of the key open
 repo.open_off_base	(each repo) its open PR targets another base than the key's
@@ -65,7 +69,7 @@ features.none	the story has no features
 features.all_merged	every feature's layer-1 state is merged
 story.branch	the story's branch exists (also each feature's)
 story.foreign	a commit on the story's branch is no feature's merge, lander commit or verified refresh
-story.behind	the story's branch lacks development's commits, in a repo whose story PR hasn't merged
+story.behind	the story's branch lacks development's commits (what development's workspace records, for a member), in a repo whose story PR hasn't merged (also each feature's: R1)
 story.worktree	the story's QA worktree exists
 own.none_merged	none of the story's own PRs merged
 own.none_open	none of the story's own PRs open
@@ -80,3 +84,18 @@ qa.rounds_spent	the QA rounds reached JST_STORY_QA_ROUNDS
 deps.outside	(each feature) it depends on an issue outside the story
 deps.waiting	(each feature) a feature of the story it depends on isn't merged
 branch.behind	(each feature) its branch lacks its story branch's commits
+branch.leased	(each feature) a run holds its worktree's lease (R2 waits for it to end)
+story.refreshing	(each feature) a refresh feature of the story is open (R1: the cut proceeds from the current story branch)
+
+=== refresh-facts
+read.complete	the read is complete (layer 1's gate)
+set.all_merged	every PR of the set merged: nothing to refresh
+set.has_branch	the issue's branch exists in a repo
+refresh.at_r3	asked at R3, the executor's first step (two-valued)
+key.feature	the key is a story's feature (a refresh or fixes feature included; two-valued)
+key.story	the key is a story, its own branch (two-valued)
+refresh.held	a run holds the lease on the branch's worktree, and the refresh doesn't run inside it
+refresh.due	the branch lacks its parent's commits, in a repo whose PR hasn't merged (a member against what its parent's workspace records)
+refresh.feature_open	(a story) a refresh feature of it is open: no PR of it merged
+refresh.conflict	the dry-run merge with its parent conflicts in a repo whose PR hasn't merged (a root's member pointers, each member's own merge clean, excepted)
+refresh.pointer	only member pointers conflict: one side containing the other, or the member's own refresh clean (the recipe)

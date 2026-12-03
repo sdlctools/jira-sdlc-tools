@@ -451,7 +451,7 @@ Jira: https://$jurl/browse/$key}"
 land_say() {
   printf 'result=%s\nkey=%s\nbranch=%s\ncommit=%s\nmembers=%s\npr=%s\n' "$1" "$L_KEY" "$L_BRANCH" "$L_COMMIT" "${L_MEMBERS:--}" "$L_PR"
   [ -z "$L_RECORD" ] || printf 'record=%s\n' "$L_RECORD"
-  printf 'reason=%s\n' "$L_REASON"
+  printf 'reason=%s%s\n' "${L_PRE:-}" "$L_REASON"
   exit "$2"
 }
 
@@ -477,6 +477,18 @@ v_land() {
     fi
     u=$(land_unit "$OPT_KEY")
     [ "$(printf '%s' "$u" | jq -r .state)" = unknown ] && { L_REASON="$(printf '%s' "$u" | jq -r .reason): read again"; land_say unknown 4; }
+    # R5 (stories-spec §7): a story whose base moved under its open PRs is refreshed before it lands, then read again.
+    if [ "$(printf '%s' "$u" | jq -r '"\(.state) \(.action) \(.who)"')" = "refresh refresh script" ] \
+       && printf '%s' "$u" | jq -e '[.rows[]? | select(.state == "OPEN" or .state == "MERGED")] | length > 0' >/dev/null; then
+      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      refresh_act "$OPT_KEY"; rc=$?
+      mlock_release
+      case "$rc" in
+        0|75) L_PRE="refreshed from $BASE_BRANCH first (R5: ${RF_DID#refreshed }); "; continue ;;
+        4)    L_REASON="$RF_REASON: read again"; land_say unknown 4 ;;
+        *)    L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh says $RF_RESULT: $RF_REASON"; land_say nothing 0 ;;
+      esac
+    fi
     if [ "$(printf '%s' "$u" | jq -r .state)" = landing ]; then
       mlock_take landing || { L_REASON=$MLOCK_ERR; land_say refused 1; }
     fi

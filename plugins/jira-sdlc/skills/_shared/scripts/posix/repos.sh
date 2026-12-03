@@ -13,6 +13,7 @@
 #                              [--body-file <f>]
 #        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 #        bash repos.sh next|story|advance <KEY> --role <role>
+#        bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6]
 #        bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
 #        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
@@ -94,7 +95,8 @@
 #             sensitive recipe. against is origin/<base> or the other branch;
 #             files are space-separated, `-` when none, an error's reason for
 #             `error`. sensitive: the conflicted files a human resolves, grant
-#             or not (.jst/, stack, stack.d/, .github/workflows/, migrations);
+#             or not (.jst/, stack, stack.d/, .github/workflows/, migrations,
+#             .gitmodules, credentials);
 #             recipe: <recipe>:<path> for the ones a mechanical recipe resolves
 #             (gitlink: a member pointer one side's commit contains;
 #             migration-number: both sides added a numbered migration at one
@@ -182,8 +184,18 @@
 #             who=script action this step of the build has: cut the story's branch, cut a ready feature
 #             (branch, worktree, members), cut the story's worktree for QA (from origin's story branch),
 #             correct a feature's parentbranch cache from Jira. did= / remains= / state= lines
-#             (machine/act.sh), and runs the lander for an issue (or a feature) in state landing. Never
-#             in a worktree a run has leased.
+#             (machine/act.sh), and runs the lander for an issue (or a feature) in state landing, and refresh
+#             where the rules ask for it (R1 before a cut, R2 a feature behind its story's branch, R4 and R5
+#             the story). Never in a worktree a run has leased.
+#   refresh   merge a branch's parent into it (stories-spec.md §7, §8; machine/refresh.sh): a feature's from its
+#             story's branch, a single issue's and a story's from development (each member from the commit
+#             development's workspace records for it), members first, in plumbing (no worktree), each push
+#             leased; an approval re-posted on the new head ("kept over a clean refresh of <sha12>"). A real
+#             conflict pushes nothing anywhere (result=conflict, files=, sensitive=); on a story it creates its
+#             refresh feature (result=refresh-feature, feature=), once. <KEY> defaults to the root's branch's key;
+#             --at the point that asks (R6, by hand, by default; the executor's first step passes R3, which a
+#             single issue or a story skips: they are refreshed at gates). Never under a run's lease
+#             (result=held, exit 1). result=, refreshed=, kept=, reason=; exit 0, 1 held or refused, 4 unknown.
 #   lease     a run's lease on the worktree it works in: take (refused while another run holds a
 #             fresh one), clear, show. advance honours it (machine/lock.sh).
 #   record    record review approved|changes-requested [<KEY>]: the reviewer's verdict as the jsw/review
@@ -244,15 +256,15 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
-OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT=""
+OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT="" OPT_AT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -277,10 +289,12 @@ while [ $# -gt 0 ]; do
     --body-file) OPT_BODY="${2:-}"; shift 2 ;;
     --body-file=*) OPT_BODY="${1#--body-file=}"; shift ;;
     --holder)    OPT_HOLDER="${2:-}"; shift 2 ;;
+    --at)        OPT_AT="${2:-}"; shift 2 ;;
+    --at=*)      OPT_AT="${1#--at=}"; shift ;;
     --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease|land) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         plan|cut|next|story|advance|lease|land|refresh) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -303,13 +317,18 @@ case "$VERB" in
       [ -n "$OPT_ROLE" ] || die_usage "land needs --role <assigner|executor|reviewer>: Jira has no default credential"
       [ -z "$OPT_COMMIT" ] || die_usage "--commit is for land --check"
     fi ;;
+  refresh)
+    [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "refresh's key isn't an issue key (got '$OPT_KEY')"
+    case "$OPT_AT" in ''|R[1-6]) ;; *) die_usage "--at names the point that asks: R1 to R6 (got '$OPT_AT')" ;; esac
+    [ -n "$OPT_ROLE" ] || die_usage "refresh needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
   record)
     [ "$OPT_RECORD" = review ] || die_usage "record needs what it records: review (got '$OPT_RECORD')"
     case "$OPT_VERDICT" in approved|changes-requested) ;; *) die_usage "record review needs approved or changes-requested (got '$OPT_VERDICT')" ;; esac
     [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record review's key isn't an issue key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "record needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record and land only" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh and land only" ;;
 esac
+[ -z "$OPT_AT" ] || [ "$VERB" = refresh ] || die_usage "--at is for refresh only"
 [ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
 [ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
@@ -544,10 +563,12 @@ contains_other() {
 }
 
 # sensitive_path <path> — a path a human resolves, grant or not (JSW-33): the project's own
-# machinery (.jst/, stack, stack.d/, CI workflows) and database migrations.
+# machinery (.jst/, stack, stack.d/, CI workflows, .gitmodules), database migrations, and credentials (a file named
+# for them, a key file). The one list (stories-spec.md §8): refresh flags its conflicts from it too (JSW-89).
 sensitive_path() {
   case "$1" in
     stack|.jst/*|stack.d/*|.github/workflows/*|migrations/*|*/migrations/*) return 0 ;;
+    .gitmodules|*credential*|*.pem) return 0 ;;
   esac
   return 1
 }
@@ -1559,6 +1580,7 @@ EOF
 . "$SC_DIR/machine/collect.sh"
 . "$SC_DIR/machine/lock.sh"
 . "$SC_DIR/machine/land.sh"
+. "$SC_DIR/machine/refresh.sh"
 . "$SC_DIR/machine/act.sh"
 
 "s_${VERB//-/_}"

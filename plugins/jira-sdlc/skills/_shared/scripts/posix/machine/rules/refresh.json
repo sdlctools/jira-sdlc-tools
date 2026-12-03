@@ -1,0 +1,40 @@
+{
+  "id": "refresh",
+  "about": "Refresh (stories-spec.md §7, §8; JSW-89): what `repos.sh refresh <KEY>` does with one branch's PR set now, merging its parent in (a feature's: its story's branch; a single issue's and a story's own: development, what development's workspace records for each member). It runs at R1 (before a feature is cut), R2 (advance, after a feature lands), R3 (the executor's first step), R4 (before story QA), R5 (before the story lands) and R6 (by hand): layer 2's rules ask for it at R1, R2, R4 and R5 (action refresh, by script); R3 and R6 are callers. One list, over the same scope as layer 1 (machine/facts.jq unit_named): the dry run's result per repo (members first: a root pointer whose member's own refresh is clean is the pointer recipe's), the worktree's lease, and the point asked (R3). Evaluated by machine/eval.jq; contract: machine-rules (contracts/machine-rules.txt).",
+  "version": 1,
+  "states": [
+    {"id": "current",         "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "nothing to bring in: it has its parent's commits, or it merged, or it has no branch"},
+    {"id": "clean",           "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "merges clean: merged in plumbing and pushed, members first; a `jsw/review` success on the old head kept on the new one"},
+    {"id": "pointer",         "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "only member pointers conflict, one side containing the other or the member's own refresh clean: each set to the commit that contains both, pushed"},
+    {"id": "conflict",        "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "a real conflict: nothing pushed in any repo; the branch reads `conflict` (layer 1), its files listed and sensitive paths flagged"},
+    {"id": "refresh-feature", "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "the story conflicts with development: a refresh feature \"Refresh: development into the story\" is created (once, keyed) and cut from the story's branch; nothing pushed"},
+    {"id": "waits",           "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "the story's refresh feature is open: development comes in through it, nothing pushed"},
+    {"id": "held",            "parent": null, "entry": [], "exit": [], "exit_code": 1, "means": "a run holds its worktree's lease: never refreshed under it (refreshed once the lease ends)"},
+    {"id": "skipped",         "parent": null, "entry": [], "exit": [], "exit_code": 0, "means": "asked at R3 for a single issue or a story: those are refreshed at gates"},
+    {"id": "unknown",         "parent": null, "entry": [], "exit": [], "exit_code": 4, "means": "Jira or GitHub couldn't answer completely: nothing written"}
+  ],
+  "actions": [
+    {"id": "push",    "owner": "plugin", "policy": "script: merge in plumbing (no worktree), members first, each push leased on the tip it read; re-post jsw/review on the new heads"},
+    {"id": "create",  "owner": "plugin", "policy": "script: the refresh feature, keyed (one per story and development tip), then cut by advance"},
+    {"id": "resolve", "owner": "app",    "policy": "start the resolver once per conflict", "also": "or the user"},
+    {"id": "retry",   "owner": "plugin", "policy": "read again; never writes"},
+    {"id": "-",       "owner": "-",      "policy": "nothing to do"}
+  ],
+  "lists": [
+    {"id": "refresh", "about": "one refresh of the key's branch from its parent, at the point asked", "rules": [
+      {"id": "unknown",        "target": "unknown",         "when": {"not": "read.complete"}, "action": "retry", "reason": "unknown"},
+      {"id": "merged",         "target": "current",         "when": "set.all_merged", "reason": "r_merged"},
+      {"id": "no-branch",      "target": "current",         "when": {"not": "set.has_branch"}, "reason": "r_no_branch"},
+      {"id": "r3-at-gates",    "target": "skipped",         "when": {"all": ["refresh.at_r3", {"not": "key.feature"}]}, "reason": "r_skipped"},
+      {"id": "held",           "target": "held",            "when": "refresh.held", "reason": "r_held"},
+      {"id": "current",        "target": "current",         "when": {"not": "refresh.due"}, "reason": "r_current"},
+      {"id": "story-waits",    "target": "waits",           "when": {"all": ["key.story", "refresh.feature_open"]}, "reason": "r_waits"},
+      {"id": "story-conflict", "target": "refresh-feature", "when": {"all": ["key.story", "refresh.conflict"]}, "action": "create", "who": "script", "reason": "r_story_conflict"},
+      {"id": "conflict",       "target": "conflict",        "when": "refresh.conflict", "action": "resolve", "who": "model", "reason": "r_conflict"},
+      {"id": "pointer",        "target": "pointer",         "when": "refresh.pointer", "action": "push", "who": "script", "reason": "r_pointer"},
+      {"id": "clean",          "target": "clean",           "when": true, "action": "push", "who": "script", "reason": "r_clean"}
+    ]}
+  ],
+  "annotations": [],
+  "result": "refresh"
+}

@@ -45,7 +45,7 @@ trap 'rm -rf "$LAB"' EXIT
 
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
   [ -z "$bad" ] && ok "${f#"$ROOT"/}: no bash-4 construct" || no "${f#"$ROOT"/}: $bad"
@@ -362,7 +362,8 @@ contract_run repos-story waiting rpc "$MAIN" story XX-40 --role reviewer
 # XX-42 and XX-44 taken out of the story; QA required; development conflicts with the story: a refresh feature.
 ctl issue XX-42 Task "The second"; ctl issue XX-44 Task "The last"; ctl links XX-44
 setenv JST_QA required
-push_change app development core/models.py dev >/dev/null
+# development (the workspace's: what it records for app, which a refresh merges) conflicts with the story in app
+pointer development app "$(push_change app development core/models.py dev)"
 ctl issue XX-45 Subtask "Refresh: development into the story" XX-40
 reads; rpo "$MAIN" story XX-40 --role reviewer >/dev/null
 is "  …the same reads with 3 features as with 4" \
@@ -1026,9 +1027,9 @@ is "  …refresh: a member conflict pushes nothing in any repo (the root merged 
   "$(field "$out" result); $(tip app feature/XX-42-the-second) $(tip parent feature/XX-42-the-second)" "conflict; $A42 $P42"
 is "R2: XX-43 approved and behind the story's branch: refreshed by the script" "$(nx XX-43)" "approved refresh script"
 out=$(rp "$MAIN" advance XX-40 --role assigner); N43=$(tip app feature/XX-43-the-third); R43=$(tip parent feature/XX-43-the-third)
-is "  …advance refreshes it, members first: app's a clean merge of the story's app pointer, the root's pointer on it" \
-  "$(did "$out" | grep XX-43); $(git --git-dir "$R/app.git" rev-parse "$N43^1" "$N43^2" | paste -sd' ' -); $(git --git-dir "$R/parent.git" ls-tree "$R43" app | awk '{ print $3 }')" \
-  "did=refresh XX-43 refreshed; $O43 $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $N43"
+is "  …advance refreshes it, members first: app's a clean merge of the story's app pointer; the root, with nothing of its own, moved to the story's" \
+  "$(did "$out" | grep XX-43); $(git --git-dir "$R/app.git" rev-parse "$N43^1" "$N43^2" | paste -sd' ' -); $R43" \
+  "did=refresh XX-43 refreshed; $O43 $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $(tip parent "$SB")"
 is "  …the approval kept on app's new head: approved, current" "$(nx XX-43 state action behind)" "approved merge no"
 
 # The story with members that stuck at refresh (JSW-88 run 447, finding B): its member PR merged, development moved.
