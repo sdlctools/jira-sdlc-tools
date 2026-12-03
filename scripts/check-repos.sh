@@ -500,6 +500,82 @@ cr() { [ "${port:-sh}" = sh ] && contract_run "$@"; return 0; }   # in a ports l
 PH='repo\tslug\tpr\tstate\tbase\turl'
 U='https://github.com/acme'
 
+REAL_GIT=$(command -v git)
+# A git whose calls fail as git does (128, a fatal line) (JSW-104): those matching FAIL_GIT (a glob over " <args> "), or
+# the FAIL_GIT_NTH-th, counted in $FAIL_GIT_DIR/n (each call traced, $FAIL_GIT_DIR/failed written when one was failed).
+mkdir -p "$LAB/failgit"
+cat > "$LAB/failgit/git" <<GIT
+#!/usr/bin/env bash
+[ -n "\${FAIL_GIT:-}" ] && case " \$* " in \$FAIL_GIT) echo "fatal: injected" >&2; exit 128 ;; esac
+if [ -n "\${FAIL_GIT_NTH:-}" ]; then
+  n=\$(( \$(cat "\$FAIL_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAIL_GIT_DIR/n"; echo "\$n \$*" >> "\$FAIL_GIT_DIR/trace"
+  [ "\$n" = "\$FAIL_GIT_NTH" ] && { echo "\$n \$*" > "\$FAIL_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
+fi
+exec "$REAL_GIT" "\$@"
+GIT
+chmod +x "$LAB/failgit/git"
+failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@"; rc=$?; RP_PRE=""; unset FAIL_GIT; return "$rc"; }   # failing <glob> <cmd…>
+# vsweep <verb> <judge> <label> <dir> <off> <args…> — csweep's sweep for any verb that answers a verdict (JSW-105): the
+# verb read plainly, then with each of its git calls failing in turn. A failure must show (the output changes), except
+# for s_list's columns no verdict reads and <off> (a glob, `-` for none); and what it shows, <judge> <plain> <out> says
+# is unknown (it prints what's wrong, nothing when it's right). A git call on the verdict's path added later without its
+# exit checked fails it. The calls s_list makes, which the allowlist excuses, are also made by some verbs themselves
+# (remove-check's status, unpushed_ok's branch): those get a targeted `failing` test each.
+vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vsweep" n i plain out call v bad="" hit=0; shift 5
+  rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
+  rp "$port" "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
+  plain=$(rp "$port" "$dir" "$verb" "$@"); n=$(cat "$d/n")
+  i=1
+  while [ "$i" -le "$n" ]; do
+    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" "$verb" "$@")
+    if [ -f "$d/failed" ]; then
+      hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
+      if [ "$out" = "$plain" ]; then
+        case " $call " in
+          *" config --get remote.origin.url "*|*" remote get-url origin "*|*" branch --show-current "*|*" status --porcelain"*|*" rev-list --count @{u}..HEAD "*) ;;
+          # gh.sh's own root lookup for its credentials (_jst_config: $PWD when it fails, the same root here): no verdict
+          " rev-parse --show-toplevel "|*" rev-parse --show-superproject-working-tree "*) ;;
+          $off) ;;
+          *) bad="$bad$call → unseen
+" ;;
+        esac
+      else
+        v=$("$judge" "$plain" "$out")
+        [ -z "$v" ] || bad="$bad$call → $v
+"
+      fi
+    fi
+    i=$((i + 1))
+  done
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
+  is "sweep: $verb, $label: each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
+# The judges: <plain> <out> → what's wrong with <out>, a failed read's answer, or nothing.
+xit() { printf '%s\n' "$1" | sed -n 's/^exit=//p' | tail -1; }
+j_since() {   # since: verdict=error, exit 4; never approved, full or resolution-review
+  case "$(xit "$2")" in 4) ;; 0|1) echo "verdict=$(printf '%s\n' "$2" | sed -n 's/^verdict=//p') exit=$(xit "$2")"; return ;; *) return ;; esac
+  [ "$(printf '%s\n' "$2" | sed -n 's/^verdict=//p')" = error ] || echo "verdict=$(printf '%s\n' "$2" | sed -n 's/^verdict=//p') exit=4"; }
+j_rows() {   # j_rows <plain> <out> <result column> — a table's rows (keyed by their first two columns): exit 4 (a run that
+  # fails as a whole, another exit than 0, 1 or 4, is seen too), every row it changes `error`, a row dropped only from a
+  # repo that reads error
+  case "$(xit "$2")" in 4) ;; 0|1) echo "exit=$(xit "$2"), the output changed: $(diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep '^>' | head -1)"; return ;; *) return ;; esac
+  printf '%s\n' "$2" | awk -F'\t' -v col="$3" 'NR == FNR { if (NF >= col) p[$1 FS $2] = $col; next }
+    NF >= col { seen[$1 FS $2] = 1; if ($col == "error") err[$1] = 1; else if (p[$1 FS $2] != $col) print $1 " " $2 " " $col }
+    END { for (k in p) if (!(k in seen)) { split(k, f, FS); if (!(f[1] in err)) print f[1] " " f[2] " dropped" } }' <(printf '%s\n' "$1") - | paste -sd';' -; }
+j_resolutions() {   # j_rows, or the run stopped as a whole (git's version unread: one root error row, exit 4)
+  [ "$(printf '%s\n' "$2" | sed 1d)" = "$(printf '.\t-\terror\tgit version failed: fatal: injected\nexit=4')" ] && return
+  j_rows "$1" "$2" 3; }
+j_plan() {   # plan: exit 4 with a line it changed unknown (its second word), or a refusal that says it couldn't read. The
+  # story's own line is derived over its features (a feature unknown: "m of n merged"), which exit 4 says not to trust.
+  case "$(xit "$2")" in 4) ;; 0|1) echo "exit=$(xit "$2"): $(diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep '^>' | head -1)"; return ;; *) return ;; esac
+  diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^> //p' | awk '/^error=/ || $2 == "unknown" { f = 1 } END { exit !f }' \
+    || echo "exit=4, but no line says unknown"; }
+j_gate() {   # gate: phase=stop with an unknown= line (or no answer at all: another exit than 0)
+  [ "$(xit "$2")" = 0 ] || return 0
+  case "$2" in phase=stop*unknown=*) ;; *) echo "phase=$(printf '%s\n' "$2" | sed -n 's/^phase=//p') $(printf '%s\n' "$2" | sed -n 2p | cut -c1-80)" ;; esac; }
+j_remove() {   # remove-check: safe=no, exit 1, and every row it changes reads unknown (its result column, the second)
+  case "$(xit "$2")" in 0) echo "safe=yes"; return ;; 1) ;; *) return ;; esac
+  printf '%s\n' "$2" | awk -F'\t' 'NR == FNR { if (NF >= 3) p[$1] = $2 FS $3; next }
+    NF >= 3 && (p[$1] != $2 FS $3) && $2 != "unknown" { print $1 " " $2 }' <(printf '%s\n' "$1") - | paste -sd';' -; }
 # prs
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
 both4 "prs: a member's open PR, none elsewhere" "$W" \
@@ -546,6 +622,22 @@ cr repos-gate review-landing rpc "$W" gate
 setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on development "$MC11"
 both4 "gate: merged (the pointers on the base)" "$W" "$(G merged "every member PR is merged (app) and its pointer landed on development" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
 cr repos-gate merged rpc "$W" gate
+# JSW-105: the gate's own git reads on the landing path (gate_pointers, the landing PR's classify) failing in turn: a
+# stop that says unknown=, never another phase. Each member's base isn't read once every member PR merged.
+gsweeps() { local port sfx
+  for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"; vsweep gate j_gate "$1" "$W" "* --get submodule.*.branch *"; done; }
+gsweeps "merged (the pointers on the base)"
+setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
+gsweeps "review-landing, the pointers on the root PR's branch and on the base"
+git --git-dir "$LR/parent.git" update-ref refs/heads/development "$(git --git-dir "$LR/parent.git" rev-parse development^)"
+both4 "gate: review-landing again, the base without the pointer" "$W" \
+  "$(G review-landing "every member PR is merged (app) and its pointer is on the root PR #99's branch — merge it last" open merged)\n$(T "$OP" "$MA" "$NS")" gate
+gsweeps "review-landing (the pointers on the root PR's branch)"
+git --git-dir "$LR/parent.git" update-ref "refs/heads/$B" "$(git --git-dir "$LR/parent.git" rev-parse "$B^")"
+both4 "gate: land again, the root PR's branch without the pointer" "$W" \
+  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" open merged)\n$(T "$OP" "$MA" "$NS")" gate
+gsweeps "land (the root PR open, the pointers nowhere)"
+setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on development "$MC11"
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
 both4 "gate: review — the root's own PR open beside a member's merges last (item 168)" "$W" \
   "$(G review "member PRs open: app; the root PR #99 merges last, after the lander" open open)\n$(T "$OP" "$OA" "$NS")" gate
@@ -737,6 +829,13 @@ for port in sh ${PORTS:+ps}; do
   is "remove-check: everything pushed → safe$sfx" "$(rp $port "$WR" remove-check)" \
     "$(printf "$RCH"'\n.\tok\tclean, everything pushed\napp\tok\tclean, everything pushed\nserver\tok\tclean, everything pushed\nsafe=yes\nexit=0')"
   cr repos-remove-check safe rpc "$WR" remove-check
+  # JSW-105: a git read remove-check makes failing in turn: unknown (safe=no), never safe=yes. Its own status and branch
+  # reads are the same calls as s_list's columns, which the sweep excuses unseen: each also fails on its own.
+  vsweep remove-check j_remove "everything pushed (safe)" "$WR" "* --get submodule.*.branch *"
+  is "remove-check: …git status failing: unknown, never clean$sfx" "$(failing "* status --porcelain*" rp $port "$WR" remove-check | grep -E '^\.|^app|^safe')" \
+    "$(printf '.\tunknown\tgit status failed: fatal: injected\napp\tunknown\tgit status failed: fatal: injected\nsafe=no')"
+  is "remove-check: …git branch failing: unknown, never every branch pushed$sfx" "$(failing "* branch --show-current *" rp $port "$WR" remove-check | grep -E '^\.|^app|^safe')" \
+    "$(printf '.\tunknown\tgit branch failed: fatal: injected\napp\tunknown\tgit branch failed: fatal: injected\nsafe=no')"
   # The root's git dir is the main checkout's: another branch's unpushed commits outlive this worktree (JSW-14).
   git -C "$LAB/$ns/main" switch -qc side; echo s > "$LAB/$ns/main/s.txt"; git -C "$LAB/$ns/main" add s.txt
   git -C "$LAB/$ns/main" commit -qm side; git -C "$LAB/$ns/main" switch -q development
@@ -754,11 +853,13 @@ for port in sh ${PORTS:+ps}; do
   echo u > "$WR/app/u.txt"; git -C "$WR/app" add u.txt; git -C "$WR/app" commit -qm u
   is "remove-check: a commit pushed nowhere$sfx" "$(rp $port "$WR" remove-check | grep -E '^app|^safe')" \
     "$(printf "app\tunpushed\t$E has commits on no remote (1), and no merged PR covers them\nsafe=no")"
+  vsweep remove-check j_remove "a commit pushed nowhere (unpushed)" "$WR" "* --get submodule.*.branch *"
   # The squash case: the PR merged as a new commit and its branch was deleted.
   git -C "$WR/app" push -q origin "$E"; git -C "$WR/app" push -q origin --delete "$E"; git -C "$WR/app" fetch -q --prune
   mkdir -p "$FGH/heads"; git -C "$WR/app" rev-parse HEAD > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
   is "remove-check: commits on no remote, but the head of a merged PR → safe$sfx" "$(rp $port "$WR" remove-check | grep -E '^app|^safe')" \
     "$(printf 'app\tok\tcommits on no remote are the head of a merged PR\nsafe=yes')"
+  vsweep remove-check j_remove "commits on no remote, the head of a merged PR (safe)" "$WR" "* --get submodule.*.branch *"
   git -C "$WR/app" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
   is "remove-check: a merged PR whose head is older doesn't cover newer commits$sfx" "$(rp $port "$WR" remove-check | grep -E '^safe')" "safe=no"
 done
@@ -778,27 +879,12 @@ done
 # --- 6. conflicts, the gate's pause, the gitlink re-land (JSW-32, JSW-88) -------------
 echo "repos.sh — conflicts, gate's phase=conflict and the gitlink re-land (fake gh, real git)"
 
-REAL_GIT=$(command -v git)
 mkdir -p "$LAB/oldgit"   # a git too old for merge-tree --write-tree: only `git version` lies
 printf '#!/usr/bin/env bash\n[ "$1" = version ] && { echo "git version 2.30.0"; exit 0; }\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/oldgit/git"
 chmod +x "$LAB/oldgit/git"
 mkdir -p "$LAB/nofetch"   # a git that can't reach any origin: ls-remote fails, the rest is real
 printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access origin" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/nofetch/git"
 chmod +x "$LAB/nofetch/git"
-# A git whose calls fail as git does (128, a fatal line) (JSW-104): those matching FAIL_GIT (a glob over " <args> "), or
-# the FAIL_GIT_NTH-th, counted in $FAIL_GIT_DIR/n (each call traced, $FAIL_GIT_DIR/failed written when one was failed).
-mkdir -p "$LAB/failgit"
-cat > "$LAB/failgit/git" <<GIT
-#!/usr/bin/env bash
-[ -n "\${FAIL_GIT:-}" ] && case " \$* " in \$FAIL_GIT) echo "fatal: injected" >&2; exit 128 ;; esac
-if [ -n "\${FAIL_GIT_NTH:-}" ]; then
-  n=\$(( \$(cat "\$FAIL_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAIL_GIT_DIR/n"; echo "\$n \$*" >> "\$FAIL_GIT_DIR/trace"
-  [ "\$n" = "\$FAIL_GIT_NTH" ] && { echo "\$n \$*" > "\$FAIL_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
-fi
-exec "$REAL_GIT" "\$@"
-GIT
-chmod +x "$LAB/failgit/git"
-failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@"; rc=$?; RP_PRE=""; unset FAIL_GIT; return "$rc"; }   # failing <glob> <cmd…>
 # csweep <label> <dir> <conflicts args…> — `conflicts` read plainly, then with each of its git calls failing in turn
 # (the port in $port): a failure shows (the output changes), and every row it changes reads `error`, never another
 # result (clean, behind, gitlink, conflict); a row of the plain run that a failure drops counts as changed, unless its
@@ -907,6 +993,12 @@ for port in sh ${PORTS:+ps}; do
   edit "$SC" other2.txt y "base: a clean change"
   git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-edit origin/development >/dev/null 2>&1; git -C "$W1/app" push -q origin "$C1"
   is "  …a merge that merged clean isn't one$sfx" "$(rp $port "$W1" resolutions | sed -n 2p | cut -f3)" "agent"
+  # JSW-105: each git read resolutions makes failing in turn is an error row (exit 4), never a shorter clean listing.
+  # server has no branch of this issue: it takes no part, and its base is never read.
+  vsweep resolutions j_resolutions "an agent's merge, a hand merge and a clean one" "$W1" "* --get submodule.server.branch *"
+  is "resolutions: …git rev-list failing: an error row, never no resolutions$sfx" \
+    "$(failing "* rev-list --merges *" rp $port "$W1" resolutions | grep -E '^app|^exit')" \
+    "$(printf 'app\t-\terror\tgit rev-list failed: fatal: injected\nexit=4')"
   # JSW-33: since — does an approval still cover the branch? Only resolutions and clean base merges keep it.
   AGENTM=$(git -C "$W1/app" rev-parse HEAD^1); BASEM=$(git -C "$W1/app" rev-parse HEAD)
   is "since: the approved commit is the head, approved$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
@@ -917,10 +1009,20 @@ for port in sh ${PORTS:+ps}; do
   is "  …a resolution and a clean base merge since, the resolution review$sfx" "$(rp $port "$W1" since --repo app --commit "$HANDM")" \
     "$(printf 'verdict=resolution-review\nreason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development\n%s\n%s\tresolution\n%s\tbase-merge\nexit=0' "$SNH" "$AGENTM" "$BASEM")"
   cr repos-resolutions since-resolution-review rpc "$W1" since --repo app --commit "$HANDM"
+  # JSW-105: each git read since makes failing in turn is verdict=error (exit 4): never approved, never another verdict.
+  vsweep since j_since "approved: the approved commit is the head" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
+  vsweep since j_since "approved: a clean base merge since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$AGENTM"
+  vsweep since j_since "resolution-review" "$W1" "* --get submodule.server.branch *" --repo app --commit "$HANDM"
+  is "since: …git rev-list failing: verdict=error, never no commits since (approved)$sfx" \
+    "$(failing "* rev-list --reverse *" rp $port "$W1" since --repo app --commit "$AGENTM" | sed -n '1,2p;$p')" \
+    "$(printf 'verdict=error\nreason=git rev-list failed: fatal: injected\nexit=4')"
+  is "since: …an approved commit this clone hasn't: full, as a force push that dropped it$sfx" \
+    "$(rp $port "$W1" since --repo app --commit 1234567890abcdef1234567890abcdef12345678 | sed -n '1p;$p')" "$(printf 'verdict=full\nexit=0')"
   edit "$W1/app" extra.txt late "XX-11 a commit after the approval"; PLAIN=$(git -C "$W1/app" rev-parse HEAD)
   is "  …a plain commit since is a full re-review$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
     "$(printf 'verdict=full\nreason=1 commit(s) since the approval no review read (a commit, or a merge that isn'"'"'t a clean one of origin/development)\n%s\n%s\tcommit\nexit=0' "$SNH" "$PLAIN")"
   cr repos-resolutions since-full rpc "$W1" since --repo app --commit "$BASEM"
+  vsweep since j_since "full: a plain commit since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
   edit "$SC" other3.txt z "base: another clean change"
   git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-commit origin/development >/dev/null 2>&1
   echo "slipped in" > "$W1/app/README.md"; git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"
@@ -1034,6 +1136,8 @@ for port in sh ${PORTS:+ps}; do
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
   is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
+  # JSW-105: the landing PR's classify and gate_pointers failing in turn: a stop with unknown=, never review-landing.
+  vsweep gate j_gate "land: another landing moved a pointer the root PR moves too (gitlink)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-14-ff
   # JSW-104: git diff hides a pointer's move when told to (submodule.<name>.ignore, in the config or .gitmodules, or
   # diff.ignoreSubmodules): the pointer both sides moved is still read, and still a gitlink, never a real conflict.
   for how in config:submodule.app.ignore .gitmodules:submodule.app.ignore config:diff.ignoreSubmodules; do
@@ -1202,6 +1306,8 @@ for port in sh ${PORTS:+ps}; do
   pr "$SB" "9\tOPEN\tdevelopment\t$ST/pull/9"
   is "plan: the story's PR open — landing$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 landing %s/parent#9 open\nexit=0' "$ns")"
   cr repos-plan landing rpc "$SM" plan XX-40 --role reviewer
+  # JSW-105: plan's git reads (origin's branches, the story's parentbranch: its PRs' base) failing in turn: unknown.
+  vsweep plan j_plan "the story's PR open (landing)" "$SM" "-" XX-40 --role reviewer
   pr "$SB" "9\tMERGED\tdevelopment\t$ST/pull/9"
   is "plan: its PR merged — merged$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 merged %s/parent#9 merged into development\nexit=0' "$ns")"
   cr repos-plan merged rpc "$SM" plan XX-40 --role reviewer
