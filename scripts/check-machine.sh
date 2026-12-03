@@ -5,8 +5,12 @@
 #   1. bash 3.2: no bash-4 construct in the machine's scripts (a lint, always), and with --bash32 this whole
 #      check run again inside Docker's bash:3.2 image, where `bash` is 3.2 (macOS's), git, jq and python3 added.
 #   2. decide: every fixture in scripts/fixtures/machine/decide.json — a facts document (a base, patched by a
-#      jq expression) and the states and actions decide must give: one per (state, event) row of both state
-#      tables (§6, §9), every stopped code, every partial read, the precedence, and the invariants decide can show.
+#      jq expression) and the states and actions decide (machine/answer.jq over facts.jq, rules/*.json and eval.jq)
+#      must give: one per (state, event) row of both state tables (§6, §9), every stopped code, every partial read,
+#      the precedence, and the invariants decide can show; and one per rule: every rule of rules/*.json is chosen by
+#      some fixture (JSW-103), the spec's tables are the ones the rules generate (scripts/gen-machine-tables.sh), no
+#      fact is null once its read is complete (past the gate), and every adjacent pair of rules is pinned: swapping
+#      the two changes some fixture's answer, or decide.json's order_free says why no input tells them apart.
 #   3. the contracts: every case of contracts/repos-next.txt and repos-story.txt, printed by the real
 #      repos.sh against real git and the stateful fakes of GitHub and Jira (scripts/lib/machine_fakes.py), in a
 #      workspace with members, the case's world built step by step as a story really runs.
@@ -41,7 +45,7 @@ trap 'rm -rf "$LAB"' EXIT
 
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
   [ -z "$bad" ] && ok "${f#"$ROOT"/}: no bash-4 construct" || no "${f#"$ROOT"/}: $bad"
@@ -76,8 +80,10 @@ while [ "$i" -lt "$n" ]; do
   base=$(printf '%s' "$c" | jq -r .base)
   patch=$(printf '%s' "$c" | jq -r '.patch // "."')
   facts=$(jq -c --arg b "$base" '.bases[$b]' "$FIXTURES/decide.json" | jq -c "$(jq -r .prelude "$FIXTURES/decide.json") $patch" 2>&1) || { no "$name: its patch fails: $facts"; continue; }
-  got=$(printf '%s' "$facts" | jq -c -f "$P/machine/decide.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
+  got=$(printf '%s' "$facts" | jq -c -f "$P/machine/answer.jq" --arg view decision 2>&1) || { no "$name: decide fails: $got"; continue; }
   printf '%s\n' "$got" >> "$LAB/answers.jsonl"
+  printf '%s\n' "$facts" > "$LAB/case-$i.json"; printf '%s\n' "$name" >> "$LAB/case-names"
+  printf '%s' "$c" | jq -c '{at: (.at // ""), expect}' > "$LAB/expect-$i.json"
   want=$(printf '%s' "$c" | jq -c .expect)
   # Each expected field, read where the case says: the issue's answer, or (at:) a feature's in the story read.
   diffs=$(jq -rn --argjson g "$got" --argjson w "$want" --arg at "$(printf '%s' "$c" | jq -r '.at // ""')" '
@@ -88,6 +94,95 @@ done
 # Invariant 10: nothing moves an issue to Done — no answer to any fixture has a Done action.
 dones=$(jq -r '.. | objects | .action? // empty' "$LAB/answers.jsonl" | grep -ci 'done')
 [ "$dones" = 0 ] && ok "invariant 10: no answer to the $n fixtures has a Done action" || no "invariant 10: $dones Done actions"
+
+# --- 2b. one fixture per rule, checked complete -----------------------------------------------------------------
+# A rule no fixture chooses is a rule whose place in its list no test pins: the answer's path (the rules that made it,
+# through each `use`, for the issue and for every feature in a story's read) over all the fixtures must name them all.
+echo "2b. every rule is chosen by at least one fixture"
+i=0; : > "$LAB/chosen"
+while [ "$i" -lt "$n" ]; do
+  i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
+  jq -r -f "$P/machine/answer.jq" --arg view rules "$f" >> "$LAB/chosen" 2>/dev/null || no "$(sed -n "${i}p" "$LAB/case-names"): the rules view fails"
+done
+for r in "$P"/machine/rules/*.json; do
+  jq -r '.id as $f | .lists[] as $l | $l.rules[] | "\($f)/\($l.id)/\(.id)"' "$r"
+done > "$LAB/declared" 2>/dev/null
+[ -s "$LAB/declared" ] || no "no rules declared in machine/rules/*.json"
+unchosen=$(sort -u "$LAB/chosen" | comm -13 - <(sort -u "$LAB/declared"))
+[ -s "$LAB/declared" ] && [ -z "$unchosen" ] && ok "every one of the $(wc -l < "$LAB/declared" | tr -d ' ') rules is chosen by a fixture" \
+  || { [ -s "$LAB/declared" ] && no "chosen by no fixture: $(printf '%s' "$unchosen" | paste -sd' ' -)"; }
+# one source: stories-spec.md's state tables are the ones the rules generate
+tables=$(bash "$ROOT/scripts/gen-machine-tables.sh" --check 2>&1) && ok "stories-spec.md's state and rule tables are the rules' (gen-machine-tables.sh)" \
+  || no "stories-spec.md's tables: $tables"
+
+# --- 2c. no unknown past the gate --------------------------------------------------------------------------------
+# The unknown policy (stories-spec §10): a read is complete or unknown, and the gate rule (read.complete) says which.
+# Past it every fact is true or false: a null one would make a rule read unknown on a complete read (JSW-103 review).
+echo "2c. no fact is unknown once its scope's read is complete"
+# nulls_of <machine dir> <out> — the nulls view on every fixture, one `<case>: <null>` line each into <out>
+nulls_of() {
+  local i=0 f
+  : > "$2"
+  while [ "$i" -lt "$n" ]; do
+    i=$((i + 1)); f="$LAB/case-$i.json"; [ -f "$f" ] || continue
+    # the view's own exit first (never lost in a pipe): a view that fails reports its error, and 2c fails
+    jq -r -f "$1/answer.jq" --arg view nulls "$f" > "$LAB/null.one" 2>&1 || { sed -n "${i}p" "$LAB/case-names" | cat - "$LAB/null.one" > "$2"; return 1; }
+    sed "s|^|$(sed -n "${i}p" "$LAB/case-names" | sed 's/[&|]/\\&/g'): |" "$LAB/null.one" >> "$2"
+  done
+}
+if ! nulls_of "$P/machine" "$LAB/nulls"; then no "the nulls view fails: $(head -3 "$LAB/nulls" | paste -sd';' -)"
+elif [ -s "$LAB/nulls" ]; then no "a fact null past the gate: $(sort -u "$LAB/nulls" | head -5 | paste -sd';' -)"
+else ok "no fact is null past the gate, in any scope of the $n fixtures"; fi
+# The check checks: a nulls view that fails is a failure, never an empty list (JSW-103 review 2).
+rm -rf "$LAB/planted"; cp -R "$P/machine" "$LAB/planted"
+sed 's/elif $view == "nulls" then /elif $view == "nulls" then error("planted") | /' "$P/machine/answer.jq" > "$LAB/planted/answer.jq"
+if ! grep -q 'error("planted")' "$LAB/planted/answer.jq"; then no "2c's self-test: couldn't plant an error in the nulls view"
+elif nulls_of "$LAB/planted" "$LAB/planted.out"; then no "2c passes when the nulls view fails (an error planted in it)"
+else ok "2c fails when the nulls view fails (an error planted in it)"; fi
+
+# --- 2d. the rules' order is pinned ------------------------------------------------------------------------------
+# A list's order is behaviour: swapping two adjacent rules must fail some fixture's expect (what the fixtures pin, not
+# merely some field of an answer), unless the pair is listed in decide.json's order_free
+# (`<declaration>/<list>/<rule>|<rule>`) with the reason no input tells them apart, and then no answer may change.
+echo "2d. swapping any two adjacent rules fails some fixture's expect (or the pair is order-free, with its reason)"
+i=0; : > "$LAB/fixtures.ndjson"; : > "$LAB/expects.ndjson"
+while [ "$i" -lt "$n" ]; do i=$((i + 1)); [ -f "$LAB/case-$i.json" ] && cat "$LAB/case-$i.json" >> "$LAB/fixtures.ndjson" && cat "$LAB/expect-$i.json" >> "$LAB/expects.ndjson"; done
+# broken <answers> — how many fixtures' expect fields the answers fail (the same reading as section 2's)
+broken() {
+  jq -n --slurpfile e "$LAB/expects.ndjson" --slurpfile a "$1" '
+    [range(0; $e | length) as $i | $e[$i] as $c | $a[$i] as $g
+     | (if $c.at == "" then $g elif $c.at == "story" then $g.story_read
+        else ([$g.story_read.features[]? | select(.key == $c.at)] | first) end) as $x
+     | select([$c.expect | to_entries[] | select(($x[.key] | tostring) != (.value | tostring))] | length > 0)] | length'
+}
+jq -c -f "$P/machine/answer.jq" --arg view decision "$LAB/fixtures.ndjson" > "$LAB/order-base" 2>&1
+rm -rf "$LAB/swap"; cp -R "$P/machine" "$LAB/swap"
+jq -r '.order_free // {} | keys[]' "$FIXTURES/decide.json" | sort > "$LAB/order-free"
+pinned=0; free=0; ofail=$FAIL; : > "$LAB/order-seen"
+for r in "$P"/machine/rules/*.json; do
+  rf="$LAB/swap/rules/$(basename "$r")"
+  decl=$(jq -r .id "$r")
+  jq -r '.lists | to_entries[] | .key as $li | .value as $l | range(0; ($l.rules | length) - 1) as $i
+         | "\($li) \($i) \($l.id) \($l.rules[$i].id)|\($l.rules[$i + 1].id)"' "$r" > "$LAB/pairs"
+  while read -r li ri lid pair; do
+    name="$decl/$lid/$pair"; printf '%s\n' "$name" >> "$LAB/order-seen"
+    jq --argjson l "$li" --argjson i "$ri" '.lists[$l].rules |= (.[0:$i] + [.[$i + 1], .[$i]] + .[$i + 2:])' "$r" > "$rf"
+    jq -c -f "$LAB/swap/answer.jq" --arg view decision "$LAB/fixtures.ndjson" > "$LAB/order-swapped" 2>&1
+    if cmp -s "$LAB/order-swapped" "$LAB/order-base"; then changed=""; else changed=1; fi
+    nb=$(broken "$LAB/order-swapped" 2>/dev/null || echo error)
+    listed=""; grep -qxF "$name" "$LAB/order-free" && listed=1
+    if [ -n "$listed" ]; then
+      [ -n "$changed" ] && no "$name: listed order-free, but swapping it changes a fixture's answer" || free=$((free + 1))
+    elif [ "$nb" = error ]; then no "$name: swapped, the answers can't be read: $(head -c 200 "$LAB/order-swapped")"
+    elif [ "$nb" -gt 0 ]; then pinned=$((pinned + 1))
+    elif [ -n "$changed" ]; then no "$name: swapping them changes an answer, but no fixture's expect (add the field that tells them apart)"
+    else no "$name: swapping them changes no fixture's answer (a fixture that tells them apart, or order_free with the reason)"; fi
+  done < "$LAB/pairs"
+  cp "$r" "$rf"
+done
+stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
+[ -z "$stale" ] || no "order_free names pairs that aren't adjacent rules: $(printf '%s' "$stale" | paste -sd' ' -)"
+[ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture's expect, $free order-free (decide.json order_free)"
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"

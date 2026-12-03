@@ -334,6 +334,32 @@ done
 cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template: the repo-root copy is identical" \
   || no "env-template: .jst/jira-sdlc-tools.local.env.example differs from the plugin's template (AGENTS.md: they stay identical)"
 
+# The story machine's declarations (JSW-103), as Settle reads them: `format` lists the keys each part of a declaration
+# may have (every key the declarations use is one); `layerN-facts` every fact layerN.json's conditions read, no more.
+RULES="$P/machine/rules"
+for c in $(cases machine-rules); do
+  case "$c" in
+    format)
+      bad=$(jq -rn --rawfile want <(contract_body machine-rules format) '
+        ($want | split("\n") | map(select(test(": ")) | split(": ") | {(.[0]): (.[1] | split(" "))}) | add) as $w
+        | def conds: if type == "object" then ., ((.all // .any // [.not // empty])[] | conds) else empty end;
+          def extra($part; $o): ($o | keys - ($w[$part] // [])) | select(length > 0) | "\($part): \(join(" "))";
+        [inputs] | .[] | extra("declaration"; .), (.states[] | extra("state"; .)), (.actions[] | extra("action"; .)),
+          (.lists[] | extra("list"; .), (.rules[] | extra("rule"; .), (.when | conds | extra("condition"; .)))),
+          (.annotations[] | extra("annotation"; .), (.when | conds | extra("condition"; .)))' "$RULES"/*.json | sort -u | paste -sd';' -) ;;
+    layer*-facts)
+      f="$RULES/${c%-facts}.json"
+      [ -f "$f" ] || { no "contract machine-rules/$c: no $f"; continue; }
+      read_=$(jq -r 'def facts: if type == "string" then . elif type == "object" then ((.all // .any // [.not // empty])[] | facts) else empty end;
+                     [.lists[].rules[].when, .annotations[].when | facts] | unique | .[]' "$f")
+      bad=$(diff <(contract_body machine-rules "$c" | sed '/^$/d' | cut -f1 | sort -u) <(printf '%s\n' "$read_") | grep '^[<>]' | paste -sd' ' -)
+      [ -z "$bad" ] || bad="$bad (< the contract only, > the rules only)" ;;
+    *) no "contract machine-rules/$c: no such case"; continue ;;
+  esac
+  [ -z "$bad" ] && ok "contract machine-rules/$c: as the declarations have it" || no "contract machine-rules/$c: not so in the declarations: $bad"
+  printf 'machine-rules\t%s\t%s\n' "$c" "$([ -z "$bad" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
+done
+
 # --- the checks that build repos.sh's and statuscheck's fixtures ---------------------------
 if [ -n "$DELEGATE" ]; then
   for s in check-repos check-credentials check-machine; do
