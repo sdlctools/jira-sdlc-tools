@@ -346,8 +346,6 @@ sw_run() {
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
-    *:*"config -f "*".gitmodules --get-regexp"*)
-      echo "an unreadable .gitmodules reads as no members, a single repo (repos.sh submodules(): JSW-104 rewrites it)" ;;
     land:*" update-index --cacheinfo "*|land:*" write-tree"*|land:*" commit-tree "*)
       echo "the lander's land_build commits on a failed update-index, write-tree or commit-tree (JSW-88's lander: filed by the lead)" ;;
     land:*"context=jsw/land"*)
@@ -594,7 +592,8 @@ land_merge XX-46
 ctl comment XX-40 10241 "Finding dismissed: 10240 fixed by XX-46"
 for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 2 · run app:416"; done
 H20=$(sha40 abcdef012345); ctl pr acme/app 20 "$SB" development "$H20"; ctl run acme/app "$H20" ci.yml completed success
-H30=$(sha40 3030303030ab); ctl pr acme/parent 30 "$SB" development "$H30"   # the root's story branch: its landings
+H30=$(tip parent "$SB"); ctl pr acme/parent 30 "$SB" development "$H30"   # the root's story branch: its landings, a real head (a
+# head git doesn't have can't be read as a lander commit or not: unknown, JSW-104)
 contract_run repos-story qa-passed rpc "$MAIN" story XX-40 --role reviewer
 ctl status "$H20" jsw/review success "v1 approved · reviewer · run app:417"; ctl status "$H30" jsw/review success "v1 approved · reviewer · run app:417"
 contract_run repos-next story-approved rpc "$MAIN" next XX-40 --role reviewer
@@ -1776,6 +1775,44 @@ L=$(push_change lib development lib.txt "another issue"); pointer development li
 gitfail '*"-C '"$MAIN"'/lib merge-base --is-ancestor '"$S $L"' "*'; rf XX-40 >/dev/null; gitok
 got=$(tip lib $VSB)
 is "8j. a failed ancestor check never makes an empty merge" "$([ "$got" = "$S" ] || [ "$got" = "$L" ] && echo ok || echo empty-merge)" ok
+
+# --- 10. JSW-89 revision 3: JSW-104's failed reads meet refresh and land (each failed on the merge with development) --
+# JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a .gitmodules read that
+# fails, and s_list an error= line (exit 2) for a member checkout git can't read. Neither may become a branch name, a
+# refresh feature, a move or "a single repo": unknown, and nothing written.
+echo "10. JSW-104's failed reads in refresh and land: unknown, nothing written"
+vworld() { git --git-dir "$R/parent.git" for-each-ref --format='%(refname) %(objectname)' refs/heads
+           git --git-dir "$R/app.git" for-each-ref --format='%(refname) %(objectname)' refs/heads; nfx; }
+# no answer, or unknown, with a non-zero exit: never a success or a verdict
+noverdict() { case "$(field "$1" result):$(field "$1" exit)" in :0|unknown:0) echo "exit 0" ;; :*|unknown:*) echo ok ;; *) field "$1" result ;; esac; }
+# a story whose every feature merged and landed; development records app past it and has root work: refresh (R4)
+mkworld x1 app; one_in
+pointer development app "$(push_change app development other.txt o)"; push_change parent development dev.txt "root work" >/dev/null
+BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+before=$(vworld)
+gitfail "$BR"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
+is "10a. refresh: app's base unreadable (member_base: error): unknown, exit 4" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
+is "  …and nothing written: no branch moves, no refresh feature" "$(vworld)" "$before"
+gitfail "$TOP"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
+is "10b. refresh: app's checkout unreadable (s_list: error=): no answer or unknown, never a success" "$(noverdict "$out")" ok
+is "  …and nothing written" "$(vworld)" "$before"
+out=$(rp "$MAIN" refresh XX-40 --role executor)
+is "  …while the same refresh, nothing failing, refreshes" "$(field "$out" result)" refreshed
+# land at R5: the story's own PRs open and approved, its member PR merged, development moved
+mkworld x2 app; one_in
+BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+for r in parent app; do ctl status "$(tip $r $VSB)" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 $VSB development; ctl pr acme/parent 30 $VSB development; for r in parent app; do okd "$(tip $r $VSB)"; done
+ctl merge acme/app 20 >/dev/null; push_change parent development notes.txt "root work" >/dev/null
+before=$(vworld)
+for f in "$BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: error=)" \
+         '*" --get-regexp ^submodule"*".path$ "*:.gitmodules'"'"'s members (s_list: error=)'; do
+  gitfail "${f%%:*}"; out=$(rp "$MAIN" land XX-40 --role reviewer); gitok
+  is "10c. land: ${f#*:} unreadable: unknown, exit 4, never nothing" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
+  is "  …and nothing written" "$(vworld)" "$before"
+done
+out=$(rp "$MAIN" land XX-40 --role reviewer)
+is "  …while the same land, nothing failing, refreshes (R5) and lands" "$(field "$out" result)" landed
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"

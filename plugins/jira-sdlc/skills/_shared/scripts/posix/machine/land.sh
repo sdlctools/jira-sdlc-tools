@@ -562,13 +562,16 @@ land_unit() {
 }
 
 v_land() {
-  local round rc u k
+  local round rc u k list
   [ -n "$OPT_CHECK" ] && v_land_check
   mc_requires; mc_scratch
   L_KEY=$OPT_KEY
   # A single repo: its PR's merge is the landing, so nothing here (a single-repo story's R5 refresh is the user's
-  # Land, user.sh land: stories-spec §11, step 4).
-  if [ -z "$(s_list | awk -F'\t' 'NR > 1 && $2 == "member"')" ]; then
+  # Land, user.sh land: stories-spec §11, step 4). A list a failed read emptied is unknown, never "a single repo"
+  # (JSW-104's s_list: error=).
+  list=$(s_list 2>"$ERRF") || {
+    L_REASON="the project's repos can't be read ($(printf '%s\n' "$list" | sed -n 's/^error=//p' | head -1)): read again"; land_say unknown 4; }
+  if [ -z "$(printf '%s\n' "$list" | awk -F'\t' 'NR > 1 && $2 == "member"')" ]; then
     L_REASON="a single repo: its PR's merge is the landing"; land_say nothing 0
   fi
   for round in 1 2 3; do

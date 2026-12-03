@@ -303,6 +303,8 @@ mc_repo() {
   local b k t tip r reach lines n moid pb
   dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
   [ "$slug" != - ] || { mc_fail "origin isn't a github.com remote, so its PRs can't be read"; return; }
+  # member_base's `error` (a .gitmodules read that failed, or `branch = .`, which names none: JSW-104) is no branch name
+  [ "$obase" != error ] || { mc_fail "its base can't be read from .gitmodules: read again"; return; }
   if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
     mc_fail "not checked out here, so it can't be read"; return
   fi

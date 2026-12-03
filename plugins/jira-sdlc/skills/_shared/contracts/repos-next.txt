@@ -305,7 +305,7 @@ blocked_by=-
 notice=-
 reason=QA passed and a jsw/review success covers the story's heads: land it into development (user.sh land)
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	30	OPEN	development	3030303030ab	success	-
+.	acme/parent	30	OPEN	development	3f02a3fba367	success	-
 app	acme/app	20	OPEN	development	abcdef012345	success	green
 exit=0
 
