@@ -782,6 +782,10 @@ chmod +x "$LAB/oldgit/git"
 mkdir -p "$LAB/nofetch"   # a git that can't reach any origin: ls-remote fails, the rest is real
 printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access origin" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/nofetch/git"
 chmod +x "$LAB/nofetch/git"
+mkdir -p "$LAB/failgit"   # a git whose calls matching FAIL_GIT (a glob over " <args> ") fail as git does (JSW-104)
+printf '#!/usr/bin/env bash\n[ -n "${FAIL_GIT:-}" ] && case " $* " in $FAIL_GIT) echo "fatal: injected" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/failgit/git"
+chmod +x "$LAB/failgit/git"
+failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@"; rc=$?; RP_PRE=""; unset FAIL_GIT; return "$rc"; }   # failing <glob> <cmd…>
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
 SNH=$(printf 'commit\tkind')
@@ -939,6 +943,17 @@ for port in sh ${PORTS:+ps}; do
   is "conflicts: a migration the merge base has, only edited, is sensitive, never the recipe$sfx" \
     "$(rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\tcore/migrations/0002_ours.py\tcore/migrations/0002_ours.py\t-')"
+  # JSW-104 revision 1: a git read classify makes that fails is an error row, never read as an answer: the migrations a
+  # side added (a clash missed: behind), whether the merge base has a migration (absent: the recipe, not sensitive),
+  # whether the base is already in (behind).
+  is "conflicts: …git diff-tree failing: error, never the clash missed$sfx" "$(failing "* diff-tree *" rp $port "$W4" conflicts | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit diff-tree failed: fatal: injected\t-\t-')"
+  is "conflicts: …git failing to read the merge base's migration: error, never the recipe$sfx" \
+    "$(failing "*0002_ours.py*" rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit ls-tree failed: fatal: injected\t-\t-')"
+  is "conflicts: …git merge-base --is-ancestor failing: error, never behind$sfx" \
+    "$(failing "* merge-base --is-ancestor *" rp $port "$W4" conflicts --branch "$C6" | grep '^app')" \
+    "$(printf 'app\torigin/development\terror\tgit merge-base failed: fatal: injected\t-\t-')"
 
   # Member pointers (P16). Another issue's landing moved app's pointer on the root's base to A1;
   # this issue's app PR merged after it, so its merge commit MC contains A1.
@@ -975,6 +990,13 @@ for port in sh ${PORTS:+ps}; do
       "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
     git config -f "$cf" --unset "${how#*:}"; git -C "$WL" checkout -q -- .gitmodules
   done
+  # JSW-104 revision 1 (review run 487): a git diff that fails prints nothing, which read as "no pointer moved": behind.
+  cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
+  git config -f "$cf" diff.orderFile no-such-orderfile
+  is "conflicts: …diff.orderFile naming a missing file (git diff exits 128): error, never behind$sfx" \
+    "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+    "$(printf '.\torigin/development\terror\tgit diff failed: fatal: failed to read orderfile '"'"'no-such-orderfile'"'"': No such file or directory\t-\t-')"
+  git config -f "$cf" --unset diff.orderFile
   is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"
   is "gate: …on a root PR whose member merged, the lander's: it moves the pointer to the merge commit, which contains both$sfx" \

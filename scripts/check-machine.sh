@@ -188,9 +188,10 @@ stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
 BIN="$LAB/bin"; mkdir -p "$BIN"
 printf '#!/bin/sh\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
 printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$FAKES" > "$BIN/curl"
-# git, logging each fetch (the reads a story costs), then the real one.
+# git, logging each fetch (the reads a story costs), then the real one. FAKE_GIT_FAIL, a glob over " <args> ", makes the
+# calls it matches fail as git does (128, a fatal line): a read that fails must never read as an answer (JSW-104).
 REALGIT=$(command -v git)
-printf '#!/bin/sh\ncase " $* " in *" fetch "*) [ -n "${FAKE_STATE:-}" ] && echo "git fetch $*" >> "$FAKE_STATE/calls.log" ;; esac\nexec %s "$@"\n' "$REALGIT" > "$BIN/git"
+printf '#!/bin/sh\ncase " $* " in *" fetch "*) [ -n "${FAKE_STATE:-}" ] && echo "git fetch $*" >> "$FAKE_STATE/calls.log" ;; esac\n[ -n "${FAKE_GIT_FAIL:-}" ] && case " $* " in $FAKE_GIT_FAIL) echo "fatal: injected" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$REALGIT" > "$BIN/git"
 chmod +x "$BIN/gh" "$BIN/curl" "$BIN/git"
 export PATH="$BIN:$PATH"
 CREDS='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\nGITHUB_PAT_TOKEN=fake-token\n'
@@ -970,7 +971,7 @@ is "  …a merge titled like the lander's keeping app's old pointer: foreign-com
 # ignoring <how> <cmd…> — <cmd> with the root's git told to hide the members' pointer moves: `module`
 # submodule.<m>.ignore=all in .git/config, `gitmodules` the same in .gitmodules, `diff` diff.ignoreSubmodules=all.
 ignoring() { local how="$1" m rc; shift
-  for m in app server; do case "$how" in
+  for m in ${IGNORE_MEMBERS:-app server}; do case "$how" in
     module)     git -C "$MAIN" config "submodule.$m.ignore" all ;;
     gitmodules) git -C "$MAIN" config -f "$MAIN/.gitmodules" "submodule.$m.ignore" all ;;
     diff)       git -C "$MAIN" config diff.ignoreSubmodules all ;;
@@ -1002,6 +1003,69 @@ same_reading() { # same_reading <label> <commit> — land --check reads <commit>
 same_reading "XX-50's lander commit (one parent)" "$L50"
 use wl; same_reading "XX-9's lander commit (two members)" "$LC"; same_reading "XX-11's re-land (two parents)" "$R11"
 use wr; same_reading "XX-9's re-land keeping the containing pointer (two parents)" "$(tip parent feature/XX-9-mine)"
+
+# One parent, two members, one of them hidden (submodule.server.ignore=all only): the hidden move is still checked.
+# mkc <parent> <parent2|-> <message> <member=sha | +file>… — a root commit on <parent> (the tree <parent2>'s when given),
+# moving each member to its sha and adding each file, pushed to its own branch.
+mkc() { local p="$1" p2="$2" msg="$3" i="$LAB/t.idx" c e; shift 3; [ "$p2" = - ] && p2=""; rm -f "$i"
+  GIT_INDEX_FILE="$i" git -C "$MAIN" read-tree "${p2:-$p}"
+  for e; do case "$e" in
+    +*) GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --add --cacheinfo "100644,$(echo x | git -C "$MAIN" hash-object -w --stdin),${e#+}" ;;
+    *)  GIT_INDEX_FILE="$i" git -C "$MAIN" update-index --cacheinfo "160000,${e#*=},${e%%=*}" ;;
+  esac; done
+  c=$(git -C "$MAIN" commit-tree "$(GIT_INDEX_FILE="$i" git -C "$MAIN" write-tree)" -p "$p" ${p2:+-p "$p2"} -m "$msg")
+  git -C "$MAIN" -c push.recurseSubmodules=no push -q origin "$c:refs/heads/t-${c:0:12}"; echo "$c"; }
+use wl; git -C "$MAIN" fetch -q origin
+LC1=$(git -C "$MAIN" rev-parse "$LC^1"); A0=$(git -C "$MAIN" ls-tree "$LC1" app | awk '{ print $3 }'); S0=$(git -C "$MAIN" ls-tree "$LC1" server | awk '{ print $3 }')
+A61=$(git -C "$MAIN" ls-tree "$LC" app | awk '{ print $3 }'); S62=$(git -C "$MAIN" ls-tree "$LC" server | awk '{ print $3 }')
+SU=$(push_change server feature/XX-9-unmerged u.txt u)   # off server's base: forward from S0, merged by no PR
+H9=$(mkc "$LC1" - "$(printf 'XX-9: land app server\n\n- app: %s → %s (app#61, merged)\n- server: %s → %s (server#62, merged)' \
+  "${A0:0:12}" "${A61:0:12}" "${S0:0:12}" "${SU:0:12}")" "app=$A61" "server=$SU")
+WANT9="check=not-lander: server ${SU:0:12} is no PR's merge commit: server#62 merged as ${S62:0:12}"
+for how in module gitmodules; do
+  is "  …one parent, app's genuine move and server's hidden ($how, server only): not a lander commit" \
+    "$(IGNORE_MEMBERS=server ignoring "$how" rpo "$MAIN" land --check --commit "$H9" | tail -1)" "$WANT9"
+done
+
+# A git read that fails prints nothing; its exit status, not its empty output, is the answer (JSW-104 revision 1,
+# review run 487). Each case reads `unknown` (exit 4), never a verdict: a broken config, then each git call failing.
+# configured <key> <value> <cmd…> — <cmd> with <key> set in the root's config.
+configured() { local k="$1" v="$2" rc; shift 2; git -C "$MAIN" config "$k" "$v"; "$@"; rc=$?; git -C "$MAIN" config --unset "$k"; return "$rc"; }
+failing() { local g="$1" rc; shift; FAKE_GIT_FAIL="$g"; export FAKE_GIT_FAIL; "$@"; rc=$?; unset FAKE_GIT_FAIL; return "$rc"; }   # failing <glob> <cmd…>
+chk() { rpo "$MAIN" land --check --commit "$1" | tail -1; }
+use wi; git -C "$MAIN" fetch -q origin
+H55=$(mkc "$W1" "$DEV" "XX-50: land app" +evil.sh)   # the re-land's shape, carrying a file nobody reviewed
+is "JSW-104 r1: a two-parent land commit adding a file: not a lander commit" "$(chk "$H55")" "check=not-lander: it changes evil.sh, which isn't a member pointer"
+for c in "$H54" "$H55"; do
+  is "  …${c:0:7}: diff.orderFile naming a missing file (git diff exits 128): unknown, never lander" \
+    "$(configured diff.orderFile no-such-orderfile chk "$c" | sed 's/: .*//')" "check=unknown"
+done
+for kv in diff.algorithm=bogus diff.context=bogus diff.renames=bogus; do
+  is "  …$kv (git log, git diff fail): unknown, never not-lander on a read that failed" \
+    "$(configured "${kv%%=*}" "${kv#*=}" chk "$H54" | sed 's/: .*//')" "check=unknown"
+done
+is "  …git merge-base failing on whether the pointer is on app's origin/development: unknown" \
+  "$(failing "*merge-base --is-ancestor $M90 refs/remotes/origin/development*" chk "$L50" | sed 's/: .*//')" "check=unknown"
+ORPHAN=$(git -C "$MAIN" commit-tree "$(git -C "$MAIN" rev-parse "$DEV^{tree}")" -m "no history")
+H56=$(mkc "$ORPHAN" "$DEV" "XX-50: land app")
+is "  …two parents that share no history: a complete no (git merge-tree can't merge them)" "$(chk "$H56")" \
+  "check=not-lander: its two parents share no history: git merge-tree can't merge them"
+use wl
+is "  …git merge-base failing on whether the chain's first commit is on the base (covers=): unknown" \
+  "$(failing "*merge-base --is-ancestor $LC1 refs/remotes/origin/development*" chk "$LC" | sed 's/: .*//')" "check=unknown"
+use wr; RLW=$(tip parent feature/XX-9-mine); RP2=$(git --git-dir "$R/parent.git" rev-parse "$RLW^2")
+for g in "* rev-list --parents *" "*merge-base --is-ancestor $RP2 refs/remotes/origin/development*" "* merge-tree *" "* ls-tree $RP2 *"; do
+  is "  …XX-9's re-land, git failing on '${g//\*/}': unknown" "$(failing "$g" chk "$RLW" | sed 's/: .*//')" "check=unknown"
+done
+# The ls-tree of the second parent guards a rollback: failing, it read as "no pointer there" and passed a hand merge
+# keeping server's old pointer as a lander commit.
+git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$LT9"   # on XX-9's own lander commit, as C above
+RBW=$(relander feature/XX-9-mine "XX-9: land server" server ours); git --git-dir "$R/parent.git" update-ref refs/heads/feature/XX-9-mine "$RLW"
+is "  …that hand merge, read plainly: not a lander commit" "$(chk "$RBW" | sed 's/[0-9a-f]\{12\}/<sha>/g')" \
+  "check=not-lander: it leaves server at <sha>, behind its second parent's <sha>: a lander commit never moves a pointer back"
+RBP2=$(git --git-dir "$R/parent.git" rev-parse "$RBW^2")
+is "  …a hand merge keeping server's old pointer, git ls-tree failing on its second parent: unknown, never lander" \
+  "$(failing "* ls-tree $RBP2 *" chk "$RBW" | sed 's/: .*//')" "check=unknown"
 
 use ws
 
