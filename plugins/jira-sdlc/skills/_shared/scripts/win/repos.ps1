@@ -228,6 +228,21 @@ function Assert-ValidSet {   # an invalid JST_MEMBERS: say so before anything is
     }
 }
 
+# Stop-List <msg> — s_list can't read the set: the run ends (error=, exit 2); or, while Read-RepoSet reads it again
+# mid-answer, a throw it turns into that answer's unknown (repos.sh's set_unknown, JSW-105).
+$ListSoft = $false
+function Stop-List { param([string]$Msg)
+    if ($script:ListSoft) { throw "jst-list: $Msg" }
+    Write-Output "error=$Msg"; exit 2
+}
+
+function Read-RepoSet {   # Get-RepoSet for an answer that is unknown when the set can't be read: $script:SetErr says why
+    $script:SetErr = ''; $script:ListSoft = $true
+    try { return @(Get-RepoSet) }
+    catch { $script:SetErr = ([string]$_.Exception.Message) -replace '^jst-list: ', ''; return @() }
+    finally { $script:ListSoft = $false }
+}
+
 function Get-RepoSet {   # @{Repo; Slug; Base; Role} per repo, root first (from s_list)
     $rows = @(s_list | Select-Object -Skip 1)
     return @($rows | ForEach-Object {
@@ -1148,7 +1163,9 @@ function Get-RepoEffective { param($R, [string]$Branch, [string]$Base)   # Get-E
 
 function Get-FeaturePrs { param([string]$Branch, [string]$Sb, [string]$Verdict)   # "<state>`t<reason>"
     $rootW = 'none'; $rn = ''; $rs = ''; $open = @(); $merged = @()
-    foreach ($r in @(Get-RepoSet)) {
+    $set = @(Read-RepoSet)
+    if ($script:SetErr) { return "unknown`tthe repos can't be read: $($script:SetErr)" }
+    foreach ($r in $set) {
         if ($r.Slug -eq '-') { return "unknown`t$($r.Repo): origin is not a github.com remote" }
         $eff = Get-RepoEffective $r $Branch $Sb
         if ($eff.StartsWith('unknown ')) { return "unknown`t$($eff.Substring(8))" }
@@ -1176,8 +1193,12 @@ function Get-StoryPrs { param([string]$Sb)   # "<none|open|merged|unknown>`t<rea
     if ($LASTEXITCODE -gt 1) { return "unknown`tgit can't read branch.$Sb.parentbranch: $(Get-FirstLine $ErrFile)" }
     $rbase = ([string]($rbase | Select-Object -First 1)).Trim(); if (-not $rbase) { $rbase = $BaseBranch }
     $seen = @()
-    foreach ($r in @(Get-RepoSet)) {
+    $set = @(Read-RepoSet)
+    if ($script:SetErr) { return "unknown`tthe repos can't be read: $($script:SetErr)" }
+    foreach ($r in $set) {
         $base = if ($r.Role -eq 'root') { $rbase } else { $r.Base }
+        # a member's base (.gitmodules) that can't be read, or `branch = .`: its PRs can't be judged against it
+        if ($base -eq 'error') { return "unknown`t$($r.Repo): its base can't be read from .gitmodules" }
         if ($r.Slug -eq '-') { return "unknown`t$($r.Repo): origin is not a github.com remote" }
         $eff = Get-RepoEffective $r $Sb $base
         if ($eff.StartsWith('unknown ')) { return "unknown`t$($eff.Substring(8))" }
@@ -1418,6 +1439,7 @@ function v_cut {
     $rest = ([string]$line).Substring($OptKey.Length + 1)
     $state = ($rest -split ' ', 2)[0]; $reason = ($rest -split ' ', 2)[1]
     if ($state -eq 'merged') { Stop-Run "$OptKey is merged — nothing to cut" }
+    if ($state -eq 'unknown') { Stop-Run "plan can't read ${OptKey}: $reason" }
     if ($state -notin @('qa', 'landing')) { Stop-Run "$OptKey is $state ($reason) — its worktree comes once every feature has merged" }
     $e = Use-LocalBranch $sb ''; if ($e) { Stop-Run $e }
     $fbase = (& git -C $Root config "branch.$sb.parentbranch" 2>$null); $fbase = if ($fbase) { ([string]$fbase).Trim() } else { '' }

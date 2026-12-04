@@ -1452,11 +1452,15 @@ repo_effective() {
   effective "$(printf '%s\n' "$rows" | awk -F'\t' -v r="$1" -v s="$2" 'NF { print r "\t" s "\t" $0 }')" "$4"
 }
 
+# set_unknown <repo_set's output> — the unknown line when the repo set can't be read again (s_list's git reads: .gitmodules,
+# a member's checkout), returned 1: whatever it printed, its caller's answer is unknown, never "no PRs" (JSW-105).
+set_unknown() { printf 'unknown\tthe repos can'"'"'t be read: %s\n' "$(printf '%s\n' "$1" | sed -n 's/^error=//p' | head -1)"; return 1; }
+
 # feature_prs <branch> <story-branch> <verdict> — "<state>\t<reason>" for a feature with a branch, from
-# its PRs into the story's branch in every repo of the set.
+# its PRs into the story's branch in every repo of the set. 1 (an unknown line) when the set can't be read.
 feature_prs() {
   local set repo slug base role eff root=none rn="" rs="" open="" merged="" what
-  set=$(repo_set) || return 1
+  set=$(repo_set) || { set_unknown "$set"; return 1; }
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
     [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
@@ -1492,16 +1496,18 @@ EOF
 }
 
 # story_prs <story-branch> — "<word>\t<reason>" for the story's own PRs into its base: none, open
-# (some PR, none merged in the root), merged (the root's), unknown.
+# (some PR, none merged in the root), merged (the root's), unknown; 1 (an unknown line) when the set can't be read.
 story_prs() {
   local set repo slug base role eff seen="" rbase
   rbase=$(git -C "$ROOT" config "branch.$1.parentbranch" 2>"$ERRF")   # git's 1: unset, the default base; else unknown (JSW-105)
   case $? in 0|1) ;; *) printf 'unknown	git can'"'"'t read branch.%s.parentbranch: %s\n' "$1" "$(awk 'NF{print; exit}' "$ERRF")"; return ;; esac
   rbase=${rbase:-$BASE_BRANCH}
-  set=$(repo_set) || return 1
+  set=$(repo_set) || { set_unknown "$set"; return 1; }
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
     [ "$role" = root ] && base=$rbase
+    # a member's base (.gitmodules) that can't be read, or `branch = .`: its PRs can't be judged against it
+    [ "$base" != error ] || { printf 'unknown\t%s: its base can'"'"'t be read from .gitmodules\n' "$repo"; return; }
     [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
     eff=$(repo_effective "$repo" "$slug" "$1" "$base")
     case "$eff" in
@@ -1575,7 +1581,7 @@ plan_compute() {
     if [ "$k" = several ]; then FST[$f]=unknown; FRS[$f]="several branches on origin"; continue; fi
     [ -n "$k" ] || continue
     if [ -z "$sb" ]; then FST[$f]=in-progress; FRS[$f]="$k, but the story has no branch on origin"; continue; fi
-    line=$(feature_prs "$k" "$sb" "${FVD[$f]:--}")
+    line=$(feature_prs "$k" "$sb" "${FVD[$f]:--}") || line="unknown	${line#unknown	}"   # failed: unknown, whatever it said
     FST[$f]=${line%%	*}; FRS[$f]=${line#*	}
   done <<EOF
 $order
@@ -1608,7 +1614,7 @@ EOF
   if [ -z "$sb" ]; then
     state=collecting; reason="no branch on origin yet: repos.sh cut $story"
   else
-    sp=$(story_prs "$sb")
+    sp=$(story_prs "$sb") || sp="unknown	${sp#unknown	}"   # failed: unknown, whatever it said
     case "${sp%%	*}" in
       unknown) state=unknown; reason=${sp#*	}; PLAN_RC=4 ;;
       merged)  state=merged; reason=${sp#*	} ;;
@@ -1739,6 +1745,7 @@ EOF
   case "$state" in
     qa|landing) ;;
     merged) fail "$OPT_KEY is merged — nothing to cut" ;;
+    unknown) fail "plan can't read $OPT_KEY: $reason" ;;
     *) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
   esac
   if ! git -C "$ROOT" rev-parse -q --verify "refs/heads/$sb" >/dev/null; then

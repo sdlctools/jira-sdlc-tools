@@ -1383,16 +1383,20 @@ for port in sh ${PORTS:+ps}; do
   # JSW-105: with members, plan's repo set is read again for each feature's PRs and the story's (s_list: .gitmodules,
   # each member's checkout, its base). Each of its git calls failing in turn is unknown, never another phase, and cut on
   # a merged feature refuses whatever fails. A feature's PRs don't read the members' bases (the story's branch is it).
+  # cut on a feature reads only its own line, never the story's (its parentbranch, its repo set read again, its
+  # members' bases), so a failure there is unseen by design: every unseen call is excused (`*`; the plan sweeps see
+  # each one), and the judge asks only that it never cuts.
   vsweep plan j_plan "with members, a merged feature (its member PR and its landing PR)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
-  vsweep cut j_cut "with members, a merged feature (refused)" "$SM" "-" XX-61 --role assigner
+  vsweep cut j_cut "with members, a merged feature (refused)" "$SM" "*" XX-61 --role assigner
   rp $port "$SM" cut XX-62 --role assigner >/dev/null
   setprn "$ns" parent feature/XX-62-server-piece "8\tMERGED\t$SB\thttps://github.com/$ns/parent/pull/8"
   setprn "$ns" parent "$SB" "9\tOPEN\tdevelopment\thttps://github.com/$ns/parent/pull/9"
   setprn "$ns" app "$SB" "4\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/4"
   is "plan: with members, the story's PRs open (the root's and app's) — landing$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | tail -2)" \
     "$(printf 'XX-60 landing %s/parent#9 open; %s/app#4 open\nexit=0' "$ns" "$ns")"
-  # The story's own PRs are judged against each member's base: a base that can't be read is unknown too.
-  vsweep plan j_plan "with members, the story's PRs open (landing)" "$SM" "-" XX-60 --role reviewer
+  # The story's own PRs are judged against each member's base: a base that can't be read is unknown too (the reads of it
+  # plan's first set and the features' make are unseen: excused; story_prs's changes the answer, so the judge sees it).
+  vsweep plan j_plan "with members, the story's PRs open (landing)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
 done
 
 unset GIT_CONFIG_GLOBAL
