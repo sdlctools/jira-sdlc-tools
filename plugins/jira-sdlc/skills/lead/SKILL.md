@@ -166,6 +166,7 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **Say so when something is done by hand.** If there is no verb for it and you used
   another route, tell the user in the same reply, and add a backlog item for the gap
   (`backlog add`), so it becomes a verb instead of a habit.
+- **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`.
 - **Re-read when it moved, never from memory.** Before acting on the standing
   instructions after a while, or after a compaction, check `whoami`'s
   `session.lead.instructions.moved` and `session.lead.brief.moved`; when one is true,

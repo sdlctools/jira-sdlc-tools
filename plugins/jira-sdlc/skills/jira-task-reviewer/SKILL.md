@@ -302,7 +302,9 @@ except where a dimension itself carves out an exception (dimension 3 does):
    describes. Unrelated refactors, formatting changes, or "while I'm here"
    additions belong in a separate issue. Flag these but don't block on
    trivial cases (e.g. a typo fix in an adjacent comment is fine; a refactor
-   of an unrelated module is not).
+   of an unrelated module is not). More of the same bug class in code older
+   than the PR goes in the report's "Found outside this issue" section and
+   doesn't block, unless it breaks the issue's own acceptance.
 4. **No obvious regressions** — Won't break imports, types, or dependencies.
 5. **Test coverage** — Has corresponding test coverage if changes are
    non-trivial. Run what runs as it is; **never source, copy or read a

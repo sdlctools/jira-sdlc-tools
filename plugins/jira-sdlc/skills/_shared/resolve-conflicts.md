@@ -201,14 +201,17 @@ merge.
   - the recipes used;
   - the tests added and the gates' results;
   - each repo's merge commit;
-  - what happens next: the resolution review.
+  - what happens next: the resolution review;
+  - last, the "Found outside this issue" section (`found-outside.md`), just
+    above R8's marker.
 
   Don't move the issue's status, and open no PR.
 
 ## R8. The marker: always the last line
 
 The web app reads the run's outcome from its last line, so it must be exactly
-one of these, alone on the line:
+one of these, alone on the line, after everything else (the report's
+"Found outside this issue" section included):
 
 ```
 CONFLICT RESOLVED <repo>@<sha> [<repo>@<sha> …]

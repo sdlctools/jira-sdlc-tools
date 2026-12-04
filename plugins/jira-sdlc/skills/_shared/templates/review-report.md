@@ -58,7 +58,16 @@ reviewer from it" — or each `cut` refusal's error= line>
 
 ### Next step
 <the chosen outcome block's `Next step` wording, below; then `repos.sh next`'s state, action and who (step 4)>
+
+### Found outside this issue
+- <file:line> — <what> — <why it matters> — <read | reproduced>
+- ...   (every emission: the PR just reviewed for 3d, the whole run for 6; "None" when empty)
 ```
+
+`### Found outside this issue` is always the last section, defined in
+[`../found-outside.md`](../found-outside.md): what the review noticed beyond
+the issue (more of the same bug class in older code included), never a reason
+to reject unless it breaks the issue's own acceptance (3c, dimension 3).
 
 ### `<VERDICT-HEADER>` — the load-bearing first line
 
