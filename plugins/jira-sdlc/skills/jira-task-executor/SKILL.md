@@ -534,7 +534,10 @@ context.
     commit(s), the PR link — with member repos, each repo's PR and the merge
     order — the issue's new status, and on a line of its own exactly one of
     `QA plan: <path from the worktree root>` or `QA: none, because <reason>`
-    (7d; a caller queues the QA run from it). Post this same report
+    (7d; a caller queues the QA run from it). It ends with the
+    "Found outside this issue" section (`../_shared/found-outside.md`: what
+    you noticed beyond the issue, never fixed in the diff; `None` when empty).
+    Post this same report
     to the user in chat **and** as a single Jira comment: it is the one
     comprehensive **run report**, so don't fragment it (no separate trivial
     "PR opened" comment earlier). Step 10's fix-summary on a re-run isn't a
