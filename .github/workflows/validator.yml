@@ -89,6 +89,22 @@ jobs:
       - name: check-contracts.sh (with check-repos.sh, check-credentials.sh and check-machine.sh)
         run: bash scripts/check-contracts.sh
 
+  repos-sweep:
+    # repos.sh's verdict sweep (JSW-105): each git call since, resolutions, gate,
+    # remove-check and plan make fails in turn, and the answer must be unknown,
+    # never approved, safe=yes or another phase. About 900 runs of repos.sh, so
+    # not in the contracts job: check-repos.sh --sweep took 9 min locally, the
+    # default run 2 min 8 s (as before the sweep), each alone.
+    name: repos.sh verdict sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # check-repos.sh compares statuscheck with the base commit's
+      - name: check-repos.sh --sweep
+        run: bash scripts/check-repos.sh --sweep
+
   machine-sweep:
     # The story machine's failure sweep (JSW-89, the JSW-104 rule): every git,
     # GitHub and Jira call of a command fails in turn, and the command must
@@ -96,7 +112,8 @@ jobs:
     # what a healthy run wouldn't. Minutes per command, so its own job, one
     # per sweep, in parallel (scripts/check-machine.sh --sweep <name>).
     # The long ones split by SWEEP_SHARD (every nth call); measured locally with seven sweeps sharing one machine:
-    # land about 23 min, feature-advance 15, the rest 2 to 6.
+    # land about 23 min, feature-advance 15, the rest 2 to 6. land-reland (JSW-105: the lander's two-parent build)
+    # took 4 min 18 s alone, beside one other sweep: one entry.
     name: Machine failure sweep (${{ matrix.sweep }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -113,6 +130,7 @@ jobs:
           - {sweep: land, shard: 0/3}
           - {sweep: land, shard: 1/3}
           - {sweep: land, shard: 2/3}
+          - {sweep: land-reland}
           - {sweep: create}
     steps:
       - uses: actions/checkout@v6

@@ -406,64 +406,94 @@ EOF
 
 L_KEY="" L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON="" L_LAST="" L_PRE=""
 
-# land_contains <member> <a> <b> — 0 when <b> contains <a> (read in the member's checkout, fetched once if needed).
-land_contains() {
-  [ "$2" = "$3" ] && return 0
-  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
-  git -C "$ROOT/$1" cat-file -e "$2^{commit}" 2>/dev/null && git -C "$ROOT/$1" cat-file -e "$3^{commit}" 2>/dev/null && return 1
-  git -C "$ROOT/$1" fetch -q origin 2>/dev/null
-  git -C "$ROOT/$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
-}
+# land_contains <member> <a> <b> — 0 when <b> contains <a>; 1 when it doesn't (git's own no, or a commit still missing
+# after a fetch that worked); 2 when git can't tell (LS_ERR): a read or the fetch failed, never "no" (JSW-105). The
+# lander's proof, land_shape_contains, equal commits aside.
+land_contains() { [ "$2" = "$3" ] && return 0; land_shape_contains "$1" "$2" "$3"; }
 
 # land_build <key> <parent> <base-tip> <moves: "member\tsha\tpr" lines> — the lander commit in LAND_C (empty when
-# nothing moves), or 1 with L_REASON. One parent; or, when <parent> lacks <base-tip> and merging the base in would be
-# a pointer conflict on GitHub, two (<parent>, <base-tip>), each pointer the commit containing both sides.
+# nothing moves). One parent; or, when <parent> lacks <base-tip> and merging the base in would be a pointer conflict
+# on GitHub, two (<parent>, <base-tip>), each pointer the commit containing both sides. Nothing is pushed here: the
+# scratch index and the objects are all it writes. Every git call's exit status is checked (JSW-105): a failed write
+# (read-tree, update-index, write-tree, commit-tree, merge-tree) is 1 with L_REASON (refused); a failed read (ls-tree,
+# merge-base, the containment proof) 4 with L_REASON (unknown: read again); a decision (no pointer, neither contains
+# the other, a conflict beyond the pointers) 1. Either way no lander commit, no push, no jsw/land.
 LAND_C="" LAND_TWO=""
 land_build() {
-  local key="$1" parent="$2" bt="$3" moves="$4" idx tree m sha pr cur names="" body="" res a b keep two="" c1
+  local key="$1" parent="$2" bt="$3" moves="$4" idx tree m sha pr cur names="" body="" res a b keep two="" c1 rc p0
   LAND_C="" LAND_TWO=""
   idx="$MC_DIR/land.index"; rm -f "$idx"
   GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$parent" 2>"$ERRF" || { L_REASON="git read-tree failed: $(mc_err)"; return 1; }
   while IFS=$'\t' read -r m sha pr; do
     [ -n "$m" ] || continue
-    cur=$(land_ptr "$parent" "$m")
+    cur=$(land_ptr "$parent" "$m") || { L_REASON="git ls-tree can't read $m's pointer on ${parent:0:12}: $(mc_err)"; return 4; }
     [ -n "$cur" ] || { L_REASON="$m: $parent records no pointer for it"; return 1; }
-    land_contains "$m" "$sha" "$cur" && continue                       # already there (or past it)
-    land_contains "$m" "$cur" "$sha" || { L_REASON="$m: neither ${cur:0:12} nor ${sha:0:12} contains the other: land it by hand"; return 1; }
-    GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$sha,$m"
+    land_contains "$m" "$sha" "$cur"; rc=$?
+    case "$rc" in 0) continue ;; 1) ;; *) L_REASON=$LS_ERR; return 4 ;; esac   # already there (or past it)
+    land_contains "$m" "$cur" "$sha"; rc=$?
+    case "$rc" in
+      0) ;;
+      1) L_REASON="$m: neither ${cur:0:12} nor ${sha:0:12} contains the other: land it by hand"; return 1 ;;
+      *) L_REASON=$LS_ERR; return 4 ;;
+    esac
+    GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$sha,$m" 2>"$ERRF" \
+      || { L_REASON="git update-index failed on $m: $(mc_err)"; return 1; }
     names="$names $m"; body="$body
 - $m: ${cur:0:12} → ${sha:0:12} ($pr, merged)"
   done <<EOF
 $moves
 EOF
-  tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree)
+  tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree 2>"$ERRF") && [ -n "$tree" ] \
+    || { L_REASON="git write-tree failed: $(mc_err)"; return 1; }
   # Behind its base? Merging the base in must then stay clean on GitHub: a pointer both sides moved (another
   # landing moved it too, P16) is merged here, each pointer the commit that contains both. This is also the re-land
   # of a landing PR whose pointers another landing moved past: nothing of ours to move, the base's to take.
-  if [ "$parent" != "$bt" ] && ! git -C "$ROOT" merge-base --is-ancestor "$bt" "$parent" 2>/dev/null; then
-    c1=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land")
-    res=$(classify "$ROOT" "$c1" "$bt" base)
-    case "${res%%	*}" in
-      gitlink)
-        tree=$(git -C "$ROOT" merge-tree --write-tree --no-messages "$c1" "$bt" 2>/dev/null | head -1)
-        [ -n "$tree" ] || { L_REASON="merging the base in: git merge-tree failed"; return 1; }
-        rm -f "$idx"; GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$tree"
-        for m in $(printf '%s' "$res" | cut -f2); do
-          a=$(land_ptr "$c1" "$m"); b=$(land_ptr "$bt" "$m")
-          if land_contains "$m" "$b" "$a"; then keep=$a; elif land_contains "$m" "$a" "$b"; then keep=$b
-          else L_REASON="$m: neither pointer contains the other after all: merge the base in by hand"; return 1; fi
-          GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$keep,$m"
-          if [ "$keep" = "$b" ] && [ "$b" != "$(land_ptr "$parent" "$m")" ]; then
-            case " $names " in *" $m "*) ;; *) names="$names $m" ;; esac
-            body="$body
+  rc=0; [ "$parent" = "$bt" ] || { git -C "$ROOT" merge-base --is-ancestor "$bt" "$parent" 2>"$ERRF"; rc=$?; }
+  case "$rc" in
+    0) ;;
+    1)
+      c1=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land" 2>"$ERRF") && [ -n "$c1" ] \
+        || { L_REASON="git commit-tree failed: $(mc_err)"; return 1; }
+      res=$(classify "$ROOT" "$c1" "$bt" base)
+      case "${res%%	*}" in
+        gitlink)
+          tree=$(git -C "$ROOT" merge-tree --write-tree --no-messages "$c1" "$bt" 2>"$ERRF"); rc=$?   # 1: the pointers conflict
+          [ "$rc" -le 1 ] || { L_REASON="merging the base in: git merge-tree failed: $(mc_err)"; return 1; }
+          tree=$(printf '%s\n' "$tree" | head -1)
+          [ -n "$tree" ] || { L_REASON="merging the base in: git merge-tree gave no tree"; return 1; }
+          rm -f "$idx"
+          GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$tree" 2>"$ERRF" \
+            || { L_REASON="git read-tree failed on the merged tree: $(mc_err)"; return 1; }
+          for m in $(printf '%s' "$res" | cut -f2); do
+            { a=$(land_ptr "$c1" "$m") && b=$(land_ptr "$bt" "$m") && p0=$(land_ptr "$parent" "$m"); } \
+              || { L_REASON="git ls-tree can't read $m's pointer: $(mc_err)"; return 4; }
+            land_contains "$m" "$b" "$a"; rc=$?
+            case "$rc" in
+              0) keep=$a ;;
+              1) land_contains "$m" "$a" "$b"; rc=$?
+                 case "$rc" in
+                   0) keep=$b ;;
+                   1) L_REASON="$m: neither pointer contains the other after all: merge the base in by hand"; return 1 ;;
+                   *) L_REASON=$LS_ERR; return 4 ;;
+                 esac ;;
+              *) L_REASON=$LS_ERR; return 4 ;;
+            esac
+            GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --cacheinfo "160000,$keep,$m" 2>"$ERRF" \
+              || { L_REASON="git update-index failed on $m: $(mc_err)"; return 1; }
+            if [ "$keep" = "$b" ] && [ "$b" != "$p0" ]; then
+              case " $names " in *" $m "*) ;; *) names="$names $m" ;; esac
+              body="$body
 - $m: ${a:0:12} → ${b:0:12} (the base's, which contains it)"
-          fi
-        done
-        tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree); two=1 ;;
-      conflict) L_REASON="the root's branch conflicts with its base beyond the member pointers ($(printf '%s' "$res" | cut -f2)): resolve it first"; return 1 ;;
-      error)    L_REASON="can't tell whether the root's branch merges with its base: $(printf '%s' "$res" | cut -f2)"; return 1 ;;
-    esac
-  fi
+            fi
+          done
+          tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree 2>"$ERRF") && [ -n "$tree" ] \
+            || { L_REASON="git write-tree failed: $(mc_err)"; return 1; }
+          two=1 ;;
+        conflict) L_REASON="the root's branch conflicts with its base beyond the member pointers ($(printf '%s' "$res" | cut -f2)): resolve it first"; return 1 ;;
+        error)    L_REASON="can't tell whether the root's branch merges with its base: $(printf '%s' "$res" | cut -f2)"; return 4 ;;
+      esac ;;
+    *) L_REASON="git merge-base can't tell whether ${parent:0:12} contains the base's ${bt:0:12}: $(mc_err)"; return 4 ;;
+  esac
   [ -n "$names" ] || [ -n "$two" ] || { rm -f "$idx"; return 0; }
   body="Lands $key: each member pointer moves to the commit its PR merged as.$body
 
@@ -471,18 +501,21 @@ A lander commit (repos.sh land): \`repos.sh land --check --commit <sha>\` proves
   if [ -n "$two" ]; then
     LAND_C=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -p "$bt" -m "$key: land$names" -m "$body
 
-The base is merged in: each pointer both sides moved keeps the commit that contains both.")
+The base is merged in: each pointer both sides moved keeps the commit that contains both." 2>"$ERRF") && [ -n "$LAND_C" ] \
+      || { LAND_C=""; L_REASON="git commit-tree failed: $(mc_err)"; return 1; }
   else
-    LAND_C=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land$names" -m "$body")
+    LAND_C=$(git -C "$ROOT" commit-tree "$tree" -p "$parent" -m "$key: land$names" -m "$body" 2>"$ERRF") && [ -n "$LAND_C" ] \
+      || { LAND_C=""; L_REASON="git commit-tree failed: $(mc_err)"; return 1; }
   fi
   rm -f "$idx"
   L_MEMBERS=${names# }; [ -n "$L_MEMBERS" ] || L_MEMBERS="-"; LAND_TWO=$two
 }
 
 # land_act <KEY> <unit> — land <unit> (decide's answer for KEY: its state, moves, land_base). 0 landed (L_*), 10
-# nothing to do (L_REASON), 75 the push was refused (read again), 1 refused (L_REASON).
+# nothing to do (L_REASON), 75 the push was refused (read again), 1 refused (L_REASON), 4 a git read that failed
+# (L_REASON: unknown, nothing written, JSW-105).
 land_act() {
-  local key="$1" u="$2" state moves bb bt target tt rootpr rootopen rootmerged slug title jurl url body out
+  local key="$1" u="$2" state moves bb bt target tt rootpr rootopen rootmerged slug title jurl url body out rc
   L_KEY=$key L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON=""
   state=$(printf '%s' "$u" | jq -r .state)
   if [ "$state" != landing ]; then
@@ -503,9 +536,12 @@ land_act() {
   fi
   [ -n "$target" ] || { L_REASON="$key: no branch to land on"; return 1; }
   L_BRANCH=$target
-  bt=$(mc_tip "$ROOT" "$bb") || { L_REASON="origin has no $bb"; return 1; }
-  tt=$(mc_tip "$ROOT" "$target" || true)
-  land_build "$key" "${tt:-$bt}" "$bt" "$moves" || return 1
+  # mc_tip: 1 origin hasn't the branch; 2 git failed, never "absent" (JSW-105: the base's tip would stand for the target's)
+  bt=$(mc_tip "$ROOT" "$bb"); rc=$?
+  case "$rc" in 0) ;; 1) L_REASON="origin has no $bb"; return 1 ;; *) L_REASON="git rev-parse can't read origin/$bb"; return 4 ;; esac
+  tt=$(mc_tip "$ROOT" "$target"); rc=$?
+  case "$rc" in 0|1) ;; *) L_REASON="git rev-parse can't read origin/$target"; return 4 ;; esac
+  land_build "$key" "${tt:-$bt}" "$bt" "$moves" || return $?
   if [ -n "$LAND_C" ]; then
     # Every pointer it records is on its member's origin (decide checked each merge commit's reach), so the
     # submodule check has nothing to add; the lease makes the push refuse a branch that moved since the read.
@@ -513,7 +549,9 @@ land_act() {
            origin "$LAND_C:refs/heads/$target" 2>"$ERRF"; then
       L_REASON="the push to $target was refused ($(mc_err)): read again"; return 75
     fi
-    git -C "$ROOT" update-ref "refs/remotes/origin/$target" "$LAND_C" 2>/dev/null
+    # The push landed it: a tracking ref left behind is only a stale read, which the next fetch corrects (said, never a refusal)
+    git -C "$ROOT" update-ref "refs/remotes/origin/$target" "$LAND_C" 2>"$ERRF" \
+      || printf 'repos: landed %s, but git update-ref of origin/%s failed: %s (the next fetch reads it)\n' "${LAND_C:0:12}" "$target" "$(mc_err)" >&2
     L_COMMIT=$LAND_C
     L_RECORD="v1 landed · $key · $L_MEMBERS"
     if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$LAND_C" -f state=success -f context=jsw/land \
@@ -620,6 +658,7 @@ v_land() {
     case "$rc" in
       0)  mlock_release; land_say landed 0 ;;
       10) mlock_release; land_say nothing 0 ;;
+      4)  mlock_release; L_REASON="$L_REASON: read again (an unknown read changes nothing)"; land_say unknown 4 ;;
       75) mlock_release; [ "$round" -lt "$LAND_ROUNDS" ] && continue; land_say refused 1 ;;
       *)  mlock_release; land_say refused 1 ;;
     esac
