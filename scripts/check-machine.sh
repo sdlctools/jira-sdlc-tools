@@ -376,6 +376,8 @@ sw_run() {
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
+    create:*"refs/jsw/created/"*|create:*" mktree"*|create:*" commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904"*)
+      echo "refresh's create: an intent record that couldn't be written creates nothing, refused (exit 1), but says result=refresh-feature, the planned state (machine/refresh.sh refresh_act: found by JSW-105's write check, filed by the lead)" ;;
     land*:*"context=jsw/land"*)
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
     *) return 1 ;;
