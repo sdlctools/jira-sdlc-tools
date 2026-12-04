@@ -270,8 +270,11 @@ bash scripts/check-credentials.sh [--ports]
 # member_repo rows, driven by a fake gh. Its conflicts sweep (JSW-104) fails each
 # git call classify's verdict reads, one at a time: a failure must show, as error,
 # so a new git call without its exit checked fails it. Run it after touching _jst_root,
-# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
-bash scripts/check-repos.sh [--ports]
+# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports. --sweep adds
+# the verdict sweep (JSW-105): each git call of since, resolutions, gate, remove-check and
+# plan fails in turn, and the answer must be unknown, never approved, safe=yes or another
+# phase. Minutes (9 alone), so not in the default run: CI's repos-sweep job runs it.
+bash scripts/check-repos.sh [--ports] [--sweep]
 
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
 # assign is idempotent and atomic under concurrency, lookup and the writing

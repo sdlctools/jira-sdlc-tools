@@ -40,10 +40,13 @@
 # is blank, as in check-ensure-local-env.sh, so gh is never even started; where
 # a fake gh answers instead, the token is a fake one, since gh.sh refuses none).
 #
-# Usage:  bash scripts/check-repos.sh [--ports] [--base <ref>]
+# Usage:  bash scripts/check-repos.sh [--ports] [--sweep] [--base <ref>]
 #           --ports   also run the win/ ports (needs pwsh; skipped when absent):
 #                     Get-JstRoot must agree with jst_root, and statuscheck.ps1
 #                     gets the same old-vs-new regression
+#           --sweep   also the verdict sweep (JSW-105, vsweep): since, resolutions,
+#                     gate, remove-check and plan, each git call failing in turn.
+#                     Minutes, so not in the default run: CI's repos-sweep job
 #           --base    the commit to compare statuscheck against (default: the
 #                     merge base of HEAD and origin/development, else development)
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
@@ -54,10 +57,11 @@ ROOT=$PWD
 SCRIPTS=plugins/jira-sdlc/skills/_shared/scripts
 HELPER="$ROOT/$SCRIPTS/posix/_jst_root.sh"
 PSHELPER="$ROOT/$SCRIPTS/win/_jst_root.ps1"
-PORTS="" BASE=""
+PORTS="" BASE="" VSWEEP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ports) PORTS=1; shift ;;
+    --sweep) VSWEEP=1; shift ;;
     --base)  BASE="${2:-}"; shift 2 ;;
     *) echo "check-repos: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -522,6 +526,7 @@ failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@";
 # exit checked fails it. The calls s_list makes, which the allowlist excuses, are also made by some verbs themselves
 # (remove-check's status, unpushed_ok's branch): those get a targeted `failing` test each.
 vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vsweep" n i plain out call v bad="" hit=0; shift 5
+  [ -n "$VSWEEP" ] || return 0   # --sweep only: minutes (JSW-105)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
   rp "$port" "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
   plain=$(rp "$port" "$dir" "$verb" "$@"); n=$(cat "$d/n")
@@ -1376,5 +1381,6 @@ done
 unset GIT_CONFIG_GLOBAL
 
 echo
+[ -n "$VSWEEP" ] || echo "check-repos: the verdict sweep (since, resolutions, gate, remove-check, plan) not run: --sweep runs it"
 printf 'check-repos: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

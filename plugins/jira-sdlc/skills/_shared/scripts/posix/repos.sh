@@ -542,10 +542,15 @@ takes_part() {
 CONFLICTS_HEADER=$(printf 'repo\tagainst\tresult\tfiles\tsensitive\trecipe')
 ZERO_SHA=0000000000000000000000000000000000000000
 
+# merge_tree_ok — 0 when git has merge-tree --write-tree (2.38); 1 an older git (GIT_V its version); 2 when `git version`
+# fails (ERRF): unknown, never an old git, which a gate answers without its conflict check (JSW-105).
+GIT_V=""
 git_version() { git version 2>/dev/null | awk '{ print $3 }'; }
-merge_tree_ok() {   # git has merge-tree --write-tree (2.38)
+merge_tree_ok() {
   local v maj min
-  v=$(git_version); maj=${v%%.*}; min=${v#*.}; min=${min%%.*}
+  v=$(git version 2>"$ERRF") || { GIT_V=""; return 2; }
+  GIT_V=$(printf '%s\n' "$v" | awk '{ print $3; exit }')
+  v=$GIT_V; maj=${v%%.*}; min=${v#*.}; min=${min%%.*}
   case "$maj" in ''|*[!0-9]*) return 1 ;; esac
   case "$min" in ''|*[!0-9]*) return 1 ;; esac
   [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 38 ]; }
@@ -711,13 +716,14 @@ EOF
 
 # conflict_rows <repos, space-separated; empty = every repo> <against…> — the conflicts
 # table's rows (no header) into CROWS; returns 4 when a row is an `error`. CF_OLD_GIT is set
-# when git can't dry-run a merge at all.
-CROWS="" CF_OLD_GIT=""
+# when git can't dry-run a merge at all; CF_GIT_ERR when `git version` failed (every row an error, JSW-105).
+CROWS="" CF_OLD_GIT="" CF_GIT_ERR=""
 conflict_rows() {
   local only="$1" against="$2" set repo slug base role dir heads a res rc=0 lsr
-  CROWS="" CF_OLD_GIT=""
+  CROWS="" CF_OLD_GIT="" CF_GIT_ERR=""
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  merge_tree_ok || CF_OLD_GIT=$(git_version)
+  merge_tree_ok
+  case $? in 0) ;; 1) CF_OLD_GIT=${GIT_V:-unknown} ;; *) CF_GIT_ERR="git version failed: $(awk 'NF{print; exit}' "$ERRF")" ;; esac
   # row <repo> <against> <result> <files…> — <files…> is classify's three columns, or an error's reason.
   row() { case "$4" in *"	"*) CROWS="$CROWS$1	$2	$3	$4
 " ;; *) CROWS="$CROWS$1	$2	$3	$4	-	-
@@ -729,6 +735,7 @@ conflict_rows() {
     if [ -n "$CF_OLD_GIT" ]; then
       row "$repo" "origin/$base" error "git ${CF_OLD_GIT:-unknown} has no merge-tree --write-tree (needs 2.38 or later)"; rc=4; continue
     fi
+    if [ -n "$CF_GIT_ERR" ]; then row "$repo" "origin/$base" error "$CF_GIT_ERR"; rc=4; continue; fi
     if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
       row "$repo" "origin/$base" error "not checked out here, so it can't be read"; rc=4; continue
     fi
@@ -784,18 +791,28 @@ RESOLUTIONS_HEADER=$(printf 'repo\tcommit\tby\tfiles')
 # set, newest first (JSW-33): a merge whose parents, merged again, conflict — the resolve mode's
 # (its Conflict-Resolved: trailer, by=agent) or one made by hand (by=hand). files: what it resolved.
 # The reviewer's resolution review keys on them; `git show --remerge-diff <commit>` shows each.
+# Every git read's exit status is checked: one that fails is an error row (exit 4), never a shorter clean list (JSW-105).
 v_resolutions() {
-  local set repo slug base role dir lsr m p1 p res by rc=0 parents
+  local set repo slug base role dir lsr m p1 p res by rc=0 parents merges body top
   need_branch
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   printf '%s\n' "$RESOLUTIONS_HEADER"
-  if ! merge_tree_ok; then
-    printf '.\t-\terror\tgit %s has no merge-tree --write-tree (needs 2.38 or later)\n' "$(git_version)"; exit 4
-  fi
+  merge_tree_ok
+  case $? in
+    0) ;;
+    1) printf '.\t-\terror\tgit %s has no merge-tree --write-tree (needs 2.38 or later)\n' "$GIT_V"; exit 4 ;;
+    *) printf '.\t-\terror\tgit version failed: %s\n' "$(awk 'NF{print; exit}' "$ERRF")"; exit 4 ;;
+  esac
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
     dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
-    [ "$repo" = . ] || [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$dir" ] || continue  # pinned
+    if [ "$repo" != . ]; then   # a member not checked out here is pinned: it takes no part in this worktree
+      [ -e "$dir/.git" ] || continue
+      if ! top=$(git -C "$dir" rev-parse --show-toplevel 2>"$ERRF"); then
+        printf '%s\t-\terror\tgit can'"'"'t read its checkout: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
+      fi
+      [ "$top" = "$dir" ] || continue
+    fi
     if ! lsr=$($TMOUT_CMD git -C "$dir" ls-remote --heads origin 2>"$ERRF"); then
       printf '%s\t-\terror\tcannot read the branches of origin: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
     fi
@@ -807,14 +824,23 @@ v_resolutions() {
          "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
       printf '%s\t-\terror\tfetch failed: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
     fi
-    for m in $(git -C "$dir" rev-list --merges "refs/remotes/origin/$OPT_BRANCH" "^refs/remotes/origin/$base"); do
-      parents=$(git -C "$dir" rev-list --parents -n 1 "$m" | cut -d' ' -f2-)
-      p1=${parents%% *}
+    # The merges to look at: a rev-list that fails lists none, which must never read as "no resolution" (JSW-105).
+    if ! merges=$(git -C "$dir" rev-list --merges "refs/remotes/origin/$OPT_BRANCH" "^refs/remotes/origin/$base" 2>"$ERRF"); then
+      printf '%s\t-\terror\tgit rev-list failed: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
+    fi
+    for m in $merges; do
+      if ! parents=$(git -C "$dir" rev-list --parents -n 1 "$m" 2>"$ERRF") || [ -z "$parents" ]; then
+        printf '%s\t%s\terror\tgit rev-list can'"'"'t read its parents: %s\n' "$repo" "$m" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
+      fi
+      parents=${parents#* }; p1=${parents%% *}
       for p in ${parents#* }; do
         res=$(classify "$dir" "$p1" "$p" other)
         case "${res%%	*}" in
           conflict|gitlink)
-            if git -C "$dir" log -1 --format=%B "$m" | grep -q '^Conflict-Resolved:'; then by=agent; else by=hand; fi
+            if ! body=$(git -C "$dir" log -1 --format=%B "$m" 2>"$ERRF"); then   # never by=hand for a body not read
+              printf '%s\t%s\terror\tgit log can'"'"'t read its message: %s\n' "$repo" "$m" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; break
+            fi
+            if printf '%s\n' "$body" | grep -q '^Conflict-Resolved:'; then by=agent; else by=hand; fi
             printf '%s\t%s\t%s\t%s\n' "$repo" "$m" "$by" "$(printf '%s' "$res" | cut -f2)"
             break ;;
           error) printf '%s\t%s\terror\t%s\n' "$repo" "$m" "$(printf '%s' "$res" | cut -f2)"; rc=4; break ;;
@@ -834,14 +860,18 @@ since_out() {   # since_out <verdict> <reason> [exit] — the since verb's answe
   [ -z "$SROWS" ] || printf '%s' "$SROWS"
   exit "${3:-0}"
 }
+# since_err <what> — verdict=error (exit 4): a git read failed, its first stderr line (ERRF) said (JSW-105).
+since_err() { since_out error "$1: $(awk 'NF{print; exit}' "$ERRF")" 4; }
 
 # v_since — does an approval at --commit still cover origin/--branch in --repo (JSW-33)? Every commit
 # on the branch since --commit that its base lacks, by kind: a resolution (a merge whose parents,
 # merged again, conflict — a resolutions row), a base-merge (only origin/<base> commits merged in, and
 # its tree is the clean merge's: nothing to review), or anything else, a merge or a commit, which no
 # review read. A branch that doesn't contain --commit (a rebase, a force push) is a full re-review too.
+# Every git read's exit status is checked: one that fails is verdict=error, never approved (JSW-105). A yes/no read
+# (merge-base --is-ancestor) is "no" only on git's own 1; any other exit is unknown.
 v_since() {
-  local set line slug base role dir head c parents p1 p k res others=0 resol=0 n
+  local set line slug base role dir head c parents p1 p k res others=0 resol=0 n rc list mt tree why
   SROWS=""
   need_branch
   [ -n "$OPT_REPO" ] || die_usage "since needs --repo <path> (. for the root)"
@@ -853,16 +883,37 @@ v_since() {
 $line
 EOF
   dir="$ROOT"; [ "$OPT_REPO" = . ] || dir="$ROOT/$OPT_REPO"
-  merge_tree_ok || since_out error "git $(git_version) has no merge-tree --write-tree (needs 2.38 or later)" 4
+  merge_tree_ok
+  case $? in
+    0) ;;
+    1) since_out error "git $GIT_V has no merge-tree --write-tree (needs 2.38 or later)" 4 ;;
+    *) since_err "git version failed" ;;
+  esac
   if ! $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" \
        "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
     since_out error "fetch failed: $(awk 'NF{print; exit}' "$ERRF")" 4
   fi
-  head=$(git -C "$dir" rev-parse "refs/remotes/origin/$OPT_BRANCH")
-  git -C "$dir" merge-base --is-ancestor "$OPT_COMMIT" "$head" 2>/dev/null \
-    || since_out full "origin/$OPT_BRANCH doesn't contain the approved $OPT_COMMIT (a rebase or a force push)"
-  for c in $(git -C "$dir" rev-list --reverse "$head" "^$OPT_COMMIT" "^refs/remotes/origin/$base"); do
-    parents=$(git -C "$dir" rev-list --parents -n 1 "$c" | cut -d' ' -f2-)
+  head=$(git -C "$dir" rev-parse --verify -q "refs/remotes/origin/$OPT_BRANCH^{commit}" 2>"$ERRF") && [ -n "$head" ] \
+    || since_err "git rev-parse can't read origin/$OPT_BRANCH"
+  git -C "$dir" merge-base --is-ancestor "$OPT_COMMIT" "$head" 2>"$ERRF"; rc=$?
+  case "$rc" in
+    0) ;;
+    1) since_out full "origin/$OPT_BRANCH doesn't contain the approved $OPT_COMMIT (a rebase or a force push)" ;;
+    *) # git's failure, or a commit this clone hasn't (a force push that dropped it, before this clone fetched it)
+       why=$(awk 'NF{print; exit}' "$ERRF")
+       git -C "$dir" rev-parse -q --verify "$OPT_COMMIT^{commit}" >/dev/null 2>"$ERRF"; rc=$?
+       case "$rc" in
+         1) since_out full "origin/$OPT_BRANCH doesn't contain the approved $OPT_COMMIT (a rebase or a force push)" ;;
+         0) since_out error "git merge-base can't tell whether origin/$OPT_BRANCH contains $OPT_COMMIT: $why" 4 ;;
+         *) since_err "git rev-parse can't tell whether $OPT_COMMIT is here" ;;
+       esac ;;
+  esac
+  list=$(git -C "$dir" rev-list --reverse "$head" "^$OPT_COMMIT" "^refs/remotes/origin/$base" 2>"$ERRF") \
+    || since_err "git rev-list failed"
+  for c in $list; do
+    parents=$(git -C "$dir" rev-list --parents -n 1 "$c" 2>"$ERRF") && [ -n "$parents" ] \
+      || since_err "$c: git rev-list can't read its parents"
+    parents=$(printf '%s\n' "$parents" | cut -d' ' -f2-)
     if [ "$parents" = "${parents#* }" ]; then SROWS="$SROWS$c	commit
 "; others=$((others + 1)); continue; fi
     p1=${parents%% *}; k=""
@@ -877,11 +928,17 @@ EOF
       k=base-merge; n=0
       for p in ${parents#* }; do
         n=$((n + 1))
-        git -C "$dir" merge-base --is-ancestor "$p" "refs/remotes/origin/$base" 2>/dev/null || k=merge
+        git -C "$dir" merge-base --is-ancestor "$p" "refs/remotes/origin/$base" 2>"$ERRF"; rc=$?
+        case "$rc" in 0) ;; 1) k=merge ;; *) since_err "$c: git merge-base can't tell whether ${p:0:12} is on origin/$base" ;; esac
       done
       [ "$n" -eq 1 ] || k=merge   # an octopus
-      if [ "$k" = base-merge ] && [ "$(git -C "$dir" merge-tree --write-tree "$p1" "${parents#* }" 2>/dev/null | head -1)" \
-                                    != "$(git -C "$dir" rev-parse "$c^{tree}")" ]; then k=merge; fi
+      if [ "$k" = base-merge ]; then   # its tree is the clean merge's (merge-tree: 0 clean, 1 conflicts; else a failure)
+        mt=$(git -C "$dir" merge-tree --write-tree "$p1" "${parents#* }" 2>"$ERRF"); rc=$?
+        [ "$rc" -le 1 ] || since_err "$c: git merge-tree failed"
+        tree=$(git -C "$dir" rev-parse --verify -q "$c^{tree}" 2>"$ERRF") && [ -n "$tree" ] \
+          || since_err "$c: git rev-parse can't read its tree"
+        [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$mt" | head -1)" = "$tree" ] || k=merge
+      fi
     fi
     SROWS="$SROWS$c	$k
 "
@@ -985,9 +1042,13 @@ EOF
   esac
   local key; key=$(mc_branch_key "$OPT_BRANCH")
   if [ "$root" = open ] && [ "$GP" != none ]; then
-    if [ "$(classify "$ROOT" "refs/remotes/origin/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" base | cut -f1)" = gitlink ]; then
-      gate_out land "every member PR is merged ($merged_m); another landing moved a pointer the root PR #$root_n moves too — the lander re-lands it: repos.sh land $key" "$root" "$members"
-    fi
+    local res; res=$(classify "$ROOT" "refs/remotes/origin/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" base)
+    case "${res%%	*}" in
+      gitlink) gate_out land "every member PR is merged ($merged_m); another landing moved a pointer the root PR #$root_n moves too — the lander re-lands it: repos.sh land $key" "$root" "$members" ;;
+      error)   # never review-landing on a read that failed (JSW-105)
+        GATE_EXTRA="unknown=conflicts"
+        gate_out stop "conflicts unknown for .: $(printf '%s' "$res" | cut -f2) — unknown is not none" "$root" "$members" ;;
+    esac
     gate_go review-landing "every member PR is merged ($merged_m) and its pointer is on the root PR #$root_n's branch — merge it last" "$root" "$members" .
   fi
   if [ "$GP" = landed ]; then gate_out merged "every member PR is merged ($merged_m) and its pointer landed on $ROOT_BASE" "$root" "$members"; fi
@@ -997,23 +1058,48 @@ EOF
 # gate_pointers <set> <prs> — GP: where the merged member PRs' merge commits are recorded: `landed` (the pointer on
 # origin/<base> contains each), `staged` (the pointer on origin/<branch> does: the landing PR's head), `none`, or
 # `unknown <why>`. One `gh pr view` per merged member (its merge commit), and the root's refs as fetched.
+# Every git read's exit status is checked: one that fails is unknown, never "not there" (JSW-105). Whether a pointer
+# contains a merge commit is land_shape_contains' answer (machine/land.sh): a commit still missing after a fetch that
+# worked is not there; a fetch or a read that failed is unknown.
 GP=""
 gate_pointers() {
-  local repo slug base role eff mc p landed=1 staged=1
-  git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>/dev/null
-  git -C "$ROOT" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" 2>/dev/null
+  local repo slug base role eff mc p landed=1 staged=1 rc ref which lsr has="" b
+  # The root's base and branch as origin has them now: a ref origin hasn't records no pointer (never a stale one).
+  lsr=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") \
+    || { GP="unknown can't read the root's branches on origin: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+  for b in "$ROOT_BASE" "$OPT_BRANCH"; do
+    printf '%s\n' "$lsr" | awk -F'\t' -v r="refs/heads/$b" '$2 == r { f = 1 } END { exit !f }' || continue
+    has="$has $b "
+    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>"$ERRF" \
+      || { GP="unknown the root's fetch of $b failed: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+  done
   while IFS=$'\t' read -r repo slug base role; do
     [ "$role" = member ] || continue
     eff=$(effective "$(printf '%s\n' "$2" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
     case "$eff" in MERGED*) ;; *) continue ;; esac
+    [ "$slug" != - ] || { GP="unknown $repo: its origin's GitHub repo can't be read, so its PR's merge commit can't be"; return; }
     mc=$($TMOUT_CMD bash "$GH_SH" pr view "${eff#MERGED }" -R "$slug" --json mergeCommit --jq .mergeCommit.oid 2>"$ERRF") \
       || { GP="unknown $slug#${eff#MERGED }: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-    [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] || { GP="unknown $repo isn't checked out here"; return; }
-    git -C "$ROOT/$repo" cat-file -e "$mc^{commit}" 2>/dev/null || git -C "$ROOT/$repo" fetch -q origin 2>/dev/null
-    p=$(git -C "$ROOT" ls-tree "refs/remotes/origin/$ROOT_BASE" -- "$repo" 2>/dev/null | awk '$1 == "160000" { print $3 }')
-    { [ -n "$p" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$mc" "$p" 2>/dev/null; } || landed=""
-    p=$(git -C "$ROOT" ls-tree "refs/remotes/origin/$OPT_BRANCH" -- "$repo" 2>/dev/null | awk '$1 == "160000" { print $3 }')
-    { [ -n "$p" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$mc" "$p" 2>/dev/null; } || staged=""
+    [ -n "$mc" ] && [ "$mc" != null ] || { GP="unknown $slug#${eff#MERGED }: GitHub gave no merge commit"; return; }
+    [ -e "$ROOT/$repo/.git" ] || { GP="unknown $repo isn't checked out here"; return; }
+    p=$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>"$ERRF") \
+      || { GP="unknown $repo: git can't read its checkout: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+    [ "$p" = "$ROOT/$repo" ] || { GP="unknown $repo isn't checked out here"; return; }
+    for which in base branch; do
+      b=$ROOT_BASE; [ "$which" = base ] || b=$OPT_BRANCH
+      ref="refs/remotes/origin/$b"; p=""
+      case "$has" in
+        *" $b "*) p=$(git -C "$ROOT" ls-tree "$ref" -- "$repo" 2>"$ERRF") \
+                    || { GP="unknown git ls-tree can't read $repo's pointer on origin/$b: $(awk 'NF{print; exit}' "$ERRF")"; return; }
+                  p=$(printf '%s\n' "$p" | awk '$1 == "160000" { print $3 }') ;;
+      esac
+      rc=1   # no pointer: nothing there. Else the lander's proof (machine/land.sh): fetched once when a commit is missing
+      if [ -n "$p" ]; then
+        land_shape_contains "$repo" "$mc" "$p"; rc=$?
+        [ "$rc" -le 1 ] || { GP="unknown $LS_ERR"; return; }
+      fi
+      [ "$rc" -eq 0 ] || { if [ "$which" = base ]; then landed=""; else staged=""; fi; }
+    done
   done <<EOF
 $1
 EOF
@@ -1232,58 +1318,91 @@ EOF
 # one when no other worktree shares <dir>'s git dir (a member checked out only
 # here), else just the one checked out (the root's branches live on in the main
 # checkout, so an unrelated branch's commits are no reason to keep this one).
+# 1 when a git read fails, its reason in ERRF: no list, never "no branches" (JSW-105).
 own_branches() {
-  if [ "$(git -C "$1" worktree list --porcelain 2>/dev/null | grep -c '^worktree ')" -gt 1 ]; then
-    git -C "$1" branch --show-current
+  local out what
+  what="git worktree list"; out=$(git -C "$1" worktree list --porcelain 2>"$ERRF") || { ob_fail "$what"; return 1; }
+  if [ "$(printf '%s\n' "$out" | grep -c '^worktree ')" -gt 1 ]; then
+    what="git branch"; out=$(git -C "$1" branch --show-current 2>"$ERRF") || { ob_fail "$what"; return 1; }
   else
-    git -C "$1" for-each-ref --format='%(refname:short)' refs/heads
+    what="git for-each-ref"; out=$(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads 2>"$ERRF") || { ob_fail "$what"; return 1; }
   fi
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
+ob_fail() { local r; r=$(awk 'NF{print; exit}' "$ERRF"); printf '%s failed: %s\n' "$1" "$r" > "$ERRF"; }
 
-# unpushed_ok <dir> <slug> — print nothing when every commit on no remote is
-# covered by a merged PR's head, else the reason; exit 2 when it can't tell.
+# unpushed_ok <dir> <slug> — exit 0 when every commit on no remote is covered by a merged PR's head (printing the ok
+# row's detail), 1 when one isn't (printing the reason), 2 when it can't tell (the reason): a git read that fails is
+# can't tell, never "nothing unpushed" (JSW-105).
 unpushed_ok() {
-  local dir="$1" slug="$2" b tip heads h covered
-  git -C "$dir" rev-parse -q --verify HEAD >/dev/null || return 0
-  if [ -z "$(git -C "$dir" branch --show-current)" ] && [ -n "$(git -C "$dir" log HEAD --not --remotes --branches --format=%h -1 2>/dev/null)" ]; then
-    echo "a detached HEAD holds commits on no branch and no remote"; return 1
+  local dir="$1" slug="$2" b bs tip heads h covered cur out rc any=""
+  git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>"$ERRF"; rc=$?
+  case "$rc" in
+    0) ;;
+    1) echo "clean, everything pushed"; return 0 ;;   # no commit yet
+    *) echo "git rev-parse can't read HEAD: $(awk 'NF{print; exit}' "$ERRF")"; return 2 ;;
+  esac
+  cur=$(git -C "$dir" branch --show-current 2>"$ERRF") || { echo "git branch failed: $(awk 'NF{print; exit}' "$ERRF")"; return 2; }
+  if [ -z "$cur" ]; then
+    out=$(git -C "$dir" log HEAD --not --remotes --branches --format=%h -1 2>"$ERRF") \
+      || { echo "git log failed: $(awk 'NF{print; exit}' "$ERRF")"; return 2; }
+    [ -z "$out" ] || { echo "a detached HEAD holds commits on no branch and no remote"; return 1; }
   fi
-  for b in $(own_branches "$dir"); do
-    [ -n "$(git -C "$dir" log "$b" --not --remotes --format=%h -1 2>/dev/null)" ] || continue
+  bs=$(own_branches "$dir") || { awk 'NF{print; exit}' "$ERRF"; return 2; }
+  for b in $bs; do
+    out=$(git -C "$dir" log "$b" --not --remotes --format=%h 2>"$ERRF") \
+      || { echo "git log failed: $(awk 'NF{print; exit}' "$ERRF")"; return 2; }
+    [ -n "$out" ] || continue
     [ "$slug" != - ] || { echo "$b has commits on no remote, and origin isn't GitHub, so merged PRs can't be checked"; return 2; }
-    tip=$(git -C "$dir" rev-parse "$b")
+    tip=$(git -C "$dir" rev-parse -q --verify "$b^{commit}" 2>"$ERRF") && [ -n "$tip" ] \
+      || { echo "git rev-parse can't read $b: $(awk 'NF{print; exit}' "$ERRF")"; return 2; }
     heads=$($TMOUT_CMD bash "$GH_SH" pr list -R "$slug" --head "$b" --state merged --json headRefOid --jq '.[].headRefOid' 2>"$ERRF") \
       || { echo "$b: merged PRs unknown: $(awk 'NF{print; exit}' "$ERRF")"; return 2; }
     covered=""
     for h in $heads; do
-      if [ "$h" = "$tip" ] || git -C "$dir" merge-base --is-ancestor "$tip" "$h" 2>/dev/null; then covered=1; break; fi
+      [ "$h" = "$tip" ] && { covered=1; break; }
+      git -C "$dir" merge-base --is-ancestor "$tip" "$h" 2>"$ERRF"; rc=$?
+      case "$rc" in
+        0) covered=1; break ;;
+        1) ;;
+        *) # a head this clone hasn't (its branch deleted, never fetched) covers nothing provable; else git failed
+           git -C "$dir" rev-parse -q --verify "$h^{commit}" >/dev/null 2>/dev/null; [ $? -eq 1 ] \
+             || { echo "$b: git merge-base can't tell whether ${h:0:12} contains it"; return 2; } ;;
+      esac
     done
-    [ -n "$covered" ] || { echo "$b has commits on no remote ($(git -C "$dir" log "$b" --not --remotes --format=%h | wc -l | tr -d ' ')), and no merged PR covers them"; return 1; }
+    [ -n "$covered" ] || { echo "$b has commits on no remote ($(printf '%s\n' "$out" | wc -l | tr -d ' ')), and no merged PR covers them"; return 1; }
+    any=1
   done
+  if [ -n "$any" ]; then echo "commits on no remote are the head of a merged PR"; else echo "clean, everything pushed"; fi
   return 0
 }
 
 v_remove_check() {
-  local set repo slug base role dir st why rc res safe=yes
+  local set repo slug base role dir st why rc res safe=yes top flags
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   printf 'repo\tresult\tdetail\n'
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
     dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
-    if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
-      printf '%s\tok\tnot checked out here\n' "$repo"; continue
+    if [ "$repo" != . ]; then   # a member not checked out here holds no work here; a read that fails is unknown
+      [ -e "$dir/.git" ] || { printf '%s\tok\tnot checked out here\n' "$repo"; continue; }
+      if ! top=$(git -C "$dir" rev-parse --show-toplevel 2>"$ERRF"); then
+        printf '%s\tunknown\tgit can'"'"'t read its checkout: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; safe=no; continue
+      fi
+      [ "$top" = "$dir" ] || { printf '%s\tok\tnot checked out here\n' "$repo"; continue; }
     fi
     # The root's gitlink drift isn't work: moving gitlinks is landing's job.
-    if [ "$repo" = . ]; then st=$(git -C "$dir" status --porcelain --ignore-submodules=all); else st=$(git -C "$dir" status --porcelain); fi
+    flags=""; [ "$repo" = . ] && flags="--ignore-submodules=all"
+    # shellcheck disable=SC2086  # $flags: one flag or none
+    if ! st=$(git -C "$dir" status --porcelain $flags 2>"$ERRF"); then
+      printf '%s\tunknown\tgit status failed: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; safe=no; continue
+    fi
     if [ -n "$st" ]; then
       printf '%s\tdirty\t%s uncommitted or untracked path(s)\n' "$repo" "$(printf '%s\n' "$st" | wc -l | tr -d ' ')"; safe=no; continue
     fi
     why=$(unpushed_ok "$dir" "$slug"); rc=$?
     case "$rc" in
-      0) res=ok; why="clean, everything pushed"
-         for b in $(own_branches "$dir"); do
-           [ -z "$(git -C "$dir" log "$b" --not --remotes --format=%h -1 2>/dev/null)" ] || { why="commits on no remote are the head of a merged PR"; break; }
-         done ;;
+      0) res=ok ;;
       1) res=unpushed; safe=no ;;
       *) res=unknown; safe=no ;;
     esac
@@ -1376,7 +1495,9 @@ EOF
 # (some PR, none merged in the root), merged (the root's), unknown.
 story_prs() {
   local set repo slug base role eff seen="" rbase
-  rbase=$(git -C "$ROOT" config "branch.$1.parentbranch" 2>/dev/null || true); rbase=${rbase:-$BASE_BRANCH}
+  rbase=$(git -C "$ROOT" config "branch.$1.parentbranch" 2>"$ERRF")   # git's 1: unset, the default base; else unknown (JSW-105)
+  case $? in 0|1) ;; *) printf 'unknown	git can'"'"'t read branch.%s.parentbranch: %s\n' "$1" "$(awk 'NF{print; exit}' "$ERRF")"; return ;; esac
+  rbase=${rbase:-$BASE_BRANCH}
   set=$(repo_set) || return 1
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue

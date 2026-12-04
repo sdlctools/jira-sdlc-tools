@@ -89,6 +89,22 @@ jobs:
       - name: check-contracts.sh (with check-repos.sh, check-credentials.sh and check-machine.sh)
         run: bash scripts/check-contracts.sh
 
+  repos-sweep:
+    # repos.sh's verdict sweep (JSW-105): each git call since, resolutions, gate,
+    # remove-check and plan make fails in turn, and the answer must be unknown,
+    # never approved, safe=yes or another phase. About 900 runs of repos.sh, so
+    # not in the contracts job: check-repos.sh --sweep took 9 min locally, the
+    # default run 2 min 8 s (as before the sweep), each alone.
+    name: repos.sh verdict sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # check-repos.sh compares statuscheck with the base commit's
+      - name: check-repos.sh --sweep
+        run: bash scripts/check-repos.sh --sweep
+
   machine-sweep:
     # The story machine's failure sweep (JSW-89, the JSW-104 rule): every git,
     # GitHub and Jira call of a command fails in turn, and the command must

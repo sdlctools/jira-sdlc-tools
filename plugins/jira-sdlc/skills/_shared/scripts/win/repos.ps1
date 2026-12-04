@@ -333,12 +333,18 @@ function Get-GitVersion {
     if ($f.Count -ge 3) { return $f[2] } else { return '' }
 }
 
-function Test-MergeTreeOk {   # git has merge-tree --write-tree (2.38)
-    $v = Get-GitVersion
-    if ($v -notmatch '^(\d+)\.(\d+)') { return $false }
+$GitV = ''
+function Get-MergeTreeState {   # ok (git has merge-tree --write-tree, 2.38); old ($GitV its version); error: `git version`
+    $v = @(& git version 2> $ErrFile)   # failed ($ErrFile), unknown, never an old git (see repos.sh's merge_tree_ok, JSW-105)
+    if ($LASTEXITCODE -ne 0) { $script:GitV = ''; return 'error' }
+    $f = ([string]($v | Select-Object -First 1)).Trim() -split '\s+'
+    $script:GitV = if ($f.Count -ge 3) { $f[2] } else { '' }
+    if ($script:GitV -notmatch '^(\d+)\.(\d+)') { return 'old' }
     $maj = [int]$Matches[1]; $min = [int]$Matches[2]
-    return ($maj -gt 2 -or ($maj -eq 2 -and $min -ge 38))
+    if ($maj -gt 2 -or ($maj -eq 2 -and $min -ge 38)) { return 'ok' } else { return 'old' }
 }
+
+function Get-Short { param([string]$S) if ($S.Length -gt 12) { return $S.Substring(0, 12) } else { return $S } }
 
 function Get-GitlinksMoved {   # @{path = sha} per member pointer <To> changed since <From>, whatever the ignore options say (JSW-104)
     param([string]$Dir, [string]$From, [string]$To)   # throws when git diff fails: its empty output is no answer
@@ -472,12 +478,15 @@ function Get-ClassifyRead {   # Get-Classify past merge-tree: the pointers, the 
 function Get-ConflictRows {   # @{Rows; Rc; OldGit} — the conflicts table's rows (no header)
     param($Set, [string[]]$Only, [string[]]$AgainstList)   # $Set from the caller: v_gate's $root shadows $Root
     $rows = @(); $rc = 0
-    $oldGit = if (Test-MergeTreeOk) { '' } else { $g = Get-GitVersion; if ($g) { $g } else { 'unknown' } }
+    $mt = Get-MergeTreeState
+    $oldGit = if ($mt -eq 'old') { if ($script:GitV) { $script:GitV } else { 'unknown' } } else { '' }
+    $gitErr = if ($mt -eq 'error') { "git version failed: $(Get-FirstLine $ErrFile)" } else { '' }
     foreach ($r in @($Set)) {
         if ($Only.Count -gt 0 -and $Only -notcontains $r.Repo) { continue }
         $dir = if ($r.Repo -eq '.') { $script:Root } else { "$($script:Root)/$($r.Repo)" }
         $ob = "origin/$($r.Base)"
         if ($oldGit) { $rows += "$($r.Repo)`t$ob`terror`tgit $oldGit has no merge-tree --write-tree (needs 2.38 or later)`t-`t-"; $rc = 4; continue }
+        if ($gitErr) { $rows += "$($r.Repo)`t$ob`terror`t$gitErr`t-`t-"; $rc = 4; continue }
         if ($r.Repo -ne '.') {   # a member only, as the bash twin (the root's answer was read by nothing)
             $top = (& git -C $dir rev-parse --show-toplevel 2>$null)
             if (-not ($top -and ([string]$top).Trim() -eq $dir)) { $rows += "$($r.Repo)`t$ob`terror`tnot checked out here, so it can't be read`t-`t-"; $rc = 4; continue }
@@ -521,17 +530,19 @@ function v_conflicts {
 }
 
 function v_resolutions {   # the conflict-resolving merges on origin/--branch its base lacks (see repos.sh's v_resolutions)
-    Use-Branch; Assert-ValidSet
+    Use-Branch; Assert-ValidSet   # every git read checked: one that fails is an error row (exit 4), never a shorter list (JSW-105)
     $set = @(Get-RepoSet); $rows = @(); $rc = 0
     Write-Output $ResolutionsHeader
-    if (-not (Test-MergeTreeOk)) {
-        Write-Output ".`t-`terror`tgit $(Get-GitVersion) has no merge-tree --write-tree (needs 2.38 or later)"; Exit-With 4
-    }
+    $mt = Get-MergeTreeState
+    if ($mt -eq 'old') { Write-Output ".`t-`terror`tgit $($script:GitV) has no merge-tree --write-tree (needs 2.38 or later)"; Exit-With 4 }
+    if ($mt -eq 'error') { Write-Output ".`t-`terror`tgit version failed: $(Get-FirstLine $ErrFile)"; Exit-With 4 }
     foreach ($r in $set) {
         $dir = if ($r.Repo -eq '.') { $script:Root } else { "$($script:Root)/$($r.Repo)" }
-        if ($r.Repo -ne '.') {
-            $top = (& git -C $dir rev-parse --show-toplevel 2>$null)
-            if (-not ($top -and ([string]$top).Trim() -eq $dir)) { continue }   # pinned
+        if ($r.Repo -ne '.') {   # a member not checked out here is pinned: it takes no part in this worktree
+            if (-not (Test-Path -LiteralPath "$dir/.git")) { continue }
+            $top = @(& git -C $dir rev-parse --show-toplevel 2> $ErrFile)
+            if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t-`terror`tgit can't read its checkout: $(Get-FirstLine $ErrFile)"; $rc = 4; continue }
+            if (([string]($top | Select-Object -First 1)).Trim() -ne $dir) { continue }
         }
         $lsr = @(& git -C $dir ls-remote --heads origin 2> $ErrFile)
         if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t-`terror`tcannot read the branches of origin: $(Get-FirstLine $ErrFile)"; $rc = 4; continue }
@@ -541,14 +552,21 @@ function v_resolutions {   # the conflict-resolving merges on origin/--branch it
         & git -C $dir fetch -q origin "+refs/heads/$($script:OptBranch):refs/remotes/origin/$($script:OptBranch)" `
             "+refs/heads/$($r.Base):refs/remotes/origin/$($r.Base)" 2> $ErrFile
         if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t-`terror`tfetch failed: $(Get-FirstLine $ErrFile)"; $rc = 4; continue }
-        foreach ($m in @(& git -C $dir rev-list --merges "refs/remotes/origin/$($script:OptBranch)" "^refs/remotes/origin/$($r.Base)" 2>$null)) {
+        $merges = @(& git -C $dir rev-list --merges "refs/remotes/origin/$($script:OptBranch)" "^refs/remotes/origin/$($r.Base)" 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t-`terror`tgit rev-list failed: $(Get-FirstLine $ErrFile)"; $rc = 4; continue }
+        foreach ($m in $merges) {
             $m = ([string]$m).Trim(); if (-not $m) { continue }
-            $parents = @(([string](& git -C $dir rev-list --parents -n 1 $m)).Trim() -split ' ' | Select-Object -Skip 1)
+            $pl = @(& git -C $dir rev-list --parents -n 1 $m 2> $ErrFile)
+            if ($LASTEXITCODE -ne 0 -or -not ([string]($pl | Select-Object -First 1)).Trim()) {
+                $rows += "$($r.Repo)`t$m`terror`tgit rev-list can't read its parents: $(Get-FirstLine $ErrFile)"; $rc = 4; continue
+            }
+            $parents = @(([string]($pl | Select-Object -First 1)).Trim() -split ' ' | Select-Object -Skip 1)
             foreach ($p in @($parents | Select-Object -Skip 1)) {
                 $res = Get-Classify $dir $parents[0] $p 'other'
                 $f = $res -split "`t"
                 if ($f[0] -eq 'conflict' -or $f[0] -eq 'gitlink') {
-                    $body = @(& git -C $dir log -1 --format=%B $m)
+                    $body = @(& git -C $dir log -1 --format=%B $m 2> $ErrFile)   # never by=hand for a body not read
+                    if ($LASTEXITCODE -ne 0) { $rows += "$($r.Repo)`t$m`terror`tgit log can't read its message: $(Get-FirstLine $ErrFile)"; $rc = 4; break }
                     $by = if (@($body | Where-Object { ([string]$_) -match '^Conflict-Resolved:' }).Count -gt 0) { 'agent' } else { 'hand' }
                     $rows += "$($r.Repo)`t$m`t$by`t$($f[1])"; break
                 }
@@ -560,21 +578,37 @@ function v_resolutions {   # the conflict-resolving merges on origin/--branch it
     Exit-With $rc
 }
 
-function Get-Since {   # @{Verdict; Reason; Rows; Rc} for v_since (see repos.sh's v_since)
-    param([string]$Dir, [string]$Base)
+function Get-Since {   # @{Verdict; Reason; Rows; Rc} for v_since (see repos.sh's v_since): every git read checked, one
+    param([string]$Dir, [string]$Base)   # that fails is verdict=error, never approved (JSW-105)
     $rows = @()
     $out = { param($v, $r, $c) @{ Verdict = $v; Reason = $r; Rows = $rows; Rc = $c } }
-    if (-not (Test-MergeTreeOk)) { return (& $out 'error' "git $(Get-GitVersion) has no merge-tree --write-tree (needs 2.38 or later)" 4) }
+    $err = { param($what) @{ Verdict = 'error'; Reason = "${what}: $(Get-FirstLine $ErrFile)"; Rows = $rows; Rc = 4 } }
+    $mt = Get-MergeTreeState
+    if ($mt -eq 'old') { return (& $out 'error' "git $($script:GitV) has no merge-tree --write-tree (needs 2.38 or later)" 4) }
+    if ($mt -eq 'error') { return (& $err 'git version failed') }
     & git -C $Dir fetch -q origin "+refs/heads/$($script:OptBranch):refs/remotes/origin/$($script:OptBranch)" `
         "+refs/heads/$($Base):refs/remotes/origin/$($Base)" 2> $ErrFile
     if ($LASTEXITCODE -ne 0) { return (& $out 'error' "fetch failed: $(Get-FirstLine $ErrFile)" 4) }
-    $head = ([string](& git -C $Dir rev-parse "refs/remotes/origin/$($script:OptBranch)")).Trim()
-    & git -C $Dir merge-base --is-ancestor $script:OptCommit $head 2>$null
-    if ($LASTEXITCODE -ne 0) { return (& $out 'full' "origin/$($script:OptBranch) doesn't contain the approved $($script:OptCommit) (a rebase or a force push)" 0) }
+    $head = ([string](@(& git -C $Dir rev-parse --verify -q "refs/remotes/origin/$($script:OptBranch)^{commit}" 2> $ErrFile) | Select-Object -First 1)).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $head) { return (& $err "git rev-parse can't read origin/$($script:OptBranch)") }
+    $full = "origin/$($script:OptBranch) doesn't contain the approved $($script:OptCommit) (a rebase or a force push)"
+    & git -C $Dir merge-base --is-ancestor $script:OptCommit $head 2> $ErrFile
+    if ($LASTEXITCODE -eq 1) { return (& $out 'full' $full 0) }
+    if ($LASTEXITCODE -ne 0) {   # git's failure, or a commit this clone hasn't (a force push that dropped it, before this clone fetched it)
+        $why = Get-FirstLine $ErrFile
+        & git -C $Dir rev-parse -q --verify "$($script:OptCommit)^{commit}" > $null 2> $ErrFile
+        if ($LASTEXITCODE -eq 1) { return (& $out 'full' $full 0) }
+        if ($LASTEXITCODE -eq 0) { return (& $out 'error' "git merge-base can't tell whether origin/$($script:OptBranch) contains $($script:OptCommit): $why" 4) }
+        return (& $err "git rev-parse can't tell whether $($script:OptCommit) is here")
+    }
     $others = 0; $resol = 0
-    foreach ($c in @(& git -C $Dir rev-list --reverse $head "^$($script:OptCommit)" "^refs/remotes/origin/$Base" 2>$null)) {
+    $list = @(& git -C $Dir rev-list --reverse $head "^$($script:OptCommit)" "^refs/remotes/origin/$Base" 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { return (& $err 'git rev-list failed') }
+    foreach ($c in $list) {
         $c = ([string]$c).Trim(); if (-not $c) { continue }
-        $parents = @(([string](& git -C $Dir rev-list --parents -n 1 $c)).Trim() -split ' ' | Select-Object -Skip 1)
+        $pl = ([string](@(& git -C $Dir rev-list --parents -n 1 $c 2> $ErrFile) | Select-Object -First 1)).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $pl) { return (& $err "${c}: git rev-list can't read its parents") }
+        $parents = @($pl -split ' ' | Select-Object -Skip 1)
         if ($parents.Count -lt 2) { $rows += "$c`tcommit"; $others++; continue }
         $k = ''
         foreach ($p in @($parents | Select-Object -Skip 1)) {
@@ -585,14 +619,17 @@ function Get-Since {   # @{Verdict; Reason; Rows; Rc} for v_since (see repos.sh'
         if (-not $k) {
             $k = 'base-merge'
             foreach ($p in @($parents | Select-Object -Skip 1)) {
-                & git -C $Dir merge-base --is-ancestor $p "refs/remotes/origin/$Base" 2>$null
-                if ($LASTEXITCODE -ne 0) { $k = 'merge' }
+                & git -C $Dir merge-base --is-ancestor $p "refs/remotes/origin/$Base" 2> $ErrFile
+                if ($LASTEXITCODE -eq 1) { $k = 'merge' }
+                elseif ($LASTEXITCODE -ne 0) { return (& $err "${c}: git merge-base can't tell whether $(Get-Short $p) is on origin/$Base") }
             }
             if ($parents.Count -ne 2) { $k = 'merge' }   # an octopus
-            if ($k -eq 'base-merge') {
-                $t = @(& git -C $Dir merge-tree --write-tree $parents[0] $parents[1] 2>$null)
-                $mine = ([string](& git -C $Dir rev-parse "$c^{tree}")).Trim()
-                if ($t.Count -eq 0 -or ([string]$t[0]).Trim() -ne $mine) { $k = 'merge' }
+            if ($k -eq 'base-merge') {   # its tree is the clean merge's (merge-tree: 0 clean, 1 conflicts; else a failure)
+                $t = @(& git -C $Dir merge-tree --write-tree $parents[0] $parents[1] 2> $ErrFile); $mrc = $LASTEXITCODE
+                if ($mrc -gt 1) { return (& $err "${c}: git merge-tree failed") }
+                $mine = ([string](@(& git -C $Dir rev-parse --verify -q "$c^{tree}" 2> $ErrFile) | Select-Object -First 1)).Trim()
+                if ($LASTEXITCODE -ne 0 -or -not $mine) { return (& $err "${c}: git rev-parse can't read its tree") }
+                if ($mrc -ne 0 -or $t.Count -eq 0 -or ([string]$t[0]).Trim() -ne $mine) { $k = 'merge' }
             }
         }
         $rows += "$c`t$k"
@@ -706,9 +743,12 @@ function v_gate {
     $tail = $script:OptBranch -replace '^[^/]*/', ''
     $key = if ($tail -match '^([A-Za-z][A-Za-z0-9]*-[0-9]+)') { $Matches[1] } else { '' }
     if ($root -eq 'open' -and $gp -ne 'none') {
-        $cl = Get-Classify $script:Root "refs/remotes/origin/$($script:OptBranch)" "refs/remotes/origin/$($script:RootBase)" 'base'
-        if ((([string]$cl) -split "`t")[0] -eq 'gitlink') {
+        $cl = ([string](Get-Classify $script:Root "refs/remotes/origin/$($script:OptBranch)" "refs/remotes/origin/$($script:RootBase)" 'base')) -split "`t"
+        if ($cl[0] -eq 'gitlink') {
             Write-Gate 'land' "every member PR is merged ($m); another landing moved a pointer the root PR #$rootN moves too — the lander re-lands it: repos.sh land $key" $root $members $t.Lines
+        }
+        if ($cl[0] -eq 'error') {   # never review-landing on a read that failed (JSW-105)
+            Write-Gate 'stop' "conflicts unknown for .: $($cl[1]) — unknown is not none" $root $members $t.Lines 'unknown=conflicts'
         }
         Write-GateGo 'review-landing' "every member PR is merged ($m) and its pointer is on the root PR #$rootN's branch — merge it last" $root $members $t.Lines @('.') $set
     }
@@ -717,30 +757,78 @@ function v_gate {
 }
 
 # landed | staged | none | unknown <why>: where the merged member PRs' merge commits are recorded (see repos.sh's gate_pointers).
+# Every git read checked: one that fails is unknown, never "not there" (JSW-105).
 function Get-GatePointers { param($Set, $Lines)
-    & git -C $script:Root fetch -q origin "+refs/heads/$($script:RootBase):refs/remotes/origin/$($script:RootBase)" 2>$null | Out-Null
-    & git -C $script:Root fetch -q origin "+refs/heads/$($script:OptBranch):refs/remotes/origin/$($script:OptBranch)" 2>$null | Out-Null
+    # The root's base and branch as origin has them now: a ref origin hasn't records no pointer (never a stale one).
+    $lsr = @(& git -C $script:Root ls-remote --heads origin 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { return "unknown can't read the root's branches on origin: $(Get-FirstLine $ErrFile)" }
+    $heads = @($lsr | ForEach-Object { $f = ([string]$_) -split "`t"; if ($f.Count -ge 2) { $f[1] } })
+    $has = @()
+    foreach ($b in @($script:RootBase, $script:OptBranch)) {
+        if ($heads -cnotcontains "refs/heads/$b") { continue }
+        $has += $b
+        & git -C $script:Root fetch -q origin "+refs/heads/${b}:refs/remotes/origin/$b" 2> $ErrFile | Out-Null
+        if ($LASTEXITCODE -ne 0) { return "unknown the root's fetch of $b failed: $(Get-FirstLine $ErrFile)" }
+    }
     $landed = $true; $staged = $true
     foreach ($r in @($Set | Where-Object { $_.Role -eq 'member' })) {
         $eff = Get-Effective (Get-RepoPrRows $Lines $r.Repo) $r.Base
         if (-not $eff.StartsWith('MERGED')) { continue }
         $n = $eff.Substring(7)
+        if ($r.Slug -eq '-') { return "unknown $($r.Repo): its origin's GitHub repo can't be read, so its PR's merge commit can't be" }
         $mc = (Invoke-JstGh pr view $n -R $r.Slug --json mergeCommit --jq .mergeCommit.oid 2> $ErrFile)
         if ($LASTEXITCODE -ne 0) { return "unknown $($r.Slug)#${n}: $(Get-FirstLine $ErrFile)" }
         $mc = ([string]$mc).Trim()
-        if (-not (Test-IsCheckedOut $r.Repo)) { return "unknown $($r.Repo) isn't checked out here" }
-        & git -C "$($script:Root)/$($r.Repo)" cat-file -e "$mc^{commit}" 2>$null
-        if ($LASTEXITCODE -ne 0) { & git -C "$($script:Root)/$($r.Repo)" fetch -q origin 2>$null | Out-Null }
+        if (-not $mc -or $mc -eq 'null') { return "unknown $($r.Slug)#${n}: GitHub gave no merge commit" }
+        $md = "$($script:Root)/$($r.Repo)"
+        if (-not (Test-Path -LiteralPath "$md/.git")) { return "unknown $($r.Repo) isn't checked out here" }
+        $top = @(& git -C $md rev-parse --show-toplevel 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { return "unknown $($r.Repo): git can't read its checkout: $(Get-FirstLine $ErrFile)" }
+        if (([string]($top | Select-Object -First 1)).Trim() -ne $md) { return "unknown $($r.Repo) isn't checked out here" }
         foreach ($which in @('base', 'branch')) {
-            $ref = if ($which -eq 'base') { "refs/remotes/origin/$($script:RootBase)" } else { "refs/remotes/origin/$($script:OptBranch)" }
-            $lt = (& git -C $script:Root ls-tree $ref -- $r.Repo 2>$null)
-            $p = ''; if ($lt) { $f = ([string]$lt) -split '\s+'; if ($f[0] -eq '160000') { $p = $f[2] } }
-            $ok = $false
-            if ($p) { & git -C "$($script:Root)/$($r.Repo)" merge-base --is-ancestor $mc $p 2>$null; $ok = ($LASTEXITCODE -eq 0) }
+            $b = if ($which -eq 'base') { $script:RootBase } else { $script:OptBranch }
+            $p = ''
+            if ($has -ccontains $b) {
+                $lt = @(& git -C $script:Root ls-tree "refs/remotes/origin/$b" -- $r.Repo 2> $ErrFile)
+                if ($LASTEXITCODE -ne 0) { return "unknown git ls-tree can't read $($r.Repo)'s pointer on origin/${b}: $(Get-FirstLine $ErrFile)" }
+                foreach ($l in $lt) { $f = ([string]$l) -split '\s+'; if ($f[0] -eq '160000') { $p = $f[2] } }
+            }
+            $ok = $false   # no pointer: nothing there. Else the lander's proof (land_shape_contains): fetched once when missing
+            if ($p) {
+                $co = Test-PointerContains $r.Repo $mc $p
+                if ($null -eq $co) { return "unknown $($script:LsErr)" }
+                $ok = $co
+            }
             if (-not $ok) { if ($which -eq 'base') { $landed = $false } else { $staged = $false } }
         }
     }
     if ($landed) { return 'landed' } elseif ($staged) { return 'staged' } else { return 'none' }
+}
+
+$LsErr = ''
+function Get-MissingCount { param([string]$Dir, [string]$A, [string]$B)   # twin of land.sh's land_missing; $null when git fails ($ErrFile)
+    $out = @("$A", "$B" | & git -C $Dir cat-file "--batch-check=%(objecttype)" 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if ($out.Count -ne 2) { Set-Content -LiteralPath $ErrFile -Value "git cat-file answered for $($out.Count) of 2 commits"; return $null }
+    return @($out | Where-Object { ([string]$_).Trim() -ne 'commit' }).Count
+}
+
+function Test-PointerContains {   # does <B> contain <A> in member <Repo>? twin of land.sh's land_shape_contains: $true (git
+    param([string]$Repo, [string]$A, [string]$B)   # proves it), $false (git's no, or a commit still missing after a fetch
+    $m = "$($script:Root)/$Repo"; $a12 = Get-Short $A; $b12 = Get-Short $B   # that worked), $null unknown ($script:LsErr)
+    $miss = Get-MissingCount $m $A $B
+    if ($null -eq $miss) { $script:LsErr = "${Repo}: git can't tell whether $a12 and $b12 are here: $(Get-FirstLine $ErrFile)"; return $null }
+    if ($miss -ne 0) {
+        & git -C $m fetch -q origin 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $script:LsErr = "${Repo}: a commit isn't here and its fetch failed, so whether $b12 contains $a12 can't be read"; return $null }
+        $miss = Get-MissingCount $m $A $B
+        if ($null -eq $miss) { $script:LsErr = "${Repo}: git can't tell whether $a12 and $b12 are here: $(Get-FirstLine $ErrFile)"; return $null }
+        if ($miss -ne 0) { return $false }
+    }
+    & git -C $m merge-base --is-ancestor $A $B 2> $ErrFile
+    if ($LASTEXITCODE -eq 0) { return $true }
+    if ($LASTEXITCODE -eq 1) { return $false }
+    $script:LsErr = "${Repo}: git merge-base can't tell whether $b12 contains ${a12}: $(Get-FirstLine $ErrFile)"; return $null
 }
 
 function Test-IsCheckedOut { param([string]$Path)   # $script:Root: a caller's $root (v_gate's) shadows it
@@ -951,38 +1039,61 @@ function v_open_prs {
 
 # --- remove-check (twin of repos.sh's) -------------------------------------------
 
-function Get-OwnBranches {   # twin of own_branches: every branch, unless another worktree shares the git dir
-    param([string]$Dir)
-    $wts = @(& git -C $Dir worktree list --porcelain 2>$null | Where-Object { $_ -like 'worktree *' })
-    if ($wts.Count -gt 1) { return @(& git -C $Dir branch --show-current 2>$null | Where-Object { $_ }) }
-    return @(& git -C $Dir for-each-ref --format='%(refname:short)' refs/heads 2>$null | Where-Object { $_ })
+function Get-OwnBranches {   # twin of own_branches: every branch, unless another worktree shares the git dir.
+    param([string]$Dir)   # @{Ok; Branches; Err}: a git read that fails is no list, never "no branches" (JSW-105)
+    $no = { param($what) [pscustomobject]@{ Ok = $false; Branches = @(); Err = "$what failed: $(Get-FirstLine $ErrFile)" } }
+    $wl = @(& git -C $Dir worktree list --porcelain 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { return (& $no 'git worktree list') }
+    if (@($wl | Where-Object { ([string]$_) -like 'worktree *' }).Count -gt 1) {
+        $out = @(& git -C $Dir branch --show-current 2> $ErrFile); $what = 'git branch'
+    } else {
+        $out = @(& git -C $Dir for-each-ref --format='%(refname:short)' refs/heads 2> $ErrFile); $what = 'git for-each-ref'
+    }
+    if ($LASTEXITCODE -ne 0) { return (& $no $what) }
+    return [pscustomobject]@{ Ok = $true; Branches = @($out | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }); Err = '' }
 }
 
-function Get-UnpushedVerdict {   # @{Rc; Why}: 0 covered, 1 work at risk, 2 can't tell
-    param([string]$Dir, [string]$Slug)
-    & git -C $Dir rev-parse -q --verify HEAD > $null 2>&1
-    if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Rc = 0; Why = '' } }
-    $cur = (& git -C $Dir branch --show-current 2>$null)
-    if (-not $cur) {
-        $d = @(& git -C $Dir log HEAD --not --remotes --branches --format=%h -1 2>$null | Where-Object { $_ })
-        if ($d.Count -gt 0) { return [pscustomobject]@{ Rc = 1; Why = 'a detached HEAD holds commits on no branch and no remote' } }
+function Get-UnpushedVerdict {   # @{Rc; Why}: 0 covered (Why: the ok row's detail), 1 work at risk, 2 can't tell: a git read
+    param([string]$Dir, [string]$Slug)   # that fails is can't tell, never "nothing unpushed" (see repos.sh's unpushed_ok, JSW-105)
+    $V = { param($rc, $why) [pscustomobject]@{ Rc = $rc; Why = $why } }
+    & git -C $Dir rev-parse -q --verify HEAD > $null 2> $ErrFile
+    if ($LASTEXITCODE -eq 1) { return (& $V 0 'clean, everything pushed') }   # no commit yet
+    if ($LASTEXITCODE -ne 0) { return (& $V 2 "git rev-parse can't read HEAD: $(Get-FirstLine $ErrFile)") }
+    $cur = @(& git -C $Dir branch --show-current 2> $ErrFile)
+    if ($LASTEXITCODE -ne 0) { return (& $V 2 "git branch failed: $(Get-FirstLine $ErrFile)") }
+    if (@($cur | Where-Object { ([string]$_).Trim() }).Count -eq 0) {
+        $d = @(& git -C $Dir log HEAD --not --remotes --branches --format=%h -1 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { return (& $V 2 "git log failed: $(Get-FirstLine $ErrFile)") }
+        if (@($d | Where-Object { $_ }).Count -gt 0) { return (& $V 1 'a detached HEAD holds commits on no branch and no remote') }
     }
-    foreach ($b in @(Get-OwnBranches $Dir)) {
-        $u = @(& git -C $Dir log $b --not --remotes --format=%h 2>$null | Where-Object { $_ })
+    $ob = Get-OwnBranches $Dir
+    if (-not $ob.Ok) { return (& $V 2 $ob.Err) }
+    $any = $false
+    foreach ($b in $ob.Branches) {
+        $u = @(& git -C $Dir log $b --not --remotes --format=%h 2> $ErrFile)
+        if ($LASTEXITCODE -ne 0) { return (& $V 2 "git log failed: $(Get-FirstLine $ErrFile)") }
+        $u = @($u | Where-Object { $_ })
         if ($u.Count -eq 0) { continue }
-        if ($Slug -eq '-') { return [pscustomobject]@{ Rc = 2; Why = "$b has commits on no remote, and origin isn't GitHub, so merged PRs can't be checked" } }
-        $tip = ([string](& git -C $Dir rev-parse $b 2>$null)).Trim()
+        if ($Slug -eq '-') { return (& $V 2 "$b has commits on no remote, and origin isn't GitHub, so merged PRs can't be checked") }
+        $tip = ([string](@(& git -C $Dir rev-parse -q --verify "$b^{commit}" 2> $ErrFile) | Select-Object -First 1)).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $tip) { return (& $V 2 "git rev-parse can't read ${b}: $(Get-FirstLine $ErrFile)") }
         $heads = @(Invoke-JstGh pr list -R $Slug --head $b --state merged --json headRefOid --jq '.[].headRefOid' 2> $ErrFile)
-        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Rc = 2; Why = "${b}: merged PRs unknown: $(Get-FirstLine $ErrFile)" } }
+        if ($LASTEXITCODE -ne 0) { return (& $V 2 "${b}: merged PRs unknown: $(Get-FirstLine $ErrFile)") }
         $covered = $false
         foreach ($h in @($heads | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })) {
             if ($h -eq $tip) { $covered = $true; break }
-            & git -C $Dir merge-base --is-ancestor $tip $h 2>$null
+            & git -C $Dir merge-base --is-ancestor $tip $h 2> $ErrFile
             if ($LASTEXITCODE -eq 0) { $covered = $true; break }
+            if ($LASTEXITCODE -ne 1) {   # a head this clone hasn't covers nothing provable; else git failed
+                & git -C $Dir rev-parse -q --verify "$h^{commit}" > $null 2>$null
+                if ($LASTEXITCODE -ne 1) { return (& $V 2 "${b}: git merge-base can't tell whether $(Get-Short $h) contains it") }
+            }
         }
-        if (-not $covered) { return [pscustomobject]@{ Rc = 1; Why = "$b has commits on no remote ($($u.Count)), and no merged PR covers them" } }
+        if (-not $covered) { return (& $V 1 "$b has commits on no remote ($($u.Count)), and no merged PR covers them") }
+        $any = $true
     }
-    return [pscustomobject]@{ Rc = 0; Why = '' }
+    if ($any) { return (& $V 0 'commits on no remote are the head of a merged PR') }
+    return (& $V 0 'clean, everything pushed')
 }
 
 function v_remove_check {
@@ -991,15 +1102,20 @@ function v_remove_check {
     $safe = 'yes'
     foreach ($r in @(Get-RepoSet)) {
         $dir = if ($r.Repo -eq '.') { $Root } else { "$Root/$($r.Repo)" }
-        if ($r.Repo -ne '.' -and -not (Test-IsCheckedOut $r.Repo)) { Write-Output "$($r.Repo)`tok`tnot checked out here"; continue }
-        $st = if ($r.Repo -eq '.') { @(& git -C $dir status --porcelain --ignore-submodules=all 2>$null | Where-Object { $_ }) } else { @(& git -C $dir status --porcelain 2>$null | Where-Object { $_ }) }
+        if ($r.Repo -ne '.') {   # a member not checked out here holds no work here; a read that fails is unknown
+            if (-not (Test-Path -LiteralPath "$dir/.git")) { Write-Output "$($r.Repo)`tok`tnot checked out here"; continue }
+            $top = @(& git -C $dir rev-parse --show-toplevel 2> $ErrFile)
+            if ($LASTEXITCODE -ne 0) { Write-Output "$($r.Repo)`tunknown`tgit can't read its checkout: $(Get-FirstLine $ErrFile)"; $safe = 'no'; continue }
+            if (([string]($top | Select-Object -First 1)).Trim() -ne $dir) { Write-Output "$($r.Repo)`tok`tnot checked out here"; continue }
+        }
+        # The root's gitlink drift isn't work: moving gitlinks is landing's job.
+        $st = if ($r.Repo -eq '.') { @(& git -C $dir status --porcelain --ignore-submodules=all 2> $ErrFile) } else { @(& git -C $dir status --porcelain 2> $ErrFile) }
+        if ($LASTEXITCODE -ne 0) { Write-Output "$($r.Repo)`tunknown`tgit status failed: $(Get-FirstLine $ErrFile)"; $safe = 'no'; continue }
+        $st = @($st | Where-Object { $_ })
         if ($st.Count -gt 0) { Write-Output "$($r.Repo)`tdirty`t$($st.Count) uncommitted or untracked path(s)"; $safe = 'no'; continue }
         $v = Get-UnpushedVerdict $dir $r.Slug
-        if ($v.Rc -eq 0) {
-            $any = @(foreach ($b in @(Get-OwnBranches $dir)) { & git -C $dir log $b --not --remotes --format=%h -1 2>$null | Where-Object { $_ } })
-            $why = if ($any.Count -gt 0) { 'commits on no remote are the head of a merged PR' } else { 'clean, everything pushed' }
-            Write-Output "$($r.Repo)`tok`t$why"
-        } elseif ($v.Rc -eq 1) { Write-Output "$($r.Repo)`tunpushed`t$($v.Why)"; $safe = 'no' }
+        if ($v.Rc -eq 0) { Write-Output "$($r.Repo)`tok`t$($v.Why)" }
+        elseif ($v.Rc -eq 1) { Write-Output "$($r.Repo)`tunpushed`t$($v.Why)"; $safe = 'no' }
         else { Write-Output "$($r.Repo)`tunknown`t$($v.Why)"; $safe = 'no' }
     }
     Write-Output "safe=$safe"
@@ -1056,7 +1172,9 @@ function Get-FeaturePrs { param([string]$Branch, [string]$Sb, [string]$Verdict) 
 }
 
 function Get-StoryPrs { param([string]$Sb)   # "<none|open|merged|unknown>`t<reason>" for the story's own PRs
-    $rbase = (& git -C $Root config "branch.$Sb.parentbranch" 2>$null); $rbase = if ($rbase) { ([string]$rbase).Trim() } else { $BaseBranch }
+    $rbase = @(& git -C $Root config "branch.$Sb.parentbranch" 2> $ErrFile)   # git's 1: unset, the default base; else unknown (JSW-105)
+    if ($LASTEXITCODE -gt 1) { return "unknown`tgit can't read branch.$Sb.parentbranch: $(Get-FirstLine $ErrFile)" }
+    $rbase = ([string]($rbase | Select-Object -First 1)).Trim(); if (-not $rbase) { $rbase = $BaseBranch }
     $seen = @()
     foreach ($r in @(Get-RepoSet)) {
         $base = if ($r.Role -eq 'root') { $rbase } else { $r.Base }
