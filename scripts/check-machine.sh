@@ -34,7 +34,7 @@ FAKES="$ROOT/scripts/lib/machine_fakes.py"
 FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
-# feature-advance, story-next, story-refresh, land, create). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# feature-advance, story-next, story-refresh, land, land-reland, create). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
 # runs every nth call only (the long sweeps are split across jobs).
 SWEEP=""; SWEEP_ONLY=""; [ "${1:-}" = --sweep ] && { SWEEP=1; shift; SWEEP_ONLY="$*"; }
 
@@ -376,9 +376,7 @@ sw_run() {
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
-    land:*" update-index --cacheinfo "*|land:*" write-tree"*|land:*" commit-tree "*)
-      echo "the lander's land_build commits on a failed update-index, write-tree or commit-tree (JSW-88's lander: filed by the lead)" ;;
-    land:*"context=jsw/land"*)
+    land*:*"context=jsw/land"*)
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
     *) return 1 ;;
   esac
@@ -444,6 +442,12 @@ $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%
           # A lock whose release failed is left until it goes stale (JST_LOCK_TTL), by design: it expires here at once.
           for r in "$R"/*.git; do git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/lock | while read -r l; do git --git-dir "$r" update-ref -d "$l"; done; done
           cur=$(sw_state)
+          # A result (land's, refresh's: what the run did, not a state read after it) is a success only with the healthy
+          # run's writes behind it: a failed call that answers it and wrote nothing claims what didn't happen (JSW-105: a
+          # failed commit-tree answered result=landed).
+          if [ "$fld" = result ] && [ "$cur" = "$pristine" ] && [ "$healthy" != "$pristine" ] && [ "$got" = "$want" ]; then
+            sw_bad "$mode $what → $fld=$got, but it wrote nothing (the healthy run's $fld writes)"
+          fi
           if [ "$cur" != "$pristine" ]; then   # it wrote: the next healthy run must finish exactly the healthy result
             rp "$MAIN" "$@" >/dev/null; cur=$(sw_state)
             [ "$cur" = "$healthy" ] || { rp "$MAIN" "$@" >/dev/null; cur=$(sw_state); }
@@ -509,6 +513,19 @@ sweep_all() {
     for r in parent app; do sw_okd "$(tip $r feature/XX-40-the-story)"; done; ctl merge acme/app 20 >/dev/null
     push_change parent development notes.txt "root work" >/dev/null
     SW_NAME=land sweep "land with R5 (the story refreshed, then landed)" write result land XX-40 --role reviewer
+  fi
+  if sw_on land-reland; then   # two landings moving one pointer (P16): XX-12's landed past XX-11's open landing PR
+    mkworld swr app            # XX-11 re-lands: land_build's two-parent path, the base merged in (JSW-105)
+    for k in 11 12; do
+      ctl issue "XX-$k" Task "Landing $k"; git --git-dir "$R/parent.git" branch "feature/XX-$k-landing-$k" development
+      push_change app "feature/XX-$k-landing-$k" "XX-$k.txt" "XX-$k" >/dev/null
+      ctl pr acme/app "6$k" "feature/XX-$k-landing-$k" development
+      ctl status "$(tip app "feature/XX-$k-landing-$k")" jsw/review success "v1 approved · reviewer · run app:501"
+    done
+    ctl merge acme/app 611 >/dev/null; ctl merge acme/app 612 >/dev/null
+    rp "$MAIN" land XX-11 --role reviewer >/dev/null; land_merge XX-12
+    SW_NAME=land-reland sweep "land re-landing XX-11 (two parents: the base merged in, each pointer the commit containing both)" \
+      write result land XX-11 --role reviewer
   fi
   if sw_on create; then    # a single repo: the story conflicts with development: its refresh feature, once
     mkworld swc; setenv JST_CREATE_SETTLE 0   # a create recorded and never made is made again at once (5b tests the wait)
