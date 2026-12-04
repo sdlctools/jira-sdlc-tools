@@ -44,7 +44,7 @@ function Get-MemberBase {  # .gitmodules branch, else DEFAULT_BASE_BRANCH; `bran
 
 function s_list {
     Test-Members
-    if ($script:Err) { Write-Output "error=$($script:Err)"; exit 2 }
+    if ($script:Err) { Stop-List $script:Err }
     Write-Output $ListHeader
     $b = if ($BaseBranch) { $BaseBranch } else { '-' }
     # The root's own state, without its submodules (see the bash twin).
@@ -53,13 +53,13 @@ function s_list {
     $rootUrl = if ($rootUrl) { ([string]$rootUrl).Trim() } else { '' }
     $script:SubmodulesFailed = $false
     $subs = @(Get-Submodules)
-    if ($script:SubmodulesFailed) { Write-Output "error=git can't read .gitmodules"; exit 2 }
+    if ($script:SubmodulesFailed) { Stop-List "git can't read .gitmodules" }
     foreach ($p in $script:Members) {
         $name = (@($subs | Where-Object { $_.Path -eq $p }) | Select-Object -First 1).Name
         $top = ''   # checked out: its own top level (see the bash twin)
         if (Test-Path -LiteralPath "$Root/$p" -PathType Container) {
             $top = (& git -C "$Root/$p" rev-parse --show-toplevel 2>$null)
-            if ($LASTEXITCODE -ne 0) { Write-Output "error=git can't read $p's checkout"; exit 2 }
+            if ($LASTEXITCODE -ne 0) { Stop-List "git can't read $p's checkout" }
             $top = if ($top) { ([string]$top).Trim() } else { '' }
         }
         if ($top -eq "$Root/$p") {

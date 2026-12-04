@@ -129,7 +129,9 @@ act_story_worktree() {
 }
 
 # act_land <KEY> <unit> — the lander (machine/land.sh) for one issue or feature in state landing, under the
-# project-wide landing lock beside the story's. 0 when it did something (or must read again), 1 when it didn't.
+# project-wide landing lock beside the story's. 0 when it did something (or must read again), 1 when it didn't, 4 when
+# a git read of its failed (ACT_ERR: advance's unknown, JSW-105).
+ACT_ERR=""
 act_land() {
   local rc
   mlock_take landing || { printf 'repos: land %s: %s\n' "$1" "$MLOCK_ERR" >&2; return 1; }
@@ -139,6 +141,7 @@ act_land() {
     0)  act_did "land $1 ${L_COMMIT:0:12} on $L_BRANCH members=${L_MEMBERS// /,} pr=$L_PR"; return 0 ;;
     75) return 0 ;;   # the branch moved: the next round reads again and lands again
     10) return 1 ;;
+    4)  ACT_ERR="land $1: $L_REASON"; return 4 ;;
     *)  printf 'repos: land %s: %s\n' "$1" "$L_REASON" >&2; return 1 ;;
   esac
 }
@@ -169,7 +172,9 @@ act_round() {
   case "$(printf '%s' "$d" | jq -r .state)" in unknown) return 4 ;; esac
   # The lander: the issue itself (a single issue, a story past its gate), or any of its story's features.
   if [ "$(printf '%s' "$d" | jq -r .state)" = landing ] && [ "$(printf '%s' "$d" | jq -r .kind)" != feature ]; then
-    act_land "$(printf '%s' "$d" | jq -r .key)" "$d" && n=$((n + 1))
+    act_land "$(printf '%s' "$d" | jq -r .key)" "$d"; rc=$?
+    [ "$rc" -eq 4 ] && return 4
+    [ "$rc" -eq 0 ] && n=$((n + 1))
   fi
   # A verdict carried over a verified clean refresh and not posted on it yet (a re-post GitHub refused, a run stopped
   # after its push): posted now, so the next read finds it on the head (JSW-89, finding 4 of run 493).
@@ -180,7 +185,9 @@ act_round() {
   done
   [ "$(printf '%s' "$d" | jq -r '.kind')" = single ] && { ACT_N=$n; return 0; }
   for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "landing") | .key'); do
-    act_land "$f" "$(printf '%s' "$d" | jq -c --arg k "$f" '.story_read.features[] | select(.key == $k)')" && n=$((n + 1))
+    act_land "$f" "$(printf '%s' "$d" | jq -c --arg k "$f" '.story_read.features[] | select(.key == $k)')"; rc=$?
+    [ "$rc" -eq 4 ] && return 4
+    [ "$rc" -eq 0 ] && n=$((n + 1))
   done
   sk=$(printf '%s' "$d" | jq -r '.story_read.story'); sb=$(printf '%s' "$d" | jq -r '.story_read.branch // ""')
   st=$(printf '%s' "$d" | jq -r '.story_read.state'); ac=$(printf '%s' "$d" | jq -r '.story_read.action // ""')
@@ -238,7 +245,7 @@ v_advance() {
   mlock_take "$lock" || { printf 'error=%s\n' "$MLOCK_ERR"; exit 1; }
   for round in 1 2 3; do
     act_round; rc=$?
-    [ "$rc" -eq 0 ] || { mlock_release; printf '%s' "$ACT_DID"; printf 'error=%s: read again (an unknown read changes nothing)\n' "$(printf '%s' "$ACT_DECISION" | jq -r '.story_read.reason // .reason')"; exit 4; }
+    [ "$rc" -eq 0 ] || { mlock_release; printf '%s' "$ACT_DID"; printf 'error=%s: read again (an unknown read changes nothing)\n' "${ACT_ERR:-$(printf '%s' "$ACT_DECISION" | jq -r '.story_read.reason // .reason')}"; exit 4; }
     [ "$ACT_N" -gt 0 ] || break
     [ -z "$ACT_STOP" ] || break   # a refresh feature created: the next advance cuts it
     mc_collect "$OPT_KEY" advance

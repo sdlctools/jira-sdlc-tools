@@ -270,8 +270,11 @@ bash scripts/check-credentials.sh [--ports]
 # member_repo rows, driven by a fake gh. Its conflicts sweep (JSW-104) fails each
 # git call classify's verdict reads, one at a time: a failure must show, as error,
 # so a new git call without its exit checked fails it. Run it after touching _jst_root,
-# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
-bash scripts/check-repos.sh [--ports]
+# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports. --sweep adds
+# the verdict sweep (JSW-105): each git call of since, resolutions, gate, remove-check and
+# plan (in a single repo and with members) fails in turn, and the answer must be unknown, never
+# approved, safe=yes or another phase; cut on a merged feature, through plan, must refuse. Minutes (9 alone), so not in the default run: CI's repos-sweep job runs it.
+bash scripts/check-repos.sh [--ports] [--sweep]
 
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
 # assign is idempotent and atomic under concurrency, lookup and the writing
@@ -316,7 +319,7 @@ bash scripts/check-machine.sh [--bash32]
 # healthy rerun doesn't reach; with members, the healthy run with git told to hide pointer moves (submodule.<m>.ignore,
 # diff.ignoreSubmodules) must answer and write the same. Minutes per sweep, so not in the default run: CI's machine-sweep job runs each one.
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
-# story-next, story-refresh, land, create).
+# story-next, story-refresh, land, land-reland, create).
 bash scripts/check-machine.sh --sweep [<name>…]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
