@@ -45,7 +45,8 @@
 #                     Get-JstRoot must agree with jst_root, and statuscheck.ps1
 #                     gets the same old-vs-new regression
 #           --sweep   also the verdict sweep (JSW-105, vsweep): since, resolutions,
-#                     gate, remove-check and plan, each git call failing in turn.
+#                     gate, remove-check and plan (with members too), and cut
+#                     through plan, each git call failing in turn.
 #                     Minutes, so not in the default run: CI's repos-sweep job
 #           --base    the commit to compare statuscheck against (default: the
 #                     merge base of HEAD and origin/development, else development)
@@ -574,6 +575,9 @@ j_plan() {   # plan: exit 4 with a line it changed unknown (its second word), or
   case "$(xit "$2")" in 4) ;; 0|1) echo "exit=$(xit "$2"): $(diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep '^>' | head -1)"; return ;; *) return ;; esac
   diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^> //p' | awk '/^error=/ || $2 == "unknown" { f = 1 } END { exit !f }' \
     || echo "exit=4, but no line says unknown"; }
+j_cut() {   # cut, swept where it refuses: never cut= (it went on to cut), never exit 0
+  case "$2" in *cut=*) echo "cut=$(printf '%s\n' "$2" | sed -n 's/^cut=//p') exit=$(xit "$2")"; return ;; esac
+  [ "$(xit "$2")" != 0 ] || echo "exit=0: $(printf '%s\n' "$2" | head -1)"; }
 j_gate() {   # gate: phase=stop with an unknown= line (or no answer at all: another exit than 0)
   [ "$(xit "$2")" = 0 ] || return 0
   case "$2" in phase=stop*unknown=*) ;; *) echo "phase=$(printf '%s\n' "$2" | sed -n 's/^phase=//p') $(printf '%s\n' "$2" | sed -n 2p | cut -c1-80)" ;; esac; }
@@ -1376,11 +1380,24 @@ for port in sh ${PORTS:+ps}; do
   is "plan: …the landing PR merged — merged, and its dependent ready$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | sed -n '3,4p')" \
     "$(printf 'XX-61 merged %s/app#5, %s/parent#7 merged into %s\nXX-62 ready no branch yet: repos.sh cut XX-62' "$ns" "$ns" "$SB")"
   is "cut: --add is for a story's branch only$sfx" "$(rp $port "$SM" cut XX-62 --role assigner --add server)" "exit=2"
+  # JSW-105: with members, plan's repo set is read again for each feature's PRs and the story's (s_list: .gitmodules,
+  # each member's checkout, its base). Each of its git calls failing in turn is unknown, never another phase, and cut on
+  # a merged feature refuses whatever fails. A feature's PRs don't read the members' bases (the story's branch is it).
+  vsweep plan j_plan "with members, a merged feature (its member PR and its landing PR)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
+  vsweep cut j_cut "with members, a merged feature (refused)" "$SM" "-" XX-61 --role assigner
+  rp $port "$SM" cut XX-62 --role assigner >/dev/null
+  setprn "$ns" parent feature/XX-62-server-piece "8\tMERGED\t$SB\thttps://github.com/$ns/parent/pull/8"
+  setprn "$ns" parent "$SB" "9\tOPEN\tdevelopment\thttps://github.com/$ns/parent/pull/9"
+  setprn "$ns" app "$SB" "4\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/4"
+  is "plan: with members, the story's PRs open (the root's and app's) — landing$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | tail -2)" \
+    "$(printf 'XX-60 landing %s/parent#9 open; %s/app#4 open\nexit=0' "$ns" "$ns")"
+  # The story's own PRs are judged against each member's base: a base that can't be read is unknown too.
+  vsweep plan j_plan "with members, the story's PRs open (landing)" "$SM" "-" XX-60 --role reviewer
 done
 
 unset GIT_CONFIG_GLOBAL
 
 echo
-[ -n "$VSWEEP" ] || echo "check-repos: the verdict sweep (since, resolutions, gate, remove-check, plan) not run: --sweep runs it"
+[ -n "$VSWEEP" ] || echo "check-repos: the verdict sweep (since, resolutions, gate, remove-check, plan, cut) not run: --sweep runs it"
 printf 'check-repos: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

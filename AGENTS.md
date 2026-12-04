@@ -272,8 +272,8 @@ bash scripts/check-credentials.sh [--ports]
 # so a new git call without its exit checked fails it. Run it after touching _jst_root,
 # repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports. --sweep adds
 # the verdict sweep (JSW-105): each git call of since, resolutions, gate, remove-check and
-# plan fails in turn, and the answer must be unknown, never approved, safe=yes or another
-# phase. Minutes (9 alone), so not in the default run: CI's repos-sweep job runs it.
+# plan (in a single repo and with members) fails in turn, and the answer must be unknown, never
+# approved, safe=yes or another phase; cut on a merged feature, through plan, must refuse. Minutes (9 alone), so not in the default run: CI's repos-sweep job runs it.
 bash scripts/check-repos.sh [--ports] [--sweep]
 
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,

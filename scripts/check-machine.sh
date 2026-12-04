@@ -376,12 +376,33 @@ sw_run() {
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
-    create:*"refs/jsw/created/"*|create:*" mktree"*|create:*" commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904"*)
-      echo "refresh's create: an intent record that couldn't be written creates nothing, refused (exit 1), but says result=refresh-feature, the planned state (machine/refresh.sh refresh_act: found by JSW-105's write check, filed by the lead)" ;;
+    create:*)
+      sw_rc_add || return 1
+      echo "refresh's create: an intent record that couldn't be written creates nothing, refused (exit 1), but says result=refresh-feature, the planned state (machine/refresh.sh refresh_act: found by JSW-105's write check, backlog item 199)" ;;
     land*:*"context=jsw/land"*)
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
     *) return 1 ;;
   esac
+}
+# sw_rc_add — the failed git call ($what, in $mode) is one of refresh's own record writes (machine/refresh.sh rc_add):
+# its calls run in one sequence, ls-remote of refs/jsw/created/<story>, [fetch, log,] mktree, commit-tree of the empty
+# tree, push, so the call is one of them when the calls before it walk back through that sequence to the ls-remote.
+# The lock's and the ledger's mktree and commit-tree have the same arguments but never follow it: a gap there still fails.
+sw_rc_add() {
+  local t="$LAB/sweepcalls/trace" n l
+  [ "$mode" = git ] || return 1
+  n=${what%% *}; case "$n" in ''|*[!0-9]*) return 1 ;; esac
+  while [ "$n" -gt 0 ]; do
+    l=" $(sed -n "${n}p" "$t" | cut -d' ' -f2-) "
+    case "$l" in
+      *" ls-remote origin refs/jsw/created/"*) return 0 ;;
+      *" fetch -q origin +refs/jsw/created/*:"*) return 1 ;;   # collect's fetch of every record: not rc_add's
+      *" fetch -q origin +refs/jsw/created/"*|*" log -1 --format=%B "*|*" mktree "|*" commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "|*" push -q --force-with-lease=refs/jsw/created/"*) ;;
+      *) return 1 ;;
+    esac
+    n=$((n - 1))
+  done
+  return 1
 }
 # sw_bad <line> — a violation found: said as known when sw_known names it (checked first, so a known call is never
 # skipped: only what it gets wrong is excused), else added to the sweep's failures.
@@ -907,6 +928,12 @@ is "  …one merged, the other still covered: merging" "$(nx XX-9)" "merging mer
 M62=$(ctl merge acme/server 62)
 # A crash right after the last member merge: nothing moved the pointers. The next advance finishes it.
 is "  …both merged, the pointers nowhere: landing, the lander's" "$(nx XX-9)" "landing land script"
+# A git read of the lander's own failing (whether a member's checkout has both pointers: land_missing's cat-file) is
+# unknown through advance too: error=, exit 4, nothing landed (JSW-105, finding 2 of run 509).
+out=$(FAKE_GIT_FAIL="* cat-file --batch-check=%(objecttype) *" rp "$MAIN" advance XX-9 --role reviewer)
+is "advance: a git read the lander fails is unknown — exit 4, its reason said, nothing landed" \
+  "$(field "$out" exit); $(printf '%s\n' "$out" | grep -c '^did='); $(printf '%s\n' "$out" | grep -c '^error=.*git can.t tell whether'); $(tip parent "$B9")" \
+  "4; 0; 1; $(tip parent development)"
 out=$(rp "$MAIN" advance XX-9 --role reviewer)
 LC=$(tip parent "$B9")
 is "advance finishes it: the lander lands, then reads merging" "$(printf '%s\n' "$out" | grep '^did=land' | sed 's/ pr=.*//'; printf '%s\n' "$out" | grep '^state=')" \
