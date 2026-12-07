@@ -34,7 +34,8 @@
 # Exit codes: 0 ok · 1 unexpected (the app's 5xx, a bad answer) · 2 usage · 3 auth (401:
 #   a token unknown, revoked or expired) · 4 not found · 5 refused, with its reason (400,
 #   403, 409; a permission card; a choice to make) · 6 the app unreachable · 7 a version
-#   mismatch. A wait that times out is exit 0 with "woke": "timeout".
+#   mismatch. A wait that times out is exit 0 with "woke": "timeout"; `wait --mine` with no run of its own, exit 0
+#   with "woke": "idle".
 #
 # POSIX only, like instance.sh: the web app runs where bash does. Tests: jsw.test.sh
 # (a stub server, no app needed).
@@ -75,9 +76,11 @@ usage: jsw.sh [--url URL] <command>
                                         after the reset; --now at once, and the user's word that
                                         the window is open (every run waiting for it goes too)
   runs cost RUN…                        each run's own cost and its share of the usage window
-  wait RUN… [--until ask|end|change] [--timeout D] [--after N]
+  wait (RUN… | --mine) [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
-                                        ends; D as 90, 90s, 10m, 2h (default 10m)
+                                        ends; D as 90, 90s, 10m, 2h (default 10m). --mine: every
+                                        run of this session's own (JSW-111), read again as it
+                                        goes, so a run queued meanwhile joins; none: "idle" at once
   ask answer ASK (--option LABEL… | --recommended) [--relayed]
                                         answer a question card: one --option per question;
                                         --relayed: the user's own answer, given in chat
@@ -497,26 +500,43 @@ cmd_runs() {
 # status, a new ask, an ask's answer), never "an ask is already pending" (away-run-log-01 W1). --until ask: a new
 # ask, or the run's end (a run that ended never asks); --until end: a run's end. The cursor is taken before the runs
 # are read, so nothing between the two is missed; `after` in the answer is the next wait's --after.
+#
+# --mine (JSW-111), instead of RUN…: every run of the calling agent session's own (GET agent/runs/: the ones its token
+# queued, and the revisions, resumes and QA runs that carry them on), live or with an event after the cursor, so an end
+# between two waits is still read. The set is read at the start, on every round, and again when a round brings an event
+# of a run outside it, so a run queued during the wait joins it. The session's own run.queued (by_agent_session itself)
+# doesn't wake it; a run queued on its behalf (the user's resume of its run) does. No run of its own: "idle", at once.
 cmd_wait() {
-  local until=change timeout=600 after="" runs=() r status deadline left w hit ids
+  local until=change timeout=600 after="" runs=() mine=0 me=null r status deadline left w hit ids first=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --until)   until="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
       --timeout) timeout=$(_seconds "${2-}") || exit $?; [ $# -ge 2 ] || usage; shift 2 ;;
       --after)   after="${2-}"; _int --after "$after"; [ $# -ge 2 ] || usage; shift 2 ;;
+      --mine)    mine=1; shift ;;
       -*) usage ;;
       *) _int RUN "$1"; runs+=("$1"); shift ;;
     esac
   done
-  [ ${#runs[@]} -ge 1 ] || usage
+  if [ "$mine" = 1 ]; then
+    [ ${#runs[@]} -eq 0 ] || die "$EX_USAGE" "wait: --mine and RUN… are exclusive (--mine watches every run of this session's own; RUN… the runs named)"
+  else
+    [ ${#runs[@]} -ge 1 ] || usage
+  fi
   case "$until" in ask|end|change) : ;; *) die "$EX_USAGE" "--until is ask, end or change" ;; esac
-  ids=$(printf '%s\n' "${runs[@]}" | jq -sc 'map(tonumber)')
   [ -n "$after" ] || { after=$(_newest_id "types=$(_enc "$WAIT_TYPES")") || exit $?; }
+  if [ "$mine" = 1 ]; then
+    _mine "$after"; ids=$MINE_IDS; me=$MINE_ME
+    [ "$ids" != "[]" ] || { _idle "$after"; return; }
+    read -r -a runs <<<"$(jq -r 'map(tostring) | join(" ")' <<<"$ids")"
+  else
+    ids=$(printf '%s\n' "${runs[@]}" | jq -sc 'map(tonumber)')
+  fi
   for r in "${runs[@]}"; do
     _call GET "/api/v1/runs/$r/"
     status=$(jq -r .status "$RESP_FILE")
     if [ "$until" != change ] && [ "$status" != queued ] && [ "$status" != running ]; then
-      jq --argjson a "$after" '{woke: "end", event: null, run: ., ask: null, after: $a}' "$RESP_FILE"; return
+      jq --argjson a "$after" --argjson ids "$ids" '{woke: "end", event: null, run: ., ask: null, after: $a, runs: $ids}' "$RESP_FILE"; return
     fi
   done
   deadline=$(( $(date +%s) + timeout ))
@@ -526,12 +546,25 @@ cmd_wait() {
       jq -n --argjson a "$after" --argjson ids "$ids" '{woke: "timeout", event: null, run: null, ask: null, after: $a, runs: $ids}'
       return
     fi
+    if [ "$mine" = 1 ] && [ "$first" = 0 ]; then
+      _mine "$after"; ids=$MINE_IDS
+      [ "$ids" != "[]" ] || { _idle "$after"; return; }
+    fi
+    first=0
     w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
     _call GET "/api/v1/events/?types=$(_enc "$WAIT_TYPES")&after=$after&limit=200&wait=$w" "" $(( w + 30 ))
-    hit=$(jq -c --argjson ids "$ids" --arg until "$until" '
+    # An event of a run outside the set: read the set again from the same cursor, then judge the same page.
+    if [ "$mine" = 1 ] && jq -e --argjson ids "$ids" 'any(.results[]; (if .subject_type == "Run" then .subject_id
+         else .payload.run end) as $r | $r != null and (any($ids[]; . == $r) | not))' "$RESP_FILE" >/dev/null; then
+      cp "$RESP_FILE" "$BODY_FILE"
+      _mine "$after"; ids=$MINE_IDS
+      cp "$BODY_FILE" "$RESP_FILE"
+    fi
+    hit=$(jq -c --argjson ids "$ids" --argjson me "$me" --arg until "$until" '
       first(.results[] | select(
         ((.subject_type == "Run" and (.subject_id as $s | any($ids[]; . == $s)))
           or ((.type | startswith("ask.")) and (.payload.run as $r | any($ids[]; . == $r))))
+        and ($me == null or ((.type | test("^(setup_)?run\\.queued$")) and .payload.by_agent_session == $me | not))
         and ($until == "change"
           or (.type | test("^(setup_)?run\\.(finished|cancelled)$"))
           or ($until == "ask" and .type == "ask.created")))) // empty' "$RESP_FILE")
@@ -539,16 +572,32 @@ cmd_wait() {
       after=$(jq -r .id <<<"$hit")
       r=$(jq -r 'if .subject_type == "Run" then .subject_id else .payload.run end' <<<"$hit")
       _call GET "/api/v1/runs/$r/"
-      jq --argjson e "$hit" --argjson a "$after" --arg until "$until" '{
+      jq --argjson e "$hit" --argjson a "$after" --argjson ids "$ids" --arg until "$until" '{
         woke: (if ($e.type | startswith("ask.created")) and $until != "end" then "ask"
                elif ($e.type | test("^(setup_)?run\\.(finished|cancelled)$")) then "end" else "change" end),
         event: $e, run: ., ask: (if $e.subject_type == "RunAsk" then first(.asks[] | select(.id == $e.subject_id)) // null else null end),
-        after: $a}' "$RESP_FILE"
+        after: $a, runs: $ids}' "$RESP_FILE"
       return
     fi
     after=$(jq -r --argjson a "$after" '[.results[].id] | max // $a' "$RESP_FILE")
   done
 }
+
+# _mine AFTER — the calling session's runs to watch (GET agent/runs/, JSW-111): MINE_IDS (a JSON list), MINE_ME (its
+# session's id). An app from before it answers 404: said as such, never as "no such run".
+MINE_IDS="[]"; MINE_ME=null
+_mine() {
+  local rc
+  _QUIET=1; _request GET "/api/v1/agent/runs/?live=1&after=$1"; rc=$?; _QUIET=""
+  case "$rc" in
+    0) : ;;
+    "$EX_NOTFOUND") die "$EX_NOTFOUND" "the app at $URL has no agent/runs/: it is older than wait --mine (JSW-111); update it, or name the runs (wait RUN…)" ;;
+    *) case "$HTTP_CODE" in ""|000) : ;; *) _fail "$rc" ;; esac; exit "$rc" ;;
+  esac
+  MINE_IDS=$(jq -c '[.runs[].id]' "$RESP_FILE"); MINE_ME=$(jq -c '.session.id // null' "$RESP_FILE")
+}
+
+_idle() { jq -n --argjson a "$1" '{woke: "idle", event: null, run: null, ask: null, after: $a, runs: []}'; }
 
 # ─── asks ───────────────────────────────────────────────────────────────────
 

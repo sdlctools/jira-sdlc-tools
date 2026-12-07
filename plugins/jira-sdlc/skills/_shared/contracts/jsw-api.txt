@@ -1,14 +1,23 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
 # (JSW_API, JSW_EVENTS). The case is those two numbers as the app must answer them. The verbs, their endpoints and
 # their exit codes (a refusal 400/403/409 is `{"error": reason}` and exit 5; 401 exit 3; 404 exit 4) are
-# jira-api-reference.md §14; the conversation binding (X-Jsw-Conversation, JSW-55) is there too.
+# jira-api-reference.md §14; the conversation binding (X-Jsw-Conversation, JSW-55) is there too. `mine` (JSW-111) is
+# what `wait --mine` calls and reads: the route and query, the answer's keys, and the run.queued payload key that tells
+# a run the session queued itself (no wake) from one queued on its behalf (a wake). An app without the route answers
+# 404, which jsw says is an older app (exit 4).
 
 === handshake
 {"api": 1, "events": 1}
+exit=0
+
+=== mine
+GET /api/v1/agent/runs/?live=1&after=<N>
+reads .session.id .runs[].id
+event run.queued .payload.by_agent_session
 exit=0

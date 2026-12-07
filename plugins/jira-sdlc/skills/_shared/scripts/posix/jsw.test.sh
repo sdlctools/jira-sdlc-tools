@@ -56,6 +56,9 @@ RUNS = {
     12: {"id": 12, "kind": "agent", "status": "failed", "outcome": "limit_stopped", "project": "p", "job": 5,
          "queued_resume": 22, "limit": {"window": "five_hour", "resets_at": "2026-12-01T00:50:00Z"}},
 }
+# JSW-111: manager-1's own runs (agent/runs/), as CONFIG["mine"] lists them.
+for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done")):
+    RUNS[_i] = {"id": _i, "kind": "executor", "status": _s, "issue_key": "JSW-1", "outcome": "", "asks": []}
 EVENTS = []
 
 def event(type_, subject_type, subject_id, payload, slug="p"):
@@ -152,6 +155,14 @@ class H(BaseHTTPRequestHandler):
                              {"kind": "none", "name": "anonymous", "session": None})
         if m == "POST" and not token:
             return self.send(403, {"error": "staff session required"})
+        if p == "/api/v1/agent/runs/":  # JSW-111: the calling session's own runs (wait --mine)
+            if CONFIG.get("no_mine"):  # an app from before JSW-111
+                return self.send(404, "<h1>Not Found</h1>", "text/html")
+            if not token:
+                return self.send(401, {"error": "agent/runs/ lists the calling agent session's own runs, and this call "
+                                                "has no agent token (jsw login --code …)"})
+            return self.send(200, {"session": {"id": 1, "label": "manager-1"},
+                                   "runs": [{"id": i, "status": RUNS[i]["status"]} for i in CONFIG.get("mine", [])]})
         if p == "/api/v1/active/":
             return self.send(200, {"live": True, "rows": [
                 {"key": "JSW-1", "project": {"slug": "p"}, "live": "waiting"},
@@ -844,6 +855,62 @@ wait "$EMIT"
 eq "it wakes on its job's reporting, not another job's event" "agents:job.reporting:5" "$(jq -r '"\(.woke):\(.event.type):\(.event.subject_id)"' "$OUT")"
 run job wait 5 --until end --timeout 1 --after 100000; eq "a wait that times out says so" "timeout" "$(jq -r .woke "$OUT")"
 stub config '{"job": "planning"}'
+
+# 13. wait --mine (JSW-111) -------------------------------------------------
+# Every live run of the calling session's, the set read again as it goes. Last: its events would move the cursors
+# the events tests above read.
+run wait --mine 11; rc "wait --mine with a RUN -> 2" 2 $?
+has "they are exclusive" "--mine" "$(cat "$ERR")"
+run wait 11 --mine; rc "wait RUN --mine -> 2" 2 $?
+( export XDG_CONFIG_HOME="$TMP/no-token"; J wait --mine --timeout 1 >"$OUT" 2>"$ERR" ); rc "wait --mine with no token -> 3" 3 $?
+has "it asks for a start code" "start code" "$(cat "$ERR")"
+JSW_TOKEN=nope J wait --mine --timeout 1 >"$OUT" 2>"$ERR"; rc "wait --mine with a token the app refuses (401) -> 3" 3 $?
+export JSW_TOKEN=tok-1
+stub config '{"mine": []}'
+SECONDS=0
+run wait --mine --timeout 20; rc "wait --mine with no live run of its own -> 0" 0 $?
+eq "it answers idle at once" "idle:[]" "$(jq -r '"\(.woke):\(.runs | tojson)"' "$OUT")"
+[ "$SECONDS" -lt 5 ] && _c ok "idle doesn't wait" || _c no "idle doesn't wait ($SECONDS s)"
+eq "it asks for the live runs and the ones changed since its cursor" "1:$(jq -r .after "$OUT")" "$(last -r '"\(.query.live):\(.query.after)"')"
+stub config '{"mine": [30]}'
+# A run the session queues itself during the wait joins it, and its own run.queued doesn't wake it: its start does.
+( sleep 1; stub config '{"mine": [30, 31]}'
+  stub emit '{"type": "run.queued", "subject_type": "Run", "subject_id": 31, "payload": {"agent_session": 1, "by_agent_session": 1}}'
+  sleep 1
+  stub emit '{"type": "run.started", "subject_type": "Run", "subject_id": 31, "payload": {}}' ) & EMIT=$!
+run wait --mine --timeout 20; rc "wait --mine -> 0" 0 $?
+wait "$EMIT"
+eq "a run queued after the wait started is watched: its start wakes it" "change:run.started:31" "$(jq -r '"\(.woke):\(.event.type):\(.run.id)"' "$OUT")"
+eq "the answer names the runs watched" "[30,31]" "$(jq -c .runs "$OUT")"
+MINE_AFTER=$(jq -r .after "$OUT")
+# One queued on its behalf (the user's resume of its run) wakes it.
+( sleep 1; stub config '{"mine": [30, 31, 33]}'
+  stub emit '{"type": "run.queued", "subject_type": "Run", "subject_id": 33, "payload": {"agent_session": 1, "by_agent_session": null}}' ) & EMIT=$!
+run wait --mine --after "$MINE_AFTER" --timeout 20
+wait "$EMIT"
+eq "a run queued on its behalf wakes it" "change:run.queued:33" "$(jq -r '"\(.woke):\(.event.type):\(.run.id)"' "$OUT")"
+# An event of a run that joined before the wait read the set again is still seen.
+( sleep 1; stub config '{"mine": [30, 31, 33, 32]}'
+  stub emit '{"type": "run.started", "subject_type": "Run", "subject_id": 32, "payload": {}}' ) & EMIT=$!
+run wait --mine --after "$(jq -r .after "$OUT")" --timeout 20
+wait "$EMIT"
+eq "a new run's first event wakes it, read before the set was" "change:32" "$(jq -r '"\(.woke):\(.run.id)"' "$OUT")"
+# Another session's run never wakes it.
+( sleep 1; stub emit '{"type": "run.started", "subject_type": "Run", "subject_id": 99, "payload": {}}' ) & EMIT=$!
+run wait --mine --after "$(jq -r .after "$OUT")" --timeout 3
+wait "$EMIT"
+eq "another session's run doesn't wake it" "timeout" "$(jq -r .woke "$OUT")"
+# A run of its own that ended between two waits is in the next one, which reads its end (--after).
+LAST=$(jq -r .after "$OUT")
+stub emit '{"type": "run.finished", "subject_type": "Run", "subject_id": 34, "payload": {"status": "done"}}'
+stub config '{"mine": [34]}'
+run wait --mine --after "$LAST" --until end --timeout 5
+eq "an end between two waits isn't missed" "end:34" "$(jq -r '"\(.woke):\(.run.id)"' "$OUT")"
+stub config '{"no_mine": true}'
+run wait --mine --timeout 1; rc "an app without agent/runs/ -> 4" 4 $?
+has "it says the app is older" "older" "$(cat "$ERR")"
+stub config '{"no_mine": false, "mine": []}'
+unset JSW_TOKEN
 
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
