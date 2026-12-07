@@ -269,10 +269,16 @@ bash scripts/check-repos.sh [--ports]
 # minute each; every verb in one run (--sweep alone) 12 min 37 s. So not in the default run (1
 # min 43 s): CI's repos-sweep matrix runs one job per verb, in parallel (plan in two shards),
 # when a change touches the sweep's paths (validator.yml's changes job: its diff lists both
-# names of a renamed file; a push or an unreadable diff runs every sweep). A verb asked for
-# (named, or every one) that ran no sweep fails the run, naming it (JSW-109): a vsweep or
-# csweep placed in a block `runs` doesn't take for its verb would otherwise pass unrun.
-# The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
+# names of a renamed file; a push or an unreadable diff runs every sweep). Each verb's cases
+# are declared in one list, SWEEP_CASES at the top of the script (`<verb>: <label>`; the verbs
+# are its own): a declared case of a verb asked for (named, or every one) that the run didn't
+# reach fails it, naming the case, once per port (JSW-109 caught only a verb with no case run,
+# JSW-112 each case), so a vsweep or csweep placed in a block `runs` doesn't take for its verb
+# can't pass unrun; a case reached but not declared, or reached twice, fails too. A new sweep
+# line is a new line in SWEEP_CASES, with a label of its own. A sweep whose healthy run
+# counted no git call (a fixture that broke before the verb ran, a counter that didn't
+# record) fails, naming it. The default run checks validator.yml's repos-sweep matrix lists
+# exactly the declared verbs. The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
 # touched, `--sweep <verb>…`, and leave the full sweep to CI. Changed something every verb
 # reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
 bash scripts/check-repos.sh --sweep [<verb>…] [--ports]
@@ -323,7 +329,13 @@ bash scripts/check-machine.sh [--bash32]
 # strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
 # an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
-# story-next, story-refresh, land, land-reland, create).
+# story-next, story-refresh, land, land-reland, create). Its cases are declared in one list, SWEEP_CASES at the top of
+# the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
+# name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
+# naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git
+# and no GitHub/Jira call, or a counter holding no number) fails, naming it, and so does land --check's sweep (the
+# default run's) with no git call counted. The default run checks validator.yml's machine-sweep matrix lists exactly the
+# declared names.
 bash scripts/check-machine.sh --sweep [<name>…]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token

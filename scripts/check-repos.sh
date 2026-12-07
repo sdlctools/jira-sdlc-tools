@@ -58,10 +58,16 @@
 #                     37 s), so not in the default run (1 min 43 s): CI's
 #                     repos-sweep matrix runs one job per verb (validator.yml). A
 #                     run that changed a verb sweeps only that verb (AGENTS.md).
-#                     A verb asked for (each named one, or every one) that ran no
-#                     sweep fails the run, naming it (JSW-109): its sweeps sat in
-#                     no block the run went through. A shard counts as having run
-#                     a sweep once it reaches the sweep's line
+#                     Each verb's sweep cases are declared (SWEEP_CASES, the one
+#                     list; JSW-112): every case of a verb asked for (each named
+#                     one, or every one) not reached, once per port, fails the run
+#                     naming it (its line sat in no block the run went through;
+#                     JSW-109 caught only a verb with none), and so does a case
+#                     reached but not declared, or reached twice. A shard counts
+#                     as having run a case once it reaches its line. A sweep whose
+#                     healthy run counted no git call (a broken fixture, a counter
+#                     that didn't record) fails, naming it. The default run checks
+#                     that validator.yml's repos-sweep matrix has the declared verbs
 #           --base    the commit to compare statuscheck against (default: the
 #                     merge base of HEAD and origin/development, else development)
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
@@ -74,7 +80,34 @@ SCRIPTS=plugins/jira-sdlc/skills/_shared/scripts
 HELPER="$ROOT/$SCRIPTS/posix/_jst_root.sh"
 PSHELPER="$ROOT/$SCRIPTS/win/_jst_root.ps1"
 PORTS="" BASE="" VSWEEP="" VONLY=""
-SWEEP_VERBS="since resolutions gate remove-check plan cut conflicts"
+# The sweeps' cases (JSW-112), `<verb>: <label>`, one per vsweep/csweep line, the label as that line passes it: the one
+# list. The verbs are its own (SWEEP_VERBS), --sweep checks every case of each verb it sweeps against it, and a label
+# names one case of its verb (a label used twice fails). A new sweep line is a new line here.
+read -r -d '' SWEEP_CASES <<'CASES'
+since: approved: the approved commit is the head
+since: approved: a clean base merge since
+since: resolution-review
+since: full: a plain commit since
+resolutions: an agent's merge, a hand merge and a clean one
+gate: merged (the pointers on the base)
+gate: review-landing, the pointers on the root PR's branch and on the base
+gate: review-landing (the pointers on the root PR's branch)
+gate: land (the root PR open, the pointers nowhere)
+gate: review (a member PR open beside the root's)
+gate: land: another landing moved a pointer the root PR moves too (gitlink)
+remove-check: everything pushed (safe)
+remove-check: a commit pushed nowhere (unpushed)
+remove-check: commits on no remote, the head of a merged PR (safe)
+plan: the story's PR open (landing)
+plan: with members, a merged feature (its member PR and its landing PR)
+plan: with members, the story's PRs open (landing)
+cut: with members, a merged feature (refused)
+conflicts: one migration number under two names, against the base and another branch
+conflicts: a migration the merge base has, edited (sensitive)
+conflicts: a pointer both sides moved, one containing the other (gitlink)
+conflicts: pointers that diverged (conflict)
+CASES
+SWEEP_VERBS=$(printf '%s\n' "$SWEEP_CASES" | sed 's/: .*//' | awk '!seen[$0]++' | paste -sd' ' -)
 while [ $# -gt 0 ]; do
   case "$1" in
     --ports) PORTS=1; shift ;;
@@ -102,7 +135,7 @@ export XDG_CONFIG_HOME="$LAB/xdg-config"   # no machine default profile (JSW-37)
 cleanup() { rm -rf "$LAB"; }
 trap cleanup EXIT
 
-PASS=0; FAIL=0; SWEPT=""   # SWEPT: the verbs whose sweep lines this run reached (one word per sweep)
+PASS=0; FAIL=0; REACHED=""   # REACHED: the sweep lines this run reached, `<port> <verb>: <label>` (one line per sweep)
 # With --sweep, a check that isn't a sweep's own line is a guard on a sweep's fixture (the default run's check, on the
 # path that builds it): silent and uncounted when it passes, a failure when it doesn't.
 ok() { case "$VSWEEP:$1" in 1:sweep:*|:*) PASS=$((PASS+1)); printf '  ok    %s\n' "$1" ;; esac; }
@@ -116,7 +149,16 @@ runs() { [ -z "$VSWEEP" ] && return 0; [ $# -gt 0 ] && sw_on "$@"; }
 # shard_skip <i> — SWEEP_SHARD=k/n: call i is another shard's (i modulo n isn't k), as check-machine.sh's
 shard_skip() { [ -n "${SWEEP_SHARD:-}" ] && [ $(( $1 % ${SWEEP_SHARD#*/} )) -ne "${SWEEP_SHARD%/*}" ]; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi; }
-. "$ROOT/scripts/lib/contracts.sh"   # contract_run: the contract files' cases (check-contracts.sh)
+. "$ROOT/scripts/lib/contracts.sh"
+dup=$(printf '%s\n' "$SWEEP_CASES" | sort | uniq -d | paste -sd';' -)
+[ -z "$dup" ] || no "sweep: SWEEP_CASES declares a case twice (a label names one case of its verb): $dup"
+# sw_reached <verb> <label> — this sweep line was reached (the port in $port), whatever SWEEP_SHARD left it to fail
+sw_reached() { REACHED="$REACHED${port:-sh} $1: $2
+"; }
+# sw_count <counter file> — the healthy run's call count; none (no file, an empty one, 0) prints 0 and returns 1: a
+# fixture that broke before the verb ran, or a counter that didn't record, never a sweep of nothing that passes
+sw_count() { local c; c=$(cat "$1" 2>/dev/null)
+  case "$c" in ''|0|*[!0-9]*) printf '0'; return 1 ;; esac; printf '%s' "$c"; }   # contract_run: the contract files' cases (check-contracts.sh)
 CONTRACT_SHAS=1                       # the fixtures' commits are new each run
 
 # Fixtures — the same shapes as check-ensure-local-env.sh's mkproj/mkmember.
@@ -570,7 +612,9 @@ vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vswee
   sw_on "$verb" || return 0   # --sweep only: minutes (JSW-105); the verbs it names (JSW-108)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
   rp "$port" "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
-  plain=$(rp "$port" "$dir" "$verb" "$@"); n=$(cat "$d/n")
+  plain=$(rp "$port" "$dir" "$verb" "$@")
+  n=$(sw_count "$d/n") || bad="the healthy run counted no git call: its fixture broke before $verb ran, or the counter didn't record
+"
   i=1
   while [ "$i" -le "$n" ]; do
     if shard_skip "$i"; then i=$((i + 1)); continue; fi
@@ -594,7 +638,7 @@ vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vswee
     fi
     i=$((i + 1))
   done
-  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; SWEPT="$SWEPT $verb"
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; sw_reached "$verb" "$label"
   is "sweep: $verb, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
 # shard_of <n> — the sweep line's shard, with SWEEP_SHARD: which share of the <n> calls this job failed
 shard_of() { [ -z "${SWEEP_SHARD:-}" ] || printf ' (shard %s of %s calls)' "$SWEEP_SHARD" "$1"; }
@@ -981,7 +1025,9 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
   sw_on conflicts || return 0   # --sweep only (JSW-108: it ran in the default run, JSW-104)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
   rp "$port" "$dir" conflicts "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
-  plain=$(rp "$port" "$dir" conflicts "$@"); n=$(cat "$d/n"); printf '%s\n' "$plain" > "$d/plain"
+  plain=$(rp "$port" "$dir" conflicts "$@"); printf '%s\n' "$plain" > "$d/plain"
+  n=$(sw_count "$d/n") || bad="the healthy run counted no git call: its fixture broke before conflicts ran, or the counter didn't record
+"
   i=1
   while [ "$i" -le "$n" ]; do
     if shard_skip "$i"; then i=$((i + 1)); continue; fi
@@ -1007,7 +1053,7 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
     fi
     i=$((i + 1))
   done
-  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; SWEPT="$SWEPT conflicts"
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; sw_reached conflicts "$label"
   is "sweep: conflicts, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
@@ -1485,12 +1531,30 @@ fi   # section 7
 
 unset GIT_CONFIG_GLOBAL
 
-# A verb asked for that ran no sweep proved nothing, and must not pass (JSW-109): its sweeps sit in no block `runs` takes
-# for it. Reaching its sweep line counts, whatever SWEEP_SHARD left it (a shard may fail none of a sweep's calls).
+# A sweep asked for that didn't run proved nothing, and must not pass (JSW-109, JSW-112): every declared case of each
+# verb swept (each named one, or every one) is reached exactly once per port, and nothing undeclared is. A case missed
+# sits in no block `runs` takes for its verb (or is gone). Reaching its line counts, whatever SWEEP_SHARD left it (a
+# shard may fail none of a sweep's calls).
 if [ -n "$VSWEEP" ]; then
-  for v in ${VONLY:-$SWEEP_VERBS}; do
-    case "$SWEPT " in *" $v "*) ;; *) no "sweep: $v ran no sweep (none of its vsweep/csweep lines is in a block runs takes for it)" ;; esac
-  done
+  while IFS= read -r c; do
+    sw_on "${c%%: *}" || continue
+    for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"
+      k=$(printf '%s' "$REACHED" | grep -cxF "$port $c")
+      case "$k" in
+        1) ;;
+        0) no "sweep: $c$sfx: declared, never reached (its line sits in no block runs takes for ${c%%: *}, or is gone)" ;;
+        *) no "sweep: $c$sfx: reached $k times (a label names one case: give each line its own)" ;;
+      esac
+    done
+  done <<< "$SWEEP_CASES"
+  while IFS= read -r r; do
+    [ -z "$r" ] || printf '%s\n' "$SWEEP_CASES" | grep -qxF "${r#* }" \
+      || no "sweep: ${r#* }$([ "${r%% *}" = ps ] && echo ' (win)'): reached, never declared (add it to SWEEP_CASES)"
+  done <<< "$REACHED"
+else   # what CI sweeps (JSW-108: one repos-sweep job per verb) is every declared verb, and nothing else
+  is "validator.yml: the repos-sweep matrix sweeps the declared verbs ($SWEEP_VERBS)" \
+    "$(sed -n 's/^ *- {verb: \([a-z-]*\).*/\1/p' "$ROOT/.github/workflows/validator.yml" | sort -u | paste -sd' ' -)" \
+    "$(printf '%s\n' $SWEEP_VERBS | sort | paste -sd' ' -)"
 fi
 
 echo
