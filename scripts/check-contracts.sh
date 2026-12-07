@@ -300,6 +300,15 @@ contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
 versions() { printf '{"api": %s, "events": %s}\n' "$(sed -n 's/^JSW_API=\([0-9]*\).*/\1/p' "$P/jsw.sh")" \
   "$(sed -n 's/^JSW_EVENTS=\([0-9]*\).*/\1/p' "$P/jsw.sh")"; }
 contract_run jsw-api handshake versions
+# JSW-111: what wait --mine calls and reads, as jsw.sh has it (a line only when its literal is there).
+mine_reads() {
+  local f="$P/jsw.sh"
+  grep -qF '"/api/v1/agent/runs/?live=1&after=$1"' "$f" && echo 'GET /api/v1/agent/runs/?live=1&after=<N>'
+  grep -qF "'.session.id // null'" "$f" && grep -qF "'[.runs[].id]'" "$f" && grep -qF "'.pending // [] | length'" "$f" \
+    && echo 'reads .session.id .runs[].id .pending'
+  grep -qF '.payload.by_agent_session' "$f" && echo 'event run.queued .payload.by_agent_session'
+}
+contract_run jsw-api mine mine_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"
