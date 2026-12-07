@@ -57,7 +57,11 @@
 #                     6 s, the rest under 1 min 30 s; every verb in one run 12 min
 #                     37 s), so not in the default run (1 min 43 s): CI's
 #                     repos-sweep matrix runs one job per verb (validator.yml). A
-#                     run that changed a verb sweeps only that verb (AGENTS.md)
+#                     run that changed a verb sweeps only that verb (AGENTS.md).
+#                     A verb asked for (each named one, or every one) that ran no
+#                     sweep fails the run, naming it (JSW-109): its sweeps sat in
+#                     no block the run went through. A shard counts as having run
+#                     a sweep once it reaches the sweep's line
 #           --base    the commit to compare statuscheck against (default: the
 #                     merge base of HEAD and origin/development, else development)
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
@@ -98,7 +102,7 @@ export XDG_CONFIG_HOME="$LAB/xdg-config"   # no machine default profile (JSW-37)
 cleanup() { rm -rf "$LAB"; }
 trap cleanup EXIT
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SWEPT=""   # SWEPT: the verbs whose sweep lines this run reached (one word per sweep)
 # With --sweep, a check that isn't a sweep's own line is a guard on a sweep's fixture (the default run's check, on the
 # path that builds it): silent and uncounted when it passes, a failure when it doesn't.
 ok() { case "$VSWEEP:$1" in 1:sweep:*|:*) PASS=$((PASS+1)); printf '  ok    %s\n' "$1" ;; esac; }
@@ -590,7 +594,7 @@ vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vswee
     fi
     i=$((i + 1))
   done
-  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; SWEPT="$SWEPT $verb"
   is "sweep: $verb, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
 # shard_of <n> — the sweep line's shard, with SWEEP_SHARD: which share of the <n> calls this job failed
 shard_of() { [ -z "${SWEEP_SHARD:-}" ] || printf ' (shard %s of %s calls)' "$SWEEP_SHARD" "$1"; }
@@ -1003,7 +1007,7 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
     fi
     i=$((i + 1))
   done
-  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
+  RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; SWEPT="$SWEPT conflicts"
   is "sweep: conflicts, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
@@ -1480,6 +1484,14 @@ done
 fi   # section 7
 
 unset GIT_CONFIG_GLOBAL
+
+# A verb asked for that ran no sweep proved nothing, and must not pass (JSW-109): its sweeps sit in no block `runs` takes
+# for it. Reaching its sweep line counts, whatever SWEEP_SHARD left it (a shard may fail none of a sweep's calls).
+if [ -n "$VSWEEP" ]; then
+  for v in ${VONLY:-$SWEEP_VERBS}; do
+    case "$SWEPT " in *" $v "*) ;; *) no "sweep: $v ran no sweep (none of its vsweep/csweep lines is in a block runs takes for it)" ;; esac
+  done
+fi
 
 echo
 [ -n "$VSWEEP" ] || echo "check-repos: the verdict sweeps ($SWEEP_VERBS) not run: --sweep [<verb>…] runs them"
