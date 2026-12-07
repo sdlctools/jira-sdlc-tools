@@ -10,7 +10,8 @@
 # haven't merged), ready (no branch yet, nothing in its way: `repos.sh cut <KEY>` cuts it), in-progress (a branch, no
 # PR into the story's branch), in-review (a PR open), approved (open with the reviewer's last verdict APPROVED, or its
 # member PRs merged with the workspace pointer still to land), merged (into the story's branch: its root PR, the
-# landing PR with members) or unknown (Jira or gh couldn't say: exit 4). The story's line is collecting (features still
+# landing PR with members) or unknown (a read failed: Jira or gh couldn't say, or git couldn't read origin's branches or
+# the repo set it reads again for a feature's PRs and the story's, JSW-105: exit 4). The story's line is collecting (features still
 # open), qa (every feature merged, no PR into its base yet: its final QA), landing (its PRs into its base exist), merged
 # or unknown. `error=<reason>`: the key is a feature (exit 1) or Jira couldn't read the story (exit 4). A story's edges
 # are Jira's "Blocks" links between its own features (`contracts/jira-links.txt`).

@@ -40,17 +40,28 @@
 # is blank, as in check-ensure-local-env.sh, so gh is never even started; where
 # a fake gh answers instead, the token is a fake one, since gh.sh refuses none).
 #
-# Usage:  bash scripts/check-repos.sh [--ports] [--sweep] [--base <ref>]
+# Usage:  bash scripts/check-repos.sh [--ports] [--sweep [<verb>…]] [--base <ref>]
 #           --ports   also run the win/ ports (needs pwsh; skipped when absent):
 #                     Get-JstRoot must agree with jst_root, and statuscheck.ps1
 #                     gets the same old-vs-new regression
-#           --sweep   also the verdict sweep (JSW-105, vsweep): since, resolutions,
-#                     gate, remove-check and plan (with members too), and cut
-#                     through plan, each git call failing in turn.
-#                     Minutes, so not in the default run: CI's repos-sweep job
+#           --sweep   the verdict sweeps alone, instead of the default run (JSW-105,
+#                     JSW-108): each git call of a verb failing in turn (vsweep,
+#                     csweep). Name verbs to sweep only those: since, resolutions,
+#                     gate, remove-check, plan, cut, conflicts (none: every one).
+#                     It builds only the fixtures the named verbs' sweeps need; the
+#                     default run's checks on that path still run, as silent
+#                     guards (a sweep on a broken fixture proves nothing).
+#                     SWEEP_SHARD=k/n runs only the calls whose number is k
+#                     modulo n, as check-machine.sh's. Minutes per verb (measured
+#                     locally, JSW-108: plan 5 min 43 s, gate 3 min 47 s, cut 2 min
+#                     6 s, the rest under 1 min 30 s; every verb in one run 12 min
+#                     37 s), so not in the default run (1 min 43 s): CI's
+#                     repos-sweep matrix runs one job per verb (validator.yml). A
+#                     run that changed a verb sweeps only that verb (AGENTS.md)
 #           --base    the commit to compare statuscheck against (default: the
 #                     merge base of HEAD and origin/development, else development)
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
+# Exit 2 — a usage error (an unknown argument, verb or SWEEP_SHARD).
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -58,15 +69,26 @@ ROOT=$PWD
 SCRIPTS=plugins/jira-sdlc/skills/_shared/scripts
 HELPER="$ROOT/$SCRIPTS/posix/_jst_root.sh"
 PSHELPER="$ROOT/$SCRIPTS/win/_jst_root.ps1"
-PORTS="" BASE="" VSWEEP=""
+PORTS="" BASE="" VSWEEP="" VONLY=""
+SWEEP_VERBS="since resolutions gate remove-check plan cut conflicts"
 while [ $# -gt 0 ]; do
   case "$1" in
     --ports) PORTS=1; shift ;;
-    --sweep) VSWEEP=1; shift ;;
+    --sweep) VSWEEP=1; shift
+             while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do
+               case " $SWEEP_VERBS " in
+                 *" $1 "*) VONLY="${VONLY:+$VONLY }$1"; shift ;;
+                 *) echo "check-repos: --sweep: no sweep for '$1' (one of: $SWEEP_VERBS)" >&2; exit 2 ;;
+               esac
+             done ;;
     --base)  BASE="${2:-}"; shift 2 ;;
     *) echo "check-repos: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
+if [ -n "${SWEEP_SHARD:-}" ]; then   # read by the sweeps only: the default run ignores it
+  [[ "$SWEEP_SHARD" =~ ^[0-9]+/[0-9]+$ ]] && [ "${SWEEP_SHARD%/*}" -lt "${SWEEP_SHARD#*/}" ] \
+    || { echo "check-repos: SWEEP_SHARD='$SWEEP_SHARD' is not k/n with 0 <= k < n" >&2; exit 2; }
+fi
 if [ -n "$PORTS" ] && ! command -v pwsh >/dev/null 2>&1; then
   echo "check-repos: pwsh not installed — skipping the win/ ports"; PORTS=""
 fi
@@ -77,8 +99,18 @@ cleanup() { rm -rf "$LAB"; }
 trap cleanup EXIT
 
 PASS=0; FAIL=0
-ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
-no() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
+# With --sweep, a check that isn't a sweep's own line is a guard on a sweep's fixture (the default run's check, on the
+# path that builds it): silent and uncounted when it passes, a failure when it doesn't.
+ok() { case "$VSWEEP:$1" in 1:sweep:*|:*) PASS=$((PASS+1)); printf '  ok    %s\n' "$1" ;; esac; }
+no() { FAIL=$((FAIL+1)); case "$VSWEEP:$1" in 1:sweep:*|:*) printf '  FAIL  %s\n' "$1" ;; *) printf '  FAIL  a sweep'"'"'s fixture: %s\n' "$1" ;; esac; }
+# sw_on <verb…> — with --sweep, any of these verbs' sweeps asked for (every one when none was named); never without it
+sw_on() { local x; [ -n "$VSWEEP" ] || return 1; [ -n "$VONLY" ] || return 0
+  for x; do case " $VONLY " in *" $x "*) return 0 ;; esac; done; return 1; }
+# runs [<verb>…] — does this run go through a block: the default run always; --sweep only when the block builds the
+# fixture of one of these verbs' sweeps (none named: the default run's alone)
+runs() { [ -z "$VSWEEP" ] && return 0; [ $# -gt 0 ] && sw_on "$@"; }
+# shard_skip <i> — SWEEP_SHARD=k/n: call i is another shard's (i modulo n isn't k), as check-machine.sh's
+shard_skip() { [ -n "${SWEEP_SHARD:-}" ] && [ $(( $1 % ${SWEEP_SHARD#*/} )) -ne "${SWEEP_SHARD%/*}" ]; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi; }
 . "$ROOT/scripts/lib/contracts.sh"   # contract_run: the contract files' cases (check-contracts.sh)
 CONTRACT_SHAS=1                       # the fixtures' commits are new each run
@@ -114,6 +146,7 @@ wtsub() { git -C "$1" worktree add -q "$2" -b "$3"; gsub -C "$2" submodule updat
 R="$LAB/remotes"; mkdir -p "$R"
 mkremote "$R" lib; mkremote "$R" app lib; mkremote "$R" vendored
 
+if runs; then   # sections 1 to 3's checks: no sweep's fixture (not with --sweep)
 # --- 1. jst_root ----------------------------------------------------------------
 echo "jst_root — the project root from every place a skill can run"
 
@@ -239,10 +272,9 @@ else
     same "vendored submodule, linked worktree$sfx"      f_vwt   "$port"
   done
 fi
+fi   # sections 1 and 2
 
 # --- 3. repos.sh and the rows built from it ---------------------------------------
-echo "repos.sh — strategy and list, golden output"
-
 REPOS_SH="$ROOT/$SCRIPTS/posix/repos.sh"
 REPOS_PS="$ROOT/$SCRIPTS/win/repos.ps1"
 # norm: the lab path → <LAB>, so the golden output is stable.
@@ -259,6 +291,11 @@ setmembers() { # setmembers <project> <value> — rewrite JST_MEMBERS in the tea
   [ -n "$2" ] && printf 'JST_MEMBERS = %s\n' "$2" >> "$1/.jst/jira-sdlc-tools.env"
   return 0
 }
+# The whole credential group (JSW-37: a partial set is refused), dummy values.
+FAKE_JIRA='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\n'
+
+if runs; then   # section 3's checks
+echo "repos.sh — strategy and list, golden output"
 
 # A parent with two members (app holds a nested submodule), one vendored
 # submodule left pinned, and GitHub-shaped origins. .jst/ is committed, so the
@@ -338,8 +375,6 @@ case "$1" in
 esac
 GH
 chmod +x "$LAB/bin/gh"
-# The whole credential group (JSW-37: a partial set is refused), dummy values.
-FAKE_JIRA='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\n'
 sed -i 's/^GITHUB_PAT_TOKEN=.*/GITHUB_PAT_TOKEN=fake-token/' "$M/.jst/jira-sdlc-tools.local.env"
 printf '%b' "$FAKE_JIRA" >> "$M/.jst/jira-sdlc-tools.local.env"
 
@@ -387,6 +422,7 @@ gsub -C "$M" submodule deinit -q -f server
 rows "a member not checked out" "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | FAIL | not checked out |"
 setmembers "$M" "app nope"
 rows "invalid JST_MEMBERS" "$GHA\n| repo_strategy | FAIL | JST_MEMBERS lists 'nope', which isn't a top-level submodule in .gitmodules |"
+fi   # section 3's checks
 
 # --- 4. prs and gate (and land's refusals) ---------------------------------------------
 echo "repos.sh — prs, gate and land's refusals (fake gh, real git)"
@@ -424,7 +460,7 @@ W="$LAB/W"; git -C "$L" worktree add -q "$W" "$B"
 git -C "$W" submodule update -q --init
 git -C "$W/app" fetch -q origin; git -C "$W/app" switch -q "$B"
 
-FGH="$LAB/fgh"; mkdir -p "$FGH/prs" "$FGH/merge" "$FGH/branches" "$FGH/ahead" "$LAB/bin4"
+FGH="$LAB/fgh"; mkdir -p "$FGH/prs" "$FGH/merge" "$FGH/branches" "$FGH/ahead" "$LAB/bin4" "$LAB/ghcfg"
 export FGH
 cat > "$LAB/bin4/gh" <<'GH'
 #!/usr/bin/env bash
@@ -501,7 +537,7 @@ rpc() { # rpc <dir> <args…> — repos.sh (posix) with the fake gh, stderr kept
   local dir="$1"; shift; withtok "$dir"
   ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$REPOS_SH" "$@" )
 }
-cr() { [ "${port:-sh}" = sh ] && contract_run "$@"; return 0; }   # in a ports loop: the posix port's run only
+cr() { [ -z "$VSWEEP" ] && [ "${port:-sh}" = sh ] && contract_run "$@"; return 0; }   # in a ports loop: the posix port's run only; not with --sweep
 PH='repo\tslug\tpr\tstate\tbase\turl'
 U='https://github.com/acme'
 
@@ -527,12 +563,13 @@ failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@";
 # exit checked fails it. The calls s_list makes, which the allowlist excuses, are also made by some verbs themselves
 # (remove-check's status, unpushed_ok's branch): those get a targeted `failing` test each.
 vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vsweep" n i plain out call v bad="" hit=0; shift 5
-  [ -n "$VSWEEP" ] || return 0   # --sweep only: minutes (JSW-105)
+  sw_on "$verb" || return 0   # --sweep only: minutes (JSW-105); the verbs it names (JSW-108)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
   rp "$port" "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
   plain=$(rp "$port" "$dir" "$verb" "$@"); n=$(cat "$d/n")
   i=1
   while [ "$i" -le "$n" ]; do
+    if shard_skip "$i"; then i=$((i + 1)); continue; fi
     rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" "$verb" "$@")
     if [ -f "$d/failed" ]; then
       hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
@@ -554,7 +591,9 @@ vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vswee
     i=$((i + 1))
   done
   RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
-  is "sweep: $verb, $label: each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
+  is "sweep: $verb, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
+# shard_of <n> — the sweep line's shard, with SWEEP_SHARD: which share of the <n> calls this job failed
+shard_of() { [ -z "${SWEEP_SHARD:-}" ] || printf ' (shard %s of %s calls)' "$SWEEP_SHARD" "$1"; }
 # The judges: <plain> <out> → what's wrong with <out>, a failed read's answer, or nothing.
 xit() { printf '%s\n' "$1" | sed -n 's/^exit=//p' | tail -1; }
 j_since() {   # since: verdict=error, exit 4; never approved, full or resolution-review
@@ -585,7 +624,7 @@ j_remove() {   # remove-check: safe=no, exit 1, and every row it changes reads u
   case "$(xit "$2")" in 0) echo "safe=yes"; return ;; 1) ;; *) return ;; esac
   printf '%s\n' "$2" | awk -F'\t' 'NR == FNR { if (NF >= 3) p[$1] = $2 FS $3; next }
     NF >= 3 && (p[$1] != $2 FS $3) && $2 != "unknown" { print $1 " " $2 }' <(printf '%s\n' "$1") - | paste -sd';' -; }
-# prs
+if runs; then   # prs: no sweep's fixture
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
 both4 "prs: a member's open PR, none elsewhere" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs
@@ -598,12 +637,14 @@ both4 "prs: a gh failure is unknown, not none (exit 4)" "$W" \
 rm "$FGH/prs/$(K server "$B").error"
 both4 "prs --state open drops the rest" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t-\tnone\t-\t-\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs --state open --branch feature/XX-6-other
+fi
 
 # gate — the phases, on fake data (git state doesn't matter here)
 G() { printf 'phase=%s\nreason=%s\nroot=%s\nmembers=%s\n' "$1" "$2" "$3" "$4"; }
 T() { printf '%b' "$PH"; for r in "$@"; do printf '\n%b' "$r"; done; printf '\nexit=0'; }
 NP=".\tacme/parent\t-\tnone\t-\t-"; NA="app\tacme/app\t-\tnone\t-\t-"; NS="server\tacme/server\t-\tnone\t-\t-"
 OA="app\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11"; MA="app\tacme/app\t11\tMERGED\tdevelopment\t$U/app/pull/11"
+if runs gate; then   # the gate's phases on W: the gate sweeps' fixture
 clearfgh
 both4 "gate: none" "$W" "$(G none "no PR on $B in any repo" none none)\n$(T "$NP" "$NA" "$NS")" gate
 cr repos-gate none rpc "$W" gate
@@ -655,6 +696,8 @@ cr repos-gate review-root-open rpc "$W" gate
 # JSW-107: the review phase with members, a member PR open beside the root's: its base judges the PR, the conflict check
 # reads both repos, each git call failing in turn.
 gsweeps "review (a member PR open beside the root's)"
+fi   # the gate sweeps' fixture
+if runs; then   # the rest of section 4: no sweep's fixture
 clearfgh; setpr app "$B" "11\tCLOSED\tdevelopment\t$U/app/pull/11"
 both4 "gate: stop — closed without merging" "$W" \
   "$(G stop "acme/app#11 was closed without merging — abandoned on purpose? Ask before reviewing or replacing it" none none)\n$(T "$NP" "app\tacme/app\t11\tCLOSED\tdevelopment\t$U/app/pull/11" "$NS")" gate
@@ -713,8 +756,9 @@ cr repos-land single rpc "$SO" land XX-7 --role reviewer
 [ -n "${PORTS:-}" ] && is "land (win): POSIX only, refused" "$( (cd "$W" && pwsh -NoProfile -File "$REPOS_PS" land XX-5 --role reviewer 2>&1; echo "exit=$?") | tail -1)" "exit=2"
 is "land: a key is required" "$( (cd "$W" && bash "$REPOS_SH" land --role reviewer 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land needs an issue key (got '') exit=2"
 is "land --check: a commit is required" "$( (cd "$W" && bash "$REPOS_SH" land --check 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land --check needs --commit <sha>: the commit to check exit=2"
+fi   # the rest of section 4
 # --- 5. the executor's verbs: provision, sync, push, open-prs ----------------------
-echo "repos.sh — provision, sync, push and open-prs (fake gh, real git)"
+runs remove-check && echo "repos.sh — provision, sync, push, open-prs and remove-check (fake gh, real git)"
 
 # These verbs change state, so every port gets a workspace of its own: a parent
 # with members app and server, and bare remotes, under GitHub owner <ns>.
@@ -737,6 +781,7 @@ mk5() { # mk5 <ns> [none] — build $LAB/<ns>/W, the issue worktree, with app on
   fi
   git -C "$LAB/$ns/main" worktree add -q "$LAB/$ns/W" "$E"
 }
+if runs; then   # provision, sync, push, open-prs: no sweep's fixture
 for port in sh ${PORTS:+ps}; do
   ns="e-$port"; mk5 "$ns"; W5="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
   is "provision: app onto the branch, server pinned$sfx" "$(rp $port "$W5" provision)" "$(printf 'provisioned=app\npinned=server\nexit=0')"
@@ -851,7 +896,9 @@ for port in sh ${PORTS:+ps}; do
     "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t99\tcreated\thttps://github.com/%s/parent/pull/99\nexit=0' "$ns" "$ns")"
   is "  …into the root's base$sfx" "$(cat "$FGH/created" 2>/dev/null)" "$ns/parent development $E XX-8: x"
 done
+fi   # provision, sync, push, open-prs
 # remove-check: is a worktree safe to delete? Squash merges leave commits on no remote.
+if runs remove-check; then   # the remove-check sweeps' fixture
 for port in sh ${PORTS:+ps}; do
   ns="rc-$port"; mk5 "$ns"; WR="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
   rp $port "$WR" provision >/dev/null
@@ -894,7 +941,9 @@ for port in sh ${PORTS:+ps}; do
   git -C "$WR/app" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
   is "remove-check: a merged PR whose head is older doesn't cover newer commits$sfx" "$(rp $port "$WR" remove-check | grep -E '^safe')" "safe=no"
 done
+fi   # the remove-check sweeps' fixture
 # Single repo: push always pushes, open-prs opens the root's PR with no PR-set section.
+if runs; then
 for port in sh ${PORTS:+ps}; do
   sfx=""; [ "$port" = ps ] && sfx=" (win)"; S5="$LAB/solo-$port"
   git clone -q git@github.com:acme/solo.git "$S5"; mkdir -p "$S5/.jst"; printf 'DEFAULT_BASE_BRANCH=development\n' > "$S5/.jst/jira-sdlc-tools.env"
@@ -906,9 +955,10 @@ for port in sh ${PORTS:+ps}; do
     "$(printf 'repo\tslug\tpr\taction\turl\n.\tacme/solo\t3\tcreated\thttps://github.com/acme/solo/pull/3\nexit=0')"
   grep -q 'jst:pr-set' "$FGH/body/acme_solo#3" && no "single: a PR-set section was added$sfx" || ok "  …no PR-set section on a single repo$sfx"
 done
+fi
 
 # --- 6. conflicts, the gate's pause, the gitlink re-land (JSW-32, JSW-88) -------------
-echo "repos.sh — conflicts, gate's phase=conflict and the gitlink re-land (fake gh, real git)"
+runs resolutions since conflicts gate && echo "repos.sh — conflicts, gate's phase=conflict and the gitlink re-land (fake gh, real git)"
 
 mkdir -p "$LAB/oldgit"   # a git too old for merge-tree --write-tree: only `git version` lies
 printf '#!/usr/bin/env bash\n[ "$1" = version ] && { echo "git version 2.30.0"; exit 0; }\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/oldgit/git"
@@ -924,11 +974,13 @@ chmod +x "$LAB/nofetch/git"
 # exits other than 0 or 4 failed as a whole, which is seen. A git call
 # added later without its exit checked fails it. csweep <label> <dir> <off> <conflicts args…>
 csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call bad="" hit=0; shift 3
+  sw_on conflicts || return 0   # --sweep only (JSW-108: it ran in the default run, JSW-104)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
   rp "$port" "$dir" conflicts "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
   plain=$(rp "$port" "$dir" conflicts "$@"); n=$(cat "$d/n"); printf '%s\n' "$plain" > "$d/plain"
   i=1
   while [ "$i" -le "$n" ]; do
+    if shard_skip "$i"; then i=$((i + 1)); continue; fi
     rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" conflicts "$@")
     if [ -f "$d/failed" ]; then
       hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
@@ -952,7 +1004,7 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
     i=$((i + 1))
   done
   RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR
-  is "sweep: conflicts, $label: each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
+  is "sweep: conflicts, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
 SNH=$(printf 'commit\tkind')
@@ -960,6 +1012,7 @@ setprn() { printf '%b\n' "$4" > "$FGH/prs/${1}_$2@${3//\//%}"; }   # setprn <ns>
 edit() { # edit <dir> <file> <text> <message> — commit one change and push it to the current branch
   printf '%s\n' "$3" > "$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -qm "$4"; git -C "$1" push -q origin HEAD
 }
+if runs resolutions since conflicts gate; then   # their sweeps' fixture: one issue's branch through merges, then pointers
 for port in sh ${PORTS:+ps}; do
   ns="cf-$port"; mk5 "$ns" none; MN="$LAB/$ns/main"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
   C1=feature/XX-11-one; C2=feature/XX-12-two
@@ -1066,6 +1119,7 @@ for port in sh ${PORTS:+ps}; do
     "$(printf 'verdict=full\nreason=origin/%s doesn'"'"'t contain the approved %s (a rebase or a force push)' "$C1" "$EDITM")"
   is "  …--repo names one of the project's repos$sfx" "$(rp $port "$W1" since --repo nope --commit "$EDITM")" "exit=2"
   is "  …and --commit is a sha$sfx" "$(rp $port "$W1" since --repo app --commit HEAD)" "exit=2"
+  runs conflicts gate || continue   # the rest is the conflicts and gate sweeps' fixture (since's and resolutions' are done)
   # Sensitive files ask, recipes don't (JSW-33): a CI workflow and a numbered migration both sides added.
   C3=feature/XX-16-sens; git -C "$MN" branch "$C3"; git -C "$MN" push -q origin "$C3"
   git -C "$MN/app" fetch -q origin; git -C "$MN/app" switch -qc "$C3" origin/development
@@ -1202,8 +1256,10 @@ for port in sh ${PORTS:+ps}; do
   is "usage: --against belongs to conflicts$sfx" "$OUT" \
     "$(printf 'repos: --against is for conflicts only\nexit=2')"
 done
+fi   # section 6
 
 # --- 7. stories: plan, cut and the story base (JSW-72) ------------------------------
+if runs plan cut; then   # the plan and cut sweeps' fixture
 echo "repos.sh — stories: plan, cut and the story base (fake Jira, fake gh, real git)"
 
 # jira.sh with a fake curl: issue view <KEY> answers $FJ/<KEY>.json, any other key 404s.
@@ -1279,6 +1335,7 @@ mk7() { # mk7 <ns> [members] — $LAB/<ns>/main: a project on GitHub owner <ns> 
   git -C "$LAB/$ns/main" add .jst; git -C "$LAB/$ns/main" commit -qm jst; git -C "$LAB/$ns/main" push -q origin development
 }
 for port in sh ${PORTS:+ps}; do
+  runs plan || break   # a single repo's story: the plan sweep's fixture (cut's is the one with members, below)
   ns="st-$port"; mk7 "$ns"; SM="$LAB/$ns/main"; WT="$LAB/$ns/wt"; WTN="<LAB>/$ns/wt"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
   SB=feature/XX-40-the-story; ST="https://github.com/$ns/story"
   pr() { setprn "$ns" parent "$1" "$2"; }   # pr <branch> <rows> — the root's PRs from <branch>
@@ -1420,10 +1477,11 @@ for port in sh ${PORTS:+ps}; do
   # plan's first set and the features' make are unseen: excused; story_prs's changes the answer, so the judge sees it).
   vsweep plan j_plan "with members, the story's PRs open (landing)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
 done
+fi   # section 7
 
 unset GIT_CONFIG_GLOBAL
 
 echo
-[ -n "$VSWEEP" ] || echo "check-repos: the verdict sweep (since, resolutions, gate, remove-check, plan, cut) not run: --sweep runs it"
-printf 'check-repos: %d passed, %d failed\n' "$PASS" "$FAIL"
+[ -n "$VSWEEP" ] || echo "check-repos: the verdict sweeps ($SWEEP_VERBS) not run: --sweep [<verb>…] runs them"
+printf 'check-repos%s: %d passed, %d failed\n' "${VSWEEP:+ --sweep ${VONLY:-(every verb)}${SWEEP_SHARD:+, shard $SWEEP_SHARD}}" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
