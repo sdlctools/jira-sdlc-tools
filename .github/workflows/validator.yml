@@ -93,19 +93,30 @@ jobs:
         run: bash scripts/check-contracts.sh
 
   changes:
-    # Whether this change can move the repos sweep's answer (JSW-108): repos.sh and
-    # win/repos.ps1, the strategies and machine/ scripts they source, the helpers
-    # they and check-repos.sh run (gh, jira, _jst_root, _jst_config,
-    # ensure_local_env, both ports), check-repos.sh with scripts/lib/, and this
-    # file. A push to development or main, or a diff that can't be read, sweeps
-    # everything: a missed path is a hole, an extra one only costs time. A sweep
-    # job this skips concludes skipped, and the run still concludes success (the
-    # web app's core/landing.py and the story machine's collect.sh read the run's
-    # conclusion, skipped and neutral as green).
+    # Whether this change can move each sweep's answer: one output per sweep job.
+    #   repos (JSW-108): repos.sh and win/repos.ps1, the strategies and machine/
+    #     scripts they source, the helpers they and check-repos.sh run (gh, jira,
+    #     _jst_root, _jst_config, ensure_local_env, both ports), check-repos.sh with
+    #     scripts/lib/, and this file.
+    #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
+    #     with machine/ (its scripts, the jq files and rules/) and strategies/, the
+    #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
+    #     check-machine.sh with scripts/lib/ (the fakes, contracts.sh),
+    #     gen-machine-tables.sh and scripts/fixtures/machine/ (its default run's,
+    #     kept: an extra path only costs time), and this file. POSIX only: the
+    #     machine has no win/ port, and the sweep runs none.
+    # The rule, for both: a sweep is skipped only when the PR provably touches none
+    # of its paths. A push to development or main, or a diff that can't be read,
+    # sweeps everything; the diff is --no-renames, so a file renamed out of (or
+    # into) a watched path lists both its names: a missed path is a hole, an extra
+    # one only costs time. A sweep job this skips concludes skipped, and the run
+    # still concludes success (the web app's core/landing.py and the story machine's
+    # collect.sh read the run's conclusion, skipped and neutral as green).
     name: What the change touches
     runs-on: ubuntu-latest
     outputs:
       repos: ${{ steps.paths.outputs.repos }}
+      machine: ${{ steps.paths.outputs.machine }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -114,14 +125,28 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          paths='^(plugins/jira-sdlc/skills/_shared/scripts/(posix/(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)\.sh|posix/(strategies|machine)/|win/(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)'
+          sc='plugins/jira-sdlc/skills/_shared/scripts'
+          helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
+          repos="^($sc/(posix/$helpers\.sh|posix/(strategies|machine)/|win/$helpers\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
+          machine="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
           # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
-          if [ "$EVENT" != pull_request ]; then repos=true; why="a push: every sweep"
-          elif ! files=$(git diff --name-only HEAD^1 HEAD); then repos=true; why="the diff can't be read: every sweep"
-          elif printf '%s\n' "$files" | grep -qE "$paths"; then repos=true; why="$(printf '%s\n' "$files" | grep -E "$paths" | paste -sd' ' -)"
-          else repos=false; why="none of the sweep's paths"; fi
-          echo "repos sweep: $repos ($why)"
-          echo "repos=$repos" >> "$GITHUB_OUTPUT"
+          # --no-renames: a rename is a deletion and an addition, both names listed.
+          all=""
+          if [ "$EVENT" != pull_request ]; then all="a push: every sweep"
+          elif ! files=$(git diff --no-renames --name-only HEAD^1 HEAD); then all="the diff can't be read: every sweep"; fi
+          for s in repos machine; do
+            if [ -n "$all" ]; then on=true; why=$all
+            else   # grep: 0 a match, 1 none; anything else (a broken pattern) is no proof of none
+              rc=0; hits=$(printf '%s\n' "$files" | grep -E "${!s}") || rc=$?
+              case $rc in
+                0) on=true; why=$(printf '%s\n' "$hits" | paste -sd' ' -) ;;
+                1) on=false; why="none of the sweep's paths" ;;
+                *) on=true; why="the filter failed (grep exit $rc): every sweep" ;;
+              esac
+            fi
+            echo "$s sweep: $on ($why)"
+            echo "$s=$on" >> "$GITHUB_OUTPUT"
+          done
 
   repos-sweep:
     # repos.sh's verdict sweeps (JSW-105, JSW-104): each git call of since,
@@ -170,6 +195,11 @@ jobs:
     # The long ones split by SWEEP_SHARD (every nth call); measured locally with seven sweeps sharing one machine:
     # land about 23 min, feature-advance 15, the rest 2 to 6. land-reland (JSW-105: the lander's two-parent build)
     # took 4 min 18 s alone, beside one other sweep: one entry.
+    # Only when the change touches the machine's paths (changes, above: JSW-109,
+    # backlog item 220): its 11 jobs took about 11 min on PR #345, which a docs- or
+    # skill-text-only PR no longer waits for.
+    needs: changes
+    if: needs.changes.outputs.machine == 'true'
     name: Machine failure sweep (${{ matrix.sweep }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
