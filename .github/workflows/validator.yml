@@ -79,7 +79,8 @@ jobs:
     # and JSW-89's refresh scenarios (10 minutes cancelled it at 94e6e65). JSW-108
     # moved check-repos's conflicts sweep into the repos-sweep jobs (its default
     # run: 1 min 43 s), which doesn't shorten this job: measured locally on 20
-    # cores, check-contracts.sh took 9 min 21 s, check-machine.sh alone 9 min 11 s.
+    # cores, check-contracts.sh took 9 min 21 s, check-machine.sh alone 9 min 11 s;
+    # this job took 10 min 55 s in CI (PR #345's run).
     # The bound leaves room for a 2-core runner, where the three share two cores.
     timeout-minutes: 20
     steps:
@@ -133,8 +134,9 @@ jobs:
     # Measured locally on 1e705b8 + JSW-108, each verb's job beside the others (20
     # cores): plan 5 min 43 s whole, so two shards (2 min 50 s, 2 min 59 s); gate
     # 3 min 47 s; cut 2 min 6 s; conflicts 1 min 23 s; remove-check 54 s; since
-    # 52 s; resolutions 41 s. CI ran the single job about 1.6 times slower than
-    # locally, so the longest job (gate) should take about 6 min, well under 20.
+    # 52 s; resolutions 41 s. In CI (PR #345's run, 1a644db): plan 5 min 23 s and
+    # 3 min 28 s, gate 4 min 58 s, cut 2 min 48 s, conflicts 2 min 4 s, since 1 min
+    # 12 s, remove-check 58 s, resolutions 53 s: the longest well under 20.
     needs: changes
     if: needs.changes.outputs.repos == 'true'
     name: repos.sh verdict sweep (${{ matrix.verb }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
