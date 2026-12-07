@@ -23,8 +23,8 @@
 # No credentials, no network: dummy Jira credentials, a fake gh and a fake curl on PATH, bare repos in a
 # scratch dir reached through url.*.insteadOf.
 #
-# Usage:  bash scripts/check-machine.sh [--bash32]
-# Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
+# Usage:  bash scripts/check-machine.sh [--bash32 | --sweep [<name>…]]
+# Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout. Exit 2 — an unknown sweep name.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -35,14 +35,50 @@ FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
 # feature-advance, story-next, story-refresh, land, land-reland, create). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
-# runs every nth call only (the long sweeps are split across jobs).
-SWEEP=""; SWEEP_ONLY=""; [ "${1:-}" = --sweep ] && { SWEEP=1; shift; SWEEP_ONLY="$*"; }
+# runs every nth call only (the long sweeps are split across jobs). A name nobody declared exits 2, naming it (JSW-112).
+# Every declared case of a name asked for (each named one, or every one) not reached fails the run, naming it, and so
+# does a case reached but not declared, or reached twice; a shard counts as having run a case once it reaches its line.
+# A sweep whose healthy run counted no call (section 9: no git and no GitHub/Jira call; land --check's: no git call), or
+# whose counter recorded no number, fails, naming it. The default run checks validator.yml's machine-sweep matrix has the
+# declared names.
+# The sweeps' cases (JSW-112), `<name>: <label>`, one per section 9 sweep line, the label as that line passes it: the one
+# list. The names are its own (SWEEP_NAMES, which sw_on and --sweep read), and a label names one case of its name.
+read -r -d '' SWEEP_CASES <<'CASES'
+feature-next: next on a feature (XX-43, approved, behind)
+feature-next: next on a refresh feature (XX-82, conflicts with development)
+feature-refresh: refresh on a feature (XX-43, members first)
+feature-advance: advance on its story (R2: XX-43 refreshed)
+story-next: next on a story (refresh, R4)
+story-next: story on it
+story-next: next on a story (a hand merge pointing app at an unreviewed commit: foreign-commit)
+story-refresh: refresh on a story (members first, the pointer recipe)
+land: land with R5 (the story refreshed, then landed)
+land-reland: land re-landing XX-11 (two parents: the base merged in, each pointer the commit containing both)
+create: refresh creating a refresh feature
+CASES
+SWEEP_NAMES=$(printf '%s\n' "$SWEEP_CASES" | sed 's/: .*//' | awk '!seen[$0]++' | paste -sd' ' -)
+SWEEP=""; SWEEP_ONLY=""
+if [ "${1:-}" = --sweep ]; then
+  SWEEP=1; shift
+  for x; do
+    case " $SWEEP_NAMES " in
+      *" $x "*) SWEEP_ONLY="${SWEEP_ONLY:+$SWEEP_ONLY }$x" ;;
+      *) echo "check-machine: --sweep: no sweep named '$x' (one of: $SWEEP_NAMES)" >&2; exit 2 ;;
+    esac
+  done
+fi
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
 no() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1"; diff <(printf '%s\n' "$3") <(printf '%s\n' "$2") | sed 's/^/        /'; fi; }
 . "$ROOT/scripts/lib/contracts.sh"
+dup=$(printf '%s\n' "$SWEEP_CASES" | sort | uniq -d | paste -sd';' -)
+[ -z "$dup" ] || no "sweep: SWEEP_CASES declares a case twice (a label names one case of its name): $dup"
+# sw_count <counter file> — a call counter's number: no file is 0 (no call of that kind); a file holding no number
+# (a counter that didn't record) prints 0 and returns 1
+sw_count() { local c; [ -f "$1" ] || { printf 0; return 0; }; c=$(cat "$1")
+  case "$c" in ''|*[!0-9]*) printf 0; return 1 ;; esac; printf '%s' "$c"; }
 
 LAB=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$LAB"' EXIT
@@ -393,10 +429,20 @@ $1"; fi
 sweep() {
   local label="$1" kind="$2" fld="$3" d="$LAB/sweepcalls" ng na want whole got out how mode i n bad="" hit=0 pristine cur healthy what r l known
   shift 3
+  sw_on "$SW_NAME" || return 0   # not asked for: never run (and never reached) under another name's job
+  REACHED="$REACHED$SW_NAME: $label
+"
   rm -rf "$W.sweep"; cp -a "$W" "$W.sweep"
   pristine=$(sw_state)
   sw_run none 0 "$@"
-  ng=$(cat "$d/n" 2>/dev/null || echo 0); na=$(cat "$d/api-n" 2>/dev/null || echo 0)
+  # The healthy run's counts: no call at all (git or GitHub/Jira) is a world that broke before the command ran, and a
+  # counter holding no number didn't record; either sweeps nothing, so it fails, never passes (JSW-112).
+  ng=$(sw_count "$d/n") || bad="$bad
+the git call counter recorded no number"
+  na=$(sw_count "$d/api-n") || bad="$bad
+the GitHub/Jira call counter recorded no number"
+  [ "$ng" -gt 0 ] || [ "$na" -gt 0 ] || bad="$bad
+the healthy run counted no git and no GitHub/Jira call"
   want=$(field "$SW_OUT" "$fld"); whole=$SW_OUT
   [ "$kind" = read ] || rp "$MAIN" "$@" >/dev/null
   healthy=$(sw_state)
@@ -463,8 +509,11 @@ $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%
   is "sweep: $label${SWEEP_SHARD:+ (shard $SWEEP_SHARD)}: $ng git and $na GitHub/Jira calls, each failing in turn ($hit runs): never another answer, never a write no healthy run makes" "$bad" ""
 }
 # The scenarios. Each builds its world (mkworld), then sweeps its commands.
-# sw_on <name…> — any of these sweeps asked for (every one with no names: --sweep alone)
-sw_on() { local x; [ -n "$SWEEP_ONLY" ] || return 0; for x; do case " $SWEEP_ONLY " in *" $x "*) return 0 ;; esac; done; return 1; }
+# sw_on <name…> — any of these sweeps asked for (every one with no names: --sweep alone); a name not in SWEEP_NAMES fails
+sw_on() { local x
+  for x; do case " $SWEEP_NAMES " in *" $x "*) ;; *) no "sweep: sw_on: no sweep named '$x' (one of: $SWEEP_NAMES)" ;; esac; done
+  [ -n "$SWEEP_ONLY" ] || return 0; for x; do case " $SWEEP_ONLY " in *" $x "*) return 0 ;; esac; done; return 1; }
+REACHED=""   # the section 9 sweep lines this run reached, `<name>: <label>` (one line per sweep)
 sw_okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
 sw_story() {   # sw_story <world> <members…> — XX-40 with XX-41 (app work) merged and landed; XX-43 approved, open
   local w="$1"; shift
@@ -540,10 +589,28 @@ sweep_all() {
 if [ -n "$SWEEP" ]; then
   echo "9. the failure sweep: each git, GitHub and Jira call failing in turn${SWEEP_ONLY:+ ($SWEEP_ONLY)}"
   sweep_all
+  # A sweep asked for that didn't run proved nothing (JSW-112, as check-repos.sh's): every declared case of each name
+  # swept is reached exactly once, and nothing undeclared is.
+  while IFS= read -r c; do
+    sw_on "${c%%: *}" || continue
+    k=$(printf '%s' "$REACHED" | grep -cxF "$c")
+    case "$k" in
+      1) ;;
+      0) no "sweep: $c: declared, never reached (its line sits in no block sw_on takes for ${c%%: *}, or is gone)" ;;
+      *) no "sweep: $c: reached $k times (a label names one case: give each line its own)" ;;
+    esac
+  done <<< "$SWEEP_CASES"
+  while IFS= read -r r; do
+    [ -z "$r" ] || printf '%s\n' "$SWEEP_CASES" | grep -qxF "$r" || no "sweep: $r: reached, never declared (add it to SWEEP_CASES)"
+  done <<< "$REACHED"
   echo
   echo "check-machine: $PASS passed, $FAIL failed"
   [ "$FAIL" -eq 0 ]; exit
 fi
+# What CI sweeps (validator.yml's machine-sweep job, one per name) is every declared name, and nothing else (JSW-112).
+is "validator.yml: the machine-sweep matrix sweeps the declared names ($SWEEP_NAMES)" \
+  "$(sed -n 's/^ *- {sweep: \([a-z-]*\).*/\1/p' "$ROOT/.github/workflows/validator.yml" | sort -u | paste -sd' ' -)" \
+  "$(printf '%s\n' $SWEEP_NAMES | sort | paste -sd' ' -)"
 
 # --- 3. the contracts, in a workspace with one member (app) ------------------------------------------------------
 echo "3. the contracts: repos-next and repos-story, from the real script"
@@ -1354,7 +1421,10 @@ sweep() { local label="$1" want="$2" c="$3" d="$LAB/sweep" dir="${SWEEP_DIR:-$MA
   rm -rf "$d"; mkdir -p "$d"; export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0
   fresh() { [ -z "${SWEEP_FRESH:-}" ] || { rm -rf "$dir"; cp -a "$SWEEP_FRESH" "$dir"; }; }
   [ -n "${SWEEP_FRESH:-}" ] || rpo "$dir" land --check --commit "$c" >/dev/null   # once to fetch what it needs
-  fresh; rm -f "$d/n" "$d/trace"; out=$(rpo "$dir" land --check --commit "$c"); n=$(cat "$d/n"); cp "$d/trace" "$d/plain-trace"
+  fresh; rm -f "$d/n" "$d/trace"; out=$(rpo "$dir" land --check --commit "$c"); cp "$d/trace" "$d/plain-trace" 2>/dev/null
+  # no git call counted (no counter, or one holding no number: a checkout that broke first) sweeps nothing: it fails
+  { n=$(sw_count "$d/n") && [ "$n" -gt 0 ]; } || { n=0; bad="the healthy run counted no git call
+"; }
   ans=$(printf '%s\n' "$out" | sed -n 's/^\(check=[a-z-]*\).*/\1/p' | tail -1)
   case "$want" in lander) is "sweep: $label, read plainly: lander" "$ans" check=lander ;;
                   *)      is "sweep: $label, read plainly: not lander" "$( [ "$ans" != check=lander ] && echo yes)" yes ;; esac
