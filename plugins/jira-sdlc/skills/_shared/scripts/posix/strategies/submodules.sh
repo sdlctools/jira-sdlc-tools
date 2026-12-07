@@ -105,3 +105,5 @@ s_advance() { v_advance; }
 s_lease()   { v_lease; }
 s_record()  { v_record; }
 s_refresh() { v_refresh; }
+s_dismiss() { v_dismiss; }
+s_fixes()   { v_fixes; }

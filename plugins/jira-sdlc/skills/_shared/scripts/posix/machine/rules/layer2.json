@@ -61,7 +61,7 @@
       {"id": "qa-reported",      "use": "own",           "when": {"all": ["qa.any_failed", "qa.reported"]}},
       {"id": "qa-rounds",        "target": "stopped",    "when": {"all": ["qa.any_failed", "qa.rounds_spent"]}, "action": "decide", "who": "user", "code": "qa-rounds", "reason": "qa_rounds"},
       {"id": "qa-failed",        "target": "failed",     "when": "qa.any_failed", "action": "confirm-fixes", "who": "user", "reason": "failed"},
-      {"id": "own-prs-open",     "use": "own",           "when": "own.has_prs"},
+      {"id": "own-prs-open",     "use": "own",           "when": {"all": ["own.has_prs", {"not": "qa.required"}]}},
       {"id": "qa",               "target": "qa",         "when": "story.worktree", "action": "qa", "who": "model", "reason": "qa"},
       {"id": "qa-cut",           "target": "qa",         "when": true, "action": "cut", "who": "script", "reason": "qa_cut"}
     ]},

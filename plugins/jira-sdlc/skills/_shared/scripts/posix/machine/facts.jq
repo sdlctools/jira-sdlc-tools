@@ -60,15 +60,37 @@ def review_of($r; $p):   # contract: record-review (contracts/record-review.txt)
   elif $p.review == null and $p.carry != null then record_of($r; $p.carry)
   elif $p.review == null then "none"
   else record_of($r; $p.review) end;
-def qa_of($r):
-  if $r.story_qa == null then "none"
-  elif ($r.story_qa.creator == $r.viewer and $r.viewer != "")
-       and ($r.story_qa.description | test("^v1 (passed|failed|incomplete) · round [0-9]+ · (run (app:[0-9]+|session:[0-9a-f-]{36})|override by the user: .+)$"))
-       and (($r.story_qa.state == "success" and ($r.story_qa.description | startswith("v1 passed")))
-            or ($r.story_qa.state == "failure" and ($r.story_qa.description | startswith("v1 failed")))
-            or ($r.story_qa.state == "error" and ($r.story_qa.description | startswith("v1 incomplete"))))
-  then $r.story_qa.state else "invalid" end;
-def qa_round($r): ($r.story_qa.description // "" | capture("· round (?<n>[0-9]+) ·") | .n | tonumber) // 0;
+# contract: record-qa (contracts/record-qa.txt): its shape and validity, read here (JSW-90)
+def qa_valid($r; $s):
+  ($s.creator == $r.viewer and $r.viewer != "")
+  and ($s.description | test("^v1 (passed|failed|incomplete) · round [0-9]+ · (run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?|override by the user: .+)$"))
+  and (($s.state == "success" and ($s.description | startswith("v1 passed")))
+       or ($s.state == "failure" and ($s.description | startswith("v1 failed")))
+       or ($s.state == "error" and ($s.description | startswith("v1 incomplete"))));
+# A story head's QA: success, failure or error (its record's), none, invalid (a look-alike), or unknown (a kept record
+# whose refresh can't be checked). A record kept over a clean refresh counts only while that refresh verifies (collect's
+# story_qa_kept), else QA is due again (none); under keep-if-clean, a head with none that is a verified clean refresh
+# carries its first parent's (story_qa_carry: a re-post not made yet).
+def qa_of($F; $r):
+  if $r.story_qa == null then
+    (if $r.story_qa_carry != null and ($F.config.qa_on_refresh // "keep-if-clean") == "keep-if-clean" and qa_valid($r; $r.story_qa_carry)
+     then $r.story_qa_carry.state else "none" end)
+  elif qa_valid($r; $r.story_qa) | not then "invalid"
+  elif $r.story_qa_kept != null then
+    (if $r.story_qa_kept.ok == true then $r.story_qa.state elif $r.story_qa_kept.ok == false then "none" else "unknown" end)
+  else $r.story_qa.state end;
+def qa_round($r): (($r.story_qa // $r.story_qa_carry // {}).description // "" | capture("· round (?<n>[0-9]+) ·") | .n | tonumber) // 0;
+# Reads after writes: a jsw/qa this machine posted on the head (the ledger) that the read doesn't show yet is stale.
+def qa_stale($F; $r):
+  (($r.story_qa.created // "") | .[0:19]) as $seen
+  | [($F.posted // [])[] | select(.context == "jsw/qa" and .sha == ($r.story_qa_at // "") and (.created | .[0:19]) > $seen)] | first;
+# The story's findings (stories-spec §9): comments on the story whose first line starts `Finding: `, open until one
+# starting `Finding dismissed: <its id>` dismisses it (the user's), or one starting `Findings taken: <ids> · into <KEY>`
+# takes it into a fixes feature (the user's confirm-fixes). contract: story-findings (contracts/story-findings.txt)
+def findings_of($F):
+  ([$F.comments.items[] | .first | select(test("^Finding dismissed: [0-9]+")) | capture("^Finding dismissed: (?<id>[0-9]+)") | .id]) as $dismissed
+  | ([$F.comments.items[] | .first | select(test("^Findings taken: [0-9]+(,[0-9]+)* · into ")) | capture("^Findings taken: (?<ids>[0-9,]+)") | .ids | split(",")[]]) as $taken
+  | [$F.comments.items[] | select((.first | startswith("Finding: ")) and (.id as $i | ($dismissed + $taken) | index($i)) == null) | {id, first}];
 
 # collect's document, each lander chain checked against the PRs (lander_ok)
 def machine_input:
@@ -346,10 +368,27 @@ def story_named($F; $C; $S; $si; $features; $own):
   | [$F.repos[] | select(.ok and .story_branch != null)
      | . as $r | ([.branches[] | select(.key == $S)] | first) as $b
      | select($r.role == "root" or (($b.ahead // 0) > 0))] as $qrepos
-  | ([$qrepos[] | qa_of(.)]) as $qa
+  | ([$qrepos[] | qa_of($F; .)]) as $qa
   | ([$features[] | select(.kind == "fixes") | .summary | capture("^Fixes: round (?<n>[0-9]+)") | .n | tonumber] | max // 0) as $fixn
   | ([$qrepos[] | qa_round(.)] | max // 0) as $qround
   | (if $qround > $fixn then $qround else $fixn end) as $round
+  # The round's QA (JSW-90): the heads it runs on (each repo's story branch tip, keyed together), its plans (each
+  # feature's docs/qa/<KEY>.md on the story's branch, plus `findings` when findings were open as the round began: its
+  # start, refs/jsw/qa/<STORY>, keeps them), the results its runs recorded, and the round a record names.
+  | ([$qrepos[] | {repo, slug, role, sha: .story_tip, label: rlabel(.)}]) as $qheads
+  | ($qheads | map("\(.repo)=\(.sha[0:12])") | join(",")) as $hkey
+  | (findings_of($F)) as $open
+  | ($F.qa_record // {results: [], rounds: []}) as $QR
+  | ([$QR.rounds[] | select(.heads == $hkey)] | last) as $rr
+  | (if $rr != null then $rr.findings else [$open[].id] end) as $snap
+  | ([$F.repos[] | select(.ok) | (.qa_plans // [])[]] | unique | map(select(. as $p | $fkeys | index($p))) | sort_by(num)) as $fplans
+  | ($fplans + (if ($snap | length) > 0 then ["findings"] else [] end)) as $plans
+  | ([$QR.results[] | select(.heads == $hkey)] | group_by(.plan) | map(last)) as $results
+  | ([$plans[] | . as $p | select([$results[] | .plan] | index($p) | not)]) as $left
+  | (if ($qa | any(. == "success" or . == "failure" or . == "error")) then $qround elif $rr != null then $rr.round else $round + 1 end) as $next
+  | ([$qrepos[] | qa_stale($F; .) | select(. != null)] | first) as $qstale
+  | ([$qrepos[] | select(qa_of($F; .) == "unknown") | "the jsw/qa on \(rlabel(.))'s \($SB) was kept over a refresh that can't be checked (\(.story_qa_kept.why)): read again"] | first) as $qunk
+  | ($READ and $qstale == null and $qunk == null) as $QREAD
   # A lander commit is no foreign commit (invariant 2): collect read its shape (only member pointers moved forward,
   # a key in its subject), and each pointer is the merge commit of that key's PR (lander_moves_ok).
   | ([$F.repos[] | select(.ok) | .foreign[]? | (if type == "string" then {sha: .} else . end)
@@ -362,13 +401,13 @@ def story_named($F; $C; $S; $si; $features; $own):
      | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length > 0) as $vsdev
   | {
       facts: {
-        "read.complete":        $READ,
+        "read.complete":        $QREAD,
         "features.any_unknown": ([$features[] | select(.state == "unknown")] | length > 0),
         "features.none":        ($n == 0),
         "features.all_merged":  ($m == $n),
         "story.branch":         ($SB != null),
-        "story.foreign":        known($READ; ($foreign | length) > 0),
-        "story.behind":         known($READ; $vsdev),
+        "story.foreign":        known($QREAD; ($foreign | length) > 0),
+        "story.behind":         known($QREAD; $vsdev),
         "story.worktree":       ($SB != null and $F.worktrees[$SB] != null),
         "issue.done":           known($F.jira.ok; $si.done),
         "own.none_merged":      (($own.merged_labels | length) == 0),
@@ -376,15 +415,21 @@ def story_named($F; $C; $S; $si; $features; $own):
         "own.has_prs":          ([$own.rows[] | select(.state == "OPEN" or .state == "MERGED")] | length > 0),
         "qa.off":               ($F.config.qa == "off"),
         "qa.reported":          ($F.config.qa == "reported"),
-        "qa.any_invalid":       known($READ; ($qa | index("invalid")) != null),
-        "qa.all_passed":        known($READ; ($qa | length) > 0 and ($qa | all(. == "success"))),
-        "qa.any_incomplete":    known($READ; ($qa | index("error")) != null),
-        "qa.any_failed":        known($READ; ($qa | index("failure")) != null),
+        "qa.required":          ($F.config.qa == "required"),
+        "qa.any_invalid":       known($QREAD; ($qa | index("invalid")) != null),
+        "qa.all_passed":        known($QREAD; ($qa | length) > 0 and ($qa | all(. == "success"))),
+        "qa.any_incomplete":    known($QREAD; ($qa | index("error")) != null),
+        "qa.any_failed":        known($QREAD; ($qa | index("failure")) != null),
         "qa.rounds_spent":      ($round >= $F.config.rounds)
       },
-      params: {round: $round, vsdev: $vsdev},
+      params: {round: $round, vsdev: $vsdev,
+               qa: {heads: $qheads, key: $hkey, plans: $plans, feature_plans: $fplans, left: $left, results: $results,
+                    snapshot: (if $rr != null then $rr.findings else null end), open: [$open[].id], next_round: $next,
+                    states: $qa, recorded: ($qa | any(. == "success" or . == "failure" or . == "error")),
+                    due: ($SB != null and $m == $n and $n > 0 and ($vsdev | not) and ($foreign | length) == 0 and $F.config.qa != "off")},
+               findings: $open},
       text: {
-        unknown: ($C.UNKNOWN // ""),
+        unknown: ($C.UNKNOWN // (if $qstale != null then "the jsw/qa status posted at \($qstale.created) isn't visible yet (GitHub answered an older one): read again" else $qunk end) // ""),
         features_unknown: ([$features[] | select(.state == "unknown") | "\(.key): \(.reason)"] | first // ""),
         planned: "no story branch yet: repos.sh advance \($S) cuts it from \($F.config.base)",
         foreign: "\($foreign[0] | short) on \($SB) is no feature's merge, lander commit or verified refresh",
@@ -400,7 +445,10 @@ def story_named($F; $C; $S; $si; $features; $own):
         qa_incomplete: "QA round \($round) couldn't run every plan: decide",
         qa_rounds: "QA failed \($round) rounds (JST_STORY_QA_ROUNDS=\($F.config.rounds)): decide",
         failed: "QA round \($round) failed: confirm a fixes feature, or dismiss findings",
-        qa: "QA every feature's plan and the open findings in \($F.worktrees[$SB // ""] // "")",
+        qa: ("QA round \($next) in \($F.worktrees[$SB // ""] // ""): "
+             + (if ($plans | length) == 0 then "no QA plan on \($SB // "its branch") and no open finding: record it incomplete (repos.sh record qa incomplete)"
+                elif ($left | length) == 0 then "every plan's result is in: repos.sh record qa posts the round"
+                else "plans \($left | andjoin) to run (repos.sh record qa <result> --plan <KEY>)" end)),
         qa_cut: "every feature merged and the story is current: cut its worktree for QA",
         review_whole: "past its QA gate: open the story's PRs into \($F.config.base) and review the whole",
         approved_story: "QA passed and a jsw/review success covers the story's heads: land it into \($F.config.base) (user.sh land)"

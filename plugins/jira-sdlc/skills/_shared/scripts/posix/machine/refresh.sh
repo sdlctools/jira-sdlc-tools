@@ -191,6 +191,49 @@ EOF
   return "$bad"
 }
 
+# rf_keep_qa <repo> <slug> <label> <old> <new> — the story's jsw/qa record on <old> (its tip, or the commit a lander chain
+# under it covers), re-posted on <new> over a clean refresh (JSW-90, contracts/record-qa.txt): ` · kept over a clean
+# refresh of <old12>` added (an older such suffix replaced; an override's reason cut so the whole stays within GitHub's
+# 140 characters). Only a valid record of this machine's is kept. 0 posted (or nothing to keep), 1 GitHub refused it
+# (RF_KEEP_ERR).
+rf_keep_qa() {
+  local d st desc out
+  d=$(jq -c -L "$SC_DIR/machine" --arg r "$1" --arg o "$4" 'include "facts"; .repos[] | select(.repo == $r and .story_tip == $o) | . as $x
+        | select($x.story_qa != null and qa_valid($x; $x.story_qa)) | $x.story_qa' "$MC_DIR/facts.json") || { RF_KEEP_ERR="$3: its jsw/qa can't be read (a bug)"; return 1; }
+  [ -n "$d" ] || return 0
+  st=$(printf '%s' "$d" | jq -r .state)
+  desc=$(printf '%s' "$d" | jq -r --arg x " · kept over a clean refresh of ${4:0:12}" \
+           '.description | sub(" · kept over a clean refresh of [0-9a-f]{12}$"; "") | .[0:(140 - ($x | length))] + $x')
+  rf_post_qa "$2" "$5" "$st" "$desc" || { RF_KEEP_ERR="$3: GitHub refused the kept jsw/qa ($(mc_err))"; return 1; }
+  rf_say "kept=$3 ${5:0:12} $st jsw/qa"
+}
+# rf_post_qa <slug> <sha> <state> <description> — one jsw/qa status, its answer checked, kept in the ledger. 1 refused.
+rf_post_qa() {
+  local out
+  out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$1/statuses/$2" -f state="$3" -f context=jsw/qa -f description="$4" 2>"$ERRF") || return 1
+  printf '%s' "$out" | jq -e --arg s "$3" --arg d "$4" '.state == $s and .description == $d' >/dev/null 2>&1 \
+    || { echo "GitHub's answer isn't the status sent" > "$ERRF"; return 1; }
+  mlock_posted "$2 jsw/qa $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
+}
+# rf_carry_qa — every story QA record collect found carried over a verified clean refresh and not posted yet (a keep
+# GitHub refused, a crash between the push and the post: under keep-if-clean only): posted now, on the head it carries
+# to. 0 all posted (or none due), 1 one refused (RF_REASON).
+rf_carry_qa() {
+  local repo slug at st desc label bad=0
+  while IFS=$'\t' read -r repo slug at st desc; do
+    [ -n "$repo" ] || continue
+    label=$(if [ "$repo" = . ]; then printf '%s' "${slug##*/}"; else printf '%s' "$repo"; fi)
+    if rf_post_qa "$slug" "$at" "$st" "$desc"; then rf_say "kept=$label ${at:0:12} $st jsw/qa"
+    else RF_REASON="$label: GitHub refused the carried jsw/qa ($(mc_err)): read again"; bad=1; fi
+  done <<EOF
+$(jq -r '.repos[] | select(.ok and .story_qa_carry != null) | . as $r
+    | (" · kept over a clean refresh of " + ($r.story_qa_carry.of | .[0:12])) as $x
+    | ($r.story_qa_carry.description | sub(" · kept over a clean refresh of [0-9a-f]{12}$"; "")) as $d
+    | [$r.repo, $r.slug, $r.story_qa_at, $r.story_qa_carry.state, ($d | .[0:(140 - ($x | length))]) + $x] | @tsv' "$MC_DIR/facts.json")
+EOF
+  return "$bad"
+}
+
 # The machine's own record of the refresh features it creates (stories-spec §10, §12: a key per create, and reads
 # after writes): refs/jsw/created/<STORY> on the root's origin, a commit (the empty tree) whose message holds one
 # `creating=<create-key> <epoch>` line before each create and one `created=<create-key> <KEY> <id> <epoch>` line after
@@ -229,47 +272,53 @@ rc_add() {
 }
 rc_settle() { local t; t=$(cfg JST_CREATE_SETTLE || true); case "$t" in ''|*[!0-9]*) t=600 ;; esac; printf '%s' "$t"; }
 
-# rf_create_feature <story> <files> — its refresh feature, created at most once (above). 0 created or found (RF_FK),
-# 1 refused (RF_REASON), 4 can't tell (a read failed), 6 pending: a create recorded, its issue not in Jira's search
-# yet: nothing created, read again later (the caller carries on: a story's conflict never blocks new cuts, §8).
-RF_FK=""
-rf_create_feature() {
-  local sk="$1" ckey lines line since found="" id tip k key age seen ref
-  RF_FK=""
-  tip=$(mc_tip "$ROOT" "$BASE_BRANCH") || { RF_REASON="origin/$BASE_BRANCH can't be read"; return 4; }
-  ckey="refresh-$sk-${tip:0:12}"
+# mc_keyed_create <story> <create-key> <summary> <desc file> <family> — a sub-task of <story>, created at most once (above):
+# its intent recorded before the create, its result after, and Jira's create key on it. A recorded create of the same
+# <family> (a key prefix: a story's refresh features, `refresh-<STORY>-`, are one family; a fixes feature's key is its
+# own) that Jira shows is this one. 0 created or found (MK_KEY; MK_FOUND set when found), 1 refused (MK_REASON), 4 can't
+# tell (a read failed), 6 pending: a create recorded whose issue Jira's search doesn't show yet holds every create of
+# the story while it may still settle (the caller carries on with what doesn't depend on it).
+MK_KEY="" MK_REASON="" MK_FOUND=""
+mc_keyed_create() {
+  local sk="$1" ckey="$2" summary="$3" desc="$4" fam="$5" lines found="" id k key age seen ref since
+  MK_KEY="" MK_REASON="" MK_FOUND=""
   ref="refs/jsw/created/$sk"
   $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
-    || { git -C "$ROOT" ls-remote --exit-code origin "$ref" >/dev/null 2>&1; [ $? -eq 2 ] || { RF_REASON="the record of its creates can't be read: $(mc_err)"; return 4; }; }
-  lines=$(rc_lines "$sk") || { RF_REASON="the record of its creates can't be read"; return 4; }
-  seen=$(jq -r '[.jira.issues[].key] | join(" ")' "$MC_DIR/facts.json") || { RF_REASON="no facts to read (a bug)"; return 1; }
+    || { git -C "$ROOT" ls-remote --exit-code origin "$ref" >/dev/null 2>&1; [ $? -eq 2 ] || { MK_REASON="the record of its creates can't be read: $(mc_err)"; return 4; }; }
+  lines=$(rc_lines "$sk") || { MK_REASON="the record of its creates can't be read"; return 4; }
+  seen=$(jq -r '[.jira.issues[].key] | join(" ")' "$MC_DIR/facts.json") || { MK_REASON="no facts to read (a bug)"; return 1; }
   # A create recorded whose issue this read doesn't show (Jira's search lagging, the id never read, or the issue gone):
   # it holds while it may still settle.
   while read -r k key id since; do
     [ -n "$k" ] || continue
-    case " $seen " in *" $key "*) [ "$k" = "$ckey" ] && { RF_FK=$key; return 0; }; continue ;; esac
+    case " $seen " in *" $key "*) [ "$k" = "$ckey" ] && { MK_KEY=$key; MK_FOUND=1; return 0; }; continue ;; esac
     case "$since" in ''|*[!0-9]*) since=0 ;; esac
     age=$(( $(mlock_now) - since ))
     if [ "$age" -lt "$(rc_settle)" ]; then
-      RF_REASON="its refresh feature $key ($k) was created ${age}s ago and Jira's search doesn't show it yet: read again"; return 6
+      MK_REASON="$key ($k) was created ${age}s ago and Jira's search doesn't show it yet: read again"; return 6
     fi
   done <<EOF
 $(printf '%s\n' "$lines" | sed -n 's/^created=//p')
 EOF
-  # Every create recorded with no result: it may have happened. Its label is looked up; found → that is the story's
-  # refresh feature; not found while it may still settle → wait; settled and unfound → it never happened.
+  # Every create recorded with no result: it may have happened. Its label is looked up; found and of this family → that
+  # is this create's issue; found and of another, Jira's search not showing it yet → wait; not found while it may still
+  # settle → wait; settled and unfound → it never happened.
   while read -r k since; do
     [ -n "$k" ] || continue
     printf '%s\n' "$lines" | grep -q "^created=$k " && continue
     found=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "labels = \"jsw-key-$k\" ORDER BY created ASC" --fields key 2>"$ERRF") \
-      || { RF_REASON="Jira can't say whether $k was created: $(mc_err)"; return 4; }
+      || { MK_REASON="Jira can't say whether $k was created: $(mc_err)"; return 4; }
     found=$(printf '%s' "$found" | jq -r '.issues[0].key // empty' 2>/dev/null) \
-      || { RF_REASON="Jira's answer on whether $k was created can't be read"; return 4; }
-    [ -z "$found" ] || { ckey=$k; break; }
+      || { MK_REASON="Jira's answer on whether $k was created can't be read"; return 4; }
+    if [ -n "$found" ]; then
+      case "$k" in "$fam"*) ckey=$k; MK_FOUND=1; break ;; esac
+      case " $seen " in *" $found "*) found=""; continue ;; esac
+      MK_REASON="$found ($k) was created and Jira's search doesn't show it yet: read again"; return 6
+    fi
     case "$since" in ''|*[!0-9]*) since=0 ;; esac
     age=$(( $(mlock_now) - since ))
     if [ "$age" -lt "$(rc_settle)" ]; then
-      RF_REASON="its refresh feature ($k) was being created ${age}s ago and Jira's search doesn't show it yet: read again"; return 6
+      MK_REASON="$k was being created ${age}s ago and Jira's search doesn't show it yet: read again"; return 6
     fi
   done <<EOF
 $(printf '%s\n' "$lines" | sed -n 's/^creating=\([^ ]*\) \([0-9]*\)$/\1 \2/p')
@@ -279,22 +328,36 @@ EOF
     rc_add "$sk" "creating=$ckey $(mlock_now)"
     case $? in
       0) ;;
-      4) RF_REASON="the record of its creates can't be read ($(mc_err)), so the intent to create $ckey isn't recorded: nothing created"; return 4 ;;
-      *) RF_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1 ;;
+      4) MK_REASON="the record of its creates can't be read ($(mc_err)), so the intent to create $ckey isn't recorded: nothing created"; return 4 ;;
+      *) MK_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1 ;;
     esac
-    printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
-      "$BASE_BRANCH" "$sk" "$2" > "$MC_DIR/refresh.desc"
     found=$(bash "$JIRA_SH" --role assigner issue create --project "$(cfg PROJECT_KEY)" --type Subtask --parent "$sk" \
-              --summary "Refresh: development into the story" --desc-file "$MC_DIR/refresh.desc" --create-key "$ckey" 2>"$ERRF") \
-      || { RF_REASON="its refresh feature couldn't be created: $(mc_err)"; return 1; }
+              --summary "$summary" --desc-file "$desc" --create-key "$ckey" 2>"$ERRF") \
+      || { MK_REASON="$summary couldn't be created: $(mc_err)"; return 1; }
     # a create that answered no key: whether it created one is unknown (its intent recorded: the next read looks it up)
-    [ -n "$found" ] || { RF_REASON="Jira's create answered no key for $ckey"; return 4; }
+    [ -n "$found" ] || { MK_REASON="Jira's create answered no key for $ckey"; return 4; }
   fi
   id=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$found" --fields summary 2>/dev/null | jq -r '.id // empty')
   rc_add "$sk" "created=$ckey $found ${id:--} $(mlock_now)" \
     || printf 'repos: created %s, but the record of it could not be kept (%s): the next read waits for Jira'"'"'s search\n' "$found" "$(mc_err)" >&2
-  RF_FK=$found
+  MK_KEY=$found
   return 0
+}
+
+# rf_create_feature <story> <files> — its refresh feature (stories-spec §8), keyed on the story and development's tip; a
+# recorded refresh feature of the story (any tip) Jira shows is it. 0 created or found (RF_FK), 1 refused (RF_REASON),
+# 4 can't tell, 6 pending (mc_keyed_create).
+RF_FK=""
+rf_create_feature() {
+  local sk="$1" tip rc
+  RF_FK=""
+  tip=$(mc_tip "$ROOT" "$BASE_BRANCH") || { RF_REASON="origin/$BASE_BRANCH can't be read"; return 4; }
+  printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
+    "$BASE_BRANCH" "$sk" "$2" > "$MC_DIR/refresh.desc"
+  mc_keyed_create "$sk" "refresh-$sk-${tip:0:12}" "Refresh: development into the story" "$MC_DIR/refresh.desc" "refresh-$sk-"; rc=$?
+  RF_FK=$MK_KEY
+  [ "$rc" -eq 0 ] || RF_REASON="its refresh feature: $MK_REASON"
+  return "$rc"
 }
 
 # refresh_act <KEY> — one refresh of KEY, from the facts in $MC_DIR (collect's). 0 something written (RF_DID), 10
@@ -311,9 +374,11 @@ refresh_act() {
   [ -n "$state" ] || { RF_REASON="no refresh plan for $key (a bug)"; return 1; }
   RF_RESULT=$state; RF_REASON=$(printf '%s' "$u" | jq -r '.refresh_why // ""')
   [ "$state" != unknown ] || return 4
-  # First, a verdict carried over a verified clean refresh and not posted yet (resumable: finding 4 of run 493).
+  # First, a verdict carried over a verified clean refresh and not posted yet (resumable: finding 4 of run 493), and a
+  # story's QA record the same way (JSW-90).
   if [ "$state" != held ]; then
     rf_carry "$key" || { RF_RESULT=refused; return 1; }
+    rf_carry_qa || { RF_RESULT=refused; return 1; }
     [ -z "$RF_OUT" ] || carried=1
   fi
   case "$state" in
@@ -466,9 +531,15 @@ $(jq -r --arg r "$repo" --arg k "$key" --arg o "$old" --argjson rows "$(printf '
     | [$n, ([$rows[] | select(.repo == $r and .pr == $n) | .review] | first // "-"),
        ((.head_review // .review // {}).description // "")] | @tsv' "$MC_DIR/facts.json")
 EOF2
+    # The story's QA record on the old head, kept on the new one when asked (JST_STORY_QA_ON_REFRESH=keep-if-clean, or
+    # the user's --qa keep: RF_QA_KEEP); else QA is due again on it.
+    if [ -n "${RF_QA_KEEP:-}" ]; then
+      rf_keep_qa "$repo" "$slug" "$label" "$old" "$new" \
+        || RF_REASON="$RF_KEEP_ERR: $(if [ "$MC_QA_ON_REFRESH" = keep-if-clean ]; then echo "the next refresh posts it"; else echo "QA it again"; fi)"
+    fi
   done < "$MC_DIR/refresh.plan"
   RF_RESULT=refreshed; RF_DID="refreshed $RF_DID"
-  case "$RF_REASON" in *": the next refresh posts it") return 1 ;; esac
+  case "$RF_REASON" in *": the next refresh posts it"|*": QA it again") return 1 ;; esac
   return 0
 }
 
@@ -495,6 +566,8 @@ v_refresh() {
   mc_scratch
   for round in 1 2 3; do
     mc_read "$key" refresh
+    # the story's QA record over a clean refresh (JSW-90): kept with --qa keep, or by default under keep-if-clean
+    case "${OPT_QA:-}" in keep) RF_QA_KEEP=1 ;; again) RF_QA_KEEP="" ;; *) RF_QA_KEEP=""; [ "$MC_QA_ON_REFRESH" != keep-if-clean ] || RF_QA_KEEP=1 ;; esac
     lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
     mlock_take "$lock" || fail "$MLOCK_ERR"
     refresh_act "$key"; rc=$?

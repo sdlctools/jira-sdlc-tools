@@ -1,21 +1,32 @@
 # contract: record-qa
 # kind: record
-# planned: step 3d of skills/_shared/stories-spec.md §17 (story QA record and settings)
 # source: skills/_shared/scripts/posix/repos.sh (record qa)
 # parser: core/machine.py (parse_record)
-# checked-by: scripts/check-machine.sh
-# shape: ^v1 (passed|failed|incomplete) · round [0-9]+ · run (app:[0-9]+|session:[0-9a-f-]{36})$
+# checked-by: scripts/check-machine.sh (posts passed and failed per plan and for a whole round, the override, and the record kept over a clean refresh at R5; reads every case back through next)
+# shape: ^v1 (passed|failed|incomplete) · round [0-9]+ · run (app:[0-9]+|session:[0-9a-f-]{36})( · kept over a clean refresh of [0-9a-f]{12})?$
 # shape: ^v1 passed · round [0-9]+ · override by the user: .+$
-# what: the `jsw/qa` commit status (stories-spec.md §10): a story's QA round on the exact commits, posted by
-# `repos.sh record qa <passed|failed|incomplete>` on each repo's head commit of the story's set, same context. state:
-# success (passed), failure (failed) or error (incomplete: QA couldn't run every plan). description: `v1 <result> ·
-# round <n> · run <run>`, run as in record-review. The QA override ("Land without passing QA", the user's, `user.sh
-# override`) is a success whose description is `v1 passed · round <n> · override by the user: <reason>` (the reason
-# cut to GitHub's 140 characters; the whole of it goes on the story as a comment), on the exact commits, so it never
+# what: the `jsw/qa` commit status (stories-spec.md §10): a story's QA round on the exact commits, posted by `repos.sh
+# record qa` on each head of the story's set (the root's story branch, and each member's whose story branch has commits
+# development lacks), same context. A round is one QA run per feature plan (each feature's `docs/qa/<KEY>.md` on the
+# story's branch) plus `findings` when findings were open as it began: each run records its plan's result (`record qa
+# <passed|failed|incomplete> --plan <KEY|findings>`), kept in the machine's record of the round (refs/jsw/qa/<STORY>,
+# keyed on the heads), and the status is posted once every plan has one: failure when one failed, else error when one
+# was incomplete, else success; `record qa <result>` with no --plan records a whole round at once. state: success
+# (passed), failure (failed) or error (incomplete: QA couldn't run every plan). description: `v1 <result> · round <n> ·
+# run <run>`, run as in record-review (the run that completed the round). The round: the one these heads' record names
+# (a round recorded again on the same commits), else the story's last (its newest record's, or its newest fixes
+# feature's) plus one. A verified clean refresh keeps the record (JST_STORY_QA_ON_REFRESH=keep-if-clean, or the user's
+# `--qa keep`): the script re-posts it on the new head, adding ` · kept over a clean refresh of <the old head, 12 hex>`,
+# and the machine reads it only while that refresh verifies (as a kept jsw/review): else QA is due again. Under a lander
+# commit (the story's landing PR head) the record read is the commit it covers. The QA override ("Land without passing
+# QA", the user's: `record qa override <STORY> --reason …`, called by user.sh override) is a success whose description
+# is `v1 passed · round <n> · override by the user: <reason>` (the reason cut to GitHub's 140 characters; the whole of
+# it goes on the story as a comment, `QA override by the user: round <n> · <reason>`), on the exact commits, so it never
 # covers later code. Valid only when the version is known, the state agrees with the result, and the creator is the
 # project's bot account; in an app run the app also checks `app:<id>` is a QA run it started for that story. Anything
 # else reads invalid (`stopped code=record-invalid`). Whether a result holds Land is JST_QA's (off, reported,
-# required); the evidence (plans, steps, screenshots, the report) stays in the run's store, never in the status.
+# required); the evidence (plans, steps, screenshots, the report) stays in the run's store, never in the status. Reads
+# after writes: as record-review's (refs/jsw/posted/<STORY>).
 
 === passed reads=passed
 context=jsw/qa
@@ -38,7 +49,13 @@ creator=bot
 === override reads=override
 context=jsw/qa
 state=success
-description=v1 passed · round 2 · override by the user: the failing step needs a staging account we don't have yet
+description=v1 passed · round 1 · override by the user: the failing step needs a staging account we don't have yet
+creator=bot
+
+=== kept-over-refresh reads=passed
+context=jsw/qa
+state=success
+description=v1 passed · round 1 · run app:415 · kept over a clean refresh of 0123456789ab
 creator=bot
 
 === state-disagrees reads=invalid

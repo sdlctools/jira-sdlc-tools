@@ -13,8 +13,13 @@
 #                              [--body-file <f>]
 #        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
 #        bash repos.sh next|story|advance <KEY> --role <role>
-#        bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6]
+#        bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6] [--qa keep|again]
 #        bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
+#        bash repos.sh record qa passed|failed|incomplete [<STORY>] --role <role> [--plan <KEY>|findings]
+#        bash repos.sh record qa override [<STORY>] --role <role> --reason <text>
+#        bash repos.sh record finding [<KEY>] --role <role> --text <text>
+#        bash repos.sh dismiss <STORY> --role <role> --finding <id> --reason <text>
+#        bash repos.sh fixes <STORY> --role <role> [--findings <ids>] [--leave-out <ids>] [--part <n>]
 #        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
 #
@@ -208,6 +213,32 @@
 #             per status, record=<description>; the lock's release keeps what it posted
 #             (refs/jsw/posted/<STORY>), so a read that doesn't show it yet is unknown. Exit 0; 1 error=
 #             (refused, or a post failed); 4 unknown read (nothing posted).
+#             record qa <passed|failed|incomplete> [<STORY>] [--plan <KEY>|findings] (JSW-90, stories-spec.md
+#             §9, §10, contracts/record-qa.txt): a story's QA round as the jsw/qa commit status on each head of its
+#             set (the root's story branch, each member's that has commits development lacks), each the HEAD
+#             checked out here (the story's worktree). With --plan, one run's result for its plan (a feature's
+#             docs/qa/<KEY>.md on the story's branch, or the open findings), kept in the machine's record of the
+#             round (refs/jsw/qa/<STORY>, keyed on the heads); the status is posted once every plan of the round has
+#             one (failed, else incomplete, else passed), and `waits=` names the plans left until then. Without it,
+#             the whole round at once. Under the story's lock; a re-run records nothing twice (the same result on
+#             the same heads: `exists`). story=, round=, plan=, waits=, recorded=<repo> <sha12> <state>
+#             <createdAt|exists> per head, record=<description>.
+#             record qa override [<STORY>] --reason <text>: the QA override, the user's ("Land without passing QA":
+#             user.sh override calls it, nothing else may): a jsw/qa success naming the reason on the exact heads,
+#             and the reason on the story as a comment (comment=), each once.
+#             record finding [<KEY>] --text <text>: a problem a run noticed outside its own feature, as a comment on
+#             the story (its first line `Finding: <text>`; KEY a feature names its story), once (finding=<id>
+#             created|exists). It never fixes, reopens or creates anything (contracts/story-findings.txt).
+#   dismiss   dismiss <STORY> --finding <id> --reason <text>: the user's (user.sh dismiss calls it): an open finding
+#             dismissed, recorded on the story (`Finding dismissed: <id> · <reason>`), never checked again; once
+#             (dismissed=, comment=).
+#   fixes     fixes <STORY> [--findings <ids>] [--leave-out <ids>] [--part <n>]: the user's confirm-fixes (user.sh
+#             confirm-fixes calls it): a failed QA round's fixes feature, a sub-task "Fixes: round <n>" (part <n>
+#             when the user splits the round's findings), created once (keyed on the story, the round and the
+#             part, recorded as refresh features are), with the open findings in it (all of them, or --findings,
+#             less --leave-out), taken on the story (`Findings taken: <ids> · into <KEY>`). Only from state failed;
+#             past JST_STORY_QA_ROUNDS the story is stopped and nothing is automatic. story=, round=,
+#             fixes=<KEY> created|exists, findings=, comment=.
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -247,6 +278,8 @@
 # contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (machine/facts.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
 # contract: repos-land (contracts/repos-land.txt): land, land --check: read by jira-sdlc-web core/landing.py (parse_land, run_lander, lander_covers).
 # contract: record-land (contracts/record-land.txt): land posts it on its commit; read by jira-sdlc-web core/machine.py (parse_record).
+# contract: record-qa (contracts/record-qa.txt): record qa posts it (machine/qa.sh); read back by the machine (machine/facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
+# contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines on the story (machine/qa.sh); read by the machine (machine/facts.jq findings_of) and by jira-sdlc-web core/machine.py (parse_finding, through parse_story's finding=).
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
@@ -258,15 +291,16 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
 OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT="" OPT_AT=""
+OPT_PLAN="" OPT_REASON="" OPT_TEXT="" OPT_FINDING="" OPT_FINDINGS="" OPT_LEAVE="" OPT_PART="" OPT_QA="" OPT_SEEN=" "
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -294,11 +328,18 @@ while [ $# -gt 0 ]; do
     --at)        OPT_AT="${2:-}"; shift 2 ;;
     --at=*)      OPT_AT="${1#--at=}"; shift ;;
     --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
+    --plan|--reason|--text|--finding|--findings|--leave-out|--part|--qa)
+                 [ $# -ge 2 ] || die_usage "$1 needs a value"
+                 OPT_SEEN="$OPT_SEEN$1 "
+                 case "$1" in --plan) OPT_PLAN="$2" ;; --reason) OPT_REASON="$2" ;; --text) OPT_TEXT="$2" ;;
+                   --finding) OPT_FINDING="$2" ;; --findings) OPT_FINDINGS="$2" ;; --leave-out) OPT_LEAVE="$2" ;;
+                   --part) OPT_PART="$2" ;; --qa) OPT_QA="$2" ;; esac
+                 shift 2 ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease|land|refresh) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
-                 elif [ -z "$OPT_VERDICT" ]; then OPT_VERDICT="$1"; shift; continue
+                 elif [ -z "$OPT_VERDICT" ] && [ "$OPT_RECORD" != finding ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
        esac
        die_usage "unknown argument '$1'" ;;
@@ -324,13 +365,41 @@ case "$VERB" in
     case "$OPT_AT" in ''|R[1-6]) ;; *) die_usage "--at names the point that asks: R1 to R6 (got '$OPT_AT')" ;; esac
     [ -n "$OPT_ROLE" ] || die_usage "refresh needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
   record)
-    [ "$OPT_RECORD" = review ] || die_usage "record needs what it records: review (got '$OPT_RECORD')"
-    case "$OPT_VERDICT" in approved|changes-requested) ;; *) die_usage "record review needs approved or changes-requested (got '$OPT_VERDICT')" ;; esac
-    [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record review's key isn't an issue key (got '$OPT_KEY')"
+    case "$OPT_RECORD" in
+      review) case "$OPT_VERDICT" in approved|changes-requested) ;; *) die_usage "record review needs approved or changes-requested (got '$OPT_VERDICT')" ;; esac ;;
+      qa)     case "$OPT_VERDICT" in passed|failed|incomplete) [ -z "$OPT_REASON" ] || die_usage "--reason is for record qa override" ;;
+                override) [ -n "$OPT_REASON" ] || die_usage "record qa override needs --reason <text>: the user's reason"
+                          [ -z "$OPT_PLAN" ] || die_usage "--plan is for a QA run's result, not the override" ;;
+                *) die_usage "record qa needs passed, failed, incomplete or override (got '$OPT_VERDICT')" ;; esac
+              [ -z "$OPT_PLAN" ] || [ "$OPT_PLAN" = findings ] || printf '%s' "$OPT_PLAN" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' \
+                || die_usage "--plan names a feature's key, or findings (got '$OPT_PLAN')" ;;
+      finding) [ -n "$OPT_TEXT" ] || die_usage "record finding needs --text <the finding, one line>" ;;
+      *) die_usage "record needs what it records: review, qa or finding (got '$OPT_RECORD')" ;;
+    esac
+    [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record $OPT_RECORD's key isn't an issue key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "record needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh and land only" ;;
+  dismiss|fixes)
+    printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs the story's key (got '$OPT_KEY')"
+    [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential"
+    if [ "$VERB" = dismiss ]; then
+      printf '%s' "$OPT_FINDING" | grep -Eqx '[0-9]+' || die_usage "dismiss needs --finding <the finding's comment id> (got '$OPT_FINDING')"
+      [ -n "$OPT_REASON" ] || die_usage "dismiss needs --reason <text>: why it is dismissed, recorded on the story"
+    else
+      [ -z "$OPT_PART" ] || printf '%s' "$OPT_PART" | grep -Eqx '[1-9][0-9]?' || die_usage "--part is a number from 1 (got '$OPT_PART')"
+      for x in $(printf '%s %s' "$OPT_FINDINGS" "$OPT_LEAVE" | tr ',' ' '); do
+        printf '%s' "$x" | grep -Eqx '[0-9]+' || die_usage "--findings and --leave-out list comment ids (got '$x')"
+      done
+    fi ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes and land only" ;;
 esac
 [ -z "$OPT_AT" ] || [ "$VERB" = refresh ] || die_usage "--at is for refresh only"
+case "$OPT_QA" in '') ;; keep|again) [ "$VERB" = refresh ] || die_usage "--qa is for refresh only" ;; *) die_usage "--qa takes keep or again (got '$OPT_QA')" ;; esac
+for x in $OPT_SEEN; do   # each of the new options belongs to one verb (JSW-90)
+  case "$x:$VERB:$OPT_RECORD" in
+    --plan:record:qa|--reason:record:qa|--reason:dismiss:*|--text:record:finding|--finding:dismiss:*|--findings:fixes:*|--leave-out:fixes:*|--part:fixes:*|--qa:refresh:*) ;;
+    *) die_usage "$x isn't an option of $VERB${OPT_RECORD:+ $OPT_RECORD}" ;;
+  esac
+done
 [ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
 [ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
@@ -1780,5 +1849,6 @@ EOF
 . "$SC_DIR/machine/land.sh"
 . "$SC_DIR/machine/refresh.sh"
 . "$SC_DIR/machine/act.sh"
+. "$SC_DIR/machine/qa.sh"
 
 "s_${VERB//-/_}"

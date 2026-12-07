@@ -9,8 +9,9 @@
 #           sub-task's story the same way; the story's comments (jira.sh comment list, checked against
 #           its total).
 #   per repo  one `git fetch --prune origin` (the root's, first, also brings refs/jsw/posted/*, the ledger of the
-#           statuses this machine posted: machine/lock.sh, and refs/jsw/created/*, its record of the refresh features
-#           it created, whose ids the Jira search reconciles: machine/refresh.sh), then one GraphQL query (gh.sh api graphql): the viewer, the
+#           statuses this machine posted: machine/lock.sh, refs/jsw/created/*, its record of the refresh and fixes
+#           features it created, whose ids the Jira search reconciles: machine/refresh.sh, and refs/jsw/qa/*, its record
+#           of each QA round's plans: machine/qa.sh), then one GraphQL query (gh.sh api graphql): the viewer, the
 #           base and every known branch as refs (jsw/qa on each tip), the PRs by head for each known
 #           branch, and by base on the story's branch (a merged feature whose branch is gone), with
 #           jsw/review on each PR's head commit.
@@ -25,7 +26,10 @@
 # its base's tip (merge-base --is-ancestor: yes, no, unknown, or gone when the base no longer exists), each
 # branch against its base (repos.sh's classify: clean, behind, conflict, gitlink, error) and commits ahead,
 # the first-parent commits on a story's branch that no rule covers (foreign), and each member pointer the
-# root's bases record, with whether a merged member PR has landed there. Refresh's (JSW-89): each branch's merge is
+# root's bases record, with whether a merged member PR has landed there. Story QA's (JSW-90): the QA plans on the story's
+# branch (docs/qa/<KEY>.md), and the jsw/qa record its head carries, read on the commit under a lander chain when the
+# head is one (one more read), a record kept over a clean refresh verified again (rv_check), and, with
+# JST_STORY_QA_ON_REFRESH=keep-if-clean, a record carried over a verified clean refresh not re-posted yet (one more read). Refresh's (JSW-89): each branch's merge is
 # the dry run of its refresh (a member against the commit its parent's workspace records for it), an approval kept over
 # a clean refresh is verified again (machine/refresh.sh rv_check), and the runs' worktree leases are read.
 #
@@ -537,6 +541,57 @@ EOF
 $(printf '%s' "$out" | jq -r '.prs[] | select(.state == "MERGED" and .merge_oid != null and (.cross | not)) | [(.number | tostring), .merge_oid, .base, .head] | @tsv')
 EOF
   fi
+  # The story's QA (stories-spec §10, JSW-90), on its branch in this repo: the plans it carries, and the jsw/qa record on
+  # its head: the tip's (the GraphQL answer), else, the head being a landing PR's lander commit, the commit its chain
+  # covers (one more read). A record kept over a clean refresh holds only while that refresh verifies (as a kept
+  # review's: its first parent is the commit it names, rv_check passes): ok true, false (QA is due again) or null
+  # (can't tell: unknown). Under keep-if-clean, a head with no record that is a verified clean refresh carries its first
+  # parent's (one more read: a re-post GitHub refused, or a run that stopped between its push and the post).
+  local qplans="[]" qat="" qst="null" qkept="null" qcarry="null" sbt qf qcov qof qp1 qrc
+  if [ -n "$sb" ]; then sbt=$(printf '%s' "$out" | jq -r --arg b "$sb" '.refs[$b].oid // ""'); else sbt=""; fi
+  if [ -n "$sbt" ]; then
+    qf=$(git -C "$dir" ls-tree --name-only "$sbt" -- docs/qa/ 2>/dev/null) || { mc_fail "the QA plans on $sb can't be listed: read again"; return; }
+    qplans=$(printf '%s\n' "$qf" | sed -n 's#^docs/qa/\([A-Za-z][A-Za-z0-9]*-[0-9][0-9]*\)\.md$#\1#p' | jq -Rsc 'split("\n") | map(select(length > 0))')
+    qat=$sbt
+    qst=$(printf '%s' "$out" | jq -c --arg b "$sb" '.refs[$b].qa // null')
+    if [ "$qst" = null ]; then
+      qcov=$(printf '%s' "$out" | jq -r --arg t "$sbt" --argjson L "$landers" \
+               '[.prs[] | select(.state == "OPEN" and .head_oid == $t and $L[.number | tostring] != null) | $L[.number | tostring].covers] | first // ""')
+      if [ -n "$qcov" ]; then
+        qat=$qcov
+        qst=$(mc_commit_status "$slug" "$qcov" jsw/qa) \
+          || { mc_fail "GitHub: $slug: the jsw/qa on ${qcov:0:12}, under the lander commit on $sb, can't be read: $(mc_err)"; return; }
+        qst=$(printf '%s' "$qst" | jq -c .status)
+      fi
+    fi
+    qof=$(printf '%s' "$qst" | jq -r '(.description // "") | (capture(" · kept over a clean refresh of (?<o>[0-9a-f]{12})$") | .o) // ""')
+    if [ -n "$qof" ]; then
+      qp1=$(git -C "$dir" rev-parse -q --verify "$qat^1" 2>/dev/null); qrc=$?
+      if [ "$qrc" -gt 1 ]; then qkept=$(jq -nc --arg of "$qof" '{of: $of, ok: null, why: "its first parent can'"'"'t be read"}')
+      elif [ "${qp1:0:12}" != "$qof" ]; then qkept=$(jq -nc --arg of "$qof" '{of: $of, ok: false, why: "its first parent isn'"'"'t \($of)"}')
+      else
+        rv_check "$dir" "$qat" "refs/remotes/origin/$obase"
+        case "$?" in
+          0) qkept=$(jq -nc --arg of "$qof" '{of: $of, ok: true, why: ""}') ;;
+          1) qkept=$(jq -nc --arg of "$qof" --arg w "$RV_WHY" '{of: $of, ok: false, why: $w}') ;;
+          *) qkept=$(jq -nc --arg of "$qof" --arg w "$RV_WHY" '{of: $of, ok: null, why: $w}') ;;
+        esac
+      fi
+    elif [ "$qst" = null ] && [ "$MC_QA_ON_REFRESH" = keep-if-clean ]; then
+      git -C "$dir" rev-parse -q --verify "$qat^2" >/dev/null 2>&1; qrc=$?
+      [ "$qrc" -le 1 ] || { mc_fail "${qat:0:12} on $sb can't be read: read again"; return; }
+      if [ "$qrc" -eq 0 ]; then
+        rv_check "$dir" "$qat" "refs/remotes/origin/$obase"; qrc=$?
+        [ "$qrc" -le 1 ] || { mc_fail "can't tell whether ${qat:0:12} on $sb is a refresh ($RV_WHY): read again"; return; }
+        if [ "$qrc" -eq 0 ]; then
+          qp1=$(git -C "$dir" rev-parse -q --verify "$qat^1" 2>/dev/null) || { mc_fail "${qat:0:12} on $sb can't be read: read again"; return; }
+          qcarry=$(mc_commit_status "$slug" "$qp1" jsw/qa) \
+            || { mc_fail "GitHub: $slug: the jsw/qa on ${qp1:0:12}, under the refresh on $sb, can't be read: $(mc_err)"; return; }
+          qcarry=$(printf '%s' "$qcarry" | jq -c --arg of "$qp1" 'if .status == null then null else .status + {of: $of} end')
+        fi
+      fi
+    fi
+  fi
   # CI, for next only: each open PR head of the issue a declared gate rules on.
   local ci="{}" wf
   if [ "$MC_VERB" = next ]; then
@@ -553,10 +608,13 @@ EOF
   printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
     --argjson staged "$staged" --argjson landers "$landers" \
-    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" --argjson carry "$carry" '
+    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" --argjson carry "$carry" \
+    --argjson qplans "$qplans" --arg qat "$qat" --argjson qst "$qst" --argjson qkept "$qkept" --argjson qcarry "$qcarry" '
     {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
-     story_branch: (if $sb == "" then null else $sb end), story_qa: (if $sb == "" then null else .refs[$sb].qa end),
+     story_branch: (if $sb == "" then null else $sb end), story_tip: (if $sb == "" then null else .refs[$sb].oid end),
+     story_qa: $qst, story_qa_at: (if $qat == "" then null else $qat end), story_qa_kept: $qkept, story_qa_carry: $qcarry,
+     qa_plans: $qplans,
      branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""),
      prs: [.prs[] | . + {reach: $reach[.number | tostring], landed: $landed[.number | tostring],
                          staged: $staged[.number | tostring], kept: $kept[.number | tostring], carry: $carry[.number | tostring],
@@ -566,10 +624,22 @@ EOF
                     else . end]}'
 }
 
+# mc_qa_config — the project's story QA settings (stories-spec §10, JSW-90): MC_QA (JST_QA: off, reported, required;
+# default reported), MC_QA_ON_REFRESH (JST_STORY_QA_ON_REFRESH: keep-if-clean, hold, ask; default keep-if-clean) and
+# MC_QA_ROUNDS (JST_STORY_QA_ROUNDS, default 3). A value that is none of these reads as the strictest (required, ask),
+# never a laxer one: statuscheck's story_qa row warns about it.
+MC_QA="" MC_QA_ON_REFRESH="" MC_QA_ROUNDS=""
+mc_qa_config() {
+  MC_QA=$(cfg JST_QA || true); MC_QA_ON_REFRESH=$(cfg JST_STORY_QA_ON_REFRESH || true); MC_QA_ROUNDS=$(cfg JST_STORY_QA_ROUNDS || true)
+  case "$MC_QA" in off|reported|required) ;; '') MC_QA=reported ;; *) MC_QA=required ;; esac
+  case "$MC_QA_ON_REFRESH" in keep-if-clean|hold|ask) ;; '') MC_QA_ON_REFRESH=keep-if-clean ;; *) MC_QA_ON_REFRESH=ask ;; esac
+  case "$MC_QA_ROUNDS" in ''|*[!0-9]*|0) MC_QA_ROUNDS=3 ;; esac
+}
+
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).
 MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}" MC_ROOT_FETCH_ERR=""
 mc_collect() {
-  local list repo role init slug base rest qa rounds wt out
+  local list repo role init slug base rest wt out
   MC_KEY="$1"; MC_VERB="$2"
   MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH=""
   # The root's one fetch, first: it also brings the ledger of the statuses this machine posted (machine/lock.sh) and
@@ -577,7 +647,7 @@ mc_collect() {
   # refspecs, so none yet is no error.
   MC_ROOT_FETCH_ERR=""
   $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
-      "+refs/jsw/created/*:refs/jsw/created/*" 2>"$ERRF" || MC_ROOT_FETCH_ERR=$(mc_err)
+      "+refs/jsw/created/*:refs/jsw/created/*" "+refs/jsw/qa/*:refs/jsw/qa/*" 2>"$ERRF" || MC_ROOT_FETCH_ERR=$(mc_err)
   mc_jira "$1"
   [ -z "$MC_REFUSE" ] || return 0
   [ -n "$MC_KEYS" ] || MC_KEYS=$1
@@ -585,6 +655,7 @@ mc_collect() {
   list=$(s_list) || { MC_REFUSE=$(printf '%s\n' "$list" | sed -n 's/^error=//p'); return 0; }
   MC_MEMBERS=$(printf '%s\n' "$list" | awk -F'\t' 'NR > 1 && $2 == "member" { print $1 }' | paste -sd' ' -)
   : > "$MC_DIR/repos.jsonl"; rm -f "$MC_DIR/pointers.json"
+  mc_qa_config
   # The story's branch is the root's (a member's has the same name): read it from the root first.
   while IFS=$'\t' read -r repo role init slug base rest; do
     [ -n "$repo" ] || continue
@@ -593,9 +664,6 @@ mc_collect() {
   done <<EOF
 $(printf '%s\n' "$list" | tail -n +2)
 EOF
-  qa=$(cfg JST_QA || true); rounds=$(cfg JST_STORY_QA_ROUNDS || true)
-  case "$qa" in off|reported|required) ;; *) qa=reported ;; esac
-  case "$rounds" in ''|*[!0-9]*) rounds=3 ;; esac
   # What this machine posted under the story's lock (or the issue's), as the ledger the root's fetch brought. Each local
   # read here is checked: one that fails makes the read incomplete (local.ok false: unknown), never "no ledger", "no
   # worktree" or "no lease" (JSW-89).
@@ -603,6 +671,12 @@ EOF
   msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
   printf '%s\n' "$msg" | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
     > "$MC_DIR/posted.json"
+  # The record of a story's QA rounds (machine/qa.sh): each plan's result on the heads it ran on, and each round's start.
+  msg=""; [ -z "$MC_STORY" ] || msg=$(mc_record "refs/jsw/qa/$MC_STORY") || { lerr="${lerr:-the record of the story's QA rounds can't be read}"; msg=""; }
+  printf '%s\n' "$msg" | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ")) as $l
+    | {results: [$l[] | select(.[0] | startswith("result=")) | {heads: (.[0] | ltrimstr("result=")), plan: .[1], result: .[2], run: .[3]}],
+       rounds: [$l[] | select(.[0] | startswith("round=")) | {heads: (.[0] | ltrimstr("round=")), round: (.[1] | tonumber? // 0),
+                findings: (if (.[2] // "-") == "-" then [] else (.[2] | split(",")) end)}]}' > "$MC_DIR/qarecord.json"
   if wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null); then
     wt=$(printf '%s\n' "$wt" | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
          | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
@@ -618,13 +692,13 @@ EOF
 $(printf '%s' "$wt" | jq -r '.[]' | sort -u)
 EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
-    --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$qa" --argjson rounds "$rounds" \
+    --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
     --arg at "${MC_AT:--}" --arg lerr "$lerr" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
-    --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" '
+    --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" --slurpfile qarec "$MC_DIR/qarecord.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
-     config: {base: $base, production: $prod, qa: $qa, rounds: $rounds},
+     config: {base: $base, production: $prod, qa: $qa, rounds: $rounds, qa_on_refresh: $qor}, qa_record: $qarec[0],
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
      repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at,
      local: {ok: ($lerr == ""), reason: $lerr}}' > "$MC_DIR/facts.json"
