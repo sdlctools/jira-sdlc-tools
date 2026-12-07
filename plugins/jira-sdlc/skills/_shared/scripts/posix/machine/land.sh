@@ -676,9 +676,10 @@ v_land() {
       mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { land_hold_undo; L_REASON=$MLOCK_ERR; land_say refused 1; }
       refresh_act "$OPT_KEY"; rc=$?
       mlock_release
-      # a hold this Land made is kept only under a refresh that wrote (QA again on the new heads) or one waiting for its
-      # refresh feature (the story's own work, which the hold lets land); anything else drops it again
-      case "$rc" in 0|75) ;; *) [ -n "$RF_CREATED" ] || [ -n "$RF_PENDING" ] || land_hold_undo ;; esac
+      # a hold this Land made is kept under a refresh that pushed anything (QA again on the new heads; a re-post GitHub
+      # refused after the push included: the story is no longer behind, so no later R5 would take it again) or one waiting
+      # for its refresh feature (the story's own work, which the hold lets land); one that wrote nothing drops it again
+      case "$rc" in 0|75) ;; *) [ -n "$RF_DID" ] || [ -n "$RF_CREATED" ] || [ -n "$RF_PENDING" ] || land_hold_undo ;; esac
       [ -z "$hold" ] || L_HOLD="the landing lock is held for $OPT_KEY until it lands (JST_STORY_QA_ON_REFRESH=hold): QA it again on the refreshed heads; "
       L_LAST=$rc
       if [ -n "$RF_CREATED" ]; then
