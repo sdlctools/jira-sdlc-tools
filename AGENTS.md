@@ -62,30 +62,18 @@ reasoning, caveats, and how we plan to test them live in
 - **Explain why over stacking MUSTs.** ALL-CAPS ALWAYS/NEVER is a
   yellow flag; one clause of reasoning generalizes better than a bare
   imperative.
-- **Stay under ~5,000 words per SKILL.md — hard ceiling 6,500.** Run
-  `bash scripts/check-skill-size.sh` rather than counting by hand. Over
-  budget, the fix is progressive disclosure, not deletion: detail not
-  needed on every run moves to `skills/_shared/*.md`, loaded only when
-  the skill says to. Counted in **words, not the ~500 *lines* this rule
-  used to say**, because line count isn't stable under reformatting and
-  so kept failing the wrong files — JST-230's rewrap took
+- **No fixed word budget for SKILL.md, for now.** The user lifted it on
+  2026-12-04 (JSW-110): "I don't want to be tied to a specific amount of
+  words. It's better we do it as we want, and later we will narrow it
+  after it works as expected." Write what the skill needs. Move detail
+  that isn't needed on every run to `skills/_shared/*.md` (loaded only
+  when the skill says to) when the skill reads better for it, not to meet
+  a number. `bash scripts/check-skill-size.sh` still prints each skill's
+  words and lines, so the sizes stay visible for when a limit comes back;
+  it judges nothing. It counts **words, not lines**, because a line count
+  isn't stable under reformatting: JST-230's rewrap took
   `jira-task-reviewer` 415 → 714 lines while its word count moved by
-  *five*, and the long lines it replaced had hidden a real overage for
-  years. ~5,000 words is roughly the old ~500 lines at this repo's wrap
-  width. `jira-task-reviewer` was a recorded exception, up to 6,500, while it
-  carried two tracks (single-step and multistep) plus a phase machine; JSW-72's
-  stories made it one track — a story's feature is reviewed as a single issue
-  whose base is the story's branch, the story-specific steps live in
-  `skills/_shared/stories.md` — which took it to ~4,200 words, and the
-  exception went. Prefer `skills/_shared/` for anything that isn't a rule.
-  `jst-install` is the one exception, at 5,200 (JST-322): it walks four
-  setup sections, and the member-repos step (2e) took it 21 words past the
-  target.
-  An exception is a number, not a pass: exceed it and the plain WARN
-  comes back, and if the file shrinks the script tells you to ratchet the
-  allowance down. Add one only when the alternative is a warning nobody
-  can act on, since a permanent warning teaches people to ignore the
-  checker — and say why here, not just in `accepted_budget()`.
+  *five*.
 
 For any non-trivial skill change (new skill, restructure, description
 rewrite), use the **skill-creator** skill
@@ -239,8 +227,8 @@ also runs in CI (`validator.yml`). Instead of a test suite:
 # source path traversal, and each plugin's plugin.json in one pass
 claude plugin validate .
 
-# skill size budget — words, not lines (see "Stay under ~5,000 words" above);
-# exits non-zero only over the hard ceiling
+# skill sizes — words and lines, reported only (see "No fixed word budget"
+# above); exits 0 whatever the sizes, 2 only for a usage error
 bash scripts/check-skill-size.sh
 
 # ensure_local_env's safety contract — the one script here with a security
