@@ -27,6 +27,14 @@ the section holds the one line `None`.
 - It never blocks a review, unless it breaks the issue's own acceptance: then
   it is a finding of the review, not an entry here.
 
+## On a story's feature: also a finding on the story
+
+A run on a story's feature (an executor or a reviewer) that notices a problem
+outside its feature also records it on the story, once (JSW-90,
+`stories-spec.md` §9): `bash "$S/repos.sh" record finding <STORY-KEY> --text "<the problem, one line>" --role <its role>`. The story's QA checks it, and the
+user takes it into a fixes feature or dismisses it; the run never fixes,
+reopens or creates anything for it.
+
 ## Where it sits
 
 It ends every report (the final chat message and the Jira report the run

@@ -21,7 +21,8 @@ that means and how a planned contract is checked):
 | [record-review](contracts/record-review.txt) | the `jsw/review` commit status (§10) | step 3a (JSW-87): live |
 | [record-land](contracts/record-land.txt) | the `jsw/land` commit status (§10, §13) | step 3b (JSW-88): live |
 | [repos-land](contracts/repos-land.txt) | `repos.sh land <KEY>`, the lander, and `land --check`, its rule (§13, invariants 2 and 4) | step 3b (JSW-88): live |
-| [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d |
+| [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d (JSW-90): live |
+| [story-findings](contracts/story-findings.txt) | a story's findings: `Finding:`, `Finding dismissed:` and `Findings taken:` comment lines (§9) | step 3d (JSW-90): live |
 | [user-commands](contracts/user-commands.txt) | `user.sh`'s verbs and what they print (§11) | step 4 |
 
 ______________________________________________________________________
@@ -558,7 +559,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 16. `qa-reported` | `qa.any_failed` and `qa.reported` | as `own` |
 |  | 17. `qa-rounds` | `qa.any_failed` and `qa.rounds_spent` | → `stopped`, `decide` by user, code `qa-rounds` |
 |  | 18. `qa-failed` | `qa.any_failed` | → `failed`, `confirm-fixes` by user |
-|  | 19. `own-prs-open` | `own.has_prs` | as `own` |
+|  | 19. `own-prs-open` | `own.has_prs` and not `qa.required` | as `own` |
 |  | 20. `qa` | `story.worktree` | → `qa`, `qa` by model |
 |  | 21. `qa-cut` | always | → `qa`, `cut` by script |
 | `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own` acts `execute` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
@@ -618,7 +619,12 @@ flowchart LR
 
 - A run **records** a finding; it never fixes, reopens or creates anything. The commands that create features belong
   to the assigner and to the user commands (§11).
-- **The user can dismiss a finding** with a reason (recorded on the story; never checked again).
+- **The user can dismiss a finding** with a reason (recorded on the story; never checked again). Confirming a fixes
+  feature takes the findings it fixes (`Findings taken: <ids> · into <KEY>` on the story), which closes them: its own
+  QA plan checks them (contracts/story-findings.txt).
+- **A round** is one QA run per feature plan (`docs/qa/<KEY>.md` on the story's branch) plus a `findings` run when
+  findings were open as it began; each run records its plan's result (`repos.sh record qa … --plan`), and `jsw/qa` is
+  posted on the story's heads once every plan has one (failed, else incomplete, else passed: contracts/record-qa.txt).
 - A merged feature is final; a fixes feature is a new feature. After the story has landed, a fix is a new issue.
 - The **round limit** is `JST_STORY_QA_ROUNDS` in `.jst/` (default 3).
 
@@ -668,7 +674,8 @@ ______________________________________________________________________
   | -- | -- | -- |
   | `refs/jsw/lock/<STORY>`, `refs/jsw/lock/landing` | the lock: its holder and since when (§12) | every writer |
   | `refs/jsw/posted/<STORY>` | each status this machine posted (`posted=<sha> <context> <id> <createdAt>`) | collect: a read that doesn't show it yet is `unknown` |
-  | `refs/jsw/created/<STORY>` | each refresh feature it creates (§8): `creating=<create-key> <epoch>` pushed **before** the Jira create, `created=<create-key> <KEY> <id> <epoch>` after it | collect (the ids, for `reconcileIssues`) and the next create |
+  | `refs/jsw/created/<STORY>` | each refresh or fixes feature it creates (§8, §9): `creating=<create-key> <epoch>` pushed **before** the Jira create, `created=<create-key> <KEY> <id> <epoch>` after it | collect (the ids, for `reconcileIssues`) and the next create |
+  | `refs/jsw/qa/<STORY>` | each QA round's plans (§9, JSW-90): `round=<heads> <n> <findings open as it began>` once, `result=<heads> <plan> <result> <run>` per plan run, the heads `<repo>=<sha12>,…` | `record qa` (posts jsw/qa once every plan has a result), collect (the reason names the plans left) |
 
   `refs/jsw/created` is a write-ahead note about an issue that may not exist yet, found by story, so a re-run never
   makes a second refresh feature whatever Jira's search shows: a create recorded with no result, or whose issue the
@@ -699,6 +706,7 @@ ______________________________________________________________________
 | `JST_QA` | `off` · `reported` · `required` | off: no story QA · reported: QA runs and is shown at Land, a failure doesn't hold · required: QA must pass before Land, with the user's recorded override |
 | `JST_STORY_QA_ON_REFRESH` | `keep-if-clean` (default) · `hold` · `ask` | what R5 does when `development` moved since QA: keep the result if the refresh was clean and CI is green (a resolved conflict → QA again; "run QA again anyway" offered) · hold the project's landing lock from R5 to the merge · ask the user |
 | `JST_STORY_QA_ROUNDS` | a number, default 3 | failed rounds before nothing more is automatic |
+| `JST_QA_HOLD_TTL` | seconds, default 86400 | how long `hold`'s landing lock blocks every other landing before it is stale (JSW-90) |
 | `JST_CI_REQUIRED` | workflow names, per repo, or empty | CI every PR into `development` must pass (D13) |
 | `JST_CI_REQUIRED_FEATURES` | workflow names, per repo, or empty | CI every feature PR into a story branch must pass (D13) |
 
