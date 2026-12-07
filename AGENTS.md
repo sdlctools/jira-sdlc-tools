@@ -268,7 +268,10 @@ bash scripts/check-repos.sh [--ports]
 # plan 5 min 43 s, gate 3 min 47 s, cut 2 min 6 s, conflicts 1 min 23 s, the rest under a
 # minute each; every verb in one run (--sweep alone) 12 min 37 s. So not in the default run (1
 # min 43 s): CI's repos-sweep matrix runs one job per verb, in parallel (plan in two shards),
-# when a change touches the sweep's paths (validator.yml's changes job).
+# when a change touches the sweep's paths (validator.yml's changes job: its diff lists both
+# names of a renamed file; a push or an unreadable diff runs every sweep). A verb asked for
+# (named, or every one) that ran no sweep fails the run, naming it (JSW-109): a vsweep or
+# csweep placed in a block `runs` doesn't take for its verb would otherwise pass unrun.
 # The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
 # touched, `--sweep <verb>…`, and leave the full sweep to CI. Changed something every verb
 # reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
@@ -315,7 +318,10 @@ bash scripts/check-machine.sh [--bash32]
 # writes): each git, GitHub and Jira call of next, story, refresh, land, advance and the refresh-feature create fails
 # in turn, and the command must answer as healthy or unknown (never another verdict), and never leave a world a
 # healthy rerun doesn't reach; with members, the healthy run with git told to hide pointer moves (submodule.<m>.ignore,
-# diff.ignoreSubmodules) must answer and write the same. Minutes per sweep, so not in the default run: CI's machine-sweep job runs each one.
+# diff.ignoreSubmodules) must answer and write the same. Minutes per sweep, so not in the default run: CI's machine-sweep job runs each one,
+# when a change touches the machine's paths (validator.yml's changes job, its machine output, JSW-109: repos.sh, machine/,
+# strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
+# an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
 # story-next, story-refresh, land, land-reland, create).
 bash scripts/check-machine.sh --sweep [<name>…]
