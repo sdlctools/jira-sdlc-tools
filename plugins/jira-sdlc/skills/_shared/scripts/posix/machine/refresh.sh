@@ -25,7 +25,8 @@
 #       Under the story's lock (the issue's, with none), as every write. Prints result=, then refreshed=<repo> <old12>
 #       <new12> per repo pushed (members first), kept=<repo>#<pr> <sha12> <success|failure> per verdict re-posted,
 #       feature=<KEY>, files= and sensitive= on a conflict, reason=. Exit 0 (refreshed, or nothing to do), 1 held or
-#       refused (error=; a verdict GitHub refused to re-post too: review it again), 4 unknown.
+#       refused (error=; a verdict GitHub refused to re-post too: review it again), 4 unknown. result= is what it did,
+#       never what it planned: a write that failed (a push, the create's intent record) is refused, a read unknown (JSW-107).
 #
 # advance (machine/act.sh) runs it at R1 (the story, before it cuts a ready feature), R2 (a feature behind its story's
 # branch, once no run holds its worktree) and R4 (the story, before QA); land (machine/land.sh) at R5, never advance;
@@ -204,15 +205,17 @@ rc_lines() {
   printf '%s\n' "$msg" | grep -E '^(creating|created)='
   return 0
 }
-# rc_add <story> <line> — append one line to the record, pushed leased on the one read; 1 when it wasn't recorded.
+# rc_add <story> <line> — append one line to the record, pushed leased on the one read. 0 recorded; 1 a write failed
+# (mktree, commit-tree, the push): not recorded; 4 the record couldn't be read (ls-remote, fetch, log): not recorded,
+# and unknown, never a refusal (JSW-107).
 rc_add() {
   local ref="refs/jsw/created/$1" old lines c
-  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 1
+  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
   old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
   lines=""
   if [ -n "$old" ]; then
-    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 1
-    lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>"$ERRF") || return 1
+    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+    lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>"$ERRF") || return 4
     lines=$(printf '%s\n' "$lines" | grep -E '^(creating|created)=')
   fi
   # one line per create key and kind: a new attempt's intent replaces the older one (its time is the one that settles)
@@ -260,7 +263,8 @@ EOF
     printf '%s\n' "$lines" | grep -q "^created=$k " && continue
     found=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue search --jql "labels = \"jsw-key-$k\" ORDER BY created ASC" --fields key 2>"$ERRF") \
       || { RF_REASON="Jira can't say whether $k was created: $(mc_err)"; return 4; }
-    found=$(printf '%s' "$found" | jq -r '.issues[0].key // empty')
+    found=$(printf '%s' "$found" | jq -r '.issues[0].key // empty' 2>/dev/null) \
+      || { RF_REASON="Jira's answer on whether $k was created can't be read"; return 4; }
     [ -z "$found" ] || { ckey=$k; break; }
     case "$since" in ''|*[!0-9]*) since=0 ;; esac
     age=$(( $(mlock_now) - since ))
@@ -271,12 +275,20 @@ EOF
 $(printf '%s\n' "$lines" | sed -n 's/^creating=\([^ ]*\) \([0-9]*\)$/\1 \2/p')
 EOF
   if [ -z "$found" ]; then
-    rc_add "$sk" "creating=$ckey $(mlock_now)" || { RF_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1; }
+    # Its intent first: a write that failed refuses, a read that failed is unknown; either way nothing is created.
+    rc_add "$sk" "creating=$ckey $(mlock_now)"
+    case $? in
+      0) ;;
+      4) RF_REASON="the record of its creates can't be read ($(mc_err)), so the intent to create $ckey isn't recorded: nothing created"; return 4 ;;
+      *) RF_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1 ;;
+    esac
     printf 'Brings %s into the story %s: refreshing the story from it conflicts in %s.\nResolved in the executor'"'"'s resolve mode (skills/_shared/resolve-conflicts.md), reviewed and merged like any feature (stories-spec.md §8).\n' \
       "$BASE_BRANCH" "$sk" "$2" > "$MC_DIR/refresh.desc"
     found=$(bash "$JIRA_SH" --role assigner issue create --project "$(cfg PROJECT_KEY)" --type Subtask --parent "$sk" \
               --summary "Refresh: development into the story" --desc-file "$MC_DIR/refresh.desc" --create-key "$ckey" 2>"$ERRF") \
       || { RF_REASON="its refresh feature couldn't be created: $(mc_err)"; return 1; }
+    # a create that answered no key: whether it created one is unknown (its intent recorded: the next read looks it up)
+    [ -n "$found" ] || { RF_REASON="Jira's create answered no key for $ckey"; return 4; }
   fi
   id=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$found" --fields summary 2>/dev/null | jq -r '.id // empty')
   rc_add "$sk" "created=$ckey $found ${id:--} $(mlock_now)" \
@@ -313,10 +325,12 @@ refresh_act() {
       return 10 ;;
     refresh-feature)
       rf_create_feature "$key" "$(printf '%s' "$u" | jq -r '.refresh_files | join("; ")')"; rc=$?
+      # What it did, never the plan: refresh-feature only with the feature created or found (JSW-107).
       case "$rc" in
         0) rf_say "feature=$RF_FK"; RF_DID="refresh-feature $RF_FK"; RF_CREATED=$RF_FK; return 0 ;;
         6) RF_PENDING=1; RF_RESULT=pending; return 4 ;;
-        *) return "$rc" ;;
+        4) RF_RESULT=unknown; return 4 ;;
+        *) RF_RESULT=refused; return 1 ;;
       esac ;;
     clean|pointer) ;;
     *) RF_REASON="refresh: no act for $state (a bug)"; return 1 ;;
@@ -435,7 +449,8 @@ EOF
   # the repos pushed so far are refreshed, and the next run finishes the rest (the root takes their tips).
   while IFS=$'\t' read -r repo slug b old new; do
     dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
-    rf_push "$dir" "$b" "$old" "$new" || return $?
+    # A refused push answers refused, never the plan (clean, pointer): the run that reads again says what it finds.
+    rf_push "$dir" "$b" "$old" "$new" || { rc=$?; RF_RESULT=refused; return "$rc"; }
     label=$(if [ "$repo" = . ]; then printf '%s' "${slug##*/}"; else printf '%s' "$repo"; fi)
     rf_say "refreshed=$label ${old:0:12} ${new:0:12}"; RF_DID="${RF_DID:+$RF_DID }$label:${old:0:12}->${new:0:12}"
     # The verdict on the old head, kept on the new one (the script says why; the read verifies it): an approval and
