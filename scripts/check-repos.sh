@@ -632,9 +632,10 @@ setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on developme
 both4 "gate: merged (the pointers on the base)" "$W" "$(G merged "every member PR is merged (app) and its pointer landed on development" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
 cr repos-gate merged rpc "$W" gate
 # JSW-105: the gate's own git reads on the landing path (gate_pointers, the landing PR's classify) failing in turn: a
-# stop that says unknown=, never another phase. Each member's base isn't read once every member PR merged.
+# stop that says unknown=, never another phase. Each member's base read (.gitmodules) is on the path too, and swept with
+# the rest (JSW-107: one that failed answered "its base is 'error'"): nothing is excused.
 gsweeps() { local port sfx
-  for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"; vsweep gate j_gate "$1" "$W" "* --get submodule.*.branch *"; done; }
+  for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"; vsweep gate j_gate "$1" "$W" -; done; }
 gsweeps "merged (the pointers on the base)"
 setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
 gsweeps "review-landing, the pointers on the root PR's branch and on the base"
@@ -651,6 +652,9 @@ clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; setpr parent "
 both4 "gate: review — the root's own PR open beside a member's merges last (item 168)" "$W" \
   "$(G review "member PRs open: app; the root PR #99 merges last, after the lander" open open)\n$(T "$OP" "$OA" "$NS")" gate
 cr repos-gate review-root-open rpc "$W" gate
+# JSW-107: the review phase with members, a member PR open beside the root's: its base judges the PR, the conflict check
+# reads both repos, each git call failing in turn.
+gsweeps "review (a member PR open beside the root's)"
 clearfgh; setpr app "$B" "11\tCLOSED\tdevelopment\t$U/app/pull/11"
 both4 "gate: stop — closed without merging" "$W" \
   "$(G stop "acme/app#11 was closed without merging — abandoned on purpose? Ask before reviewing or replacing it" none none)\n$(T "$NP" "app\tacme/app\t11\tCLOSED\tdevelopment\t$U/app/pull/11" "$NS")" gate
@@ -670,6 +674,24 @@ clearfgh; echo "gh: HTTP 502" > "$FGH/prs/$(K app "$B").error"
 both4 "gate: stop — PRs unknown" "$W" \
   "$(G stop "PRs unknown for: app — gh failed; unknown is not none" unknown unknown)\nunknown=prs\n$(T "$NP" "app\tacme/app\t-\terror\t-\t-" "$NS")" gate
 cr repos-gate stop-unknown-prs rpc "$W" gate
+# JSW-107: a member's base unreadable from .gitmodules (member_base's `error`: a read that failed, or `branch = .`) is
+# no base to judge its PRs, or its commits ahead, against: a stop that says unknown=, never "its base is 'error'".
+clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
+for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"
+  is "gate: a member's base unreadable, its PR open: stop, unknown=prs, never its base 'error'$sfx" \
+    "$(failing "* --get submodule.app.branch *" rp $port "$W" gate | sed -n 1,5p)" \
+    "$(G stop "app: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none" none none)
+unknown=prs"
+  is "gate: a member's base unreadable, no PR of its own: stop, unknown=prs, never review$sfx" \
+    "$(failing "* --get submodule.server.branch *" rp $port "$W" gate | sed -n 1,5p)" \
+    "$(G stop "server: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none" none open)
+unknown=prs"
+done
+# An ahead_by GitHub doesn't give as a number is no count: unknown, never "no commits ahead".
+touch "$FGH/branches/$(K server "$B")"; echo null > "$FGH/ahead/$(K server "$B")"
+both4 "gate: stop — no ahead count for a member's branch: unknown, never none" "$W" \
+  "$(G stop "could not tell whether server takes part: GitHub gave no ahead_by count ('null') — unknown is not none" none open)\nunknown=prs\n$(T "$NP" "$OA" "$NS")" gate
+clearfgh
 # gate on a single repo: today's single-step phase check
 SO="$LAB/solo"; git clone -q git@github.com:acme/solo.git "$SO"; mkdir -p "$SO/.jst"
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SO/.jst/jira-sdlc-tools.env"
@@ -1146,7 +1168,7 @@ for port in sh ${PORTS:+ps}; do
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
   is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
   # JSW-105: the landing PR's classify and gate_pointers failing in turn: a stop with unknown=, never review-landing.
-  vsweep gate j_gate "land: another landing moved a pointer the root PR moves too (gitlink)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-14-ff
+  vsweep gate j_gate "land: another landing moved a pointer the root PR moves too (gitlink)" "$WL" - --branch feature/XX-14-ff
   # JSW-104: git diff hides a pointer's move when told to (submodule.<name>.ignore, in the config or .gitmodules, or
   # diff.ignoreSubmodules): the pointer both sides moved is still read, and still a gitlink, never a real conflict.
   for how in config:submodule.app.ignore .gitmodules:submodule.app.ignore config:diff.ignoreSubmodules; do

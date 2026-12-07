@@ -69,7 +69,8 @@
 #             git older than 2.38, which leaves the phase as it is and says so.
 #             With conflict, a sensitive= line follows members= (the base
 #             rows' sensitive files as <repo>:<path>, space-separated); with a
-#             stop that couldn't read the state, unknown=prs (gh failed) or
+#             stop that couldn't read the state, unknown=prs (gh failed, or a
+#             member's base can't be read from .gitmodules) or
 #             unknown=conflicts (a fetch or merge-tree failed): unknown, so an
 #             app that last read conflict keeps it.
 #   resolutions  the conflict-resolving merges on origin/--branch its base
@@ -449,8 +450,12 @@ need_branch() {
 
 # repo_set — "repo\tslug\tbase\trole" per repo, root first (from s_list). An
 # invalid JST_MEMBERS ends the run here with s_list's error= line, exit 2.
+# REPO_SET_READ: a verb that judges by the set (gate) reads it once and keeps it here, so the prs and conflicts it
+# runs read the same set, and a base read that failed is the one it judges (JSW-107), never a later read's.
+REPO_SET_READ=""
 repo_set() {
   local out
+  [ -z "$REPO_SET_READ" ] || { printf '%s\n' "$REPO_SET_READ"; return 0; }
   out=$(s_list) || { printf '%s\n' "$out"; exit 2; }
   printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
     '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }'
@@ -532,7 +537,9 @@ takes_part() {
   fi
   ahead=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/compare/$(urlenc "$2")...$(urlenc "$OPT_BRANCH")" --jq .ahead_by 2>"$ERRF") \
     || { echo "error $(awk 'NF{print; exit}' "$ERRF")"; return; }
-  if [ "${ahead:-0}" -gt 0 ]; then echo pushed; else echo no; fi
+  # a count GitHub didn't give is no count: unknown, never "nothing ahead" (JSW-107)
+  case "$ahead" in ''|*[!0-9]*) echo "error GitHub gave no ahead_by count ('$ahead')"; return ;; esac
+  if [ "$ahead" -gt 0 ]; then echo pushed; else echo no; fi
 }
 
 # --- conflicts (and the gate's pause) ---------------------------------------------
@@ -977,6 +984,7 @@ v_gate() {
   local prsout rc set repo slug base role eff word root="none" root_n="" stop="" open_m="" merged_m="" n_part=0 tp
   need_branch
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
+  REPO_SET_READ=$set   # one read of the set for the whole gate: prs, the conflict check
   prsout=$(v_prs); rc=$?
   [ "$rc" -eq 2 ] && { printf '%s\n' "$prsout"; exit 2; }
   # GATE_EXTRA: one more key=value line — sensitive= with conflict, unknown= with a stop that
@@ -990,6 +998,12 @@ v_gate() {
   fi
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
+    # A member's base unreadable from .gitmodules (member_base's `error`: a read that failed, or `branch = .`) is no
+    # base to judge its PRs or its commits ahead against: unknown, never a stop that names `error` as its base (JSW-107).
+    if [ "$base" = error ]; then
+      [ -n "$stop" ] || { stop="$repo: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none"; GATE_EXTRA="unknown=prs"; }
+      continue
+    fi
     eff=$(effective "$(printf '%s\n' "$prsout" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
     word=${eff%% *}
     if [ "$word" = stop ]; then stop="${stop:-${eff#stop }}"; continue; fi

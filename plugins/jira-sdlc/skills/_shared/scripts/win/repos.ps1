@@ -268,8 +268,11 @@ function Get-PrRows {   # "pr`tstate`tbase`turl" per PR; $null on a gh error (me
 }
 
 function Get-PrsTable {   # @{Lines; Rc} — the prs verb's output, computed in-process
+    # $Set: the set a verb already read (gate: one read for the whole answer, JSW-107); else read here
+    param($Set = $null)
     $lines = @($PrsHeader); $rc = 0
-    foreach ($r in @(Get-RepoSet)) {
+    $rs = if ($null -ne $Set) { @($Set) } else { @(Get-RepoSet) }
+    foreach ($r in $rs) {
         if ($r.Slug -eq '-') {
             $lines += (@($r.Repo, '-', '-', 'error', '-', '-') -join "`t")
             [Console]::Error.WriteLine("repos: $($r.Repo): origin isn't a github.com remote, so its PRs can't be looked up")
@@ -329,8 +332,10 @@ function Get-TakesPart {   # no | pushed | error <message>
     }
     $ahead = (Invoke-JstGh api "repos/$Slug/compare/$(Get-UrlEnc $Base)...$(Get-UrlEnc $script:OptBranch)" --jq .ahead_by 2> $ErrFile)
     if ($LASTEXITCODE -ne 0) { return "error $(Get-FirstLine $ErrFile)" }
-    $n = 0; [void][int]::TryParse(([string]$ahead).Trim(), [ref]$n)
-    if ($n -gt 0) { return 'pushed' } else { return 'no' }
+    # a count GitHub didn't give is no count: unknown, never "nothing ahead" (JSW-107)
+    $a = ([string]$ahead).Trim()
+    if ($a -notmatch '^[0-9]+$') { return "error GitHub gave no ahead_by count ('$a')" }
+    if ([int64]$a -gt 0) { return 'pushed' } else { return 'no' }
 }
 
 # --- conflicts (and the gate's pause): twins of repos.sh's --------------------------
@@ -705,13 +710,19 @@ function Write-Gate { param([string]$Phase, [string]$Reason, [string]$RootState,
 function v_gate {
     Use-Branch; Assert-ValidSet
     $set = @(Get-RepoSet)
-    $t = Get-PrsTable
+    $t = Get-PrsTable $set   # one read of the set for the whole gate
     if ($t.Rc -ne 0) {
         $bad = @($t.Lines | Select-Object -Skip 1 | Where-Object { (([string]$_) -split "`t")[3] -eq 'error' } | ForEach-Object { (([string]$_) -split "`t")[0] }) -join ' '
         Write-Gate 'stop' "PRs unknown for: $bad — gh failed; unknown is not none" 'unknown' 'unknown' $t.Lines 'unknown=prs'
     }
     $root = 'none'; $rootN = ''; $stop = ''; $stopExtra = ''; $openM = @(); $mergedM = @(); $nPart = 0
     foreach ($r in $set) {
+        # A member's base unreadable from .gitmodules (Get-MemberBase's 'error': a read that failed, or `branch = .`) is
+        # no base to judge its PRs or its commits ahead against: unknown, never a stop that names 'error' (JSW-107).
+        if ($r.Base -eq 'error') {
+            if (-not $stop) { $stop = "$($r.Repo): its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none"; $stopExtra = 'unknown=prs' }
+            continue
+        }
         $eff = Get-Effective (Get-RepoPrRows $t.Lines $r.Repo) $r.Base
         $word = ($eff -split ' ', 2)[0]
         if ($word -eq 'stop') { if (-not $stop) { $stop = $eff.Substring(5) }; continue }

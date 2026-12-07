@@ -376,33 +376,10 @@ sw_run() {
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
-    create:*)
-      sw_rc_add || return 1
-      echo "refresh's create: an intent record that couldn't be written creates nothing, refused (exit 1), but says result=refresh-feature, the planned state (machine/refresh.sh refresh_act: found by JSW-105's write check, backlog item 199)" ;;
     land*:*"context=jsw/land"*)
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
     *) return 1 ;;
   esac
-}
-# sw_rc_add — the failed git call ($what, in $mode) is one of refresh's own record writes (machine/refresh.sh rc_add):
-# its calls run in one sequence, ls-remote of refs/jsw/created/<story>, [fetch, log,] mktree, commit-tree of the empty
-# tree, push, so the call is one of them when the calls before it walk back through that sequence to the ls-remote.
-# The lock's and the ledger's mktree and commit-tree have the same arguments but never follow it: a gap there still fails.
-sw_rc_add() {
-  local t="$LAB/sweepcalls/trace" n l
-  [ "$mode" = git ] || return 1
-  n=${what%% *}; case "$n" in ''|*[!0-9]*) return 1 ;; esac
-  while [ "$n" -gt 0 ]; do
-    l=" $(sed -n "${n}p" "$t" | cut -d' ' -f2-) "
-    case "$l" in
-      *" ls-remote origin refs/jsw/created/"*) return 0 ;;
-      *" fetch -q origin +refs/jsw/created/*:"*) return 1 ;;   # collect's fetch of every record: not rc_add's
-      *" fetch -q origin +refs/jsw/created/"*|*" log -1 --format=%B "*|*" mktree "|*" commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "|*" push -q --force-with-lease=refs/jsw/created/"*) ;;
-      *) return 1 ;;
-    esac
-    n=$((n - 1))
-  done
-  return 1
 }
 # sw_bad <line> — a violation found: said as known when sw_known names it (checked first, so a known call is never
 # skipped: only what it gets wrong is excused), else added to the sweep's failures.
@@ -1937,6 +1914,45 @@ for g in merge-base merge-tree; do
   gitfail '*" '"$g"' "*"refs/remotes/origin/feature/XX-82-"*" refs/remotes/origin/development "*'; got=$(nx XX-82 state action); gitok
   is "  …its $g against development failing: unknown, never in-progress" "$got" "unknown retry"
 done
+
+# --- 12. JSW-107: refresh's create answers what it did, never its plan ----------------------------------------------------
+# The refresh feature's create records its intent first (refs/jsw/created/<STORY>, rc_add). A write of that record that
+# fails creates nothing: refused, exit 1; a read of it that fails: unknown, exit 4. Never result=refresh-feature, the
+# planned state, with nothing created (found by JSW-105's write check, backlog item 199).
+echo "12. JSW-107: refresh's create, its intent record failing"
+mkworld z1
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece feature/XX-80-solo; ctl merge acme/parent 81 >/dev/null
+push_change parent development core/models.py "dev again" >/dev/null
+zrec() { git --git-dir "$R/parent.git" for-each-ref --format='%(objectname)' refs/jsw/created/XX-80; }
+before="$(vworld) $(zrec)"
+# <what>|<the failing call (gitfail's pattern)>|<which one: 0 every one, k the k-th>|<result exit>. The lock's own
+# commit-tree of the empty tree comes first, so the record's is the 2nd.
+for f in 'push|*" push -q --force-with-lease=refs/jsw/created/"*|0|refused 1' \
+         'commit-tree|*" commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "*|2|refused 1' \
+         'ls-remote|*" ls-remote origin refs/jsw/created/"*|0|unknown 4'; do
+  IFS='|' read -r what pat k want <<EOF
+$f
+EOF
+  if [ "$k" = 0 ]; then gitfail "$pat"; else gitfail_nth "$pat" "$k"; fi
+  out=$(rf XX-80); gitok
+  is "12. refresh's create, its intent record's $what failing: $want, never refresh-feature" \
+    "$(field "$out" result) $(field "$out" exit)" "$want"
+  is "  …and nothing created, nothing recorded" "$(vworld) $(zrec)" "$before"
+done
+out=$(rf XX-80)
+is "  …while the same refresh, nothing failing, creates its refresh feature" "$(field "$out" result) $(field "$out" feature)" "refresh-feature XX-82"
+# The same rule on refresh's pushes: every round's push refused answers refused, never clean (the plan).
+mkworld z2
+ctl issue XX-70 Task "Behind"; B70=feature/XX-70-behind
+push_change parent "$B70" work.txt w >/dev/null; ctl pr acme/parent 71 "$B70" development
+push_change parent development dev.txt moved >/dev/null; T70=$(tip parent "$B70")
+printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done; exit 0\n' "$B70" > "$R/parent.git/hooks/pre-receive"; chmod +x "$R/parent.git/hooks/pre-receive"
+out=$(rf XX-70); rm -f "$R/parent.git/hooks/pre-receive"
+is "12. refresh, its push refused every round: refused, exit 1, never clean; nothing moved" \
+  "$(field "$out" result) $(field "$out" exit) $(tip parent "$B70")" "refused 1 $T70"
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
