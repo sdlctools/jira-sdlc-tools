@@ -267,14 +267,24 @@ bash scripts/check-credentials.sh [--ports]
 # worktrees; the single-repo regression (statuscheck's table must match the
 # base commit's for a project without members, plus exactly one INFO
 # repo_strategy row); repos.sh against golden output; and the repo_strategy /
-# member_repo rows, driven by a fake gh. Its conflicts sweep (JSW-104) fails each
-# git call classify's verdict reads, one at a time: a failure must show, as error,
-# so a new git call without its exit checked fails it. Run it after touching _jst_root,
-# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports. --sweep adds
-# the verdict sweep (JSW-105): each git call of since, resolutions, gate, remove-check and
-# plan (in a single repo and with members) fails in turn, and the answer must be unknown, never
-# approved, safe=yes or another phase; cut on a merged feature, through plan, must refuse. Minutes (9 alone), so not in the default run: CI's repos-sweep job runs it.
-bash scripts/check-repos.sh [--ports] [--sweep]
+# member_repo rows, driven by a fake gh. Run it after touching _jst_root,
+# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
+bash scripts/check-repos.sh [--ports]
+
+# repos.sh's verdict sweeps (JSW-104, JSW-105): each git call of a verb fails in turn,
+# and the answer must show it (unknown, error), never approved, safe=yes, another phase or
+# result: since, resolutions, gate, remove-check, plan (in a single repo and with members),
+# cut on a merged feature (it must refuse) and conflicts. A new git call without its exit
+# checked fails it. --sweep runs the sweeps alone, not the default run, building only the
+# named verbs' fixtures; SWEEP_SHARD=k/n runs every nth call. Measured locally (JSW-108):
+# plan 5 min 43 s, gate 3 min 47 s, cut 2 min 6 s, conflicts 1 min 23 s, the rest under a
+# minute each; every verb in one run (--sweep alone) 12 min 37 s. So not in the default run (1
+# min 43 s): CI's repos-sweep matrix runs one job per verb, in parallel (plan in two shards),
+# when a change touches the sweep's paths (validator.yml's changes job).
+# The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
+# touched, `--sweep <verb>…`, and leave the full sweep to CI. Changed something every verb
+# reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
+bash scripts/check-repos.sh --sweep [<verb>…] [--ports]
 
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
 # assign is idempotent and atomic under concurrency, lookup and the writing

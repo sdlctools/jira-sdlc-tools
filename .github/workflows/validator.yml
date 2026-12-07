@@ -76,9 +76,11 @@ jobs:
     # check-contracts.sh runs check-repos, check-credentials and check-machine at
     # once (its time is check-machine's, the slowest), and two issues took it past
     # 10 minutes: JSW-104's failure sweeps (each git call failing in turn: 615 s),
-    # and JSW-89's refresh scenarios (10 minutes cancelled it at 94e6e65; measured
-    # 6 min 24 s locally on 20 cores, its three checks at once). The bound leaves
-    # room for a 2-core runner, where the three share two cores.
+    # and JSW-89's refresh scenarios (10 minutes cancelled it at 94e6e65). JSW-108
+    # moved check-repos's conflicts sweep into the repos-sweep jobs (its default
+    # run: 1 min 43 s), which doesn't shorten this job: measured locally on 20
+    # cores, check-contracts.sh took 9 min 21 s, check-machine.sh alone 9 min 11 s.
+    # The bound leaves room for a 2-core runner, where the three share two cores.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -89,21 +91,73 @@ jobs:
       - name: check-contracts.sh (with check-repos.sh, check-credentials.sh and check-machine.sh)
         run: bash scripts/check-contracts.sh
 
-  repos-sweep:
-    # repos.sh's verdict sweep (JSW-105): each git call since, resolutions, gate,
-    # remove-check and plan make fails in turn, and the answer must be unknown,
-    # never approved, safe=yes or another phase. About 900 runs of repos.sh, so
-    # not in the contracts job: check-repos.sh --sweep took 9 min locally, the
-    # default run 2 min 8 s (as before the sweep), each alone.
-    name: repos.sh verdict sweep
+  changes:
+    # Whether this change can move the repos sweep's answer (JSW-108): repos.sh and
+    # win/repos.ps1, the strategies and machine/ scripts they source, the helpers
+    # they and check-repos.sh run (gh, jira, _jst_root, _jst_config,
+    # ensure_local_env, both ports), check-repos.sh with scripts/lib/, and this
+    # file. A push to development or main, or a diff that can't be read, sweeps
+    # everything: a missed path is a hole, an extra one only costs time. A sweep
+    # job this skips concludes skipped, and the run still concludes success (the
+    # web app's core/landing.py and the story machine's collect.sh read the run's
+    # conclusion, skipped and neutral as green).
+    name: What the change touches
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      repos: ${{ steps.paths.outputs.repos }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0   # check-repos.sh compares statuscheck with the base commit's
-      - name: check-repos.sh --sweep
-        run: bash scripts/check-repos.sh --sweep
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          paths='^(plugins/jira-sdlc/skills/_shared/scripts/(posix/(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)\.sh|posix/(strategies|machine)/|win/(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)'
+          # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
+          if [ "$EVENT" != pull_request ]; then repos=true; why="a push: every sweep"
+          elif ! files=$(git diff --name-only HEAD^1 HEAD); then repos=true; why="the diff can't be read: every sweep"
+          elif printf '%s\n' "$files" | grep -qE "$paths"; then repos=true; why="$(printf '%s\n' "$files" | grep -E "$paths" | paste -sd' ' -)"
+          else repos=false; why="none of the sweep's paths"; fi
+          echo "repos sweep: $repos ($why)"
+          echo "repos=$repos" >> "$GITHUB_OUTPUT"
+
+  repos-sweep:
+    # repos.sh's verdict sweeps (JSW-105, JSW-104): each git call of since,
+    # resolutions, gate, remove-check, plan, cut and conflicts fails in turn, and the
+    # answer must be unknown (or error), never approved, safe=yes, another phase or
+    # another result. One job per verb, in parallel (check-repos.sh --sweep <verb>,
+    # JSW-108), the long ones split by SWEEP_SHARD (every nth call), as
+    # machine-sweep's. Only when the change touches the sweep's paths (changes,
+    # above). As one job it took 22 min 31 s in CI (425216e; 14 min 9 s locally).
+    # Measured locally on 1e705b8 + JSW-108, each verb's job beside the others (20
+    # cores): plan 5 min 43 s whole, so two shards (2 min 50 s, 2 min 59 s); gate
+    # 3 min 47 s; cut 2 min 6 s; conflicts 1 min 23 s; remove-check 54 s; since
+    # 52 s; resolutions 41 s. CI ran the single job about 1.6 times slower than
+    # locally, so the longest job (gate) should take about 6 min, well under 20.
+    needs: changes
+    if: needs.changes.outputs.repos == 'true'
+    name: repos.sh verdict sweep (${{ matrix.verb }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {verb: since}
+          - {verb: resolutions}
+          - {verb: gate}
+          - {verb: remove-check}
+          - {verb: plan, shard: 0/2}
+          - {verb: plan, shard: 1/2}
+          - {verb: cut}
+          - {verb: conflicts}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-repos.sh --sweep ${{ matrix.verb }}
+        env:
+          SWEEP_SHARD: ${{ matrix.shard }}
+        run: bash scripts/check-repos.sh --sweep "${{ matrix.verb }}"
 
   machine-sweep:
     # The story machine's failure sweep (JSW-89, the JSW-104 rule): every git,
