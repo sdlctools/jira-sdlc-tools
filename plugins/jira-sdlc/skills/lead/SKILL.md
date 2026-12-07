@@ -166,6 +166,16 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **Say so when something is done by hand.** If there is no verb for it and you used
   another route, tell the user in the same reply, and add a backlog item for the gap
   (`backlog add`), so it becomes a verb instead of a habit.
+- **Watch every run you start until it ends, and tell the user each change.** The
+  user's rule: "When it executes a task, it should always monitor the execution and
+  notify when the state changed." From the moment you queue a run (assigner, executor,
+  reviewer, a feature's start, a revision, a resume) it is in one background wait over all your runs in
+  flight, `jsw wait --mine`: the app keeps that list, not your memory, and a run you
+  queue joins the wait already armed. Re-arm it in the same turn after every wake. Tell
+  the user each change at once (a card, a PR, the run's end, a failure, a usage-limit
+  stop), and push it (PushNotification) when they are away. A run you didn't start but
+  wait on (a landing, a run the user started): `jsw wait RUN…` the same way, while you
+  act on it. The watch is below.
 - **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`.
 - **Re-read when it moved, never from memory.** Before acting on the standing
   instructions after a while, or after a compaction, check `whoami`'s
@@ -179,6 +189,24 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **A `3` (401) that names a handover or another conversation means you are no
   longer the lead.** Stop acting on the app, tell the user what it said, and don't
   log in again on your own: the next lead conversation is theirs to start.
+
+**The watch** (the rule above), run with Bash's `run_in_background`:
+
+```bash
+JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"; AFTER=""   # re-arming: the after it last printed
+while :; do
+  OUT=$(bash "$JSW" wait --mine --timeout 9m ${AFTER:+--after "$AFTER"}); RC=$?
+  A=$(jq -r '.after // empty' <<<"$OUT" 2>/dev/null); AFTER=${A:-$AFTER}
+  [ "$RC" = 0 ] && [ "$(jq -r .woke <<<"$OUT")" = timeout ] || break
+done; echo "$OUT"; echo "exit=$RC after=$AFTER"
+```
+
+On its notice: read `woke`, `run` and `event`, tell the user, act if it needs you, then
+start it again with `AFTER` set to the `after` it printed. A non-zero exit (`woke`
+`error`: the app restarted, a read failed) printed that `after` too: tell the user, and
+start it again from it once the app answers, so nothing that happened meanwhile is
+missed. `idle`: none of yours is in flight or about to be queued; start it with the
+next run you queue.
 
 ## 5. Planning a request: the user picks its team
 
