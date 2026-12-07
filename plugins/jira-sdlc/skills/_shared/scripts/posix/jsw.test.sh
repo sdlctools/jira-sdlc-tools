@@ -57,7 +57,7 @@ RUNS = {
          "queued_resume": 22, "limit": {"window": "five_hour", "resets_at": "2026-12-01T00:50:00Z"}},
 }
 # JSW-111: manager-1's own runs (agent/runs/), as CONFIG["mine"] lists them.
-for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done")):
+for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done"), (35, "queued")):
     RUNS[_i] = {"id": _i, "kind": "executor", "status": _s, "issue_key": "JSW-1", "outcome": "", "asks": []}
 EVENTS = []
 
@@ -114,6 +114,9 @@ class H(BaseHTTPRequestHandler):
             if p == "/stub/config":
                 CONFIG.update(body)
                 return self.send(200, CONFIG)
+            if p == "/stub/run":  # a run's status moves (JSW-111)
+                RUNS[body["id"]]["status"] = body["status"]
+                return self.send(200, RUNS[body["id"]])
             if p == "/stub/emit":
                 return self.send(201, event(body["type"], body["subject_type"], body["subject_id"], body.get("payload", {})))
         LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv})
@@ -161,8 +164,15 @@ class H(BaseHTTPRequestHandler):
             if not token:
                 return self.send(401, {"error": "agent/runs/ lists the calling agent session's own runs, and this call "
                                                 "has no agent token (jsw login --code …)"})
-            return self.send(200, {"session": {"id": 1, "label": "manager-1"},
-                                   "runs": [{"id": i, "status": RUNS[i]["status"]} for i in CONFIG.get("mine", [])]})
+            if CONFIG.get("mine_fail"):
+                return self.send(500, "<h1>Server Error</h1>", "text/html")
+            after = int(q.get("after", 0))
+            with LOCK:
+                since = {e["subject_id"] for e in EVENTS if e["subject_type"] == "Run" and e["id"] > after}
+            rows = [{"id": i, "status": RUNS[i]["status"]} for i in CONFIG.get("mine", [])
+                    if RUNS[i]["status"] in ("queued", "running") or i in since]
+            return self.send(200, {"session": {"id": 1, "label": "manager-1"}, "runs": rows,
+                                   "pending": CONFIG.get("pending", [])})
         if p == "/api/v1/active/":
             return self.send(200, {"live": True, "rows": [
                 {"key": "JSW-1", "project": {"slug": "p"}, "live": "waiting"},
@@ -221,6 +231,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "manager-1 can't approve an issue: that is the user's"})
             return self.send(201, {"key": "JSW-1", "approved": True})
         if p == "/api/v1/events/":
+            if CONFIG.get("events_fail") and q.get("wait"):  # the API restarting under a long-poll
+                return self.send(502, "<h1>Bad Gateway</h1>", "text/html")
             wait = int(q.get("wait", 0))
             deadline = time.monotonic() + wait
             while True:
@@ -910,6 +922,54 @@ stub config '{"no_mine": true}'
 run wait --mine --timeout 1; rc "an app without agent/runs/ -> 4" 4 $?
 has "it says the app is older" "older" "$(cat "$ERR")"
 stub config '{"no_mine": false, "mine": []}'
+
+# --until end|ask: a run that ended is answered once; the answer's after moves past it, so the next wait reports the
+# run still going (round 2: it answered the same end again and again, its after unchanged).
+E=$(curl -s -X POST -H 'Content-Type: application/json' "$BASE/stub/emit" \
+  --data '{"type": "run.finished", "subject_type": "Run", "subject_id": 34, "payload": {"status": "done"}}' | jq -r .id)
+FROM=$((E - 1))
+stub config '{"mine": [34, 30]}'
+run wait --mine --after "$FROM" --until end --timeout 5
+eq "the ended run is reported" "end:34" "$(jq -r '"\(.woke):\(.run.id)"' "$OUT")"
+NEXT=$(jq -r .after "$OUT")
+[ "$NEXT" -gt "$FROM" ] && _c ok "its after moves past the end it reported" || _c no "its after moves past the end it reported ($FROM -> $NEXT)"
+( sleep 1; curl -s -X POST -H 'Content-Type: application/json' --data '{"id": 30, "status": "done"}' "$BASE/stub/run" >/dev/null
+  stub emit '{"type": "run.finished", "subject_type": "Run", "subject_id": 30, "payload": {"status": "done"}}' ) & EMIT=$!
+run wait --mine --after "$NEXT" --until end --timeout 20
+wait "$EMIT"
+eq "re-armed with it, the run still going is reported next" "end:30" "$(jq -r '"\(.woke):\(.run.id)"' "$OUT")"
+curl -s -X POST -H 'Content-Type: application/json' --data '{"id": 30, "status": "running"}' "$BASE/stub/run" >/dev/null
+
+# A failed wait still says the after it had, so a re-arm misses nothing that happened meanwhile.
+stub config '{"mine": [30], "mine_fail": true}'
+run wait --mine --after 105 --timeout 5; rc "a failed list read -> 1" 1 $?
+eq "it says the after it had" "error:105" "$(jq -r '"\(.woke):\(.after)"' "$OUT")"
+stub config '{"mine_fail": false, "events_fail": true}'
+run wait --mine --after 106 --timeout 5; rc "the API gone under the long-poll -> 1" 1 $?
+eq "it says the after it had, there too" "error:106" "$(jq -r '"\(.woke):\(.after)"' "$OUT")"
+stub config '{"events_fail": false}'
+
+# Pending (a story's Start, an executor's QA not read yet): not idle; the run it queues joins the wait.
+stub config '{"mine": [], "pending": [{"kind": "qa", "id": 10, "issue_key": "JSW-1"}]}'
+run wait --mine --timeout 2
+eq "a run about to be queued isn't idle" "timeout" "$(jq -r .woke "$OUT")"
+( sleep 1; stub config '{"mine": [35], "pending": []}'
+  stub emit '{"type": "run.queued", "subject_type": "Run", "subject_id": 35, "payload": {"agent_session": 1, "by_agent_session": 1}}'
+  sleep 1; stub emit '{"type": "run.started", "subject_type": "Run", "subject_id": 35, "payload": {}}' ) & EMIT=$!
+run wait --mine --after "$(jq -r .after "$OUT")" --timeout 20
+wait "$EMIT"
+eq "the pending run, once queued, is watched" "change:run.started:35" "$(jq -r '"\(.woke):\(.event.type):\(.run.id)"' "$OUT")"
+
+# The lead skill's watch (lead/SKILL.md, "The watch"), run as it is written.
+awk '/^\*\*The watch\*\*/{f=1} f&&/^```bash$/{g=1; next} g&&/^```$/{exit} g' "$HERE/../../../lead/SKILL.md" > "$TMP/watch.sh"
+[ -s "$TMP/watch.sh" ] && _c ok "the lead skill has the watch" || _c no "the lead skill has the watch"
+watch() { CLAUDE_PLUGIN_ROOT="$HERE/../../../.." bash "$TMP/watch.sh" >"$OUT" 2>"$ERR"; }
+stub config '{"mine": [], "pending": []}'
+watch; eq "nothing in flight: the watch ends idle" "idle" "$(sed '$d' "$OUT" | jq -r '.woke')"
+has "and says its exit and after" "exit=0 after=" "$(cat "$OUT")"
+stub config '{"mine": [30], "mine_fail": true}'
+watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watch ends with the after to re-arm from" || _c no "a failed wait: the watch ends with the after to re-arm from ($(tail -1 "$OUT"))"
+stub config '{"mine_fail": false, "mine": []}'
 unset JSW_TOKEN
 
 echo "== $PASS passed, $FAIL failed =="

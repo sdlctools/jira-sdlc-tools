@@ -169,7 +169,7 @@ Keep these for the whole conversation; they are why the app can trust what it re
 - **Watch every run you start until it ends, and tell the user each change.** The
   user's rule: "When it executes a task, it should always monitor the execution and
   notify when the state changed." From the moment you queue a run (assigner, executor,
-  reviewer, a revision, a resume) it is in one background wait over all your runs in
+  reviewer, a feature's start, a revision, a resume) it is in one background wait over all your runs in
   flight, `jsw wait --mine`: the app keeps that list, not your memory, and a run you
   queue joins the wait already armed. Re-arm it in the same turn after every wake. Tell
   the user each change at once (a card, a PR, the run's end, a failure, a usage-limit
@@ -193,14 +193,19 @@ Keep these for the whole conversation; they are why the app can trust what it re
 **The watch** (the rule above), run with Bash's `run_in_background`:
 
 ```bash
-JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"; AFTER=""   # re-arming: the last answer's after
-while OUT=$(bash "$JSW" wait --mine --timeout 9m ${AFTER:+--after "$AFTER"}); do
-  AFTER=$(jq -r .after <<<"$OUT"); [ "$(jq -r .woke <<<"$OUT")" = timeout ] || break
-done; echo "$OUT"
+JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"; AFTER=""   # re-arming: the after it last printed
+while :; do
+  OUT=$(bash "$JSW" wait --mine --timeout 9m ${AFTER:+--after "$AFTER"}); RC=$?
+  A=$(jq -r '.after // empty' <<<"$OUT" 2>/dev/null); AFTER=${A:-$AFTER}
+  [ "$RC" = 0 ] && [ "$(jq -r .woke <<<"$OUT")" = timeout ] || break
+done; echo "$OUT"; echo "exit=$RC after=$AFTER"
 ```
 
 On its notice: read `woke`, `run` and `event`, tell the user, act if it needs you, then
-start it again with that `after`. `idle`: none of yours is in flight; start it with the
+start it again with `AFTER` set to the `after` it printed. A non-zero exit (`woke`
+`error`: the app restarted, a read failed) printed that `after` too: tell the user, and
+start it again from it once the app answers, so nothing that happened meanwhile is
+missed. `idle`: none of yours is in flight or about to be queued; start it with the
 next run you queue.
 
 ## 5. Planning a request: the user picks its team

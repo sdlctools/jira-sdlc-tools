@@ -304,7 +304,8 @@ contract_run jsw-api handshake versions
 mine_reads() {
   local f="$P/jsw.sh"
   grep -qF '"/api/v1/agent/runs/?live=1&after=$1"' "$f" && echo 'GET /api/v1/agent/runs/?live=1&after=<N>'
-  grep -qF "'.session.id // null'" "$f" && grep -qF "'[.runs[].id]'" "$f" && echo 'reads .session.id .runs[].id'
+  grep -qF "'.session.id // null'" "$f" && grep -qF "'[.runs[].id]'" "$f" && grep -qF "'.pending // [] | length'" "$f" \
+    && echo 'reads .session.id .runs[].id .pending'
   grep -qF '.payload.by_agent_session' "$f" && echo 'event run.queued .payload.by_agent_session'
 }
 contract_run jsw-api mine mine_reads
