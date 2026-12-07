@@ -222,9 +222,12 @@ cd "<evidence>" && F=$(ls step-*.jpg step-*.png 2>/dev/null | sort -V) && [ -n "
 ```
 
 **A story's QA records what it found** (step 2), before the report, from the story's worktree (`<P>` the note's
-`issue=` key, or `findings`; `<n>` the round from step 2): each step that failed (a finding still reproduced
-included) is a finding on the story, then this plan's result, its outcome by §6's table (`PASSED` and `NOT NEEDED`
-→ `passed`, `FAILED` → `failed`, `INCOMPLETE` → `incomplete`: no browser, no plan, a gap):
+`issue=` key, or `findings`; `<n>` the round from step 2): each step that failed with a problem no open finding
+already names is a new finding on the story; a finding still reproduced (a `findings` step, or a failed step that an
+open finding's `finding=` line in `repos.sh story <KEY> --role reviewer` describes) stays the open finding it is: it fails the plan, the report names its id, and
+nothing is recorded for it again (one problem, one finding, whatever the rounds). Then this plan's result, its outcome
+by §6's table (`PASSED` and `NOT NEEDED` → `passed`, `FAILED` → `failed`, `INCOMPLETE` → `incomplete`: no browser, no
+plan, a gap):
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"

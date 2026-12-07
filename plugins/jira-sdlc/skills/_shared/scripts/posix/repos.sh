@@ -20,6 +20,7 @@
 #        bash repos.sh record finding [<KEY>] --role <role> --text <text>
 #        bash repos.sh dismiss <STORY> --role <role> --finding <id> --reason <text>
 #        bash repos.sh fixes <STORY> --role <role> [--findings <ids>] [--leave-out <ids>] [--part <n>]
+#        bash repos.sh release-hold <STORY> --role <role> --reason <text>
 #        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
 #
@@ -237,8 +238,15 @@
 #             when the user splits the round's findings), created once (keyed on the story, the round and the
 #             part, recorded as refresh features are), with the open findings in it (all of them, or --findings,
 #             less --leave-out), taken on the story (`Findings taken: <ids> · into <KEY>`). Only from state failed;
-#             past JST_STORY_QA_ROUNDS the story is stopped and nothing is automatic. story=, round=,
-#             fixes=<KEY> created|exists, findings=, comment=.
+#             under JST_QA=required, past JST_STORY_QA_ROUNDS the story is stopped and nothing is automatic
+#             (under reported a failure never holds, so neither does the limit). A part after the first (--part
+#             <n>) is confirmed while the round's first part is open. A re-run takes only what the feature's
+#             description lists (`Findings: <ids>`). story=, round=, fixes=<KEY> created|exists, findings=, comment=.
+#   release-hold  release-hold <STORY> --reason <text>: the user's (a stopped or abandoned story, user.sh calls
+#             it): the story's hold on the landing lock (JST_STORY_QA_ON_REFRESH=hold) released, the reason on the
+#             story (`Landing hold released by the user: <reason>`), each once. story=, released=, comment=, or
+#             hold=none when nothing is held. A hold also ends when its story lands or closes, or after
+#             JST_QA_HOLD_TTL.
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -291,10 +299,10 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
@@ -337,7 +345,7 @@ while [ $# -gt 0 ]; do
                  shift 2 ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ] && [ "$OPT_RECORD" != finding ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -378,10 +386,12 @@ case "$VERB" in
     esac
     [ -z "$OPT_KEY" ] || printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "record $OPT_RECORD's key isn't an issue key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "record needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
-  dismiss|fixes)
+  dismiss|fixes|release-hold)
     printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs the story's key (got '$OPT_KEY')"
     [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential"
-    if [ "$VERB" = dismiss ]; then
+    if [ "$VERB" = release-hold ]; then
+      [ -n "$OPT_REASON" ] || die_usage "release-hold needs --reason <text>: why the hold is released, recorded on the story"
+    elif [ "$VERB" = dismiss ]; then
       printf '%s' "$OPT_FINDING" | grep -Eqx '[0-9]+' || die_usage "dismiss needs --finding <the finding's comment id> (got '$OPT_FINDING')"
       [ -n "$OPT_REASON" ] || die_usage "dismiss needs --reason <text>: why it is dismissed, recorded on the story"
     else
@@ -390,13 +400,13 @@ case "$VERB" in
         printf '%s' "$x" | grep -Eqx '[0-9]+' || die_usage "--findings and --leave-out list comment ids (got '$x')"
       done
     fi ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes and land only" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes, release-hold and land only" ;;
 esac
 [ -z "$OPT_AT" ] || [ "$VERB" = refresh ] || die_usage "--at is for refresh only"
 case "$OPT_QA" in '') ;; keep|again) [ "$VERB" = refresh ] || die_usage "--qa is for refresh only" ;; *) die_usage "--qa takes keep or again (got '$OPT_QA')" ;; esac
 for x in $OPT_SEEN; do   # each of the new options belongs to one verb (JSW-90)
   case "$x:$VERB:$OPT_RECORD" in
-    --plan:record:qa|--reason:record:qa|--reason:dismiss:*|--text:record:finding|--finding:dismiss:*|--findings:fixes:*|--leave-out:fixes:*|--part:fixes:*|--qa:refresh:*) ;;
+    --plan:record:qa|--reason:record:qa|--reason:dismiss:*|--reason:release-hold:*|--text:record:finding|--finding:dismiss:*|--findings:fixes:*|--leave-out:fixes:*|--part:fixes:*|--qa:refresh:*) ;;
     *) die_usage "$x isn't an option of $VERB${OPT_RECORD:+ $OPT_RECORD}" ;;
   esac
 done

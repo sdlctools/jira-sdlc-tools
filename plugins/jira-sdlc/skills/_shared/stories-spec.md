@@ -574,6 +574,9 @@ from the features, QA record and findings), review the whole, approved, Land, la
 2. In Jira, move the Story and its open sub-tasks to Done, with a comment on the Story saying it was abandoned and why.
 3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace and each member) and remove its
    worktrees (`git worktree remove`).
+4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other landings are refused, naming it), release
+   it with a reason: `repos.sh release-hold <KEY> --reason <text> --role <role>` (the reason goes on the story). Once the
+   story reads closed, the next `advance` releases it too; `JST_QA_HOLD_TTL` is the backstop.
 
 The machine then reads the story as **closed without landing**: Done in Jira, every PR closed, none merged. It shows
 that once and nothing waits on it. (A single feature is different, D12: a feature Done with nothing merged holds its
@@ -621,12 +624,15 @@ flowchart LR
   to the assigner and to the user commands (§11).
 - **The user can dismiss a finding** with a reason (recorded on the story; never checked again). Confirming a fixes
   feature takes the findings it fixes (`Findings taken: <ids> · into <KEY>` on the story), which closes them: its own
-  QA plan checks them (contracts/story-findings.txt).
+  QA plan checks them (contracts/story-findings.txt). Its description records them (`Findings: <ids>`, or `none`) as
+  the user confirmed them: a re-run takes those and nothing else. The user may split a round (`--part <n>`, each part
+  its own fixes feature) while its first part is open, and leave findings out (they stay open).
 - **A round** is one QA run per feature plan (`docs/qa/<KEY>.md` on the story's branch) plus a `findings` run when
   findings were open as it began; each run records its plan's result (`repos.sh record qa … --plan`), and `jsw/qa` is
   posted on the story's heads once every plan has one (failed, else incomplete, else passed: contracts/record-qa.txt).
 - A merged feature is final; a fixes feature is a new feature. After the story has landed, a fix is a new issue.
-- The **round limit** is `JST_STORY_QA_ROUNDS` in `.jst/` (default 3).
+- The **round limit** is `JST_STORY_QA_ROUNDS` in `.jst/` (default 3). It is `required`'s: past it the story is stopped
+  and no fixes feature is made. Under `reported` a failed round never holds the story (§10), so neither does the limit.
 
 ______________________________________________________________________
 
@@ -704,8 +710,8 @@ ______________________________________________________________________
 | Key | Values | Meaning |
 | -- | -- | -- |
 | `JST_QA` | `off` · `reported` · `required` | off: no story QA · reported: QA runs and is shown at Land, a failure doesn't hold · required: QA must pass before Land, with the user's recorded override |
-| `JST_STORY_QA_ON_REFRESH` | `keep-if-clean` (default) · `hold` · `ask` | what R5 does when `development` moved since QA: keep the result if the refresh was clean and CI is green (a resolved conflict → QA again; "run QA again anyway" offered) · hold the project's landing lock from R5 to the merge · ask the user |
-| `JST_STORY_QA_ROUNDS` | a number, default 3 | failed rounds before nothing more is automatic |
+| `JST_STORY_QA_ON_REFRESH` | `keep-if-clean` (default) · `hold` · `ask` | what R5 does when `development` moved since QA: keep the result if the refresh was clean and CI is green (a resolved conflict → QA again; "run QA again anyway" offered: `refresh --qa again`, recorded so nothing carries the old result) · hold the project's landing lock from R5 until the story lands or closes (its own features and fixes features land under it; the user's `release-hold` for a stopped or abandoned story) · ask the user |
+| `JST_STORY_QA_ROUNDS` | a number, default 3 | under `required`, failed rounds before nothing more is automatic; under `reported` a failure never holds, nor does the limit |
 | `JST_QA_HOLD_TTL` | seconds, default 86400 | how long `hold`'s landing lock blocks every other landing before it is stale (JSW-90) |
 | `JST_CI_REQUIRED` | workflow names, per repo, or empty | CI every PR into `development` must pass (D13) |
 | `JST_CI_REQUIRED_FEATURES` | workflow names, per repo, or empty | CI every feature PR into a story branch must pass (D13) |

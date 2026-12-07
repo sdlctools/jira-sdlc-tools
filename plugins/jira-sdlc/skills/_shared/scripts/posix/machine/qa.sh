@@ -22,7 +22,14 @@
 #       The user's confirm-fixes (user.sh confirm-fixes calls it, step 4): a failed round's fixes feature, a sub-task
 #       "Fixes: round <n>" ("… (part <p>)" when the user splits the round), keyed on the story, the round and the part
 #       (refs/jsw/created/<STORY> and Jira's create key, as a refresh feature's), and the findings it takes, on the
-#       story: `Findings taken: <ids> · into <KEY> (Fixes: round <n>)`, which closes them. Only from state failed.
+#       story: `Findings taken: <ids> · into <KEY> (Fixes: round <n>)`, which closes them. Its description records them
+#       (`Findings: <ids>`, or none): a re-run takes those, never what is open now. From state failed (under reported, a
+#       round that failed); a later part (--part <n>) also while the round's first part is open (the story collecting).
+#   release-hold <STORY> --reason <text>
+#       The user's (a stopped or abandoned story: user.sh calls it, nothing else may): the story's hold on the landing lock
+#       (JST_STORY_QA_ON_REFRESH=hold, machine/lock.sh) released, the reason on the story as a comment
+#       (`Landing hold released by the user: <reason>`), each once. A hold ends on its own when its story lands, or after
+#       JST_QA_HOLD_TTL.
 #
 # Every verb reads the machine first (an unknown read writes nothing: exit 4), writes under the story's lock, and is
 # idempotent: re-run, it finds what it made (`exists`) and finishes what a crash left, never a second status, finding,
@@ -42,7 +49,7 @@ qa_read() {
   QD=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
   QS=$(printf '%s' "$QD" | jq -c '.story_read // empty')
   if [ "$(printf '%s' "$QD" | jq -r .state)" = unknown ] || [ "$(printf '%s' "$QS" | jq -r '.state // ""')" = unknown ] \
-     || ! jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0) and (.local.ok // true) and (.comments.ok // true)' "$MC_DIR/facts.json" >/dev/null; then
+     || ! jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0) and (.local.ok != false) and (.comments.ok != false)' "$MC_DIR/facts.json" >/dev/null; then
     printf 'error=%s: read again (an unknown read writes nothing)\n' "$(printf '%s' "$QD" | jq -r '(.story_read.reason // .reason) // "the read is incomplete"')"; exit 4
   fi
   [ -n "$QS" ] || fail "$1 is no story, nor a story's feature: QA, findings and fixes features are a story's"
@@ -90,7 +97,7 @@ qr_read() {
   [ -n "$QR_OLD" ] || return 0
   $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
   QR_LINES=$(git -C "$ROOT" log -1 --format=%B "$QR_OLD" 2>"$ERRF") || return 4
-  QR_LINES=$(printf '%s\n' "$QR_LINES" | grep -E '^(result|round)='; true)
+  QR_LINES=$(printf '%s\n' "$QR_LINES" | grep -E '^(result|round|again)='; true)
 }
 # qr_write <story> <lines> — the record replaced, leased on the one read (the last 200 lines). 1 a write failed.
 qr_write() {
@@ -254,6 +261,24 @@ v_dismiss() {
   exit 0
 }
 
+# fx_takes <fixes feature> <" open ids "> — QT, the findings a fixes feature takes: its description's `Findings: <ids>` (or
+# `none`), as its create recorded them, those still open (one dismissed meanwhile stays dismissed). Never what is open now:
+# a finding recorded since, or one the user left out, stays open. A read that fails ends the run unknown (exit 4).
+QT=""
+fx_takes() {
+  local desc t x
+  desc=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$1" --fields description 2>"$ERRF") \
+    || { printf 'error=%s'"'"'s description, which lists what it takes, can'"'"'t be read (%s): read again\n' "$1" "$(awk 'NF { print; exit }' "$ERRF")"; exit 4; }
+  t=$(printf '%s' "$desc" | jq -r '[.fields.description | .. | objects | select(.type? == "text") | .text | select(startswith("Findings: "))]
+                                   | first // "" | ltrimstr("Findings: ")' 2>/dev/null) \
+    || { printf 'error=%s'"'"'s description can'"'"'t be read as JSON: read again\n' "$1"; exit 4; }
+  printf '%s' "$t" | grep -Eqx 'none|[0-9]+(,[0-9]+)*' \
+    || fail "$1's description has no \`Findings: <ids>\` line (made by hand?): what it takes can't be told; take them on the story by hand"
+  [ "$t" != none ] || t=""
+  [ -z "$OPT_FINDINGS$OPT_LEAVE" ] || printf 'repos: %s exists already: it takes what it was confirmed with (%s); --findings and --leave-out change nothing now\n' "$1" "${t:-none}" >&2
+  QT=$(for x in $(printf '%s' "$t" | tr ',' ' '); do case "$2" in *" $x "*) printf '%s\n' "$x" ;; esac; done | paste -sd, -)
+}
+
 v_fixes() {
   local round part summary ckey fx status open sel x first cid took state
   qa_read "$OPT_KEY"
@@ -263,6 +288,7 @@ v_fixes() {
   [ "$part" = 1 ] || { summary="$summary (part $part)"; ckey="$ckey-p$part"; }
   fx=$(printf '%s' "$QS" | jq -r --arg s "$summary" '[.features[] | select(.kind == "fixes" and .summary == $s) | .key] | first // empty')
   state=$(qs .state)
+  open=" $(qs '[.findings[].id] | join(" ")') "
   printf 'story=%s\nround=%s\n' "$QK" "$round"
   if [ -n "$fx" ]; then
     status=exists
@@ -270,30 +296,37 @@ v_fixes() {
     took=$(jq -r --arg fx "$fx" '[.comments.items[] | select(.first | test("^Findings taken: [0-9,]+ · into " + $fx + " "))] | last
              | if . == null then "" else "\(.id)\t\(.first | capture("^Findings taken: (?<i>[0-9,]+)").i)" end' "$MC_DIR/facts.json")
     if [ -n "$took" ]; then printf 'fixes=%s exists\nfindings=%s\ncomment=%s\n' "$fx" "${took#*	}" "${took%%	*}"; exit 0; fi
+    # No comment yet: it takes what its create recorded on it, its description's `Findings: <ids>` (or `none`), never
+    # what is open now (a finding recorded since, or one the user left out, stays open). Those still open, that is: one
+    # dismissed meanwhile stays dismissed.
+    fx_takes "$fx" "$open"; sel=$QT
   else
     # failed: under required; under reported a failed round doesn't hold the story, yet its fixes feature is the user's
-    # to confirm all the same
+    # to confirm all the same; a later part of a round whose first part is confirmed and open (the story collecting it)
     if [ "$state" != failed ] && ! { [ "$(jq -r .config.qa "$MC_DIR/facts.json")" = reported ] \
-         && [ "$(qs '.qa_round.states | index("failure") != null')" = true ]; }; then
+         && [ "$(qs '.qa_round.states | index("failure") != null')" = true ]; } \
+       && ! { [ "$part" != 1 ] && [ "$state" = collecting ] \
+              && [ "$(printf '%s' "$QS" | jq --arg r "Fixes: round $round" '[.features[] | select(.kind == "fixes" and .state != "merged" and (.summary == $r or (.summary | startswith($r + " (part "))))] | length > 0')" = true ]; }; then
       case "$(qs .code)" in
         qa-rounds) fail "$QK reached JST_STORY_QA_ROUNDS ($(qs .reason)): past the round limit nothing is automatic, the user decides" ;;
         *) fail "$QK is $state ($(qs .reason)): a fixes feature is confirmed for a failed QA round" ;;
       esac
     fi
+    # the findings it takes: every open one, or those named, less those left out; each must be open
+    if [ -n "$OPT_FINDINGS" ]; then sel=""; for x in $(printf '%s' "$OPT_FINDINGS" | tr ',' ' '); do
+        case "$open" in *" $x "*) sel="$sel $x" ;; *) fail "$x is no open finding of $QK (repos.sh story $QK lists them)" ;; esac; done
+    else sel=$open; fi
+    for x in $(printf '%s' "$OPT_LEAVE" | tr ',' ' '); do
+      case "$open" in *" $x "*) ;; *) fail "$x is no open finding of $QK (repos.sh story $QK lists them)" ;; esac
+      sel=$(printf '%s\n' $sel | grep -vx "$x" | paste -sd' ' -)
+    done
+    sel=$(printf '%s\n' $sel | awk 'NF' | paste -sd, -)
   fi
-  # the findings it takes: every open one, or those named, less those left out; each must be open
-  open=" $(qs '[.findings[].id] | join(" ")') "
-  if [ -n "$OPT_FINDINGS" ]; then sel=""; for x in $(printf '%s' "$OPT_FINDINGS" | tr ',' ' '); do
-      case "$open" in *" $x "*) sel="$sel $x" ;; *) fail "$x is no open finding of $QK (repos.sh story $QK lists them)" ;; esac; done
-  else sel=$open; fi
-  for x in $(printf '%s' "$OPT_LEAVE" | tr ',' ' '); do
-    case "$open" in *" $x "*) ;; *) fail "$x is no open finding of $QK (repos.sh story $QK lists them)" ;; esac
-    sel=$(printf '%s\n' $sel | grep -vx "$x" | paste -sd' ' -)
-  done
-  sel=$(printf '%s\n' $sel | awk 'NF' | paste -sd, -)
   mlock_take "$QK" || fail "$MLOCK_ERR"
   if [ -z "$fx" ]; then
+    # its description records what it takes (`Findings: <ids>`, or none): a re-run takes that, and nothing else
     { printf 'Fixes what QA round %s of the story %s found (stories-spec.md §9): an ordinary feature of the story, built, reviewed and merged like any, its QA plan (docs/qa/<KEY>.md) checking each item below.\n' "$round" "$QK"
+      printf 'Findings: %s\n' "${sel:-none}"
       for x in $(printf '%s' "$sel" | tr ',' ' '); do jq -r --arg i "$x" '.comments.items[] | select(.id == $i) | "- \(.first) (comment \(.id))"' "$MC_DIR/facts.json"; done
       [ -n "$sel" ] || printf -- '- (no finding taken: see the QA report of round %s on the story)\n' "$round"
     } > "$MC_DIR/fixes.desc"
@@ -304,7 +337,8 @@ v_fixes() {
       4) printf 'error=%s: read again (nothing created)\n' "$MK_REASON"; exit 4 ;;
       *) fail "$MK_REASON" ;;
     esac
-    [ -n "$MK_FOUND" ] && status=exists
+    # found, not created (an earlier run created it, then stopped): it takes what that run confirmed it with
+    if [ -n "$MK_FOUND" ]; then status=exists; fx_takes "$fx" "$open"; sel=$QT; fi
   fi
   cid=-
   if [ -n "$sel" ]; then
@@ -318,5 +352,34 @@ v_fixes() {
   fi
   mlock_release
   printf 'fixes=%s %s\nfindings=%s\ncomment=%s\n' "$fx" "$status" "${sel:--}" "$cid"
+  exit 0
+}
+
+v_release_hold() {
+  local reason first cid rc
+  qa_line "$OPT_REASON" "--reason"; reason=$QL
+  qa_read "$OPT_KEY"
+  [ "$QK" = "$OPT_KEY" ] || fail "$OPT_KEY is a feature: release-hold names its story ($QK)"
+  printf 'story=%s\n' "$QK"
+  mlock_landing_read || { printf 'error=the landing lock can'"'"'t be read (%s): read again\n' "$(awk 'NF { print; exit }' "$ERRF")"; exit 4; }
+  if [ -z "$ML_OLD" ] || [ -z "$(ml_field hold)" ]; then printf 'hold=none\n'; exit 0; fi
+  [ "$(ml_field hold)" = "$QK" ] || fail "the landing lock is held for $(ml_field hold), not $QK: release-hold names the held story"
+  # the reason first, then the release: a re-run after a failed release finds the comment and releases
+  first="Landing hold released by the user: $reason"
+  cid=$(qa_comment_id "$first")
+  mlock_take "$QK" || fail "$MLOCK_ERR"
+  if [ -z "$cid" ]; then
+    qa_comment "$QK" "$first" "The landing lock held for $QK's QA (JST_STORY_QA_ON_REFRESH=hold) released by the user (repos.sh release-hold): other landings go on; if $QK lands later, its QA is read on its heads as usual." \
+      || { rc=$?; mlock_release; qa_said "$rc" "the release's comment (nothing released: run it again)"; }
+    cid=$QC_ID
+  fi
+  mlock_hold_end "$QK"
+  case $? in
+    0) ;;
+    1) mlock_release; fail "$MLOCK_ERR" ;;
+    *) mlock_release; printf 'error=%s\n' "$MLOCK_ERR"; exit 4 ;;
+  esac
+  mlock_release
+  printf 'released=%s\ncomment=%s\n' "$QK" "$cid"
   exit 0
 }

@@ -585,6 +585,10 @@ EOF
         [ "$qrc" -le 1 ] || { mc_fail "can't tell whether ${qat:0:12} on $sb is a refresh ($RV_WHY): read again"; return; }
         if [ "$qrc" -eq 0 ]; then
           qp1=$(git -C "$dir" rev-parse -q --verify "$qat^1" 2>/dev/null) || { mc_fail "${qat:0:12} on $sb can't be read: read again"; return; }
+        fi
+        # the user's "QA again" (refresh --qa again) on the head it refreshed: nothing carries that head's record
+        if [ "$qrc" -eq 0 ] && printf '%s\n' "$MC_QA_AGAIN" | grep -qxF "again=$repo=${qp1:0:12}"; then qrc=1; fi
+        if [ "$qrc" -eq 0 ]; then
           qcarry=$(mc_commit_status "$slug" "$qp1" jsw/qa) \
             || { mc_fail "GitHub: $slug: the jsw/qa on ${qp1:0:12}, under the refresh on $sb, can't be read: $(mc_err)"; return; }
           qcarry=$(printf '%s' "$qcarry" | jq -c --arg of "$qp1" 'if .status == null then null else .status + {of: $of} end')
@@ -637,7 +641,7 @@ mc_qa_config() {
 }
 
 # mc_collect <KEY> <verb> — every fact about KEY into $MC_DIR/facts.json (or MC_REFUSE).
-MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}" MC_ROOT_FETCH_ERR=""
+MC_QA_AGAIN="" MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_VERB="" MC_AT="${MC_AT:--}" MC_ROOT_FETCH_ERR=""
 mc_collect() {
   local list repo role init slug base rest wt out
   MC_KEY="$1"; MC_VERB="$2"
@@ -656,6 +660,13 @@ mc_collect() {
   MC_MEMBERS=$(printf '%s\n' "$list" | awk -F'\t' 'NR > 1 && $2 == "member" { print $1 }' | paste -sd' ' -)
   : > "$MC_DIR/repos.jsonl"; rm -f "$MC_DIR/pointers.json"
   mc_qa_config
+  # The record of a story's QA rounds (machine/qa.sh), read before the repos: each plan's result on the heads it ran on,
+  # each round's start, and the heads the user asked QA again on (refresh --qa again: `again=<repo>=<sha12>`), which no
+  # carry over a refresh may undo (MC_QA_AGAIN). A failed read is incomplete (local.ok false: unknown).
+  local lerr="" msg qmsg=""
+  MC_QA_AGAIN=""
+  [ -z "$MC_STORY" ] || qmsg=$(mc_record "refs/jsw/qa/$MC_STORY") || { lerr="the record of the story's QA rounds can't be read"; qmsg=""; }
+  MC_QA_AGAIN=$(printf '%s\n' "$qmsg" | grep '^again='; true)
   # The story's branch is the root's (a member's has the same name): read it from the root first.
   while IFS=$'\t' read -r repo role init slug base rest; do
     [ -n "$repo" ] || continue
@@ -667,13 +678,11 @@ EOF
   # What this machine posted under the story's lock (or the issue's), as the ledger the root's fetch brought. Each local
   # read here is checked: one that fails makes the read incomplete (local.ok false: unknown), never "no ledger", "no
   # worktree" or "no lease" (JSW-89).
-  local lerr="" msg
-  msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
+  msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { [ -n "$lerr" ] || lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
   printf '%s\n' "$msg" | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
     > "$MC_DIR/posted.json"
   # The record of a story's QA rounds (machine/qa.sh): each plan's result on the heads it ran on, and each round's start.
-  msg=""; [ -z "$MC_STORY" ] || msg=$(mc_record "refs/jsw/qa/$MC_STORY") || { lerr="${lerr:-the record of the story's QA rounds can't be read}"; msg=""; }
-  printf '%s\n' "$msg" | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ")) as $l
+  printf '%s\n' "$qmsg" | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ")) as $l
     | {results: [$l[] | select(.[0] | startswith("result=")) | {heads: (.[0] | ltrimstr("result=")), plan: .[1], result: .[2], run: .[3]}],
        rounds: [$l[] | select(.[0] | startswith("round=")) | {heads: (.[0] | ltrimstr("round=")), round: (.[1] | tonumber? // 0),
                 findings: (if (.[2] // "-") == "-" then [] else (.[2] | split(",")) end)}]}' > "$MC_DIR/qarecord.json"

@@ -316,7 +316,8 @@ bash scripts/check-contracts.sh [--no-delegate]
 # (refused), and every case of contracts/record-review.txt read back. And story QA (JSW-90, its section 13): record qa per
 # plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
 # failed round's fixes feature and a second round, the round limit, the override, R5 under each
-# JST_STORY_QA_ON_REFRESH, every case of contracts/record-qa.txt read back; each step re-run creates nothing new. Its land --check sweep (JSW-104) fails each git
+# JST_STORY_QA_ON_REFRESH (the hold letting its story's own work land, ending with the story, release-hold), every case of
+# contracts/record-qa.txt read back; each step re-run creates nothing new. Its land --check sweep (JSW-104) fails each git
 # call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
 # checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's

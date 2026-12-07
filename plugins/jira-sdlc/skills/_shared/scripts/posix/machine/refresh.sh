@@ -556,6 +556,25 @@ rf_targets() {
 }
 
 # v_refresh — repos.sh refresh [<KEY>] --role <role> [--at R1…R6]
+# rf_qa_again <STORY> — the user's "QA again" (refresh --qa again, JSW-90) recorded before the refresh writes: each head of
+# the story (and the commit its record is read on) as `again=<repo>=<sha12>` in the record of its QA rounds
+# (refs/jsw/qa/<STORY>, machine/qa.sh), so no carry over the refresh of that head brings its old record back (collect's
+# MC_QA_AGAIN). Written under the story's lock, once per head. 0 recorded (or already), 1 the write failed, 4 a read
+# failed or the facts are incomplete (RF_REASON); nothing refreshed on either.
+rf_qa_again() {
+  local want new
+  jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0) and (.local.ok != false)' "$MC_DIR/facts.json" >/dev/null \
+    || { RF_REASON="the read is incomplete, so QA again can't be recorded"; return 4; }
+  want=$(jq -r '.repos[] | select(.ok and .story_tip != null) | .repo as $r | (.story_tip, .story_qa_at) | select(. != null) | "again=\($r)=\(.[0:12])"' \
+           "$MC_DIR/facts.json" | sort -u)
+  [ -n "$want" ] || return 0
+  qr_read "$1" || { RF_REASON="the record of $1's QA rounds can't be read ($(mc_err))"; return 4; }
+  new=$(printf '%s\n%s\n' "$QR_LINES" "$want" | awk 'NF && !seen[$0]++')
+  [ "$new" != "$(printf '%s\n' "$QR_LINES" | awk 'NF && !seen[$0]++')" ] || return 0
+  qr_write "$1" "$new" || { RF_REASON="QA again couldn't be recorded on $1 ($(mc_err)): nothing refreshed"; return 1; }
+  return 0
+}
+
 v_refresh() {
   local key lock rc round
   mc_requires
@@ -570,6 +589,11 @@ v_refresh() {
     case "${OPT_QA:-}" in keep) RF_QA_KEEP=1 ;; again) RF_QA_KEEP="" ;; *) RF_QA_KEEP=""; [ "$MC_QA_ON_REFRESH" != keep-if-clean ] || RF_QA_KEEP=1 ;; esac
     lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
     mlock_take "$lock" || fail "$MLOCK_ERR"
+    if [ "${OPT_QA:-}" = again ] && [ "$lock" = "$key" ]; then
+      rf_qa_again "$key"; rc=$?
+      [ "$rc" -eq 0 ] || { mlock_release; case "$rc" in 4) printf 'result=unknown\nreason=%s: read again (nothing refreshed)\n' "$RF_REASON"; exit 4 ;; esac
+                           printf 'result=refused\nerror=%s\n' "$RF_REASON"; exit 1; }
+    fi
     refresh_act "$key"; rc=$?
     mlock_release
     [ "$rc" -eq 75 ] && [ "$round" -lt 3 ] && continue

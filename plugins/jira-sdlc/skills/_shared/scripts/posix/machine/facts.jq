@@ -105,7 +105,7 @@ def machine_context:
      SB: ($ROOT.story_branch // null),
      MEMBERS: ([$F.repos[] | select(.role == "member")] | length > 0),
      UNKNOWN: (if $F.jira.ok | not then $F.jira.reason
-               elif ($F.local.ok // true) | not then $F.local.reason
+               elif $F.local.ok == false then $F.local.reason   # only a missing key reads as ok: `false // true` is true in jq
                elif ($F.story != null and ($F.comments.ok | not)) then $F.comments.reason
                else ([$F.repos[] | select(.ok | not) | .reason] | first) end)};
 
