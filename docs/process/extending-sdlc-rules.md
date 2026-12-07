@@ -291,8 +291,8 @@ ______________________________________________________________________
 
 The three repo validators (`plugin validate`, `check-skill-size`,
 `check-mermaid`) all pass on a half-applied rule change. They check
-structure, size, and diagram syntax — **none of them knows what your rule
-is.** The only check that finds a missed site is searching for the pattern
+structure and diagram syntax and report sizes — **none of them knows what
+your rule is.** The only check that finds a missed site is searching for the pattern
 you are replacing:
 
 ```bash
@@ -346,10 +346,14 @@ ______________________________________________________________________
   text truncates the line and breaks the whole diagram, and the parser points
   at the token *after* it. Write `—` or `·`. Everything else you might
   suspect (angle brackets, colons, `→`, backticks) is fine.
-- **Skill word budget.** `SKILL.md` files are capped (~5,000 words, hard
-  ceiling 6,500) and a flow change *adds* prose. `jira-task-reviewer` is
-  already a recorded exception at ~6,350. If your change pushes a skill over,
-  the fix is progressive disclosure into `skills/_shared/*.md`, not deletion.
+- **No fixed word budget, for now.** A flow change *adds* prose, and
+  `SKILL.md` files have no word limit to fit it under: the user lifted it on
+  2026-12-04 (JSW-110), "I don't want to be tied to a specific amount of
+  words. It's better we do it as we want, and later we will narrow it after
+  it works as expected." Write what the skill needs; move detail not needed
+  on every run into `skills/_shared/*.md` when the skill reads better for it,
+  not to meet a number. `check-skill-size.sh` reports the sizes only
+  (AGENTS.md, *Editing a skill*).
 - **The `.env` token rule.** Never hardcode a real project's branch names.
   `DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH` and friends are tokens resolved
   from `.jst/jira-sdlc-tools.env`. A literal `development` in a `SKILL.md`
