@@ -9,12 +9,18 @@
 # state (layer 2 until the QA gate is passed: planned, collecting, refresh, qa, failed, stopped; then the story's own
 # branch's layer-1 state, as `repos.sh next` prints it; unknown when a read wasn't complete), action, who, code
 # (stopped's, else -), qa (JST_QA: off, reported, required), round (the QA rounds run so far: the round its jsw/qa
-# record names, or its newest fixes feature's), rounds (JST_STORY_QA_ROUNDS), findings (how many are open); then one
+# record names, or its newest fixes feature's), rounds (JST_STORY_QA_ROUNDS), findings (how many are open), qa_result
+# (the jsw/qa result on the story's heads now, every head read together: passed, failed, incomplete, invalid, or - when
+# none is recorded on them or one can't be read; JSW-92); then one
 # `waiting=<KEY> <reason>` line per feature the story waits on that no rule will move (Done in Jira with nothing
 # merged, a closed PR, a dependency outside the story), and one `finding=<comment id> <its first line>` per open
 # finding, oldest first (a comment on the story whose first line starts `Finding: `, until one starting
 # `Finding dismissed: <its id>` dismisses it, or one starting `Findings taken: <ids> · into <KEY>` takes it into a fixes
-# feature: contracts/story-findings.txt); then the features as TSV after their header, `key kind state action
+# feature: contracts/story-findings.txt); then one `plan=<plan> <result>` line per plan of the story's QA round on its
+# heads now (JSW-92), in order: each feature's whose docs/qa/<KEY>.md is on the story's branch, by key, then `findings`
+# when findings were open as the round began (contracts/record-qa.txt), the result its run recorded on these heads
+# (`repos.sh record qa … --plan`: passed, failed, incomplete) or - while none has; the plans with - are the ones left
+# to run (the app queues one QA run per plan from these lines, never from the reason); then the features as TSV after their header, `key kind state action
 # who code by reason`, in dependency order: kind is feature, refresh (a refresh feature, §8: its summary starts
 # `Refresh: `) or fixes (a fixes feature, §9: `Fixes: round <n>`), state, action, who and code as `repos.sh next`
 # prints them for that feature, by what it waits for (comma-separated, else -), reason one line for a person, never
@@ -35,7 +41,9 @@ qa=reported
 round=0
 rounds=3
 findings=1
+qa_result=-
 finding=10231 Finding: the settings page shows no hint for an empty list
+plan=findings -
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
@@ -54,6 +62,7 @@ qa=reported
 round=0
 rounds=3
 findings=0
+qa_result=-
 waiting=XX-42 Done in Jira, nothing merged
 waiting=XX-44 depends on XX-50, which is not in the story
 key	kind	state	action	who	code	by	reason
@@ -74,6 +83,7 @@ qa=required
 round=0
 rounds=3
 findings=0
+qa_result=-
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
@@ -91,7 +101,9 @@ qa=required
 round=1
 rounds=3
 findings=1
+qa_result=failed
 finding=10240 Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
+plan=findings -
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
@@ -109,11 +121,31 @@ qa=required
 round=2
 rounds=3
 findings=0
+qa_result=passed
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
 XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14, parent#24)
 XX-46	fixes	merged	-	-	-	-	merged into feature/XX-40-the-story (app#15, parent#103)
+exit=0
+
+=== qa-round
+story=XX-60
+branch=feature/XX-60-the-qa-story
+state=qa
+action=qa
+who=model
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+qa_result=-
+plan=XX-61 passed
+plan=XX-62 -
+key	kind	state	action	who	code	by	reason
+XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
+XX-62	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#62)
 exit=0
 
 === unknown
@@ -127,7 +159,9 @@ qa=reported
 round=0
 rounds=3
 findings=1
+qa_result=-
 finding=10231 Finding: the settings page shows no hint for an empty list
+plan=findings -
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged

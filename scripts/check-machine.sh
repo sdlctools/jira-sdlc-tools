@@ -2814,6 +2814,8 @@ out=$(qrec 601 passed --plan XX-61)
 is "13. record qa --plan XX-61 passed: kept in the round's record, nothing posted while XX-62's is missing" \
   "$(field "$out" plan) $(field "$out" waits) $(field "$out" exit) $(nqa "$H") $(qa_plans_rec)" "XX-61 passed XX-62 0 0 1"
 is "  …the story stays qa, round 0 run" "$(nx XX-60) $(sq round)" "qa qa model 0"
+# the round's plans as fields (JSW-92: the app queues QA from them): XX-61's result in, XX-62's left
+contract_run repos-story qa-round rpc "$MAIN" story XX-60 --role reviewer
 out=$(qrec 601 passed --plan XX-61)
 is "  …again: nothing new (one result per plan and heads)" "$(field "$out" waits) $(field "$out" exit) $(qa_plans_rec)" "XX-62 0 1"
 out=$(qrec 601 passed --plan XX-99)

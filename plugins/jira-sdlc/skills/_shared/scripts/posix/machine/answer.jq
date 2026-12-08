@@ -168,15 +168,30 @@ import "rules/refresh" as $refresh {search: "./"};
       # Jira couldn't say what the key is: unknown (exit 4), never "not a story" on a failed read (JSW-89)
       if $A.kind == "-" then
         ([ "story=\($A.key)", "branch=-", "state=unknown", "action=retry", "who=-", "code=-", "qa=\($F.config.qa)",
-           "round=0", "rounds=\($F.config.rounds)", "findings=0", "key\tkind\tstate\taction\twho\tcode\tby\treason", "exit=4" ]) | join("\n")
+           "round=0", "rounds=\($F.config.rounds)", "findings=0", "qa_result=-", "key\tkind\tstate\taction\twho\tcode\tby\treason", "exit=4" ]) | join("\n")
       elif $A.kind != "story" or ($A.story_read.features | length) == 0 then
         "error=\($A.key) is not a Story with sub-tasks: repos.sh next \($A.key) reads it\nexit=1"
       else
         $A.story_read as $s
+        | ($s.qa_round // {}) as $q
+        # the jsw/qa result on the story's heads now, every head read together (JSW-92: the app's clearance reads it)
+        | (($q.states // []) as $st
+           | if ($st | length) == 0 then "-"
+             elif ($st | index("invalid")) != null then "invalid"
+             elif ($st | index("unknown")) != null then "-"
+             elif ($st | index("failure")) != null then "failed"
+             elif ($st | index("error")) != null then "incomplete"
+             elif ($st | all(. == "success")) then "passed"
+             else "-" end) as $qres
         | ([ "story=\($s.story)", "branch=\($s.branch // "-")", "state=\($A.state)", "action=\($A.action)", "who=\($A.who)",
-             "code=\($A.code)", "qa=\($s.qa)", "round=\($s.round)", "rounds=\($s.rounds)", "findings=\($s.findings | length)" ]
+             "code=\($A.code)", "qa=\($s.qa)", "round=\($s.round)", "rounds=\($s.rounds)", "findings=\($s.findings | length)",
+             "qa_result=\($qres)" ]
            + [$s.waiting[] | "waiting=\(.)"]
            + [$s.findings[] | "finding=\(.id) \(.first)"]
+           # the round's plans, in order, each with the result its run recorded on these heads (JSW-92: the app queues
+           # QA from them, never from the reason)
+           + [($q.plans // [])[] as $p
+              | "plan=\($p) \(([($q.results // [])[] | select(.plan == $p) | .result] | last) // "-")"]
            + ["key\tkind\tstate\taction\twho\tcode\tby\treason"]
            + [$s.features[] | [.key, .kind, .state, .action, .who, .code,
                                (if (.by | length) > 0 then (.by | join(",")) else "-" end), .reason] | join("\t")]
