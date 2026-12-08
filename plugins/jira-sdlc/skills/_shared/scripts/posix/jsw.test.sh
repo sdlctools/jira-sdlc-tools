@@ -119,8 +119,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, RUNS[body["id"]])
             if p == "/stub/emit":
                 return self.send(201, event(body["type"], body["subject_type"], body["subject_id"], body.get("payload", {})))
-        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv})
+        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv,
+                    "secret": self.headers.get("X-Jsw-Landing-Secret") or ""})
         token = auth[7:] if auth.startswith("Bearer ") else ""
+        if p.startswith("/api/v1/landings/") and p.endswith("/confirm/"):  # JSW-92: the landing's own job only
+            ident = p.split("/")[4]
+            if ident != "7":
+                return self.send(404, {"error": f"no landing {ident}"})
+            if auth or conv or self.headers.get("X-Jsw-Landing-Secret") != "s7":
+                return self.send(409, {"error": "a session's or a run's call can't confirm a landing"})
+            return self.send(200, {"confirmed": True, "landing": 7, "key": q.get("key"), "started": "user", "by": "admin"})
         if p == "/status/version/":   # no auth, as the app's
             if CONFIG["api"] is None:
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
@@ -970,6 +978,17 @@ has "and says its exit and after" "exit=0 after=" "$(cat "$OUT")"
 stub config '{"mine": [30], "mine_fail": true}'
 watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watch ends with the after to re-arm from" || _c no "a failed wait: the watch ends with the after to re-arm from ($(tail -1 "$OUT"))"
 stub config '{"mine_fail": false, "mine": []}'
+
+# JSW-92: landing check sends the landing's secret, never a token (even with JSW_TOKEN set), and says the answer.
+JSW_TOKEN=tok-lead JSW_LANDING_SECRET=s7 CLAUDE_CODE_SESSION_ID= J landing check 7 --key JSW-5 >"$OUT" 2>"$ERR"
+rc "landing check, the landing's job -> 0" 0 $?
+eq "it asks the confirm route with the key" '["/api/v1/landings/7/confirm/","JSW-5"]' "$(last -c '[.path, .query.key]')"
+eq "with the secret and no token" '["s7",""]' "$(last -c '[.secret, .auth]')"
+eq "the answer is printed" "user" "$(jq -r .started "$OUT")"
+JSW_LANDING_SECRET=s7 CLAUDE_CODE_SESSION_ID=conv-A J landing check 7 --key JSW-5 >"$OUT" 2>"$ERR"
+rc "from a conversation: refused by the app -> 5" 5 $?
+JSW_LANDING_SECRET=s7 CLAUDE_CODE_SESSION_ID= J landing check 8 --key JSW-5 >"$OUT" 2>"$ERR"; rc "no such landing -> 4" 4 $?
+J landing check x --key JSW-5 >"$OUT" 2>"$ERR"; rc "an id that isn't one -> 2" 2 $?
 unset JSW_TOKEN
 
 echo "== $PASS passed, $FAIL failed =="
