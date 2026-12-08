@@ -1,7 +1,7 @@
 # contract: repos-plan
 # kind: script
 # source: skills/_shared/scripts/posix/repos.sh (plan)
-# parser: core/stories.py (parse_plan)
+# parser: none (the app read it until JSW-92, which moved it onto repos.sh story and next; step 6 deletes plan)
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh plan <STORY> --role <role>` (JSW-72): a story's features and what each can do now, the one place
 # readiness is computed. Two key=value lines, `story=` and `branch=` (the story's branch on the root's origin, `-` when
