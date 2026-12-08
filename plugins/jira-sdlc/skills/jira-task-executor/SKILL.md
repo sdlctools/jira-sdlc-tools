@@ -2,7 +2,7 @@
 name: jira-task-executor
 description: Implements the Jira issue whose worktree you are standing in — branch, status transition, investigation, implementation, tests, commit, push, PR — and reports the PR link and new status. Run it bare from inside the issue's own worktree (created by jira-task-assigner); the issue key comes from the branch name, never from an argument. Re-run it the same way after a review rejects the PR — it reads the reviewer's findings from the issue and updates the existing PR instead of opening a second one. Any argument you pass is treated as free-form notes for this run.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 <!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
@@ -33,14 +33,20 @@ the issue key is derived from the current branch (see Discovery below).
   platform-by-platform skills locations are in
   [INTEGRATIONS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md)
   → "Locating the shared scripts".
-- **Jira access is the `jira.sh` / `jira.ps1` client, not a global CLI.** It
-  lives at `$S/jira.sh` (POSIX) / the `win/jira.ps1` port (Windows), where `S`
-  is the scripts dir set in the credential block below. The steps write Jira
-  calls as `jira.sh <cmd>` for brevity — actually invoke it as
-  `bash "$S/jira.sh" <cmd>` (POSIX) / `pwsh …/win/jira.ps1 <cmd>` (Windows),
-  re-setting `S` at the top of each shell block that needs it — an unset `S`
-  silently becomes `bash "/jira.sh"`. It authenticates **per-request as
-  `--role executor`** (`../_shared/jira-api-reference.md` §9).
+- **Scripts run by their literal path, never through a variable**:
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`, as the
+  blocks below write them (Windows: `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …`
+  (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves).
+  Claude Code pre-approves no command whose script is a variable (`bash "$S/…"`),
+  nor one that uses a variable set in the same command, a heredoc or a
+  redirection into a file: each stops for a prompt. Carry a value from one
+  call to the next by reading it off the output and writing it into the next
+  command (`<PR_BASE>` below); write files with the Write tool.
+- **Jira access is the `jira.sh` / `jira.ps1` client, not a global CLI.** The
+  steps write Jira calls as `jira.sh <cmd>` for brevity — actually invoke it as
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" <cmd>`
+  (POSIX) / the `win/jira.ps1` port (Windows). It authenticates
+  **per-request as `--role executor`** (`../_shared/jira-api-reference.md` §9).
 - **GitHub access is `gh.sh` / `gh.ps1`, never a bare `gh`.** It takes any `gh`
   arguments and runs gh with this project's `GITHUB_PAT_TOKEN` for that one
   command; gh itself holds no login for this project, so a bare `gh` would act
@@ -89,10 +95,11 @@ no "become the executor" login step: `jira.sh` authenticates per-request as
 a global account.
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/ensure_local_env.sh"                || exit 1   # 1. worktree gets its .jst/, local.env ignored
-bash "$S/check_assignee.sh" --role executor  || exit 1   # 2. <KEY> must be assigned to the executor
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"                 # 1. worktree gets its .jst/, local.env ignored
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" --role executor   # 2. <KEY> must be assigned to the executor
 ```
+
+Run them as two calls, the second only when the first exited 0.
 
 (`check_assignee.sh` resolves the executor identity via
 `jira.sh --role executor whoami` and takes the key from the branch, as the
@@ -163,8 +170,7 @@ context.
     always — for a single repo it prints `provisioned=` and does nothing:
 
     ```bash
-    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-    bash "$S/repos.sh" provision
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # win/repos.ps1 on Windows
     ```
 
     `provisioned=` lists the members whose issue branch exists — they take part
@@ -183,17 +189,16 @@ context.
     step (the one it already holds on a re-run); never compute N from the key:
 
     ```bash
-    OUT=$(bash "$S/instance.sh" assign <KEY>); echo "assign exit: $?"; echo "$OUT"
-    N=$(printf '%s\n' "$OUT" | sed -n 's/^instance=//p')
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" assign <KEY>; echo "assign exit: $?"
     ```
 
-    Exit 0 → pass `JST_INSTANCE="$N"` below (a stderr line saying the preferred N
+    Exit 0 → pass its `instance=` value as `JST_INSTANCE` below (a stderr line saying the preferred N
     was taken goes in the report). Exit 2 (`full=`, `claims=`) → **don't run the
     hook**: relay its stderr line in the final report (the human resolves it) and go to 1b.
 
     ```bash
-    cd "$(git rev-parse --show-toplevel)"
-    JST_ISSUE_KEY=<KEY> JST_WORKTREE_DIR="$PWD" JST_BRANCH="$(git branch --show-current)" \
+    cd "<the worktree root>"
+    JST_ISSUE_KEY=<KEY> JST_WORKTREE_DIR="<the worktree root>" JST_BRANCH="<the branch row>" \
     JST_PARENT_BRANCH="<parent_branch row, empty when unset>" JST_PROJECT_KEY="<PROJECT-KEY>" \
     JST_MEMBERS="<provision's provisioned= value>" JST_INSTANCE="<N, empty without a contract stack>" \
       bash .jst/bootstrap.sh; echo "bootstrap exit: $?"
@@ -214,7 +219,7 @@ context.
     **1b. Fetch the issue** —
 
     ```bash
-    jira.sh --role executor issue view <KEY> \
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue view <KEY> \
       --fields 'summary,description,issuetype,status,parent,subtasks,comment'
     ```
 
@@ -250,8 +255,7 @@ context.
     never a hand merge:
 
     ```bash
-    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only: the story machine (stories-spec.md §13)
-    bash "$S/repos.sh" refresh --at R3 --role executor; echo "refresh exit: $?"
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" refresh --at R3 --role executor; echo "refresh exit: $?"   # POSIX only: the story machine (stories-spec.md §13)
     ```
 
     A **feature** gets its story's branch merged in (members first, in plumbing,
@@ -322,7 +326,7 @@ context.
 
 06. **Implement** the change. With member repos, each member's files are
     changed in its folder, on the issue branch. A **pinned** member isn't part
-    of the issue yet: run `bash "$S/repos.sh" provision --add <path>` before
+    of the issue yet: run `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision --add <path>` before
     changing it (that creates its issue branch, from the story's branch on a
     feature, which it first cuts in that member when missing), and say so in
     the report.
@@ -404,7 +408,7 @@ context.
     member PRs merge.
 
 09. **Push** — every repo with work, members before the root:
-    `bash "$S/repos.sh" push`. `error=` → relay it and stop.
+    `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" push`. `error=` → relay it and stop.
 
 10. **Open the PRs — or update the ones already open.** A single repo has
     one; with member repos, each member you committed in has its own, and so
@@ -422,15 +426,14 @@ context.
       head, an added `--base`) reads an open PR as none (JST-310):
 
       ```bash
-      S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-      bash "$S/repos.sh" prs --branch "<branch-name>"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<branch-name>"   # win/repos.ps1 on Windows
       ```
 
       A row in state `error` is unknown, never none: stop and say which repo.
 
       - **Each OPEN row** → that PR now carries this run's commits. Write what
         changed in its repo to `/tmp/<KEY>-fix-summary.md`
-        (`cat > … <<'EOF'`) and post it with
+        (with the Write tool) and post it with
         `gh.sh pr comment <pr> -R <slug> --body-file …`, so the reviewer's next
         pass sees the fix instead of re-reading the whole diff.
       - **Then run `open-prs` (below) every time**, even when every PR is
@@ -444,14 +447,11 @@ context.
       is what keeps a sub-task from defaulting to the env base:
 
       ```bash
-      S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/pr_base.ps1 on Windows
-      OUT=$(bash "$S/pr_base.sh" --role executor \
-              --parent-key "<PARENT_KEY, empty for a top-level issue>"); RC=$?
-      PR_BASE=$(printf '%s\n' "$OUT" | sed -n 's/^base=//p')
-      printf '%s (rc=%s)\n' "$OUT" "$RC"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" --role executor \
+        --parent-key "<PARENT_KEY, empty for a top-level issue>"; echo "rc=$?"   # win/pr_base.ps1 on Windows
       ```
 
-      It prints `base=` and `source=` and exits non-zero when unresolved. Act
+      It prints `base=` (`<PR_BASE>` below) and `source=` and exits non-zero when unresolved. Act
       on that before running `open-prs`:
 
       - **`source=unresolved`** (exit 1) — a sub-task whose parent-branch
@@ -465,7 +465,7 @@ context.
       - **`source=env-default`** — top-level issues only. Proceed, and say so
         explicitly in the final report.
       - **Prefix and base disagree** (top-level issues only — the §13 sanity
-        check): you're on `hotfix/…` but `PR_BASE` isn't `<PRODUCTION_BRANCH>`
+        check): you're on `hotfix/…` but `<PR_BASE>` isn't `<PRODUCTION_BRANCH>`
         (Discovery's `production_branch` row), or on `feature/…` but it is.
         §12 ties the prefix to the base, so one of
         the two is wrong — **stop and ask.** A hotfix that fell through to
@@ -479,18 +479,15 @@ context.
       not the git remote you just read for the PR
       (`../_shared/project-config.md` § *Issue browse links*).
 
-    - Write the PR body to a temp file — same reason as Jira comments — and
-      open the PRs. `--base` is the root's (`$PR_BASE`); a member's PR targets
+    - Write the PR body to `/tmp/<KEY>-pr-body.md` with the Write tool — same
+      reason as Jira comments — and open the PRs. `--base` is the root's (`<PR_BASE>`); a member's PR targets
       that member's own base. With member repos, say in the body which repo
       merges first and why (what depends on what); the script appends the
       PR-set section listing every PR, and keeps it current in all of them:
 
       ```bash
-      cat > /tmp/<KEY>-pr-body.md <<'EOF'
-      <what changed + link to the issue>
-      EOF
-      bash "$S/repos.sh" open-prs --title "<KEY>: <summary>" \
-        --body-file /tmp/<KEY>-pr-body.md --base "$PR_BASE"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" open-prs --title "<KEY>: <summary>" \
+        --body-file /tmp/<KEY>-pr-body.md --base "<PR_BASE>"
       ```
 
       One row per PR: `created` or `exists`, with its URL — carry them into
@@ -525,10 +522,9 @@ context.
       at step 4 and updates the same PRs at step 10.
     - **Empty (a top-level issue, an epic's or not)** → the reviewer, when run
       on that issue, will review this PR targeting the
-      base branch. `<STATUS_DONE>` is handled when the human merges the
-      PR into the base branch — via GitHub-for-Jira's merge automation
-      if connected, or a manual `jira.sh --role executor issue transition <KEY> --to "<STATUS_DONE>"`
-      otherwise. Don't transition to Done here.
+      base branch, and merging is the human's. `<STATUS_DONE>` is never
+      this skill's: once merged, the machine says the issue is ready for
+      Done, and the human moves it (or their project's automation).
 
 12. **Report back** — branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge
@@ -545,11 +541,10 @@ context.
     report with the temp-file + `--body-file` convention:
 
     ```bash
-    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-    bash "$S/jira.sh" --role executor issue comment add <KEY> --body-file /tmp/<KEY>-report.md
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue comment add <KEY> --body-file /tmp/<KEY>-report.md   # win/jira.ps1 on Windows
     ```
 
-    (Write it to `/tmp/<KEY>-report.md` first with a `cat > … <<'EOF'` heredoc.)
+    (Write it to `/tmp/<KEY>-report.md` first, with the Write tool.)
 
 Reference: `../_shared/jira-api-reference.md` — the `jira.sh` command surface,
 field lists, comment mechanics and git/branch conventions this skill depends

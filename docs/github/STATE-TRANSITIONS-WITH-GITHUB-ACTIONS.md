@@ -194,9 +194,9 @@ first, because it isn't uniform:
   not a misconfiguration.
 - **On PR open**, executor step 11 and the PR-open workflow both target
   `<STATUS_IN_REVIEW>`; whichever is second finds it already there and skips.
-- **On approval**, `jira-task-reviewer` step 7 may set `<STATUS_DONE>` with
-  your confirmation. The merge workflow later finds it already `Done` and
-  skips. Decline that prompt and the merge workflow is what closes the card.
+- **On merge**, no skill sets `<STATUS_DONE>` (stories-spec D9): the merge
+  workflow, or you, close the card; `repos.sh advance` says it is ready for
+  Done meanwhile.
 
 The full picture of who moves what, including the human and Jira-automation
 rows, is in [JIRA-STATES.md](../jira/JIRA-STATES.md).

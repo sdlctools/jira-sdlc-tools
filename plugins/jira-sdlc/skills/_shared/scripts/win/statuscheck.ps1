@@ -602,6 +602,15 @@ if ($WtRoot) {
     else { Add-Row story_qa INFO $qaD }
 }
 
+# --- the user's commands' ask rule (stories-spec.md §11, D16; JSW-91) ---------
+# Twin of statuscheck.sh's block: ask_rule.ps1 check, in its own process (it exits).
+if ($WtRoot) {
+    $uaExe = if (Test-Path "$PSHOME\pwsh.exe" -PathType Leaf) { "$PSHOME\pwsh.exe" } elseif (Test-Path "$PSHOME/pwsh" -PathType Leaf) { "$PSHOME/pwsh" } else { "$PSHOME\powershell.exe" }
+    $ua = [string](@(& $uaExe -NoProfile -File (Join-Path $PSScriptRoot 'ask_rule.ps1') check $WtRoot 2>$null) | Select-Object -First 1)
+    if ($ua -match "^(OK|WARN)`t(.*)$") { Add-Row user_ask $Matches[1] $Matches[2] }
+    else { Add-Row user_ask WARN 'ask_rule.sh check gave no answer: the Bash(*user.sh*) ask rule is unchecked' }
+}
+
 # --- the current branch's PR(s) ------------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

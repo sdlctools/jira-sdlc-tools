@@ -70,18 +70,57 @@ jobs:
           python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
           python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
 
+  machine-part:
+    # check-machine.sh's default run (the story machine's checks, item 221), one job per part (JSW-91 round 3): whole,
+    # it had grown past this job's 20 minutes (19 min 11 s on PR #352's round-1 head, cancelled at 20 on its round-2
+    # head). Its parts are declared in one list, MACHINE_PARTS at the top of the script (`<part>: <section>…`): each
+    # section is gated and runs alone (CHECK_MACHINE_ONLY), a declared section a part didn't reach fails it, and its
+    # section 1 (part decide) checks this matrix lists exactly the declared parts (the JSW-112 rule).
+    # Measured locally on the round-3 change (20 cores, the seven parts side by side with three sweeps running): decide
+    # (sections 1, 2) 1 min 11 s, contracts (3, 4) 2 min 12 s, lander (5) 3 min 9 s, refresh (6, 7, 7b) 2 min 43 s,
+    # failures (8, 10, 11, 12) 2 min 2 s, qa (13) 4 min 55 s, user (14) 2 min 27 s. In CI on PR #352 (d87dd15): decide
+    # 58 s, contracts 2 min 47 s, lander 3 min 20 s, refresh 2 min 57 s, failures 1 min 51 s, qa 4 min 9 s, user 2 min
+    # 55 s; the contracts job after them 2 min 34 s: the longest about a fifth of the limit.
+    # Each writes the contract cases it checked to its log (CONTRACT_LOG), uploaded for the contracts job's coverage.
+    name: Story machine (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: decide}
+          - {part: contracts}
+          - {part: lander}
+          - {part: refresh}
+          - {part: failures}
+          - {part: qa}
+          - {part: user}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-machine.sh, part ${{ matrix.part }}
+        env:
+          CHECK_MACHINE_ONLY: ${{ matrix.part }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/machine-logs"
+          export CONTRACT_LOG="$RUNNER_TEMP/machine-logs/contract-$CHECK_MACHINE_ONLY.log"; : > "$CONTRACT_LOG"
+          bash scripts/check-machine.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: machine-log-${{ matrix.part }}
+          path: ${{ runner.temp }}/machine-logs/
+          retention-days: 3
+
   contracts:
     name: Contracts with the jira-sdlc web app
+    # check-contracts.sh with check-repos.sh and check-credentials.sh; check-machine.sh's cases come from the
+    # machine-part jobs' logs (--machine-logs: a part with no log fails it), so every case is still checked as covered.
+    # Whole, with check-machine.sh run here, it took 10 min 55 s on PR #345 and 19 min 11 s on PR #352's round-1 head;
+    # without it, 2 min 34 s (PR #352, d87dd15).
+    needs: machine-part
+    if: always()   # its own checks run whatever the parts concluded; a missing part's log fails its coverage
     runs-on: ubuntu-latest
-    # check-contracts.sh runs check-repos, check-credentials and check-machine at
-    # once (its time is check-machine's, the slowest), and two issues took it past
-    # 10 minutes: JSW-104's failure sweeps (each git call failing in turn: 615 s),
-    # and JSW-89's refresh scenarios (10 minutes cancelled it at 94e6e65). JSW-108
-    # moved check-repos's conflicts sweep into the repos-sweep jobs (its default
-    # run: 1 min 43 s), which doesn't shorten this job: measured locally on 20
-    # cores, check-contracts.sh took 9 min 21 s, check-machine.sh alone 9 min 11 s;
-    # this job took 10 min 55 s in CI (PR #345's run).
-    # The bound leaves room for a 2-core runner, where the three share two cores.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -89,8 +128,15 @@ jobs:
           # check-repos.sh (run by check-contracts.sh) compares statuscheck's
           # table with the base commit's: it needs origin/development.
           fetch-depth: 0
-      - name: check-contracts.sh (with check-repos.sh, check-credentials.sh and check-machine.sh)
-        run: bash scripts/check-contracts.sh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: machine-log-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/machine-logs
+      - name: check-contracts.sh (with check-repos.sh and check-credentials.sh; check-machine.sh's parts' logs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/machine-logs"
+          bash scripts/check-contracts.sh --machine-logs "$RUNNER_TEMP/machine-logs"
 
   changes:
     # Whether this change can move each sweep's answer: one output per sweep job.
@@ -99,7 +145,7 @@ jobs:
     #     _jst_root, _jst_config, ensure_local_env, both ports), check-repos.sh with
     #     scripts/lib/, and this file.
     #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
-    #     with machine/ (its scripts, the jq files and rules/) and strategies/, the
+    #     and user.sh (JSW-91: the user's commands' sweeps) with machine/ (its scripts, the jq files and rules/) and strategies/, the
     #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
     #     check-machine.sh with scripts/lib/ (the fakes, contracts.sh),
     #     gen-machine-tables.sh and scripts/fixtures/machine/ (its default run's,
@@ -128,7 +174,7 @@ jobs:
           sc='plugins/jira-sdlc/skills/_shared/scripts'
           helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
           repos="^($sc/(posix/$helpers\.sh|posix/(strategies|machine)/|win/$helpers\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
-          machine="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
+          machine="^($sc/posix/($helpers\.sh|user\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
           # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
           # --no-renames: a rename is a deletion and an addition, both names listed.
           all=""
@@ -199,6 +245,8 @@ jobs:
     # by side locally, each took 9 min 4 s to 9 min 54 s (per shard: the first case about 6 min, release-hold 1.7,
     # the expired hold 0.3, the release after a refused one 1.6; shard 0 the longest, the pointer-hiding runs being
     # its alone). CI ran the first case about 1.1 times as long as locally: about 11 min a shard.
+    # JSW-91's four, in CI on PR #352 (d2caedc): advance-jira 2 min 42 s, hold-end 10 min 12 s, user-land 10 min 20 s;
+    # user-merge (three cases, its members case with the pointer-hiding runs) past 24 min whole: in three shards.
     # Only when the change touches the machine's paths (changes, above: JSW-109,
     # backlog item 220): its 11 jobs took about 11 min on PR #345, which a docs- or
     # skill-text-only PR no longer waits for.
@@ -229,6 +277,12 @@ jobs:
           - {sweep: qa}
           - {sweep: findings}
           - {sweep: fixes}
+          - {sweep: hold-end}
+          - {sweep: advance-jira}
+          - {sweep: user-merge, shard: 0/3}
+          - {sweep: user-merge, shard: 1/3}
+          - {sweep: user-merge, shard: 2/3}
+          - {sweep: user-land}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh --sweep ${{ matrix.sweep }}

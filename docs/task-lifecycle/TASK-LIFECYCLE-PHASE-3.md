@@ -16,8 +16,8 @@ reads what kind of issue the branch's key is, and every kind walks the same
 phase check, review loop, landing and report:
 
 - **A single issue** (no parent, no sub-tasks) — its PRs are reviewed against
-  its base. Approved, it gets a final report: no re-run is needed, since
-  GitHub-for-Jira moves it to `<STATUS_DONE>` on merge.
+  its base. Approved, it gets a final report: no re-run is needed; once it
+  merges it is ready for Done, which is the user's (or their automation's).
 - **A story's feature** (it has a parent) — reviewed exactly like a single
   issue whose base is the **story's branch**. Every Jira comment lands on the
   feature. Once the feature's phase reads `merged`, the reviewer also reports
@@ -40,8 +40,8 @@ pointers are the lander's to move, never the reviewer's. The reviewer records
 its verdict as the `jsw/review` commit status on each PR's head
 (`repos.sh record review`) and never merges or lands
 anything — that remains the user's deliberate step (or the web app's, under
-its grant). When a run approved something, its last step (7) asks whether to
-move the issue to `<STATUS_DONE>` and transitions it only on a yes.
+its grant), or headless `user.sh merge` when the user says "you merge". No step
+moves the issue to `<STATUS_DONE>`, nor asks to (step 7).
 
 The diagram surfaces the two systems the reviewer drives as their own
 swimlanes — **GIT** (repo and PR state: `git fetch origin --prune`, resolving
@@ -151,7 +151,7 @@ sequenceDiagram
             Reviewer->>GIT: gh pr review --comment --body-file "CHANGES REQUESTED — <summary>"<br/>(R-LANDING-CHANGES-REQUESTED)
         end
     else merged — the issue's PR (or the landing PR) is merged
-        Note over Reviewer: S-MERGED (R-COMPLETE for a landing PR) —<br/>GitHub-for-Jira already handled Done, no review
+        Note over Reviewer: S-MERGED (R-COMPLETE for a landing PR) —<br/>ready for Done (the user's), no review
         opt a feature — stories.md § Reviewing
             Reviewer->>Reviewer: repos.sh plan <STORY-KEY> --role reviewer
             Reviewer->>GIT: repos.sh cut <FEATURE> --role reviewer, per feature that became ready<br/>(its branch from the story's branch as it is now + push, its worktree)
@@ -166,12 +166,7 @@ sequenceDiagram
     Reviewer->>JIRA: Step 6 — the one run-level report, on <RUN-KEY> (a feature's on the feature, never the story)<br/>exactly one outcome + the Story section when the run read plan (plan's lines, what was cut)
     Reviewer-->>User: Step 6 — the same report in chat, with its Next step
 
-    opt Step 7 — S-APPROVED, or R-LANDING-READY (never R-MEMBERS-APPROVED, never the merged exits)
-        Reviewer->>User: move <RUN-KEY> to <STATUS_DONE>? (asked once)
-        User-->>Reviewer: yes | no
-        Reviewer->>JIRA: transition <RUN-KEY> → <STATUS_DONE> — on a yes only
-        Note over Reviewer,JIRA: declined or no answer → nothing moves, merge automation closes it later ·<br/>no extra Jira comment · a feature's Done never moves its story
-    end
+    Note over Reviewer,User: Step 7 — merging and Done are the user's: no question asked ·<br/>headless, approved: the PRs listed in order · "you merge" → user.sh merge, behind the permission prompt ·<br/>once merged, repos.sh advance says ready for Done
     deactivate Reviewer
 ```
 
@@ -207,8 +202,7 @@ sequenceDiagram
   pointers and its landing PR), `open-prs` (a story's PRs) and `cut` (a
   feature's branch and worktree, or the story's worktree). **JIRA** owns
   issue state: fetching `<RUN-KEY>`, the reject → `<STATUS_IN_PROGRESS>`
-  transition, the one step-6 report, and step 7's confirmed `<STATUS_DONE>`
-  move.
+  transition and the one step-6 report; never a `<STATUS_DONE>` move.
 - **Resolving the base** — `pr_base.sh` (a self-call) gets
   `fields.parent.key`, empty for a top-level issue. Its sources, in order: the
   `parentbranch` git config the assigner (or `repos.sh cut`) wrote — the
@@ -303,9 +297,8 @@ sequenceDiagram
   well as the report, where a `fail` is a finding to weigh rather than an
   automatic rejection.
 - **A single issue is one-and-done** — approval posts the final report
-  (S-APPROVED, step 6), then step 7 offers to close the issue. Decline and
-  GitHub-for-Jira auto-transitions it to `<STATUS_DONE>` when the user
-  merges instead; either way no reviewer re-run is required. Only a reject
+  (S-APPROVED, step 6); merging and `<STATUS_DONE>` are the user's (step
+  7), and no reviewer re-run is required. Only a reject
   (S-CHANGES-REQUESTED) needs a re-run after fixes.
 - **Member repos land in the workspace (step 5)** — with member repos, an
   approved set is **R-MEMBERS-APPROVED**: the user merges the member PRs in
@@ -365,19 +358,14 @@ sequenceDiagram
   to Done on its own. The only transition it performs unprompted is 3d's
   reject: the run's issue → `<STATUS_IN_PROGRESS>`, on a rejected PR of its
   own or a rejected member PR.
-- **Done is offered, never assumed (step 7)** — after a run that approved
-  something, the reviewer asks once whether to move `<RUN-KEY>` to
-  `<STATUS_DONE>` — on S-APPROVED, or with member repos on R-LANDING-READY —
-  and moves it only on a yes. It asks because an approval is not a merge:
-  the reviewer never merges, so the PR is still open, and on boards where
-  Done means merged the card would be jumping ahead of the automation that
-  really closes it. Boards that close at approval want the opposite, and
-  nothing in the repo says which kind this project is. On
-  **R-MEMBERS-APPROVED** it doesn't ask at all: approved member PRs haven't
-  landed, so Done would be false. The already-merged exits (S-MERGED,
-  R-COMPLETE) skip the question — those issues are Done already. A
-  feature's Done never moves its story: the story is Done when its own
-  landing merges. No extra Jira comment is posted either way.
+- **Merging and Done are the user's (step 7)** — the reviewer never merges
+  and never moves an issue to `<STATUS_DONE>`, and asks about neither
+  (stories-spec D9). Headless, approved, its report lists the PRs in their
+  merge order; the user merges on GitHub, or says "you merge" and the session
+  runs `user.sh merge <RUN-KEY>`, which asks the user's permission (the
+  project's "always ask" rule) and merges only what a `jsw/review` success
+  covers, in that order. Once merged, `repos.sh advance` says it is ready for
+  Done.
 - **A Jira report is posted exactly when an outcome block is rendered** —
   step 6 must pick exactly one outcome from the catalogue in
   `_shared/templates/review-report.md`, which has **ten** blocks: the issue's

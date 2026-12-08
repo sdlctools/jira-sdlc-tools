@@ -437,10 +437,9 @@ def story_named($F; $C; $S; $si; $features; $own):
         no_features: "no features yet",
         collecting: "\($m) of \($n) features merged: repos.sh story \($S) lists them",
         refresh: "every feature merged; \($F.config.base) moved since: refresh the story from it before QA (R4)",
-        # what acts at R5: the Land (repos.sh land) with members; in a single repo, whose landing is the story PR's merge
-        # (repos.sh land has nothing to land there), the refresh by hand, before that merge
-        refresh_r5: (if $C.MEMBERS then "the story's PRs are open and \($F.config.base) moved: its Land refreshes it first (R5: repos.sh land \($S))"
-                     else "the story's PR is open and \($F.config.base) moved: refresh it before its merge (R5): repos.sh refresh \($S)" end),
+        # what acts at R5: the Land, in every layout (JSW-91): the user's user.sh land (headless), or the app's; with
+        # members the lander (repos.sh land) refreshes it too
+        refresh_r5: "the story's PR\(if $C.MEMBERS then "s are" else " is" end) open and \($F.config.base) moved: its Land refreshes it first (R5: user.sh land \($S))",
         qa_invalid: "the jsw/qa status on \($SB) isn't one this machine posted",
         qa_incomplete: "QA round \($round) couldn't run every plan: decide",
         qa_rounds: "QA failed \($round) rounds (JST_STORY_QA_ROUNDS=\($F.config.rounds)): decide",

@@ -245,6 +245,30 @@ def gh_main(args):
         save("gh.json", st)
         print(f"https://github.com/{slug}/pull/{n}")
         return 0
+    if args[:2] == ["pr", "merge"]:   # pr merge <n> -R <slug> --merge --match-head-commit <sha> (user.sh merge, JSW-91)
+        n = int(args[2])
+        opt = {args[i]: args[i + 1] for i in range(3, len(args) - 1) if args[i] in ("-R", "--match-head-commit")}
+        slug = opt.get("-R", "")
+        log(f"gh {slug} pr merge")
+        if "--merge" not in args:
+            print("fake gh: only merge commits here", file=sys.stderr)
+            return 1
+        st = gh_state()
+        repo = st["repos"].get(slug)
+        p = next((p for p in (repo or {}).get("prs", []) if p["number"] == n), None)
+        if p is None or p["state"] != "OPEN":
+            print(f"gh: Pull request #{n} is not open", file=sys.stderr)
+            return 1
+        head = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
+        if opt.get("--match-head-commit") and opt["--match-head-commit"] != head:
+            print(f"gh: Head branch was modified. Review and try the merge again. (HTTP 409)", file=sys.stderr)
+            return 1
+        p["head_oid"] = head
+        p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{n}")
+        p["state"] = "MERGED"
+        st.setdefault("merges", []).append(f"{slug}#{n}")
+        save("gh.json", st)
+        return 0
     if len(args) >= 2 and args[0] == "api" and "/actions/runs?" in args[1]:
         path, _, q = args[1].partition("?")
         slug = "/".join(path.split("/")[1:3])
@@ -270,13 +294,26 @@ def adf(text):
                                                       for t in text.split("\n") if t]}
 
 
+# A team-managed project's workflow: every status reachable from every other (JSW-91: advance's reconcile moves In
+# Progress and In Review; nothing moves an issue to Done but the user).
+STATUSES = {"11": "To Do", "21": "In Progress", "31": "In Review", "41": "Done"}
+
+
+def category(status):
+    return {"To Do": "new", "Done": "done"}.get(status, "indeterminate")
+
+
+def link_id(issue, blocker):
+    """A "Blocks" link's id: the blocked issue's id and the blocker's number, unique across the project."""
+    return f"{issue['id']}{int(blocker.split('-')[1]):04d}"
+
+
 def issue_json(st, key):
     i = st["issues"][key]
     fields = {"summary": i["summary"], "issuetype": {"name": i["type"], "subtask": i["type"] == "Subtask"},
-              "status": {"name": i.get("status", "To Do"),
-                         "statusCategory": {"key": "done" if i.get("status") == "Done" else "new"}},
-              "issuelinks": [{"id": str(n), "type": {"name": "Blocks"}, "inwardIssue": {"key": b}}
-                             for n, b in enumerate(i.get("blocked_by", []))],
+              "status": {"name": i.get("status", "To Do"), "statusCategory": {"key": category(i.get("status", "To Do"))}},
+              "issuelinks": [{"id": link_id(i, b), "type": {"name": "Blocks"}, "inwardIssue": {"key": b}}
+                             for b in i.get("blocked_by", [])],
               "labels": i.get("labels", [])}
     if i.get("parent"):
         p = st["issues"].get(i["parent"], {"type": "Epic"})
@@ -342,6 +379,10 @@ def curl_main(args):
         page = keys[start:start + st.get("page", 100)]
         last = start + len(page) >= len(keys)
         ans = {"issues": [issue_json(st, k) for k in page]}
+        for a in ans["issues"]:   # a search that hasn't caught up with a write yet (Jira's is eventually consistent)
+            old = st.get("stale_status", {}).get(a["key"])
+            if old:
+                a["fields"]["status"] = {"name": old, "statusCategory": {"key": category(old)}}
         if not (last and st.get("search_no_islast")):
             ans["isLast"] = last
         if not last:
@@ -375,6 +416,41 @@ def curl_main(args):
         st["comments"].setdefault(m.group(1), []).append({"id": str(st["next_comment"]), "text": text})
         save("jira.json", st)
         return say(201, {"id": str(st["next_comment"])})
+    m = re.fullmatch(r"/issue/([A-Z]+-\d+)/transitions", path)
+    if m:                                      # transitions (JSW-91): the ones out of its status; a POST moves it
+        if m.group(1) not in st["issues"]:
+            return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+        i = st["issues"][m.group(1)]
+        if method == "GET":
+            return say(200, {"transitions": [{"id": t, "name": n, "to": {"name": n}} for t, n in STATUSES.items()
+                                             if n != i.get("status", "To Do")]})
+        if method == "POST":
+            t = json.loads(body)["transition"]["id"]
+            if t not in STATUSES or STATUSES[t] == i.get("status", "To Do"):
+                return say(400, {"errorMessages": [f"Transition id '{t}' is not valid for this issue."]})
+            i["status"] = STATUSES[t]
+            st.setdefault("moves", []).append(f"{m.group(1)} {STATUSES[t]}")
+            save("jira.json", st)
+            return say(204, None)
+    if method == "POST" and path == "/issueLink":   # issue link add (JSW-91: user.sh relink): "<inward> blocks <outward>"
+        b = json.loads(body)
+        blocker, blocked = b["inwardIssue"]["key"], b["outwardIssue"]["key"]
+        if blocker not in st["issues"] or blocked not in st["issues"]:
+            return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+        lst = st["issues"][blocked].setdefault("blocked_by", [])
+        if blocker not in lst:
+            lst.append(blocker)
+        save("jira.json", st)
+        return say(201, None)
+    m = re.fullmatch(r"/issueLink/(\d+)", path)
+    if method == "DELETE" and m:
+        for i in st["issues"].values():
+            for b in list(i.get("blocked_by", [])):
+                if link_id(i, b) == m.group(1):
+                    i["blocked_by"].remove(b)
+                    save("jira.json", st)
+                    return say(204, None)
+        return say(404, {"errorMessages": ["No issue link with id " + m.group(1)]})
     if method == "POST" and path == "/issue":
         f = json.loads(body)["fields"]
         project = f["project"]["key"]
@@ -395,8 +471,10 @@ def curl_main(args):
 
 def merge_in_bare(bare, head, base, message):
     """A real merge of <head> into <base> in the bare repo, through a scratch clone: the merge commit's sha."""
+    # GitHub's own git: never one of the machine's calls a sweep fails (FAKE_GIT_NTH, FAKE_GIT_FAIL), nor counted as one
+    env = {k: v for k, v in os.environ.items() if k not in ("FAKE_GIT_NTH", "FAKE_GIT_FAIL")}
     with tempfile.TemporaryDirectory() as d:
-        run = lambda *a: subprocess.run(a, cwd=d, capture_output=True, text=True, check=True)
+        run = lambda *a: subprocess.run(a, cwd=d, env=env, capture_output=True, text=True, check=True)
         run("git", "clone", "-q", "-b", base, bare, ".")
         run("git", "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", message, f"origin/{head}")
         run("git", "push", "-q", "origin", base)
@@ -470,7 +548,7 @@ def ctl(args):
         st["issues"].pop(a[0], None)
     elif cmd == "comment":                     # comment <key> <id> <text>
         st["comments"].setdefault(a[0], []).append({"id": a[1], "text": a[2]})
-    elif cmd == "jset":                        # jset <switch> <json value>: page, comment_page, search_no_islast, …
+    elif cmd == "jset":                        # jset <switch> <json value>: page, comment_page, search_no_islast, stale_status, …
         st[a[0]] = json.loads(a[1])
     else:
         print(f"machine_fakes ctl: unknown command {cmd}", file=sys.stderr)

@@ -73,6 +73,7 @@ import "rules/refresh" as $refresh {search: "./"};
        | $u + {by: (if $o.state == "blocked" then $n2.items.features[$i].params.by else [] end),
                outer: (if $o.state == "blocked" then $n2.items.features[$i].params.outer else [] end)}
             + {state: $o.state, action: $o.action, who: $o.who, code: $o.code, from: $o.from, reason: $o.reason,
+               notice: ($o.notice // "-"),
                # what `next` says of it on its own (the eager refresh, R2; the story refreshed before its cut, R1): advance acts on it
                answer: ($it["feature-answer"] | {state, action, who, reason}),
                _d: $o, _answer: $it["feature-answer"]}] as $features
@@ -84,15 +85,17 @@ import "rules/refresh" as $refresh {search: "./"};
     | {story: $S, branch: $SB, layer: (if $gate then 1 else 2 end),
        moves: ($own.moves // []), land_base: ($own.land_base // null),
        state: $story.state, action: $story.action, who: $story.who, code: $story.code,
-       from: $story.from, reason: $story.reason, behind: $story.behind, rows: $story.rows,
+       from: $story.from, reason: $story.reason, behind: $story.behind, rows: $story.rows, notice: ($r.notice // "-"),
        done: $si.done, qa: $F.config.qa, round: $n2.params.round, rounds: $F.config.rounds,
        findings: $n2.params.findings,
        # the round's QA (JSW-90): the heads, plans, results and next round record qa acts on
        qa_round: $n2.params.qa,
-       waiting: [$features[] | if .code == "done-not-merged" then "\(.key) Done in Jira, nothing merged"
+       # a story closed without landing (D15: abandoned by the user) waits for nothing: shown once, as itself
+       waiting: (if $story.state == "stopped" and $story.code == "done-not-merged" then [] else
+                [$features[] | if .code == "done-not-merged" then "\(.key) Done in Jira, nothing merged"
                                elif .code == "closed-pr" then "\(.key) its PR was closed without merging"
                                elif (.outer | length) > 0 then "\(.key) depends on \(.outer | andjoin), which \(if (.outer | length) == 1 then "is" else "are" end) not in the story"
-                               else empty end],
+                               else empty end] end),
        features: $features, _d: $r, _own: $own,
        # what a refresh of the story's own branch would do now (rules/refresh.json): R1, R4, R5 act on it
        own_refresh: ({refresh_do: $own.refresh_do, refresh_act: $own.refresh_act, refresh_who: $own.refresh_who,

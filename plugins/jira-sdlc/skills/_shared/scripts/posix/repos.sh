@@ -21,6 +21,8 @@
 #        bash repos.sh dismiss <STORY> --role <role> --finding <id> --reason <text>
 #        bash repos.sh fixes <STORY> --role <role> [--findings <ids>] [--leave-out <ids>] [--part <n>]
 #        bash repos.sh release-hold <STORY> --role <role> --reason <text>
+#        bash repos.sh merge <KEY> --role <role> [--land]                  (the user's: user.sh merge, user.sh land)
+#        bash repos.sh relink <B> --role <role> (--drop <A> | --add <A>)  (the user's: user.sh relink)
 #        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
 #
@@ -248,6 +250,12 @@
 #             <reason>` only once it is (a refused release leaves none), each once. story=, released=, comment=
 #             (the released line's), or hold=none when nothing is held. A hold also ends when its story lands or closes, or after
 #             JST_QA_HOLD_TTL.
+#   merge     merge <KEY> [--land]: the user's merge (user.sh merge, user.sh land; machine/merge.sh, JSW-91): KEY's PR
+#             set merged in the machine's order (members, the lander, the root's last), each pinned to a head a
+#             jsw/review success covers, on a complete read, under the landing lock; --land, a story's Land: R5 first
+#             (JST_STORY_QA_ON_REFRESH's hold in every layout), its QA gate, then as merge. Refused unless user.sh runs
+#             it (JSW_USER_SH): no skill pre-approves user.sh. contracts/user-commands.txt is the format.
+#   relink    relink <B> --drop <A> | --add <A>: the user's (user.sh relink): B's dependency on A (Jira's "Blocks").
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
 #             untracked work), unpushed (commits on no remote, on a branch
@@ -300,16 +308,17 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold"
+VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold) shift ;;
+  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
 OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT="" OPT_AT=""
 OPT_PLAN="" OPT_REASON="" OPT_TEXT="" OPT_FINDING="" OPT_FINDINGS="" OPT_LEAVE="" OPT_PART="" OPT_QA="" OPT_SEEN=" "
+OPT_DROP="" OPT_LANDFLAG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
@@ -337,6 +346,8 @@ while [ $# -gt 0 ]; do
     --at)        OPT_AT="${2:-}"; shift 2 ;;
     --at=*)      OPT_AT="${1#--at=}"; shift ;;
     --holder=*)  OPT_HOLDER="${1#--holder=}"; shift ;;
+    --drop)      [ $# -ge 2 ] || die_usage "--drop needs a value"; OPT_DROP="$2"; shift 2 ;;
+    --land)      OPT_LANDFLAG=1; shift ;;
     --plan|--reason|--text|--finding|--findings|--leave-out|--part|--qa)
                  [ $# -ge 2 ] || die_usage "$1 needs a value"
                  OPT_SEEN="$OPT_SEEN$1 "
@@ -346,7 +357,7 @@ while [ $# -gt 0 ]; do
                  shift 2 ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold|merge|relink) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ] && [ "$OPT_RECORD" != finding ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -355,8 +366,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$VERB" in
-  plan|cut|next|story|advance)
+  plan|cut|next|story|advance|merge|relink)
     printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs an issue key (got '$OPT_KEY')"
+    if [ "$VERB" = relink ]; then
+      { [ -n "$OPT_DROP" ] && [ -z "$OPT_ADD" ]; } || { [ -z "$OPT_DROP" ] && [ -n "$OPT_ADD" ]; } || die_usage "relink needs one of --drop <A> or --add <A>"
+      printf '%s' "$OPT_DROP$OPT_ADD" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "relink's --drop or --add names an issue key (got '$OPT_DROP$OPT_ADD')"
+    fi
     [ -n "$OPT_ROLE" ] || die_usage "$VERB needs --role <assigner|executor|reviewer>: Jira has no default credential" ;;
   lease)
     case "$OPT_KEY" in take|clear|show) ;; *) die_usage "lease needs take, clear or show (got '$OPT_KEY')" ;; esac ;;
@@ -401,7 +416,7 @@ case "$VERB" in
         printf '%s' "$x" | grep -Eqx '[0-9]+' || die_usage "--findings and --leave-out list comment ids (got '$x')"
       done
     fi ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes, release-hold and land only" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes, release-hold, merge, relink and land only" ;;
 esac
 [ -z "$OPT_AT" ] || [ "$VERB" = refresh ] || die_usage "--at is for refresh only"
 case "$OPT_QA" in '') ;; keep|again) [ "$VERB" = refresh ] || die_usage "--qa is for refresh only" ;; *) die_usage "--qa takes keep or again (got '$OPT_QA')" ;; esac
@@ -412,12 +427,28 @@ for x in $OPT_SEEN; do   # each of the new options belongs to one verb (JSW-90)
   esac
 done
 [ -z "$OPT_HOLDER" ] || [ "$VERB" = lease ] || die_usage "--holder is for lease only"
-[ -z "$OPT_ADD" ] || case "$VERB" in provision|cut) ;; *) die_usage "--add is for provision and cut only" ;; esac
+[ -z "$OPT_ADD" ] || case "$VERB" in provision|cut|relink) ;; *) die_usage "--add is for provision, cut and relink only" ;; esac
+[ -z "$OPT_DROP" ] || [ "$VERB" = relink ] || die_usage "--drop is for relink only"
+[ -z "$OPT_LANDFLAG" ] || [ "$VERB" = merge ] || die_usage "--land is for merge only (a story's Land: user.sh land)"
 case "$OPT_STATE" in all|open) ;; *) die_usage "--state must be all or open (got '$OPT_STATE')" ;; esac
 OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || true)
 [ -z "$OPT_AGAINST" ] || [ "$VERB" = conflicts ] || die_usage "--against is for conflicts only"
 [ -z "$OPT_REPO" ] || [ "$VERB" = since ] || die_usage "--repo is for since only"
 [ -z "$OPT_COMMIT" ] || [ "$VERB" = since ] || [ "$VERB" = land ] || die_usage "--commit is for since and land --check only"
+# The user's decisions (JSW-91): run only through user.sh, which sets JSW_USER_SH (the skills pre-approve repos.sh, never
+# user.sh), and never inside an app run (JSW_RUN: the app's story page and landing queue are its route). merge and relink
+# say their own usage line (machine/merge.sh).
+case "$VERB:$OPT_RECORD:$OPT_VERDICT" in
+  record:qa:override) UVERB=override ;; dismiss:*) UVERB=dismiss ;; fixes:*) UVERB=confirm-fixes ;;
+  release-hold:*) UVERB=release-hold ;; merge:*) UVERB=merge ;; relink:*) UVERB=relink ;; *) UVERB="" ;;
+esac
+if [ -n "$UVERB" ]; then
+  if [ -z "${JSW_USER_SH:-}" ]; then case "$UVERB" in merge|relink) ;; *)
+    die_usage "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT} is the user's: user.sh $UVERB ${OPT_KEY:-<STORY>}" ;; esac; fi
+  if [ -n "${JSW_RUN:-}" ]; then
+    printf 'error=inside an app run: %s is the user'"'"'s (user.sh %s, never in a run)\n' "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT}" "$UVERB"; exit 1
+  fi
+fi
 
 ROOT=$(jst_root) || die_usage "not inside a git repository"
 CFG_DIR="$ROOT/.jst"
@@ -1861,5 +1892,6 @@ EOF
 . "$SC_DIR/machine/refresh.sh"
 . "$SC_DIR/machine/act.sh"
 . "$SC_DIR/machine/qa.sh"
+. "$SC_DIR/machine/merge.sh"
 
 "s_${VERB//-/_}"

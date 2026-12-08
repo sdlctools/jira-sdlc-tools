@@ -604,7 +604,7 @@ L_HOLD_NEW=""
 land_hold_undo() {
   [ -n "$L_HOLD_NEW" ] || return 0
   L_HOLD_NEW=""; L_HOLD=""
-  mlock_hold_end "$OPT_KEY" || printf 'repos: the hold for %s taken at R5 could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or repos.sh release-hold %s releases it\n' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY" >&2
+  mlock_hold_end "$OPT_KEY" || printf 'repos: the hold for %s taken at R5 could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or user.sh release-hold %s releases it\n' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY" >&2
 }
 # land_hold_done — the story of the key read (MLOCK_HOLD_FOR) has landed or is closed: a hold for it ends (stories-spec §10).
 # Every layout: a story whose own landing ran ends it there; one with no lander (root-only) ends it here once it reads
@@ -619,6 +619,46 @@ land_hold_done() {
     2) printf 'repos: the landing hold for %s (%s) could not be released: %s\n' "$MLOCK_HOLD_FOR" "${st%% *}" "$MLOCK_ERR" >&2 ;;
   esac
   return 0
+}
+
+# land_r5 — R5 (stories-spec §7), the Land's refresh of OPT_KEY, a story whose base moved under its open PRs: the lander's
+# (repos.sh land) and user.sh land's (JSW-91: in every layout, so a single repo's Land takes the hold too). What it does with
+# the story's QA when its heads carry a record is JST_STORY_QA_ON_REFRESH's (stories-spec §10, JSW-90): keep-if-clean keeps
+# it over a clean refresh; hold refreshes, QA again, and holds the landing lock for the story until it lands; ask stops and
+# names the user's two choices, nothing written. 0 refreshed (L_PRE: read again), 75 a push refused (read again), 20 nothing
+# done and the Land stops there (L_REASON: ask, a refresh feature, its wait), 1 refused (L_REASON), 4 unknown (L_REASON).
+L_REFRESHED=""
+land_r5() {
+  local hold="" rc
+  RF_QA_KEEP=""
+  if [ "$MC_QA" != off ] && [ "$(jq -r -L "$SC_DIR/machine" 'include "facts"; [.repos[] | select(.ok and .story_tip != null and .story_qa != null and qa_valid(.; .story_qa))] | length' "$MC_DIR/facts.json")" != 0 ]; then
+    case "$MC_QA_ON_REFRESH" in
+      keep-if-clean) RF_QA_KEEP=1 ;;
+      ask) L_REASON="$BASE_BRANCH moved since $OPT_KEY's QA (JST_STORY_QA_ON_REFRESH=ask): the user decides: refresh keeping QA if the refresh is clean (repos.sh refresh $OPT_KEY --qa keep), or refresh and QA again (repos.sh refresh $OPT_KEY --qa again), then land"
+           return 20 ;;
+      hold) mlock_hold "$OPT_KEY" || { L_REASON=$MLOCK_ERR; return 1; }; hold=1; [ -z "$MLOCK_HOLD_NEW" ] || L_HOLD_NEW=1 ;;
+    esac
+  fi
+  mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { land_hold_undo; L_REASON=$MLOCK_ERR; return 1; }
+  refresh_act "$OPT_KEY"; rc=$?
+  mlock_release
+  # a hold this Land made is kept under a refresh that pushed anything (QA again on the new heads; a re-post GitHub
+  # refused after the push included: the story is no longer behind, so no later R5 would take it again) or one waiting
+  # for its refresh feature (the story's own work, which the hold lets land); one that wrote nothing drops it again
+  case "$rc" in 0|75) ;; *) [ -n "$RF_DID" ] || [ -n "$RF_CREATED" ] || [ -n "$RF_PENDING" ] || land_hold_undo ;; esac
+  [ -z "$hold" ] || L_HOLD="the landing lock is held for $OPT_KEY until it lands (JST_STORY_QA_ON_REFRESH=hold): QA it again on the refreshed heads; "
+  L_LAST=$rc
+  if [ -n "$RF_CREATED" ]; then
+    L_REASON="$OPT_KEY conflicts with $BASE_BRANCH: its refresh feature $RF_CREATED resolves it first (R5), then it lands"; return 20
+  fi
+  case "$rc" in
+    0)  L_REFRESHED=1; L_PRE="refreshed from $BASE_BRANCH first (R5: ${RF_DID#refreshed }); ${L_HOLD:-}"; return 0 ;;
+    75) return 75 ;;
+    4)  if [ -n "$RF_PENDING" ]; then L_REASON="$OPT_KEY waits for its refresh feature before it lands: $RF_REASON"; return 20; fi
+        L_REASON="$RF_REASON: read again"; return 4 ;;
+    10) L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh says $RF_RESULT: $RF_REASON"; return 20 ;;
+    *)  L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh was refused ($RF_RESULT): $RF_REASON"; return 1 ;;
+  esac
 }
 
 v_land() {
@@ -658,41 +698,10 @@ v_land() {
       continue
     fi
     # R5 (stories-spec §7): a story whose base moved under its open PRs is refreshed before it lands (the rules give it to
-    # the Land: refresh by user), then read again. Every way out says its result: a refused refresh is refused, a
-    # refresh feature created ends the landing (the story waits for it).
+    # the Land: refresh by user), then read again (land_r5). Every way out says its result.
     if [ "$(printf '%s' "$u" | jq -r '"\(.state) \(.action) \(.who)"')" = "refresh refresh user" ]; then
-      # What R5 does with the story's QA when its heads carry a record (JST_STORY_QA_ON_REFRESH, stories-spec §10,
-      # JSW-90): keep-if-clean keeps it over a clean refresh; hold refreshes, QA again, and holds the landing lock for
-      # the story until it lands; ask stops here and names the user's two choices, nothing written.
-      RF_QA_KEEP="" hold=""
-      if [ "$MC_QA" != off ] && [ "$(jq -r -L "$SC_DIR/machine" 'include "facts"; [.repos[] | select(.ok and .story_tip != null and .story_qa != null and qa_valid(.; .story_qa))] | length' "$MC_DIR/facts.json")" != 0 ]; then
-        case "$MC_QA_ON_REFRESH" in
-          keep-if-clean) RF_QA_KEEP=1 ;;
-          ask) L_REASON="$BASE_BRANCH moved since $OPT_KEY's QA (JST_STORY_QA_ON_REFRESH=ask): the user decides: refresh keeping QA if the refresh is clean (repos.sh refresh $OPT_KEY --qa keep), or refresh and QA again (repos.sh refresh $OPT_KEY --qa again), then land"
-               land_say nothing 0 ;;
-          hold) mlock_hold "$OPT_KEY" || { L_REASON=$MLOCK_ERR; land_say refused 1; }; hold=1; [ -z "$MLOCK_HOLD_NEW" ] || L_HOLD_NEW=1 ;;
-        esac
-      fi
-      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { land_hold_undo; L_REASON=$MLOCK_ERR; land_say refused 1; }
-      refresh_act "$OPT_KEY"; rc=$?
-      mlock_release
-      # a hold this Land made is kept under a refresh that pushed anything (QA again on the new heads; a re-post GitHub
-      # refused after the push included: the story is no longer behind, so no later R5 would take it again) or one waiting
-      # for its refresh feature (the story's own work, which the hold lets land); one that wrote nothing drops it again
-      case "$rc" in 0|75) ;; *) [ -n "$RF_DID" ] || [ -n "$RF_CREATED" ] || [ -n "$RF_PENDING" ] || land_hold_undo ;; esac
-      [ -z "$hold" ] || L_HOLD="the landing lock is held for $OPT_KEY until it lands (JST_STORY_QA_ON_REFRESH=hold): QA it again on the refreshed heads; "
-      L_LAST=$rc
-      if [ -n "$RF_CREATED" ]; then
-        L_REASON="$OPT_KEY conflicts with $BASE_BRANCH: its refresh feature $RF_CREATED resolves it first (R5), then it lands"; land_say nothing 0
-      fi
-      case "$rc" in
-        0)  L_PRE="refreshed from $BASE_BRANCH first (R5: ${RF_DID#refreshed }); ${L_HOLD:-}"; continue ;;
-        75) continue ;;
-        4)  if [ -n "$RF_PENDING" ]; then L_REASON="$OPT_KEY waits for its refresh feature before it lands: $RF_REASON"; land_say nothing 0; fi
-            L_REASON="$RF_REASON: read again"; land_say unknown 4 ;;
-        10) L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh says $RF_RESULT: $RF_REASON"; land_say nothing 0 ;;
-        *)  L_REASON="$OPT_KEY must be refreshed from $BASE_BRANCH before it lands, and refresh was refused ($RF_RESULT): $RF_REASON"; land_say refused 1 ;;
-      esac
+      land_r5; rc=$?
+      case "$rc" in 0|75) continue ;; 20) land_say nothing 0 ;; 4) land_say unknown 4 ;; *) land_say refused 1 ;; esac
     fi
     if [ "$(printf '%s' "$u" | jq -r .state)" = landing ]; then
       mlock_take landing || { L_REASON=$MLOCK_ERR; land_say refused 1; }
