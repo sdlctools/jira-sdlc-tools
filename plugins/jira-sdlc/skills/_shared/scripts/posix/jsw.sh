@@ -80,7 +80,8 @@ usage: jsw.sh [--url URL] <command>
   wait (RUN… | --mine) [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
                                         ends; D as 90, 90s, 10m, 2h (default 10m). --mine: every
-                                        run of this session's own (JSW-111), read again as it
+                                        run of this session's own (JSW-111; a lead's: every
+                                        lead session's, the seat, JSW-115), read again as it
                                         goes, so a run queued meanwhile joins; none, and none
                                         about to be queued: "idle" at once. A failure still
                                         prints "woke": "error" with the after to start again from
@@ -504,7 +505,8 @@ cmd_runs() {
 # ask, or the run's end (a run that ended never asks); --until end: a run's end. The cursor is taken before the runs
 # are read, so nothing between the two is missed; `after` in the answer is the next wait's --after.
 #
-# --mine (JSW-111), instead of RUN…: every run of the calling agent session's own (GET agent/runs/: the ones its token
+# --mine (JSW-111), instead of RUN…: every run of the calling agent session's own (a lead's: every lead session's, the
+# seat, so a new lead watches what earlier leads left running, JSW-115) (GET agent/runs/: the ones its token
 # queued, and the revisions, resumes and QA runs that carry them on), live or with an event after the cursor, so an end
 # between two waits is still read, from its event: each answer's `after` is past what it reported, so a run that ended
 # is answered once and the next wait goes on to the others. The set is read at the start, on every round, and again
