@@ -8,8 +8,9 @@
 # (JSW_API, JSW_EVENTS). The case is those two numbers as the app must answer them. The verbs, their endpoints and
 # their exit codes (a refusal 400/403/409 is `{"error": reason}` and exit 5; 401 exit 3; 404 exit 4) are
 # jira-api-reference.md §14; the conversation binding (X-Jsw-Conversation, JSW-55) is there too. `mine` (JSW-111) is
-# what `wait --mine` calls and reads: the route and query, the answer's keys (`pending`: what the session caused that
-# queues a run a moment later, so the wait isn't idle meanwhile), and the run.queued payload key that tells a run the
+# what `wait --mine` calls and reads: the route and query (a lead's runs are the seat's, every lead session's, JSW-115),
+# the answer's keys (`pending`: what the session caused that queues a run a moment later, so the wait isn't idle
+# meanwhile), and the run.queued payload key that tells a run the
 # session queued itself (no wake) from one queued on its behalf (a wake). An app without the route answers
 # 404, which jsw says is an older app (exit 4).
 

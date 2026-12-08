@@ -116,6 +116,11 @@ Then, from `whoami`'s `session.lead`:
 
 - **The questions** — each is an idea's open question, waiting on the user's answer.
 
+Then arm **the watch** (the block at the end of step 4, its first time, with
+`run_in_background`) before you report: `--mine` is the lead seat's, so the runs an
+earlier lead started, and the app's resumes of them, are yours to watch from this
+first turn. It answers `idle` at once when none is in flight.
+
 ## 3. Tell the user, briefly
 
 One short report, in this order, with nothing the user didn't ask for:
@@ -170,7 +175,8 @@ Keep these for the whole conversation; they are why the app can trust what it re
   user's rule: "When it executes a task, it should always monitor the execution and
   notify when the state changed." From the moment you queue a run (assigner, executor,
   reviewer, a feature's start, a revision, a resume) it is in one background wait over all your runs in
-  flight, `jsw wait --mine`: the app keeps that list, not your memory, and a run you
+  flight, `jsw wait --mine`: the app keeps that list, not your memory (a lead's is the
+  seat's: every lead's runs, an earlier lead's included), and a run you
   queue joins the wait already armed. Re-arm it in the same turn after every wake. Tell
   the user each change at once (a card, a PR, the run's end, a failure, a usage-limit
   stop), and push it (PushNotification) when they are away. A run you didn't start but

@@ -33,7 +33,7 @@ MG_LINES="" MG_LANDED="-" MG_R5=""
 # (QA again on the new heads), or one waiting for its refresh feature. A hold whose refresh wrote nothing (its push refused,
 # and the read after it no longer a refresh: the story branch moved, a review gone) is dropped on the way out, and said.
 # mg_hold_orphan — this Land's hold, with nothing of its refresh written
-mg_hold_orphan() { [ -n "$L_HOLD_NEW" ] && [ -z "${RF_DID:-}" ] && [ -z "${RF_CREATED:-}" ] && [ -z "${RF_PENDING:-}" ]; }
+mg_hold_orphan() { land_hold_orphan; }
 # mg_out <state> [<exit>] — the merge's answer, then exit (refused and unknown print error= first, through mg_fail)
 mg_out() {
   printf '%s' "$MG_LINES"
@@ -52,7 +52,9 @@ mg_fail() {   # mg_fail <exit> <reason>
 # mg_hold_drop — the Land's R5 failed for good: a hold it took is dropped (land_hold_undo); prints what became of it.
 MG_R5_TRIES=0
 mg_hold_drop() {
-  if [ -n "$L_HOLD_NEW" ]; then
+  if [ -n "$L_HOLD_NEW" ] && ! land_hold_orphan; then
+    printf 'the landing hold it took for %s is kept: an earlier attempt of its refresh pushed (QA again on those heads)' "$OPT_KEY"
+  elif [ -n "$L_HOLD_NEW" ]; then
     if mlock_hold_end "$OPT_KEY" 2>/dev/null; then L_HOLD_NEW=""; L_HOLD=""; printf 'the landing hold it took for %s was dropped' "$OPT_KEY"
     else printf 'the landing hold it took for %s could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or user.sh release-hold %s releases it' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY"; fi
   elif [ -n "${L_HOLD:-}" ]; then printf 'the landing hold for %s, taken by an earlier Land, is kept' "$OPT_KEY"

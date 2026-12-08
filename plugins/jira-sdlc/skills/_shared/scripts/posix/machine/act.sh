@@ -42,10 +42,20 @@ mc_requires() {
 
 mc_scratch() { MC_DIR=$(mktemp -d "${TMPDIR:-/tmp}/repos-machine.XXXXXX"); }
 
-# mc_read <KEY> <verb> — collect into $MC_DIR/facts.json; refusals end the run with error=, exit 1.
+# mc_hold_left — on a refusal's way out: a hold this Land took at R5 (land.sh's L_HOLD_NEW) whose refresh wrote nothing
+# is dropped, or the error says it is still held and how to clear it (JSW-115: a refused R5 push, then a failed read of
+# a member's checkout, left user.sh land's hold in place, silent; every other landing refused until JST_QA_HOLD_TTL).
+mc_hold_left() {
+  [ -n "${L_HOLD_NEW:-}" ] && land_hold_orphan || return 0
+  if mlock_hold_end "$OPT_KEY"; then printf '; the landing hold it took for %s was dropped' "$OPT_KEY"
+  else printf '; the landing hold it took for %s could not be dropped (%s): it is still held, until JST_QA_HOLD_TTL, or user.sh release-hold %s releases it' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY"; fi
+}
+
+# mc_read <KEY> <verb> — collect into $MC_DIR/facts.json; refusals end the run with error=, exit 1, never with a hold a
+# Land took at R5 for a refresh that wrote nothing (mc_hold_left).
 mc_read() {
   mc_collect "$1" "$2"
-  [ -z "$MC_REFUSE" ] || { printf 'error=%s\n' "$MC_REFUSE"; exit 1; }
+  [ -z "$MC_REFUSE" ] || { printf 'error=%s%s\n' "$MC_REFUSE" "$(mc_hold_left)"; exit 1; }
   # JSW_MACHINE_FACTS=<file>: a copy of the facts, for a fixture or a bug report.
   [ -z "${JSW_MACHINE_FACTS:-}" ] || cp "$MC_DIR/facts.json" "$JSW_MACHINE_FACTS"
 }
