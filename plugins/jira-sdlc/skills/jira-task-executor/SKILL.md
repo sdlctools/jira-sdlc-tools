@@ -2,7 +2,7 @@
 name: jira-task-executor
 description: Implements the Jira issue whose worktree you are standing in — branch, status transition, investigation, implementation, tests, commit, push, PR — and reports the PR link and new status. Run it bare from inside the issue's own worktree (created by jira-task-assigner); the issue key comes from the branch name, never from an argument. Re-run it the same way after a review rejects the PR — it reads the reviewer's findings from the issue and updates the existing PR instead of opening a second one. Any argument you pass is treated as free-form notes for this run.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 <!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
@@ -340,7 +340,36 @@ context.
       self-evident, and one note at the end is enough if it captures
       everything worth keeping. The first can surface as early as step 4.
 
-07. **Test before committing:**
+07. **Test before committing**, within the run's time:
+
+    - **The run's budget.** A run the web app started is told its time limit
+      (`../_shared/jira-api-reference.md` §14, *A run's environment*):
+
+      ```bash
+      printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
+      ```
+
+      `JSW_RUN_DEADLINE` (ISO 8601, UTC) is when the app stops the run, as at
+      its start. Waiting on a card moves the real one later, never earlier, so
+      it is a safe lower bound: plan against it, never treat it as exact. Read
+      it again (the same command) before each long check. Both unset (a run
+      outside the app) → skip the arithmetic; the other rules below still hold,
+      because a run killed mid-check loses whatever wasn't pushed.
+
+      - **Commit and push before any long check** (a full suite, a failure
+        sweep, anything that takes minutes): a `<KEY> wip: <what>` commit,
+        staged as step 8 says, pushed with step 9's `repos.sh push`.
+      - **Never block on a long check**: run it in the background or by shard,
+        and read its result when it ends.
+      - **Run only the checks your change touched** (the sweeps of the verbs,
+        parts or areas you changed, as the project's docs name them); the full
+        sweep set is CI's, read on the PR.
+      - **The time left can't cover what remains** → don't start a check you
+        can't finish: push, open or update the PRs (step 10), skip step 11's
+        transition (the issue stays `<STATUS_IN_PROGRESS>`), and report
+        (step 12) what's done, what's left and which checks didn't run. No
+        plan written yet (7d) → its QA line is `QA: owed`, never `QA: none`
+        (step 12).
 
     - **7a. Find this project's test commands.** Which runner a project
       uses, how it selects a single test, and how it runs the whole suite
@@ -386,8 +415,10 @@ context.
       - If they pass individually → treat the suite as passing overall.
         Don't re-run the whole suite a second time.
       - If an individually re-run test fails again → stop. Report the
-        failure and wait for instructions — don't commit, push, or open a
-        PR, and don't keep retrying on your own.
+        failure and wait for instructions — don't commit or push anything
+        past your `wip` commits, don't open a PR, and don't keep retrying on
+        your own. The report still carries step 12's QA line: `QA: owed`
+        when the work has anything a browser would show.
 
     - **7d. Write the QA plan** — the steps `/jira-sdlc:jira-task-qa` follows
       in a browser, on a cheaper model that has never seen the code. Read
@@ -402,7 +433,7 @@ context.
     (`git add <file>…`, not `-A`, which can sweep in strays), then
     `git commit -m "<KEY> <short message>"`. Split into multiple commits
     if the change has logically separate pieces; one is fine for a small
-    change. With member repos, commit in each member you changed
+    change. Step 7's `wip` commits stay as they are: this commits the rest. With member repos, commit in each member you changed
     (`git -C <member> …`), and **never stage a member's folder in the root**:
     that records a move of its gitlink, which is landing's job, after the
     member PRs merge.
@@ -529,8 +560,12 @@ context.
 12. **Report back** — branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge
     order — the issue's new status, and on a line of its own exactly one of
-    `QA plan: <path from the worktree root>` or `QA: none, because <reason>`
-    (7d; a caller queues the QA run from it). It ends with the
+    `QA plan: <path from the worktree root>`, `QA: none, because <reason>`
+    (nothing a browser would show) or `QA: owed, because <reason>` (7d; a
+    caller queues the QA run from it). `QA: owed` is for a run that stopped
+    before writing its plan (out of time, 7c's failing tests) on work a
+    browser would show: the app reads `QA: none` as QA cleared, which would let
+    unfinished work past "QA required", and `QA: owed` as still owed. It ends with the
     "Found outside this issue" section (`../_shared/found-outside.md`: what
     you noticed beyond the issue, never fixed in the diff; `None` when empty).
     Post this same report

@@ -45,5 +45,5 @@ the lines the app parses stay where they are.
   `CONFLICT NOT RESOLVED: …`) stays the last non-empty line, so this section
   goes just above it.
 - The reviewer's verdict header stays the body's first line.
-- No entry starts with `QA plan:` or `QA: none, because`: the app reads the
-  last such line anywhere in the report, list markers included.
+- No entry starts with `QA plan:`, `QA: none, because` or `QA: owed, because`:
+  the app reads the last such line anywhere in the report, list markers included.
