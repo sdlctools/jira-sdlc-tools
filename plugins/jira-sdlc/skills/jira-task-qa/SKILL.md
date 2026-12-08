@@ -152,7 +152,8 @@ printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
 never treat it as exact (both unset: a run outside the app, no arithmetic). Write each
 step's result into `report.md` as it ends, so a stopped run leaves what it saw. The time
 left can't cover the next step plus §6 (the report, its records, the marker) → don't
-start it: the rest are `NOT RUN (out of time)`, the result is `QA INCOMPLETE`, and §6
+start it: the rest are `<n>. couldn't perform — not run: out of time — evidence: none`
+(so a rerun runs them), the result is `QA INCOMPLETE`, and §6
 records it, never a pass on the steps that ran.
 
 ## 4. The instance
