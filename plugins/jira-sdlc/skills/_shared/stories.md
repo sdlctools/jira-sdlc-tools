@@ -50,10 +50,11 @@ feature: it holds the story's QA and Land, never new cuts.
 ## The two scripts — never recompute the graph
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-bash "$S/repos.sh" plan <STORY-KEY> --role <your role>   # every feature's state, then the story's
-bash "$S/repos.sh" cut  <KEY> --role <your role>          # bring a node to what plan says is due
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" plan <STORY-KEY> --role <your role>   # every feature's state, then the story's
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" cut <KEY> --role <your role>          # bring a node to what plan says is due
 ```
+
+On Windows, `win/repos.ps1`, in the skill's Windows form, with the same arguments.
 
 `plan` prints `story=`, `branch=` (the story's branch, `-` when none), then one
 `<KEY> <state> <reason>` line per feature in dependency order, then the story's

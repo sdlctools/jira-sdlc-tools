@@ -20,9 +20,11 @@ Discovery and the credential block run as usual, and so does step 1, except
 the bootstrap hook. `repos.sh provision` and the issue fetch run. The hook
 doesn't: a resolution needs no running instance, and starting one claims an
 instance number and copies a database for nothing. Step 3's status transition
-doesn't run either: the issue keeps its status. Then follow R1 to R8 below in place of steps 2 to 12. `$S` is the
-scripts directory, as in the skill. Everything below is POSIX. On Windows, use
-the `win/` twins, with the same arguments and output.
+doesn't run either: the issue keeps its status. Then follow R1 to R8 below in place of steps 2 to 12. Run each
+script by its literal path, as written below, never through a variable: the
+skill's allowed-tools pre-approve no other form. Everything below is POSIX. On
+Windows, use the `win/` twins, in the skill's Windows form, with the same
+arguments and output.
 
 **Stop and ask** (AskUserQuestion), and end with the not-resolved marker if
 the answer doesn't settle it, on anything outside this mode's scope:
@@ -59,10 +61,12 @@ files. For it, read R1 to R7 with these changes:
 
 ## R1. Read the pause
 
+`<BRANCH>` is the branch this run stands on (`git branch --show-current`,
+run on its own first):
+
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/repos.sh" gate --branch "$(git branch --show-current)"
-bash "$S/repos.sh" conflicts --branch "$(git branch --show-current)"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" gate --branch "<BRANCH>"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" conflicts --branch "<BRANCH>"
 ```
 
 - `phase=` anything but `conflict` → nothing to resolve. End with
@@ -83,8 +87,8 @@ bash "$S/repos.sh" conflicts --branch "$(git branch --show-current)"
 ## R2. Read both intents
 
 - **This side**: the issue's summary and description (step 1b), and this
-  branch's own changes to each conflicted file:
-  `git -C <repo> diff $(git -C <repo> merge-base HEAD origin/<base>) HEAD -- <files>`.
+  branch's own changes to each conflicted file: `git -C <repo> merge-base HEAD origin/<base>`,
+  then `git -C <repo> diff <merge-base> HEAD -- <files>`.
 - **The other side**: the issue whose landing moved the base. Its commits are
   `git -C <repo> log --format='%H %s' <merge-base>..origin/<base>`. A landing
   commit names its key (`<KEY>: land …`, or a merge of
@@ -101,7 +105,8 @@ and ask.
 
 ## R3. Merge the base
 
-- **Members** (each with a base `conflict` row): `bash "$S/repos.sh" sync`.
+- **Members** (each with a base `conflict` row):
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" sync`.
   It merges `origin/<base>` into each member on the issue branch and stops at
   the first conflict (`conflict=<repo>`, `files=`), leaving that merge in
   progress for you. Resolve it (R4), commit (R6), then run `sync` again until
@@ -163,10 +168,10 @@ The recipes, applied first and named in the report:
 ## R6. One merge commit per repo
 
 Stage only the resolved files and the new tests, then commit the merge with a
-message the resolution review recognises:
+message the resolution review recognises. Write it with the Write tool to
+`/tmp/<KEY>-merge-msg.txt` (a heredoc would stop for a prompt):
 
-```bash
-git -C <repo> commit -F - <<'EOF'
+```text
 <KEY> merge <base>: resolve <n> conflicted file(s)
 
 <one line per hunk: file, what was kept from each side>
@@ -174,11 +179,15 @@ git -C <repo> commit -F - <<'EOF'
 Conflict-Resolved: <file> <file> …
 Conflict-Recipe: <recipe>:<path> …        (only when a recipe was used)
 Resolved-By: jira-task-executor (resolve mode)
-EOF
+```
+
+```bash
+git -C <repo> commit -F /tmp/<KEY>-merge-msg.txt
 ```
 
 The `Conflict-Resolved:` trailer is what `repos.sh resolutions` reads as
-`by=agent`. Then push every repo: `bash "$S/repos.sh" push` (members first,
+`by=agent`. Then push every repo:
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" push` (members first,
 the root last). Never stage a member's folder in the root by hand. The
 gitlink recipe's pointer is the one exception, and only in the root's own
 merge.

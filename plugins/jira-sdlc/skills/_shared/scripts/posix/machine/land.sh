@@ -585,8 +585,16 @@ Jira: https://$jurl/browse/$key}"
   return 0
 }
 
-# land_say <result> <exit> — the lander's answer (contracts/repos-land.txt), then exit.
+# land_say <result> <exit> — the lander's answer (contracts/repos-land.txt), then exit. Every way out but a landing keeps
+# a hold this Land took at R5 only for a landing that really continues (its refresh pushed, or waits for its refresh
+# feature): one whose refresh wrote nothing is dropped, and the reason says so, or says it is still held and how to
+# clear it (JSW-115, as user.sh land's: a leftover hold refuses every other landing until JST_QA_HOLD_TTL).
 land_say() {
+  if [ "$1" != landed ] && land_hold_orphan; then
+    L_HOLD_NEW=""; L_HOLD=""
+    if mlock_hold_end "$OPT_KEY"; then L_REASON="$L_REASON; the landing hold it took for $OPT_KEY was dropped"
+    else L_REASON="$L_REASON; the landing hold it took for $OPT_KEY could not be dropped ($MLOCK_ERR): it is still held, until JST_QA_HOLD_TTL, or user.sh release-hold $OPT_KEY releases it"; fi
+  fi
   printf 'result=%s\nkey=%s\nbranch=%s\ncommit=%s\nmembers=%s\npr=%s\n' "$1" "$L_KEY" "$L_BRANCH" "$L_COMMIT" "${L_MEMBERS:--}" "$L_PR"
   [ -z "$L_RECORD" ] || printf 'record=%s\n' "$L_RECORD"
   printf 'reason=%s%s\n' "${L_PRE:-}" "$L_REASON"
@@ -601,6 +609,11 @@ land_unit() {
 
 # land_hold_undo — a hold this Land made at R5 (L_HOLD_NEW), dropped again: its refresh didn't happen.
 L_HOLD_NEW=""
+# land_hold_orphan — this Land's R5 hold, with nothing of its refresh written by any attempt: refresh_act resets RF_DID
+# each time, so L_HOLD_PUSHED keeps that an earlier attempt pushed (a member, its root push refused), whose new heads
+# still need the hold (QA again): a later attempt that writes nothing never drops it (JSW-115).
+L_HOLD_PUSHED=""
+land_hold_orphan() { [ -n "$L_HOLD_NEW" ] && [ -z "$L_HOLD_PUSHED" ] && [ -z "${RF_DID:-}" ] && [ -z "${RF_CREATED:-}" ] && [ -z "${RF_PENDING:-}" ]; }
 land_hold_undo() {
   [ -n "$L_HOLD_NEW" ] || return 0
   L_HOLD_NEW=""; L_HOLD=""
@@ -639,13 +652,14 @@ land_r5() {
       hold) mlock_hold "$OPT_KEY" || { L_REASON=$MLOCK_ERR; return 1; }; hold=1; [ -z "$MLOCK_HOLD_NEW" ] || L_HOLD_NEW=1 ;;
     esac
   fi
-  mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { land_hold_undo; L_REASON=$MLOCK_ERR; return 1; }
+  mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { ! land_hold_orphan || land_hold_undo; L_REASON=$MLOCK_ERR; return 1; }
   refresh_act "$OPT_KEY"; rc=$?
+  [ -z "$RF_DID" ] || L_HOLD_PUSHED=1
   mlock_release
   # a hold this Land made is kept under a refresh that pushed anything (QA again on the new heads; a re-post GitHub
   # refused after the push included: the story is no longer behind, so no later R5 would take it again) or one waiting
   # for its refresh feature (the story's own work, which the hold lets land); one that wrote nothing drops it again
-  case "$rc" in 0|75) ;; *) [ -n "$RF_DID" ] || [ -n "$RF_CREATED" ] || [ -n "$RF_PENDING" ] || land_hold_undo ;; esac
+  case "$rc" in 0|75) ;; *) ! land_hold_orphan || land_hold_undo ;; esac
   [ -z "$hold" ] || L_HOLD="the landing lock is held for $OPT_KEY until it lands (JST_STORY_QA_ON_REFRESH=hold): QA it again on the refreshed heads; "
   L_LAST=$rc
   if [ -n "$RF_CREATED" ]; then
@@ -716,8 +730,8 @@ v_land() {
       *)  mlock_release; land_say refused 1 ;;
     esac
   done
-  # three rounds and still not landed: every round's refresh (R5) push was refused, or the story kept moving
-  land_hold_undo
+  # three rounds and still not landed: every round's refresh (R5) push was refused, or the story kept moving (a hold
+  # whose refresh wrote nothing is dropped by land_say, and said)
   if [ "${L_LAST:-}" = 75 ]; then L_REASON="the R5 refresh's push was refused $LAND_ROUNDS times (${RF_REASON:-the branch moved}): read again"
   else L_REASON="${L_REASON:-it moved under every one of $LAND_ROUNDS reads}: read again"; fi
   land_say refused 1

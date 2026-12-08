@@ -1010,6 +1010,50 @@ is "  …QA passed again (the approval kept over the clean refresh): user.sh lan
 out=$(us "$MAIN" merge XX-5)
 is "  …the other issue merges now" "$(field "$out" state) $(pr_state acme/parent 31)" "merged MERGED"
 
+# JSW-115 2c (run 555): R5's push refused under user.sh land, then the next read fails on a member's checkout (a refusal,
+# mc_read's exit): the hold its refused refresh took is dropped, and the error says so. Before: left in place, silent.
+QWT=""; mkworld j6x app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; adv XX-40 assigner >/dev/null
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; okd "$(tip app feature/XX-41-the-first)"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+for r in parent app; do okd "$(tip "$r" "$SB")"; done
+push_change parent development notes.txt "another issue's work" >/dev/null
+AGIT=$(cat "$MAIN/app/.git")
+cat > "$R/parent.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+while read o n r; do
+  if [ "\$r" = refs/heads/$SB ] && [ -f "$W/block" ]; then rm "$W/block"; echo "gitdir: $W/nowhere" > "$MAIN/app/.git"; exit 1; fi
+done
+HOOK
+chmod +x "$R/parent.git/hooks/pre-receive"; touch "$W/block"
+out=$(us "$MAIN" land XX-40); rm -f "$R/parent.git/hooks/pre-receive"; printf '%s\n' "$AGIT" > "$MAIN/app/.git"
+is "14. JSW-115 2c: user.sh land, R5's push refused, then a member's checkout unreadable: refused, the hold it took dropped, said" \
+  "$(field "$out" exit) $(hold_of)-$(nlocks) $(field "$out" error | grep -c "git can't read app's checkout.*the landing hold it took for XX-40 was dropped")" \
+  "1 -0 1"
+# JSW-115 2d: the first attempt pushes the member and has its root push refused; the later ones write nothing (the member
+# current, the root refused again). The member's new head needs QA again, so the hold is kept, and said: no later
+# attempt drops what an earlier one's push still needs (refresh_act resets RF_DID each time).
+QWT=""; mkworld j6y app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; adv XX-40 assigner >/dev/null
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; okd "$(tip app feature/XX-41-the-first)"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+for r in parent app; do okd "$(tip "$r" "$SB")"; done
+pointer development app "$(push_change app development app-notes.txt "another issue's app work")"
+A20=$(tip app "$SB")
+printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done; exit 0\n' "$SB" > "$R/parent.git/hooks/pre-receive"; chmod +x "$R/parent.git/hooks/pre-receive"
+out=$(us "$MAIN" land XX-40); rm -f "$R/parent.git/hooks/pre-receive"
+is "14. JSW-115 2d: user.sh land, the member refreshed, the root's push refused every attempt: refused, the hold kept for the member's new head, said" \
+  "$(field "$out" exit) $([ "$(tip app "$SB")" != "$A20" ] && echo app-pushed) $(hold_of) $(field "$out" error | grep -c 'the landing hold it took for XX-40 is kept')" \
+  "1 app-pushed XX-40 1"
+
 # R5's push refused under user.sh land (round 2's finding): retried as the lander does; refused every time, the hold it
 # took is dropped and the error says so (no other issue's merge refused for the TTL by a refresh that never happened).
 QWT=""; mkworld j6r; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
@@ -1228,6 +1272,35 @@ rm -rf "$LAB/allow-win"; mkdir -p "$LAB/allow-win/w"
 printf -- '---\nname: w\nallowed-tools: Bash(pwsh -NoProfile -File "%s/win/*)\n---\nPOSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`).\n' "${UX%/posix}" > "$LAB/allow-win/w/SKILL.md"
 is "  …a skill offering Windows without the powershell rule or the form named: both said" \
   "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-win" | sed 's/^w: offers Windows but //; s/ .*//' | paste -sd' ' -)" "doesn't never"
+# JSW-115: Windows rules naming their scripts name the POSIX rules' scripts, one by one (a win/ twin where there is one),
+# for pwsh and for powershell alike; jira-task-qa's win/* pre-approved gh.ps1, which its POSIX rules don't.
+WX="${UX%/posix}/win"
+rm -rf "$LAB/allow-win2"; mkdir -p "$LAB/allow-win2/w"
+printf -- '---\nname: w\nallowed-tools: Bash(bash "%s/jira.sh" *), Bash(bash "%s/repos.sh" *), Bash(bash "%s/instance.sh" *), Bash(pwsh -NoProfile -File "%s/jira.ps1" *), Bash(pwsh -NoProfile -File "%s/gh.ps1" *), Bash(powershell -NoProfile -File "%s/jira.ps1" *)\n---\nWindows (`…/win/X.ps1`): `pwsh -NoProfile -File "%s/<X>.ps1" …`.\n' \
+  "$UX" "$UX" "$UX" "$WX" "$WX" "$WX" "$WX" > "$LAB/allow-win2/w/SKILL.md"
+is "  …Windows rules that aren't the POSIX ones' twins: gh.ps1 extra, repos.ps1 missing, per shell (instance.sh has no twin)" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-win2" | sed -n 's/^w: Windows rules aren.t the POSIX rules. twins //p' | paste -sd'|' -)" \
+  "(pwsh): extra gh; missing repos|(powershell): missing repos"
+is "14. jira-task-qa's Windows rules name its scripts, never win/* (JSW-115: it pre-approved gh.ps1)" \
+  "$(grep '^allowed-tools:' "$SK/jira-task-qa/SKILL.md" | grep -c 'scripts/win/\*')" 0
+# JSW-115: the legacy prefix spelling, Bash(X:*), is read as Claude Code reads it, X *: Bash(bash:*) passed the check.
+rm -rf "$LAB/allow-legacy"; mkdir -p "$LAB/allow-legacy/l"
+printf -- '---\nname: l\nallowed-tools: Bash(bash:*)\n---\n' > "$LAB/allow-legacy/l/SKILL.md"
+is "  …Bash(bash:*), the legacy prefix spelling of bash *, is caught pre-approving user.sh" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-legacy" | grep -c '^l: Bash(bash:\*) pre-approves a user.sh call')" 1
+# JSW-115: the _shared docs a skill names (`../_shared/<doc>.md`) are checked against that skill's rules, their blocks and
+# their inline `bash "…"` calls: their S=…; bash "$S/…" form prompted in every skill that followed one. A reference doc
+# (a `<!-- skill-allow-check: reference … -->` line) and a block marked `<!-- skill-allow-check: not run … -->` on the
+# last non-blank line above its fence (canonical markdown puts a blank line between) are skipped.
+rm -rf "$LAB/allow-shared"; mkdir -p "$LAB/allow-shared/d" "$LAB/allow-shared/_shared"
+printf -- '---\nname: d\nallowed-tools: Bash(bash "%s/repos.sh" *)\n---\nFollow `../_shared/doc.md`, then `../_shared/ref.md`.\n' "$UX" > "$LAB/allow-shared/d/SKILL.md"
+{ printf '# doc\n\n```bash\nS="%s"\nbash "$S/repos.sh" plan XX-1\n```\n\n' "$UX"
+  printf 'Then `bash "$S/repos.sh" sync`, or `bash "%s/repos.sh" push`.\n\n' "$UX"
+  printf '<!-- skill-allow-check: not run (an example) -->\n\n```bash\nbash "$S/repos.sh" cut XX-1\n```\n'; } > "$LAB/allow-shared/_shared/doc.md"
+printf '<!-- skill-allow-check: reference (examples) -->\n\n```bash\nbash "$S/repos.sh" next XX-1\n```\n' > "$LAB/allow-shared/_shared/ref.md"
+is "  …a _shared doc a skill names is checked by its rules: S=… unmatched, \$S/ refused in a block and inline; reference and not-run skipped" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-shared" | sed 's#^d: _shared/doc\.md: ##; s/: .*//' | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)" \
+  "1 no rule matches;2 refused (a variable)"
 # Any wording (round 2: "ends by offering to move approved issues to Done" got past a question-mark grep): a clause that
 # offers, asks, proposes, moves or transitions to Done, unless it says it never does or that it is the user's. Read in
 # the lifecycle skills and the review report whole, and in every skill's description (the lead's away boxes and
@@ -1606,6 +1679,12 @@ for layout in single workspace; do
     "$(printf '%s\n' "$out" | sed -n 's/^record=//p') $(nx XX-8)" "v1 approved · reviewer · run session:4f1c2a9e-0b7d-4c3e-9a51-6d2f8e0b1c47 approved merge user"
   [ "$layout" = single ] && contract_is record-review headless "$(record_of "$H")"
   is "  …the ledger keeps all three posts" "$(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/posted/XX-8 | grep -c '^posted=')" 3
+  # JSW-115 2a: a failed read of the old ledger (its fetch, its ls-remote) refuses the write: never a shorter ledger.
+  for g in "* fetch -q origin +refs/jsw/posted/*" "* ls-remote origin refs/jsw/posted/*"; do
+    out=$(FAKE_GIT_FAIL="$g" rec 412 approved)
+    is "  …the old ledger's read failing (${g#\* }): the write refused, said, the ledger as it was" \
+      "$(printf '%s\n' "$out" | grep -c 'refs/jsw/posted/XX-8 could not be read (unknown)') $(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/posted/XX-8 | grep -c '^posted=')" "1 3"
+  done
 done
 
 # Every case of the record contract, read by the machine as it says (reads=): posted on the head, then next's review.
@@ -2926,6 +3005,36 @@ out=$(FAKE_GIT_FAIL="*push*refs/heads/$SB*" lab XX-40)
 is "  …the story's own landing refused (its push fails): the hold kept, not deleted" "$(field "$out" result | grep -c landed) $(hold_of)" "0 XX-40"
 out=$(lab XX-40)
 is "  …the story lands: the hold released" "$(field "$out" result) $(nlocks)" "landed 0"
+
+# JSW-115 2b: the lander's R5 push refused because the story branch moved (a push of the story's own meanwhile):
+# the read after it is no refresh any more, so the Land stops there, and the hold its refused refresh took goes with it,
+# said (as user.sh land's, section 14). Before: the hold stayed, refusing every other landing until JST_QA_HOLD_TTL.
+QWT=""; mkworld h1m app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:3"; done
+push_change parent development notes.txt "another issue's root work" >/dev/null
+cat > "$R/parent.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+while read o n r; do
+  if [ "\$r" = refs/heads/$SB ] && [ -f "$W/block" ]; then
+    rm "$W/block"
+    env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES sh -c '
+      c=\$(git commit-tree "\$1^{tree}" -p "\$1" -m "the story moved") && git update-ref "refs/heads/$SB" "\$c" "\$1"' - "\$o"
+    exit 1
+  fi
+done
+HOOK
+chmod +x "$R/parent.git/hooks/pre-receive"; touch "$W/block"
+out=$(lab XX-40 2>&1); rm -f "$R/parent.git/hooks/pre-receive"
+is "13. JSW-115 2b: the lander's R5 push refused, the story branch moved: not landed, no hold left, the reason says it was dropped" \
+  "$(field "$out" result | grep -c landed) $(git --git-dir "$R/parent.git" log -1 --format=%s "refs/heads/$SB") $(hold_of)-$(nlocks) $(field "$out" reason | grep -c 'the landing hold it took for XX-40 was dropped')" \
+  "0 the story moved -0 1"
 
 # 2. The hold ends with its story: a root-only story's PR merged (no lander runs) releases it on the next read that
 # writes; a stopped or abandoned story's is released by the user (repos.sh release-hold, with a reason, recorded).

@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
 """Does each skill's allowed-tools pre-approve every command its SKILL.md runs, and no user.sh call? (JSW-91, D16)
 
+Also every command of the _shared docs the skill names (`../_shared/<doc>.md`), against that skill's rules (JSW-115):
+their ```bash blocks and their inline `bash "…"` calls. A doc that is reference, not followed, says so on a line of its
+own, `<!-- skill-allow-check: reference (why) -->`, and a block that is an example, never run, on the last non-blank
+line above its fence, `<!-- skill-allow-check: not run (why) -->`: both are skipped.
+
+A skill offering Windows pre-approves the form it names, for pwsh and powershell; Windows rules that name their scripts
+name the POSIX rules' scripts' win/ twins, one by one (JSW-115). A `win/*` rule (every script) is still accepted.
+
 Models Claude Code's Bash permission matcher as probed live on 2.1.339 (JSW-91 round 2):
 - a compound command is approved only when every part (split at ; && || | and newlines) matches a rule;
 - a rule Bash(<p>) matches the part's literal text as a glob (* any text, quotes included); `X *` also matches bare `X`;
+  the legacy prefix spelling `X:*` is read as `X *`, as Claude Code reads it (JSW-115: `Bash(bash:*)` passed);
 - whatever the rules say, these are never pre-approved: a variable reference ($S, ${JSW}, a loop's $s; $? and
   ${CLAUDE_PLUGIN_ROOT}, which the skill loader substitutes, aside), "$( … )" inside double quotes, a subshell,
   a heredoc or an output redirection (2>&1 aside), and loop keywords (for, while, do, done, break, :).
@@ -51,8 +60,14 @@ def user_calls(verbs):
     return out
 
 
-WIN_FORM = f'pwsh -NoProfile -File "{ROOT[:-len("posix")]}win/<X>.ps1"'
-WIN_RULES = [f'Bash({sh} -NoProfile -File "{ROOT[:-len("posix")]}win/*)' for sh in ("pwsh", "powershell")]
+WIN_ROOT = ROOT[:-len("posix")] + "win"
+WIN_DIR = os.path.join(os.path.dirname(USER_SH), "..", "win")
+WIN_FORM = f'pwsh -NoProfile -File "{WIN_ROOT}/<X>.ps1"'
+POSIX_SCRIPT = re.compile(r'^Bash\((?:[A-Z_]+=\S+ |[A-Z_]+="[^"]*" |[A-Z_]+=\'[^\']*\' )*bash "' + re.escape(ROOT) + r'/([A-Za-z0-9_-]+)\.sh"')
+SHARED_DOC = re.compile(r"\.\./_shared/([A-Za-z0-9_./-]+\.md)")
+REFERENCE = re.compile(r"^<!-- skill-allow-check: reference\b", re.M)
+NOT_RUN = "<!-- skill-allow-check: not run"
+INLINE_CALL = re.compile(r"`(bash \"[^`\n]*)`")
 REFUSED = [
     (re.compile(r"\$(?!\?|\{CLAUDE_PLUGIN_ROOT\})(\{?[A-Za-z_][A-Za-z0-9_]*)"), "a variable"),
     (re.compile(r"^\(|[;&|]\s*\("), "a subshell"),
@@ -67,25 +82,29 @@ def rules_of(text):
 
 
 def glob_rx(pat):
+    if pat.endswith(":*"):  # the legacy prefix spelling: Claude Code reads `X:*` as `X *`
+        pat = pat[:-2] + " *"
     rx = ".*".join(re.escape(x) for x in pat.split("*"))
     if pat.endswith(" *"):  # `X *` matches bare X too
         rx = "(?:" + rx + "|" + re.escape(pat[:-2]) + ")"
     return re.compile(rx, re.S)
 
 
-def blocks(text):
-    """The ```bash blocks' lines, indented fences included."""
-    out, cur, lang = [], None, None
+def blocks(text, marks=False):
+    """The ```bash blocks' lines, indented fences included; with marks, not those marked not run on the last non-blank
+    line above (the canonical markdown puts a blank line between the comment and the fence)."""
+    out, cur, lang, prev, skip = [], None, None, "", False
     for line in text.splitlines():
         m = re.match(r"^\s*```(\S*)\s*$", line)
         if m and cur is None:
-            cur, lang = [], m.group(1)
+            cur, lang, skip = [], m.group(1), marks and prev.strip().startswith(NOT_RUN)
         elif m and cur is not None and not m.group(1):
-            if lang in ("bash", "sh"):
+            if lang in ("bash", "sh") and not skip:
                 out.append(cur)
             cur = None
         elif cur is not None:
             cur.append(line)
+        prev = line if line.strip() else prev
     return out
 
 
@@ -187,29 +206,55 @@ def main(skills_dir):
             if c:
                 print(f"{skill}: {r} pre-approves a user.sh call: {c}")
         # A skill that offers Windows (a win/<X>.ps1 in its text) pre-approves its one form, for pwsh and for powershell
-        # 5.1, and names that form, so the model writes the command the rules match (round 3)
+        # 5.1, and names that form, so the model writes the command the rules match (round 3); rules naming their
+        # scripts name the POSIX rules' scripts' twins, no more and no fewer (JSW-115)
         if re.search(r"win/[A-Za-z_<>*]+\.ps1", text):
-            for r in WIN_RULES:
-                if r not in rules_of(text):
-                    print(f"{skill}: offers Windows but doesn't pre-approve {r}")
+            rules = rules_of(text)
+            posix = {m.group(1) for m in map(POSIX_SCRIPT.match, rules) if m}
+            for sh in ("pwsh", "powershell"):
+                head = f'Bash({sh} -NoProfile -File "{WIN_ROOT}/'
+                wins = [r[len(head):] for r in rules if r.startswith(head)]
+                if not wins:
+                    print(f"{skill}: offers Windows but doesn't pre-approve {head}<X>.ps1\" *)")
+                    continue
+                if "*)" in wins:
+                    continue
+                named = {m.group(1) for m in (re.fullmatch(r'([A-Za-z0-9_-]+)\.ps1" \*\)', w) for w in wins) if m}
+                twins = {x for x in posix if os.path.exists(os.path.join(WIN_DIR, x + ".ps1"))}
+                diff = [f"{k} {', '.join(sorted(s))}" for k, s in (("extra", named - posix), ("missing", twins - named)) if s]
+                if diff:
+                    print(f"{skill}: Windows rules aren't the POSIX rules' twins ({sh}): {'; '.join(diff)}")
             if WIN_FORM not in text:
                 print(f"{skill}: offers Windows but never names its pre-approved form: {WIN_FORM} …")
         seen = set()
-        for blk in blocks(text):
-            for p, why in split_parts(blk):
-                if p in seen:
-                    continue
-                seen.add(p)
-                if re.search(r"(^|[\s/\"])user\.sh[\s\"]", p + " "):
-                    hit = [r for r, rx in pats if rx.fullmatch(p)]
-                    if hit:
-                        print(f"{skill}: {hit[0]} pre-approves its user.sh call: {p}")
-                    continue
-                why = why or next((w for rx, w in REFUSED if rx.search(p)), None) or ("a redirection" if redirects(p) else None)
-                if why:
-                    print(f"{skill}: refused ({why}): {p}"); continue
-                if not any(rx.fullmatch(p) for _, rx in pats):
-                    print(f"{skill}: no rule matches: {p}")
+        judge = lambda where, blks: check(skill, where, blks, pats, seen)
+        judge("", blocks(text))
+        # The _shared docs it names: their blocks and inline `bash "…"` calls, against its rules (JSW-115)
+        for doc in dict.fromkeys(SHARED_DOC.findall(text)):
+            path = os.path.join(skills_dir, "_shared", doc)
+            if not os.path.isfile(path):
+                print(f"{skill}: names ../_shared/{doc}, which isn't there"); continue
+            dt = open(path, encoding="utf-8").read()
+            if not REFERENCE.search(dt):
+                judge(f"_shared/{doc}: ", blocks(dt, marks=True) + [[c] for c in INLINE_CALL.findall(dt)])
+
+
+def check(skill, where, blks, pats, seen):
+    for blk in blks:
+        for p, why in split_parts(blk):
+            if p in seen:
+                continue
+            seen.add(p)
+            if re.search(r"(^|[\s/\"])user\.sh[\s\"]", p + " "):
+                hit = [r for r, rx in pats if rx.fullmatch(p)]
+                if hit:
+                    print(f"{skill}: {where}{hit[0]} pre-approves its user.sh call: {p}")
+                continue
+            why = why or next((w for rx, w in REFUSED if rx.search(p)), None) or ("a redirection" if redirects(p) else None)
+            if why:
+                print(f"{skill}: {where}refused ({why}): {p}"); continue
+            if not any(rx.fullmatch(p) for _, rx in pats):
+                print(f"{skill}: {where}no rule matches: {p}")
 
 
 if __name__ == "__main__":

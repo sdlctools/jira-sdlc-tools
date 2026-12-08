@@ -1,5 +1,7 @@
 # jira-api-reference.md (Jira Cloud REST v3 — the `jira.sh` client + the raw API)
 
+<!-- skill-allow-check: reference (its blocks show jira.sh's surface and the raw REST under it; a skill runs the literal calls its own SKILL.md writes) -->
+
 The single operational reference for Claude Code driving Jira. The three
 skills (`jira-task-assigner`, `jira-task-executor`, `jira-task-reviewer`)
 and `_shared/scripts` drive Jira through **`jira.sh`** (POSIX) / **`jira.ps1`**
@@ -843,7 +845,8 @@ jsw [--url URL] <command>
   wait RUN… [--until ask|end|change] [--timeout D] [--after N]
                                              the long-poll, GET events/?wait=
   wait --mine [--until ask|end|change] [--timeout D] [--after N]
-                                             every run of this session's own: GET agent/runs/?live=1&after=N
+                                             every run of this session's own (a lead's: the seat's, JSW-115):
+                                             GET agent/runs/?live=1&after=N
                                              (JSW-111), read again each round, then the same long-poll
   ask answer ASK (--option LABEL… | --recommended) [--relayed]
                                              POST projects/<slug>/runs/<run>/asks/ASK/answer/ {answers, relayed?}
@@ -951,6 +954,10 @@ jsw [--url URL] <command>
   the runs named (the two are exclusive, exit `2`): the app links a run to the agent
   session whose token queued it, and a revision, a resume (the user's, or one waiting
   for the reset) and its executor's QA run keep that link, so nobody keeps the list.
+  A lead's own are the **seat's** (JSW-115): every live run any lead session started,
+  so a new lead watches what an earlier one left running, and the app's resumes of
+  it, with nothing written at the handover; its `pending` is the seat's too. Any
+  other session's are its own only.
   The set (`GET agent/runs/?live=1&after=N`: the live ones and those with an event
   after the cursor, so an end between two waits is read from its event, and the answer's
   `after` moves past it: a run that ended is answered once, `--until end|ask` included)
