@@ -971,45 +971,50 @@ push_change parent feature/XX-6-pushed-since p.txt p2 >/dev/null
 out=$(us "$MAIN" merge XX-6)
 is "  …a push since the approval: refused, nothing merged" "$(field "$out" exit) $(pr_state acme/parent 33)" "1 OPEN"
 
-# --- JSW-92: the app's landing (JSW_LANDING=<id>): repos.sh merge merges only a landing the app confirms is live for this
-# issue and was started by the user or by policy (jsw.sh landing check, the fake app at app.invalid). D16 holds. ------------
-# la <landing id> <secret> <repos.sh args…> — repos.sh as the app's landing job runs it: no user.sh, no conversation
-# (LA_CONV=<id>: called from that Claude Code conversation, as an agent's session would be)
-la() { local id="$1" sec="$2"; shift 2
-       (cd "$MAIN" && env -u JSW_USER_SH -u CLAUDE_CODE_SESSION_ID ${LA_CONV:+CLAUDE_CODE_SESSION_ID=$LA_CONV} \
-          JSW_URL=http://app.invalid JSW_LANDING="$id" JSW_LANDING_SECRET="$sec" bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
+# --- JSW-92: the app's confirmed entry (JSW_ENTRY=<id>, contracts/user-entry.txt): a user command runs only on an entry
+# the app confirms is this command's, for this key, unused, and its own job's (jsw.sh entry check, the fake app at
+# app.invalid). The landing's merge is one case of it. D16 holds. ------------------------------------------------------
+# ue <dir> <entry id> <secret> <repos.sh args…> — repos.sh as the app's job runs it: no user.sh, no conversation
+# (UE_CONV=<id>: called from that Claude Code conversation, as an agent's session would be)
+ue() { local d="$1" id="$2" sec="$3"; shift 3
+       (cd "$d" && env -u JSW_USER_SH -u JSW_RUN -u CLAUDE_CODE_SESSION_ID ${UE_CONV:+CLAUDE_CODE_SESSION_ID=$UE_CONV} \
+          JSW_URL=http://app.invalid JSW_ENTRY="$id" JSW_ENTRY_SECRET="$sec" bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
+la() { ue "$MAIN" "$@"; }
 mkworld j4l; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
 push_change parent "$B5" fix.txt fix >/dev/null; ctl pr acme/parent 31 "$B5" development; okd "$(tip parent "$B5")"
 ctl jstatus XX-5 "In Review"
-ctl landing 7 XX-5 running user s7; ctl landing 8 XX-5 done user s8; ctl landing 9 XX-6 running policy s9
+ctl entry 7 XX-5 merge user s7; ctl entry 9 XX-6 merge policy s9
 out=$(la 99 s7 merge XX-5 --role reviewer)
-is "14. JSW-92: the app's landing, an id the app doesn't know: refused, nothing read or merged" \
+is "14. JSW-92: the app's landing, an entry the app doesn't know: refused, nothing read or merged" \
   "$(field "$out" exit) $(field "$out" error | grep -c 'unknown to the app') $(merges)" "1 1 "
-contract_is repos-merge landing-unknown "$(printf '%s\n' "$out" | grep -v '^repos:')"
-out=$(la 8 s8 merge XX-5 --role reviewer)
-is "  …a finished landing: refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c 'is done, not running') $(merges)" "1 1 "
-contract_is repos-merge landing-finished "$(printf '%s\n' "$out" | grep -v '^repos:')"
+contract_is user-entry merge-unknown "$(printf '%s\n' "$out" | grep -v '^repos:')"
 out=$(la 9 s9 merge XX-5 --role reviewer)
-is "  …another issue's landing: refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c "XX-6's, not XX-5's") $(merges)" "1 1 "
-contract_is repos-merge landing-other-issue "$(printf '%s\n' "$out" | grep -v '^repos:')"
+is "  …another issue's entry: refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c "XX-6's, not XX-5's") $(merges)" "1 1 "
+contract_is user-entry merge-other-key "$(printf '%s\n' "$out" | grep -v '^repos:')"
 out=$(la 7 guessed merge XX-5 --role reviewer)
-is "  …the live landing's id without its secret (a typed id): refused, nothing merged" "$(field "$out" exit) $(merges)" "1 "
-out=$(LA_CONV=c-1 la 7 s7 merge XX-5 --role reviewer)
+is "  …the live entry's id without its secret (a typed id): refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c "secret doesn't match") $(merges)" "1 1 "
+contract_is user-entry merge-wrong-secret "$(printf '%s\n' "$out" | grep -v '^repos:')"
+out=$(UE_CONV=c-1 la 7 s7 merge XX-5 --role reviewer)
 is "  …from a conversation (an agent's session): refused by the app, nothing merged" "$(field "$out" exit) $(merges)" "1 "
-out=$(JSW_RUN=9 la 7 s7 merge XX-5 --role reviewer)
-is "  …inside an app run, with the live landing's id: refused before the app is asked, nothing merged" \
+contract_is user-entry merge-conversation "$(printf '%s\n' "$out" | grep -v '^repos:')"
+out=$( (cd "$MAIN" && env -u JSW_USER_SH -u CLAUDE_CODE_SESSION_ID JSW_RUN=9 JSW_URL=http://app.invalid JSW_ENTRY=7 JSW_ENTRY_SECRET=s7 \
+         bash "$P/repos.sh" merge XX-5 --role reviewer; echo "exit=$?") 2>&1)
+is "  …inside an app run, with the live entry's id: refused before the app is asked, nothing merged" \
   "$(field "$out" exit) $(field "$out" error | grep -c 'inside an app run') $(merges)" "1 1 "
-contract_is repos-merge landing-in-app-run "$out"
+contract_is user-entry merge-in-app-run "$out"
 out=$(la x s7 merge XX-5 --role reviewer)
-is "  …JSW_LANDING not an id: refused" "$(field "$out" exit) $(merges)" "1 "
+is "  …JSW_ENTRY not an id: refused" "$(field "$out" exit) $(merges)" "1 "
 out=$(la 7 s7 merge XX-5 --role reviewer)
-is "14. JSW-92: the app's confirmed landing: merged, pinned to its head, the landing named, advance run at once (ready for Done)" \
-  "$(field "$out" landing) $(field "$out" state) $(field "$out" exit) $(merges) $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done')" \
+is "14. JSW-92: the app's confirmed entry: merged, pinned to its head, the entry named, advance run at once (ready for Done)" \
+  "$(field "$out" entry) $(field "$out" state) $(field "$out" exit) $(merges) $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done')" \
   "7 user merged 0 acme/parent#31 1"
 contract_is repos-merge merge-landing "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/parent 31)/89abcdef0123/")"
+out=$(la 7 s7 merge XX-5 --role reviewer)
+is "  …the same entry again (used): refused, nothing read" "$(field "$out" exit) $(field "$out" error | grep -c 'was used')" "1 1"
+contract_is user-entry merge-used "$(printf '%s\n' "$out" | grep -v '^repos:')"
 # item 250: a story's QA hold refuses another issue's landing as it refuses user.sh merge: nothing merged, the story named
 ctl issue XX-6 Task "Held"; push_change parent feature/XX-6-held h.txt h >/dev/null
-ctl pr acme/parent 33 feature/XX-6-held development; okd "$(tip parent feature/XX-6-held)"; ctl landing 9 XX-6 running policy s9
+ctl pr acme/parent 33 feature/XX-6-held development; okd "$(tip parent feature/XX-6-held)"; ctl entry 9 XX-6 merge policy s9
 git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$(git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" rev-parse 'development^{tree}')" -m "$(printf 'jsw lock landing\nholder=test\nsince=%s\nhold=XX-40\n' "$(date +%s)")")"
 out=$(la 9 s9 merge XX-6 --role reviewer)
 is "14. item 250: the app's landing of another issue under a story's QA hold: refused, nothing merged, the story named" \
@@ -1018,7 +1023,7 @@ contract_is repos-merge merge-held "$(printf '%s\n' "$out" | grep -v '^repos:' |
 git --git-dir "$R/parent.git" update-ref -d refs/jsw/lock/landing
 # the CI gate as a field: ci=pending names the PR and its head, so the app's CI wait never parses the reason
 setenv JST_CI_REQUIRED ci.yml; ctl run acme/parent "$(tip parent feature/XX-6-held)" ci.yml in_progress
-out=$(la 9 s9 merge XX-6 --role reviewer)
+ctl entry 10 XX-6 merge policy s10; out=$(la 10 s10 merge XX-6 --role reviewer)   # an entry per call: the CI wait makes a new one
 is "14. JSW-92: CI still running on the head: refused with ci=pending <slug>#<n> <head>, nothing merged" \
   "$(field "$out" exit) $(field "$out" ci) $(pr_state acme/parent 33)" "1 pending acme/parent#33 $(tip parent feature/XX-6-held | cut -c1-12) OPEN"
 contract_is repos-merge merge-ci-pending "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(tip parent feature/XX-6-held | cut -c1-12)/456789abcdef/g")"
@@ -1277,6 +1282,63 @@ ctl set acme/parent errors boom; out=$(us "$MAIN" merge XX-61); ctl set acme/par
 contract_is user-commands unknown "$(printf '%s\n' "$out" | sed 's#^error=.*#error=GitHub: acme/app answered with errors (partial data): nothing done, run it again#')"
 out=$(us "$MAIN" frobnicate XX-60)
 is "14. user.sh: an unknown verb is a usage error (exit 2)" "$(field "$out" exit)" 2
+
+# --- JSW-92: every user command through the app's confirmed entry (contracts/user-entry.txt): one check, the same
+# refusals for each (unknown, used, another key's, another command's, a wrong secret, from a conversation, inside an app
+# run), nothing changed on the story; then each confirmed one runs, its output after entry=. ---------------------------
+qa_world j12; qsetenv JST_QA required
+F1=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+F2=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the menu overlaps" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+(cd "$QWT" && JSW_RUN=701 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
+before=$(rpo "$MAIN" story XX-60 --role reviewer); n=20
+# <command>|<key>|<repos.sh args>
+for c in "dismiss|XX-60|dismiss XX-60 --finding $F2 --reason r" "override|XX-60|record qa override XX-60 --reason r" \
+         "confirm-fixes|XX-60|fixes XX-60" "release-hold|XX-60|release-hold XX-60 --reason r" "relink|XX-62|relink XX-62 --add XX-61" \
+         "merge|XX-61|merge XX-61" "land|XX-60|merge XX-60 --land"; do
+  cmd=${c%%|*}; k=${c#*|}; k=${k%%|*}; args=${c##*|}
+  n=$((n + 1)); ctl entry "$n" "$k" "$cmd" user "s$n"
+  o1=$(ue "$MAIN" 99 "s$n" $args --role reviewer)
+  o2=$(ue "$MAIN" "$n" guessed $args --role reviewer)
+  o3=$(UE_CONV=c-1 ue "$MAIN" "$n" "s$n" $args --role reviewer)
+  o4=$( (cd "$MAIN" && env -u JSW_USER_SH JSW_RUN=9 JSW_URL=http://app.invalid JSW_ENTRY="$n" JSW_ENTRY_SECRET="s$n" bash "$P/repos.sh" $args --role reviewer; echo "exit=$?") 2>&1)
+  ctl entry $((n + 100)) XX-99 "$cmd" user "t$n"; o5=$(ue "$MAIN" $((n + 100)) "t$n" $args --role reviewer)
+  other=dismiss; [ "$cmd" != dismiss ] || other=override
+  ctl entry $((n + 200)) "$k" "$other" user "u$n"; o6=$(ue "$MAIN" $((n + 200)) "u$n" $args --role reviewer)
+  ctl entry $((n + 400)) "$k" "$cmd" user "w$n"; ctl entry-used $((n + 400)); o7=$(ue "$MAIN" $((n + 400)) "w$n" $args --role reviewer)
+  is "14. JSW-92 entry, $cmd: unknown, wrong secret, a conversation, an app run, another key's, another command's, used: each refused" \
+    "$(for o in "$o1" "$o2" "$o3" "$o4" "$o5" "$o6" "$o7"; do printf '%s:%s ' "$(field "$o" exit)" "$(printf '%s\n' "$o" | grep -c '^entry=')"; done)" \
+    "1:0 1:0 1:0 1:0 1:0 1:0 1:0 "
+  is "  …the reasons: unknown, secret, a conversation, an app run, another key, another command, used" \
+    "$(printf '%s\n' "$o1" | grep -c 'unknown to the app') $(printf '%s\n' "$o2" | grep -c "secret doesn't match") $(printf '%s\n' "$o3" | grep -c "conversation's call") $(printf '%s\n' "$o4" | grep -c 'inside an app run') $(printf '%s\n' "$o5" | grep -c "XX-99's, not $k's") $(printf '%s\n' "$o6" | grep -c "is $other, not $cmd") $(printf '%s\n' "$o7" | grep -c 'was used')" \
+    "1 1 1 1 1 1 1"
+done
+is "  …and nothing changed on the story" "$(rpo "$MAIN" story XX-60 --role reviewer)" "$before"
+contract_is user-entry dismiss-used "$(printf '%s\n' "$(ctl entry 90 XX-60 dismiss user s90; ctl entry-used 90; ue "$MAIN" 90 s90 dismiss XX-60 --finding "$F2" --reason r --role reviewer)" | grep -v '^repos:')"
+# each confirmed: it runs, entry= first
+ctl entry 41 XX-60 dismiss user s41; out=$(ue "$MAIN" 41 s41 dismiss XX-60 --finding "$F2" --reason "not this story's" --role reviewer)
+is "14. JSW-92 entry, dismiss confirmed: the finding dismissed, the entry named first" \
+  "$(printf '%s\n' "$out" | head -1) $(field "$out" dismissed) $(field "$out" exit)" "entry=41 user $F2 0"
+contract_is user-entry dismiss "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/XX-60/XX-40/; s/=$F2$/=10231/; s/^comment=.*/comment=10250/")"
+ctl entry 43 XX-60 override user s43; out=$(ue "$MAIN" 43 s43 record qa override XX-60 --reason "a staging account is missing" --role reviewer)
+is "14. JSW-92 entry, override confirmed: jsw/qa success on the story's head, the reason on the story" \
+  "$(printf '%s\n' "$out" | head -1) $(field "$out" recorded | cut -d' ' -f1,3) $(field "$out" exit)" "entry=43 user parent success 0"
+contract_is user-entry override "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/XX-60/XX-40/; s/$(tip parent "$QSB" | cut -c1-12)/89abcdef0123/; s/^comment=.*/comment=10251/")"
+ctl entry 44 XX-60 release-hold user s44; out=$(ue "$MAIN" 44 s44 release-hold XX-60 --reason stopped --role reviewer)
+is "14. JSW-92 entry, release-hold confirmed: nothing held, said" "$(printf '%s\n' "$out" | head -1) $(field "$out" hold) $(field "$out" exit)" "entry=44 user none 0"
+contract_is user-entry release-hold "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/XX-60/XX-40/")"
+ctl entry 45 XX-62 relink user s45; out=$(ue "$MAIN" 45 s45 relink XX-62 --add XX-61 --role reviewer)
+is "14. JSW-92 entry, relink confirmed: the link added" "$(printf '%s\n' "$out" | head -1) $(field "$out" link) $(field "$out" exit)" "entry=45 user added XX-61 0"
+contract_is user-entry relink "$(printf '%s\n' "$out" | grep -v '^repos:' | sed 's/XX-62/XX-44/; s/XX-61/XX-50/')"
+ctl entry 46 XX-60 land user s46; out=$(ue "$MAIN" 46 s46 merge XX-60 --land --role reviewer)
+is "14. JSW-92 entry, land confirmed: it runs past the entry (story=, its QA gate read: the override)" \
+  "$(printf '%s\n' "$out" | head -2 | tr '\n' ' ')$(field "$out" qa)" "entry=46 user story=XX-60 override"
+qa_world j13; qsetenv JST_QA required
+F1=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+(cd "$QWT" && JSW_RUN=701 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
+ctl entry 42 XX-60 confirm-fixes user s42; out=$(ue "$MAIN" 42 s42 fixes XX-60 --role reviewer)
+is "14. JSW-92 entry, confirm-fixes confirmed: the round's fixes feature, the open finding in it" \
+  "$(printf '%s\n' "$out" | head -1) $(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings) $(field "$out" exit)" "entry=42 user created $F1 0"
+contract_is user-entry confirm-fixes "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/XX-60/XX-40/; s/$(field "$out" fixes | cut -d' ' -f1)/XX-46/; s/^findings=.*/findings=10240/; s/^comment=.*/comment=10252/")"
 
 # --- D16: no skill pre-approves user.sh; no "move to Done?" question anywhere -------------------------------------------
 SK="$ROOT/plugins/jira-sdlc/skills"

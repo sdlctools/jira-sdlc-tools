@@ -254,7 +254,8 @@
 #             set merged in the machine's order (members, the lander, the root's last), each pinned to a head a
 #             jsw/review success covers, on a complete read, under the landing lock; --land, a story's Land: R5 first
 #             (JST_STORY_QA_ON_REFRESH's hold in every layout), its QA gate, then as merge. Refused unless user.sh runs
-#             it (JSW_USER_SH): no skill pre-approves user.sh. contracts/user-commands.txt is the format.
+#             it (JSW_USER_SH: no skill pre-approves user.sh) or the app's confirmed entry does (JSW_ENTRY, below).
+#             contracts/user-commands.txt is the format.
 #   relink    relink <B> --drop <A> | --add <A>: the user's (user.sh relink): B's dependency on A (Jira's "Blocks").
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or
@@ -294,7 +295,8 @@
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story, read_story: the story page and its steps, JSW-92).
 # contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (machine/facts.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
 # contract: repos-land (contracts/repos-land.txt): land, land --check: run by repos.sh merge, never parsed by the app (JSW-92).
-# contract: repos-merge (contracts/repos-merge.txt): merge through the app's landing (JSW_LANDING): read by jira-sdlc-web core/landing.py (parse_merge, land).
+# contract: repos-merge (contracts/repos-merge.txt): merge through the app's landing (its entry): read by jira-sdlc-web core/landing.py (parse_merge, land).
+# contract: user-entry (contracts/user-entry.txt): every user command through the app's confirmed entry (JSW_ENTRY, the guard's user_entry): read by jira-sdlc-web core/entries.py (parse_command), core/landing.py (parse_merge).
 # contract: record-land (contracts/record-land.txt): land posts it on its commit; read by jira-sdlc-web core/machine.py (parse_record).
 # contract: record-qa (contracts/record-qa.txt): record qa posts it (machine/qa.sh); read back by the machine (machine/facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
 # contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines on the story (machine/qa.sh); read by the machine (machine/facts.jq findings_of) and by jira-sdlc-web core/machine.py (parse_finding, through parse_story's finding=).
@@ -436,19 +438,46 @@ OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || tru
 [ -z "$OPT_AGAINST" ] || [ "$VERB" = conflicts ] || die_usage "--against is for conflicts only"
 [ -z "$OPT_REPO" ] || [ "$VERB" = since ] || die_usage "--repo is for since only"
 [ -z "$OPT_COMMIT" ] || [ "$VERB" = since ] || [ "$VERB" = land ] || die_usage "--commit is for since and land --check only"
-# The user's decisions (JSW-91): run only through user.sh, which sets JSW_USER_SH (the skills pre-approve repos.sh, never
-# user.sh), and never inside an app run (JSW_RUN: the app's story page and landing queue are its route). merge and relink
-# say their own usage line (machine/merge.sh).
+# The user's decisions (JSW-91, JSW-92; D16): two entries, one rule. user.sh (JSW_USER_SH: the skills pre-approve
+# repos.sh, never user.sh, so each call is a permission the user grants), or the app's confirmed entry (JSW_ENTRY=<id>,
+# JSW_ENTRY_SECRET, JSW_URL; contracts/user-entry.txt): the user's click on the story page, the issue's Merge, or a merge
+# by policy under the user's away box made an entry row in the app with a secret, handed to the one repos.sh call the
+# app's job makes for it. Before anything is read, user_entry asks the app (jsw.sh entry check) to confirm that entry is
+# this command's, for this key, unused, and its job's; anything else is refused, nothing done. Never inside an app run
+# (JSW_RUN): neither entry. The verb's name is user.sh's (merge --land is land).
 case "$VERB:$OPT_RECORD:$OPT_VERDICT" in
   record:qa:override) UVERB=override ;; dismiss:*) UVERB=dismiss ;; fixes:*) UVERB=confirm-fixes ;;
   release-hold:*) UVERB=release-hold ;; merge:*) UVERB=merge ;; relink:*) UVERB=relink ;; *) UVERB="" ;;
 esac
+[ "$UVERB" != merge ] || [ -z "$OPT_LANDFLAG" ] || UVERB=land
+# user_entry <command> <key> — the app's entry, confirmed: prints entry=<id> <user|policy> (the output's first line);
+# refused (error=, exit 1) when the app doesn't confirm it, unknown (exit 4) when the app can't be asked.
+user_entry() {
+  local out rc started errf why
+  printf '%s' "$JSW_ENTRY" | grep -Eqx '[0-9]+' || { printf 'error=JSW_ENTRY is an entry id (got %s): nothing done\n' "$JSW_ENTRY"; exit 1; }
+  errf=$(mktemp "${TMPDIR:-/tmp}/repos-entry.XXXXXX")
+  out=$(bash "$SC_DIR/jsw.sh" entry check "$JSW_ENTRY" --key "$2" --command "$1" 2>"$errf"); rc=$?
+  why=$(head -1 "$errf" | tr -d '\r'); rm -f "$errf"
+  case "$rc" in
+    0) started=$(printf '%s' "$out" | jq -r --arg k "$2" --arg c "$1" \
+         'select(.confirmed == true and .key == $k and .command == $c) | .started // empty' 2>/dev/null)
+       case "$started" in user|policy) printf 'entry=%s %s\n' "$JSW_ENTRY" "$started" ;;
+         *) printf 'error=the app'"'"'s answer for entry %s doesn'"'"'t confirm %s %s: nothing done\n' "$JSW_ENTRY" "$1" "$2"; exit 1 ;; esac ;;
+    4) printf 'error=entry %s is unknown to the app: nothing done\n' "$JSW_ENTRY"; exit 1 ;;
+    3|5) printf 'error=the app doesn'"'"'t confirm entry %s for %s %s (%s): nothing done\n' "$JSW_ENTRY" "$1" "$2" "$why"; exit 1 ;;
+    *) printf 'error=the app can'"'"'t confirm entry %s now (%s): nothing done, run it again\n' "$JSW_ENTRY" "$why"; exit 4 ;;
+  esac
+}
 if [ -n "$UVERB" ]; then
-  if [ -z "${JSW_USER_SH:-}" ]; then case "$UVERB" in merge|relink) ;; *)
-    die_usage "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT} is the user's: user.sh $UVERB ${OPT_KEY:-<STORY>}" ;; esac; fi
+  if [ -z "${JSW_USER_SH:-}" ] && [ -z "${JSW_ENTRY:-}" ]; then case "$UVERB" in
+    merge) die_usage "merge is the user's: user.sh merge ${OPT_KEY:-<KEY>}" ;;
+    land) die_usage "a story's Land is the user's: user.sh land ${OPT_KEY:-<STORY>}" ;;
+    *) die_usage "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT} is the user's: user.sh $UVERB ${OPT_KEY:-<STORY>}" ;; esac
+  fi
   if [ -n "${JSW_RUN:-}" ]; then
     printf 'error=inside an app run: %s is the user'"'"'s (user.sh %s, never in a run)\n' "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT}" "$UVERB"; exit 1
   fi
+  [ -n "${JSW_USER_SH:-}" ] || user_entry "$UVERB" "$OPT_KEY"
 fi
 
 ROOT=$(jst_root) || die_usage "not inside a git repository"

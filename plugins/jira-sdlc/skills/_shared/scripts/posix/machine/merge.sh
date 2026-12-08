@@ -23,19 +23,17 @@
 #       B depends on A (Jira's "Blocks" link: A blocks B), removed or added; B's state after (D12: the user takes a feature
 #       out of a story, or re-points a dependency).
 #
-# Output: key= (story= with --land), then landing=<id> <user|policy> through the app's landing, refreshed= and qa= with
+# Output: entry=<id> <user|policy> first through the app's entry (repos.sh's guard), key= (story= with --land), refreshed= and qa= with
 # --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, landed=<the lander's commit, 12
 # hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold released and
 # the next features cut at once, JSW-92), state= after; error=<reason> with exit 1 refused (nothing more merged), 4
 # unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed. A CI gate that stopped it
 # says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never the reason).
 #
-# contract: repos-merge (contracts/repos-merge.txt): the app's landing entry, read by jira-sdlc-web core/landing.py.
-# Two entries (JSW-92, D16 holds: every merge traces to the user's decision): user.sh (JSW_USER_SH: a permission the user
-# grants), or the app's landing (JSW_LANDING=<landing id>, JSW_LANDING_SECRET its secret): before reading anything it asks
-# the app (jsw.sh landing check) that this landing is live for this key and was started by the user's Merge or by policy
-# under the user's away box; an id the app doesn't confirm is refused, so neither a run nor a typed id can fake one.
-# Inside an app run (JSW_RUN) both are refused (repos.sh's guard).
+# contract: repos-merge (contracts/repos-merge.txt): the app's landing runs it, read by jira-sdlc-web core/landing.py.
+# Two entries (JSW-92, D16 holds: every merge traces to the user's decision), both checked by repos.sh's guard before
+# this file runs: user.sh (JSW_USER_SH), or the app's confirmed entry (JSW_ENTRY: contracts/user-entry.txt, one rule for
+# every user command), which the app's landing makes for each merge it runs. Inside an app run both are refused.
 
 MG_LINES="" MG_LANDED="-" MG_R5=""
 
@@ -64,23 +62,6 @@ mg_advance() {
   printf '%s\n' "$out" | grep -E '^(did|notice)=' || true
   [ "$rc" -eq 0 ] || printf 'repos: merged, but advance %s answered exit %s (%s): repos.sh advance %s\n' "$OPT_KEY" "$rc" \
     "$(printf '%s\n' "$out" | sed -n 's/^error=//p' | head -1)" "$OPT_KEY" >&2
-}
-
-# mg_landing <key> — the app's landing entry: the app confirms landing JSW_LANDING is live for <key> and was started by the
-# user or by policy under the user's away box (jsw.sh landing check: contracts/jsw-api.txt). Prints landing=<id> <started>;
-# refused (exit 1) when the app doesn't confirm it, unknown (exit 4) when the app can't be asked. Nothing is read before.
-mg_landing() {
-  local out rc started
-  printf '%s' "$JSW_LANDING" | grep -Eqx '[0-9]+' || { printf 'error=JSW_LANDING is a landing id (got %s): nothing done\n' "$JSW_LANDING"; exit 1; }
-  out=$(bash "$SC_DIR/jsw.sh" landing check "$JSW_LANDING" --key "$1" 2>"$ERRF"); rc=$?
-  case "$rc" in
-    0) started=$(printf '%s' "$out" | jq -r 'select(.confirmed == true and .key == $k) | .started // empty' --arg k "$1" 2>/dev/null)
-       case "$started" in user|policy) printf 'landing=%s %s\n' "$JSW_LANDING" "$started" ;;
-         *) printf 'error=the app'"'"'s answer for landing %s doesn'"'"'t confirm it for %s: nothing done\n' "$JSW_LANDING" "$1"; exit 1 ;; esac ;;
-    4) printf 'error=landing %s is unknown to the app: nothing done\n' "$JSW_LANDING"; exit 1 ;;
-    3|5) printf 'error=the app doesn'"'"'t confirm landing %s for %s (%s): nothing done\n' "$JSW_LANDING" "$1" "$(mc_err)"; exit 1 ;;
-    *) printf 'error=the app can'"'"'t confirm landing %s now (%s): nothing done, run it again\n' "$JSW_LANDING" "$(mc_err)"; exit 4 ;;
-  esac
 }
 
 mg_fail() {   # mg_fail <exit> <reason>
@@ -127,11 +108,10 @@ mg_merge_one() {
 
 v_merge() {
   local key="$OPT_KEY" round u st ac who code kind reason rows r repo slug n head rv ci done_any="" qa="-" lander rc why
-  [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_LANDING:-}" ] || die_usage "$( [ -n "$OPT_LANDFLAG" ] && echo "a story's Land is the user's: user.sh land $key" || echo "merge is the user's: user.sh merge $key")"
+  [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_ENTRY:-}" ] || die_usage "merge is the user's: user.sh merge $key"   # repos.sh's guard said it first
   mc_requires; mc_scratch
   if [ -n "$OPT_LANDFLAG" ]; then printf 'story=%s\n' "$key"; else printf 'key=%s\n' "$key"; fi
-  MG_ENTRY=""
-  if [ -z "${JSW_USER_SH:-}" ]; then mg_landing "$key"; MG_ENTRY=$JSW_LANDING; fi
+  MG_ENTRY=""; [ -n "${JSW_USER_SH:-}" ] || MG_ENTRY="entry $JSW_ENTRY"   # gh.sh's pr merge marker (its JSW_LANDING)
   for round in 1 2 3 4 5 6 7 8; do
     mc_read "$key" next
     u=$(land_unit "$key")
@@ -250,7 +230,7 @@ EOF
 
 v_relink() {
   local b="$OPT_KEY" a rc out how
-  [ -n "${JSW_USER_SH:-}" ] || die_usage "relink is the user's: user.sh relink $b"
+  [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_ENTRY:-}" ] || die_usage "relink is the user's: user.sh relink $b"
   if [ -n "$OPT_DROP" ]; then a=$OPT_DROP; how=dropped; else a=$OPT_ADD; how=added; fi
   printf 'key=%s\n' "$b"
   if [ "$how" = dropped ]; then

@@ -864,8 +864,10 @@ jsw [--url URL] <command>
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N] [--follow]
   merge KEY                                  POST issues/KEY/merge/ (merge by policy; a story's landing into its base,
                                              the land-story scope: JSW-73)
-  landing check ID --key KEY                 GET landings/ID/confirm/?key=KEY with X-Jsw-Landing-Secret, no token: repos.sh
-                                             merge's landing entry (JSW-92); 200 confirmed, 409 refused, 404 none
+  entry check ID --key KEY --command C       GET entries/ID/confirm/?key=KEY&command=C with X-Jsw-Entry-Secret, no token:
+                                             repos.sh's guard for a user command run through the app's confirmed
+                                             entry (JSW-92, contracts/user-entry.txt); 200 confirmed (the entry is
+                                             used), 409 refused, 404 none
   story KEY                                  GET stories/KEY/: the plan as last read, features, edges, steps
   story KEY read                             POST stories/KEY/read/ (sync): read the plan again
   story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan)

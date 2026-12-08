@@ -335,32 +335,40 @@ def jql_match(st, jql):
     return []
 
 
-APP_URL = "http://app.invalid"   # the web app, as jsw.sh calls it (JSW_URL): its landing confirm route only (JSW-92)
+APP_URL = "http://app.invalid"   # the web app, as jsw.sh calls it (JSW_URL): its entry confirm route only (JSW-92)
 
 
 def app_answer(method, url, headers):
-    """The app's ``GET landings/<id>/confirm/?key=`` as core/landing.py's ``confirm`` answers it (contracts/jsw-api.txt
-    landing-confirm), on ``app.json``'s landings (ctl landing); and the version handshake."""
+    """The app's ``GET entries/<id>/confirm/?key=&command=`` as core/entries.py's ``confirm`` answers it
+    (contracts/jsw-api.txt entry-confirm, contracts/user-entry.txt), on ``app.json``'s entries (ctl entry): an entry
+    confirmed once is used; and the version handshake."""
     path, _, q = url[len(APP_URL):].partition("?")
     if path == "/status/version/":
         return 200, {"api": 1, "events": 1}
-    m = re.fullmatch(r"/api/v1/landings/(\d+)/confirm/", path)
+    m = re.fullmatch(r"/api/v1/entries/(\d+)/confirm/", path)
     if method != "GET" or not m:
         return 404, {"error": f"fake app: no route {method} {path}"}
     log(f"app {method} {path}?{q}")
-    key = urllib.parse.parse_qs(q).get("key", [""])[0]
-    row = load("app.json", {"landings": {}})["landings"].get(m.group(1))
+    qs = urllib.parse.parse_qs(q)
+    key, command = qs.get("key", [""])[0], qs.get("command", [""])[0]
+    app = load("app.json", {"entries": {}})
+    row = app.setdefault("entries", {}).get(m.group(1))
     if row is None:
-        return 404, {"error": f"no landing {m.group(1)}"}
+        return 404, {"error": f"no entry {m.group(1)}"}
     if headers.get("authorization") or headers.get("x-jsw-conversation"):
-        return 409, {"error": "a session's or a run's call can't confirm a landing: only the landing's own job can"}
-    if headers.get("x-jsw-landing-secret", "") != row["secret"]:
-        return 409, {"error": f"landing {m.group(1)}'s secret doesn't match"}
-    if row["status"] != "running":
-        return 409, {"error": f"landing {m.group(1)} is {row['status']}, not running"}
+        return 409, {"error": "a session's, a run's or a conversation's call can't confirm an entry: only its own job can"}
+    if headers.get("x-jsw-entry-secret", "") != row["secret"]:
+        return 409, {"error": f"entry {m.group(1)}'s secret doesn't match"}
+    if row.get("used"):
+        return 409, {"error": f"entry {m.group(1)} was used"}
     if row["key"] != key:
-        return 409, {"error": f"landing {m.group(1)} is {row['key']}'s, not {key}'s"}
-    return 200, {"confirmed": True, "landing": int(m.group(1)), "key": key, "started": row["started"], "by": "admin"}
+        return 409, {"error": f"entry {m.group(1)} is {row['key']}'s, not {key}'s"}
+    if row["command"] != command:
+        return 409, {"error": f"entry {m.group(1)} is {row['command']}, not {command}"}
+    row["used"] = True
+    save("app.json", app)
+    return 200, {"confirmed": True, "entry": int(m.group(1)), "key": key, "command": command,
+                 "started": row["started"], "by": "admin"}
 
 
 def curl_main(args):
@@ -589,9 +597,14 @@ def ctl(args):
         st["comments"].setdefault(a[0], []).append({"id": a[1], "text": a[2]})
     elif cmd == "jset":                        # jset <switch> <json value>: page, comment_page, search_no_islast, stale_status, …
         st[a[0]] = json.loads(a[1])
-    elif cmd == "landing":                     # landing <id> <key> <status> <started> <secret>: the app's landing row
-        app = load("app.json", {"landings": {}})
-        app["landings"][a[0]] = {"key": a[1], "status": a[2], "started": a[3], "secret": a[4]}
+    elif cmd == "entry":                       # entry <id> <key> <command> <started> <secret>: the app's entry row, unused
+        app = load("app.json", {"entries": {}})
+        app.setdefault("entries", {})[a[0]] = {"key": a[1], "command": a[2], "started": a[3], "secret": a[4]}
+        save("app.json", app)
+        return 0
+    elif cmd == "entry-used":                  # entry-used <id>: the app's entry, confirmed once already
+        app = load("app.json", {"entries": {}})
+        app["entries"][a[0]]["used"] = True
         save("app.json", app)
         return 0
     else:
