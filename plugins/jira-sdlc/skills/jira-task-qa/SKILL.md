@@ -2,7 +2,7 @@
 name: jira-task-qa
 description: Follows the QA plan the executor wrote for the issue whose worktree you are standing in — no issue-key argument; the key comes from the branch. Checks that the plan covers every acceptance criterion, makes sure the issue's instance is up, performs each step in Chrome through Claude in Chrome, and records it as pass, fail or couldn't perform with its evidence (screenshots, a GIF, console and network errors). Ends with a report whose last line is its marker (QA PASSED / FAILED / INCOMPLETE / NOT NEEDED). Never edits, commits or pushes code, never judges the change, and posts nothing to Jira or GitHub. Runs by hand or headless (claude -p --chrome); a rerun after a revision repeats only the steps the fix touched and the ones that didn't pass.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, mcp__claude-in-chrome__*
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *instance.sh*), Bash(./stack *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
 ---
 
 <!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->

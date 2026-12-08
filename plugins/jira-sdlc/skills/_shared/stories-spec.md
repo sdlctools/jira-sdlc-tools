@@ -23,7 +23,7 @@ that means and how a planned contract is checked):
 | [repos-land](contracts/repos-land.txt) | `repos.sh land <KEY>`, the lander, and `land --check`, its rule (§13, invariants 2 and 4) | step 3b (JSW-88): live |
 | [record-qa](contracts/record-qa.txt) | the `jsw/qa` commit status, the QA override included (§10) | step 3d (JSW-90): live |
 | [story-findings](contracts/story-findings.txt) | a story's findings: `Finding:`, `Finding dismissed:` and `Findings taken:` comment lines (§9) | step 3d (JSW-90): live |
-| [user-commands](contracts/user-commands.txt) | `user.sh`'s verbs and what they print (§11) | step 4 |
+| [user-commands](contracts/user-commands.txt) | `user.sh`'s verbs and what they print (§11) | step 4 (JSW-91): live |
 
 ______________________________________________________________________
 
@@ -575,8 +575,9 @@ from the features, QA record and findings), review the whole, approved, Land, la
 3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace and each member) and remove its
    worktrees (`git worktree remove`).
 4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other landings are refused, naming it), release
-   it with a reason: `repos.sh release-hold <KEY> --reason <text> --role <role>` (the reason goes on the story). Once the
-   story reads closed, the next `advance` releases it too; `JST_QA_HOLD_TTL` is the backstop.
+   it with a reason: `user.sh release-hold <KEY> --reason <text>` (the reason goes on the story). Once the story reads
+   closed, the next `advance`, or the next landing the hold would refuse, releases it too; `JST_QA_HOLD_TTL` is the
+   backstop.
 
 The machine then reads the story as **closed without landing**: Done in Jira, every PR closed, none merged. It shows
 that once and nothing waits on it. (A single feature is different, D12: a feature Done with nothing merged holds its
@@ -748,8 +749,9 @@ strongest gate is a prompt the model can't skip.
 | In Progress, In Review | **script**, reconciled by `advance` (a crash never leaves Jira stale) |  |
 | Done | **user**: a click in Jira, or the project's own automation | the machine only notifies "ready for Done" |
 
-**User commands** live in their own script, `user.sh` (merge, land, relink, confirm-fixes, dismiss, override),
-separate from `repos.sh`:
+**User commands** live in their own script, `user.sh` (merge, land, relink, confirm-fixes, dismiss, override, and
+release-hold: JSW-90, JSW-113), separate from `repos.sh` (JSW-91: `repos.sh merge` and `relink` refuse unless `user.sh`
+runs them):
 
 - the skills' `allowed-tools` are narrowed to the commands each skill needs, so no skill pre-approves `user.sh`;
 - **no hook** (D16): a `user.sh` call is an ordinary permission request. `jst-install` writes one "always ask" rule

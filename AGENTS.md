@@ -333,7 +333,9 @@ bash scripts/check-machine.sh [--bash32]
 # strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
 # an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
-# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90). Its cases are declared in one list, SWEEP_CASES at the top of
+# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
+# hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
+# user.sh's merge, relink and Land). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
 # naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git
@@ -436,7 +438,8 @@ fonts could flag SVGs whose source never changed.
 
 The seven skill-invoked scripts (`statuscheck`, `ensure_local_env`,
 `get_assignee_email`, `check_assignee`, `jira`, `gh`, `pr_base`), and `repos` with its
-`strategies/` (statuscheck calls it), ship **twice**: the
+`strategies/` (statuscheck calls it), and `ask_rule` (JSW-91: jst-install writes the
+user's commands' "always ask" rule with it, statuscheck's `user_ask` row checks it), ship **twice**: the
 bash original in `_shared/scripts/posix/` (the POSIX path) and a PowerShell 5.1+ port in
 `_shared/scripts/win/` (the Windows path). They're a contract pair — same
 arguments, same markdown-table / stdout, same exit codes and stderr — so the
@@ -506,7 +509,8 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 (`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
-Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
+Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
+§13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
 does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the

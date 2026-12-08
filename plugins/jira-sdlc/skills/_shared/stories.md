@@ -165,10 +165,10 @@ app's, under its grant). When the feature's phase is `merged`, also:
    `jsw/qa` is posted on the story's heads once every plan of the round has one,
    and `JST_QA` decides whether a failure holds the Land (`stories-spec.md` §10).
    A failed round under `required` waits for the user: a fixes feature
-   (`repos.sh fixes <STORY>`, confirm-fixes' script, the user's: group, split
-   with `--part`, or leave findings out), a finding dismissed (`repos.sh dismiss`),
-   or "Land without passing QA" (`repos.sh record qa override`, with a reason).
-   No skill runs these three on its own.
+   (`user.sh confirm-fixes <STORY>`: group, split with `--part`, or leave
+   findings out), a finding dismissed (`user.sh dismiss`), or "Land without
+   passing QA" (`user.sh override`, with a reason). No skill runs these on its
+   own: they are the user's commands (below).
 
 **From the story's worktree** (`<RUN-KEY>` is the story): run `plan` first.
 
@@ -188,3 +188,66 @@ app's, under its grant). When the feature's phase is `merged`, also:
   base. The review is of the whole: integration across the features, anything
   that only shows when they combine, and the story's QA report (dimension 8) when
   there is one — each feature's own diff was reviewed already.
+
+## The user's commands (`user.sh`, JSW-91)
+
+What is the user's decision about a story or an issue is a command of its own,
+`user.sh` (`stories-spec.md` §11, `contracts/user-commands.txt`): `merge <KEY>`
+(an issue's or a feature's PRs, in the machine's order, only commits a
+`jsw/review` success covers), `land <STORY>` (the story's Land: R5 first, its QA
+gate, then as merge; under `JST_STORY_QA_ON_REFRESH=hold` it takes the landing
+hold in every layout, and its merge ends it), `relink <B> --drop <A> | --add <A>`, `confirm-fixes`, `dismiss`, `override`, `release-hold`.
+
+- **No skill pre-approves it**: each skill's `allowed-tools` names its own
+  commands, and `jst-install` writes one "always ask" rule for it into the
+  project's Claude settings (`permissions.ask`: `Bash(*user.sh*)`; statuscheck's
+  `user_ask` row checks it), so every call is a permission the user grants: a
+  prompt in a terminal, a card in the app, denied with nobody to ask.
+- **A skill runs it only when the user says so** ("you merge"), never to get past
+  a refusal; its `error=` is the answer. Headless, the skill stops at `merge` and
+  lists the PRs in their order; the user merges on GitHub, or says "you merge".
+- **Inside an app run it refuses** (`JSW_RUN` set): there the app's landing
+  queue and its buttons are the route. What only the app can enforce: a gate on
+  a grant, an away box, "a run the app started"; headless, the user's prompt is
+  the gate, and that is all it is.
+
+## Jira statuses: In Progress and In Review reconciled, Done never moved
+
+The skills move `<STATUS_IN_PROGRESS>` and `<STATUS_IN_REVIEW>` as they go, and
+`repos.sh advance` reconciles both with what the machine reads (`did=jira …`):
+a branch with no PR, or changes requested, is In Progress; PRs open, approved,
+merging or landing are In Review; a story collecting, refreshing or in QA is In
+Progress. So a run that stopped between a step and its own Jira move is repaired
+by the next `advance`. It moves only out of To Do, In Progress or In Review, and
+only on a complete read. **Nothing moves an issue to Done**: once an issue
+merges, a feature merges into its story, or a story lands, `advance` prints
+`notice=<KEY> ready-for-done`; Done is the user's, by hand or by the project's
+automation.
+
+## A feature that won't be built, an abandoned story
+
+There is no "dropped" feature (D12). A feature Done in Jira with nothing merged
+reads `stopped code=done-not-merged` (`closed-pr` when its PR was closed), its
+story stays `collecting` and names it (`waiting=B Done in Jira, nothing merged`), and a feature that depends on it stays `blocked`. To go on without
+it, the user takes it out of the story in Jira (deletes the sub-task, or
+converts it to a standalone issue); a dependency on an issue outside the story
+stays `blocked` ("C depends on B, which is not in the story") until the user
+removes the link: in Jira, or `user.sh relink C --drop B`.
+
+**Abandoning a story** is the user's, by hand (D15); the machine has no command
+for it:
+
+1. Close the story's open PRs in every repo: the features', the story's own and
+   any landing PR (don't merge them).
+2. In Jira, move the Story and its open sub-tasks to Done, with a comment on the
+   Story saying it was abandoned and why.
+3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace
+   and each member) and remove its worktrees (`git worktree remove`).
+4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other
+   landings are refused, naming it), release it with a reason:
+   `user.sh release-hold <KEY> --reason <text>`. Once the story reads closed,
+   the next `advance`, or the next landing the hold refuses, releases it too;
+   `JST_QA_HOLD_TTL` is the backstop.
+
+The machine then reads the story as **closed without landing** (`stopped code=done-not-merged`: Done in Jira, no PR open, none merged), once: nothing
+waits on it, and `advance` does nothing on it.

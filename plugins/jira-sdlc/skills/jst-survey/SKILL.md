@@ -2,7 +2,7 @@
 name: jst-survey
 description: Survey a project's architecture and write `.jst/STACK.md` — what the project is (repo layout and run pattern), its components, which resources an issue worktree shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every issue's worktree can later run its own working instance of the app. Reads the repo the way a new team member would, asks at most four questions, and opens the document as a PR to the base branch on `chore/jst-survey`; merging it is the confirmation. Never writes in the main checkout and never opens a secret file. Run it from the project root after `jst-install`; `/jira-sdlc:jst-stack` builds the stack from the merged document.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *gh.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt): the jira-sdlc web app parses it -->

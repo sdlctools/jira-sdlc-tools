@@ -2,7 +2,7 @@
 name: jira-task-assigner
 description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *get_assignee_email.sh*), Bash(bash *create_parent_and_subtasks.sh*), Bash(bash *list_subtasks.sh*), Bash(bash *instance.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**

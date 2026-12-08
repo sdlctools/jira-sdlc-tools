@@ -2,7 +2,7 @@
 name: jira-task-reviewer
 description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. Records the verdict as the jsw/review commit status on each head (repos.sh record review), posts the report to GitHub and Jira, sends rejected issues back to In Progress, and stops at the story machine's next action. Never merges, never lands; ends by offering to move approved issues to Done.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *check_assignee.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 <!-- contract: reviewer-verdict (contracts/reviewer-verdict.txt): the jira-sdlc web app parses it -->
@@ -215,8 +215,8 @@ Two things from it are load-bearing enough to state here as well:
   check matches, so rewording the two-word prefix or the `—` separator silently
   breaks it. It is the report's line, not the verdict: step 4's record is.
 - The already-merged outcomes (S-MERGED, R-COMPLETE) end their run at
-  the step-6 report: no wrap-up comment, and no further action expected on
-  the issue — GitHub-for-Jira already moved it to `<STATUS_DONE>`.
+  the step-6 report: no wrap-up comment, and no further action on the issue
+  from this skill — it is ready for Done, and `<STATUS_DONE>` is the user's.
 
 ## 3. Sequential per-PR review loop
 
@@ -354,9 +354,8 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
   bash "$S/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
   ```
 
-  Don't move the Jira status *here* — the PR is only approved, not merged.
-  Step 7 offers the user the `<STATUS_DONE>` move once at the end of the run;
-  declining it leaves the issue to the GitHub-for-Jira merge automation.
+  Don't move the Jira status here: the PR is only approved, not merged, and
+  `<STATUS_DONE>` is never this skill's (step 7).
 
 - **If REQUEST_CHANGES (one or more dimensions fail):** fill the same
   canonical template with the per-PR reject outcome **for this kind of PR** —
@@ -441,34 +440,26 @@ and a feature's run once its phase is `merged`: `plan`'s lines, and what this
 run cut (`../_shared/stories.md` § *Reviewing*). A feature still in review has
 none.
 
-## 7. Offer to close what was approved
+## 7. Merging and Done are the user's
 
-*(Last step of the run — after the step-6 report is posted, and only when
-this run approved something. If every PR was rejected, 3d already sent the
-issue back to `<STATUS_IN_PROGRESS>` and there is nothing to offer.)*
-
-Ask the user **once** whether to move `<RUN-KEY>` to `<STATUS_DONE>` — only on
-S-APPROVED; on R-MEMBERS-APPROVED or R-MEMBERS-MERGED **don't ask at all**, not
-even "anyway": member PRs that haven't landed make Done false. Already merged (S-MERGED, R-COMPLETE) → skip the question;
-those issues are Done already. Transition only on a yes:
+This skill never merges and never moves an issue to `<STATUS_DONE>`, and it
+asks about neither: the report's `Next step` is where it stops. Approved with
+no app driving (`JSW_RUN` unset), list the PRs to merge in their order (step
+4's `next` rows: the member PRs first, the root's landing PR last) and leave it
+to the user: they merge on GitHub, or they say "you merge", and then this
+session runs the user's command, which asks their permission (the project's
+"always ask" rule) and merges, in that order, only commits a `jsw/review`
+success covers:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-bash "$S/jira.sh" --role reviewer issue transition <KEY> --to "<STATUS_DONE>"
+S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only (the story machine)
+bash "$S/user.sh" merge <RUN-KEY>        # a story's Land: user.sh land <STORY>
 ```
 
-Ask rather than decide: this skill never merges, so every PR you just
-approved is still open. Teams whose Done means "merged" get there by
-automation, and moving the card here jumps ahead of it; teams that close at
-approval want exactly this — and nothing in the repo says which kind this is.
-Declined, or no answer → change nothing: approved-but-open is the safe
-resting state, and a later re-run detects the merge on its own. A feature's
-Done never moves its story: the story is Done when its own landing merges.
-
-Post nothing further to Jira here. The step-6 report is the run's single
-final comment and it recorded the review verdict, which a closure after the
-fact doesn't change — so don't edit or re-post it. Report what moved in chat
-instead.
+Never run it unasked, nor to get past a refusal: its `error=` is the answer
+(relay it). Inside an app run it refuses: there the app's landing queue
+merges. Once merged, the machine says the issue is ready for Done (`repos.sh advance <RUN-KEY>`'s `notice=`); moving it there is the user's, by hand or by
+their project's automation (stories-spec.md §11).
 
 ## Edge cases
 

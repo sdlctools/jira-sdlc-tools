@@ -2,7 +2,7 @@
 name: jst-install
 description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *check_assignee.sh*), Bash(bash *get_assignee_email.sh*), Bash(bash *jst-credentials.sh*), Bash(bash *ask_rule.sh*), Bash(cp *), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 You are walking a new user through first-time setup of this plugin **in their
@@ -185,6 +185,20 @@ makes the project its own source). No profile yet: offer to start one, the user 
 to `~/.config/jira-sdlc/profiles/<name>.env`, `chmod 600`, filled in by hand;
 the owner's next projects then need no tokens. The gate's `credentials` row
 names the source it reads, or why it refused one.
+
+**The user's commands ask, always.** `user.sh` (merge, land, the user's
+story decisions) is the user's: no skill pre-approves it, and one "always ask"
+rule in the project's committed Claude settings makes every call a permission
+the user grants, whatever else allows Bash (stories-spec.md §11, D16):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ask_rule.sh" write   # win/ask_rule.ps1 on Windows
+```
+
+It adds `Bash(*user.sh*)` to `.claude/settings.json`'s `permissions.ask` once
+(`ask_rule=written`, or `present` on a re-run), every other key kept; a
+settings file that isn't JSON is left alone (exit 1: relay it). Commit it
+with `.jst/` (4d). Statuscheck's `user_ask` row checks it.
 
 **1c. Hand the file over.** Ask for their Cloud site (`your-site.atlassian.net`,
 no scheme) and write it to `.jst/jira-sdlc-tools.env` as `JIRA_ACCOUNT_URL`:
@@ -398,7 +412,7 @@ hint — never as the answer:
 | `STATUS_TODO` | `To Do` | no skill does — it names where new issues land, and it's the only status the optional branch-create Action will advance *from* |
 | `STATUS_IN_PROGRESS` | `In Progress` | `jira-task-executor`, when it starts |
 | `STATUS_IN_REVIEW` | `In Review` | `jira-task-executor`, when its PR opens |
-| `STATUS_DONE` | `Done` | the reviewer's closing offer, GitHub-for-Jira on merge, or by hand |
+| `STATUS_DONE` | `Done` | you, by hand, or your project's automation: no skill moves it (a "ready for Done" notice instead) |
 
 A board with no match for a default is a **normal case**, not an error — so
 present what the choice costs rather than just listing names. On that first run
@@ -523,7 +537,8 @@ the two branch names in the env file are the branches the user actually meant.
 
 **4d. Name what's still uncommitted — and offer it as the first task.** The
 whole `.jst/` folder is untracked: `jira-sdlc-tools.env` (2d and 3c wrote it —
-team-shared, meant to be committed) and the `.gitignore` 1b put beside it. This
+team-shared, meant to be committed) and the `.gitignore` 1b put beside it, and
+`.claude/settings.json` when 1b's ask rule made it new. This
 skill leaves them on purpose; they're the payload of the first task below. Say
 so, because the consequence isn't one the user will predict — **a worktree cut
 from `<DEFAULT_BASE_BRANCH>` is born without `.jst/` at all**, since a linked

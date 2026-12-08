@@ -2,7 +2,7 @@
 name: jira-task-executor
 description: Implements the Jira issue whose worktree you are standing in — branch, status transition, investigation, implementation, tests, commit, push, PR — and reports the PR link and new status. Run it bare from inside the issue's own worktree (created by jira-task-assigner); the issue key comes from the branch name, never from an argument. Re-run it the same way after a review rejects the PR — it reads the reviewer's findings from the issue and updates the existing PR instead of opening a second one. Any argument you pass is treated as free-form notes for this run.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *check_assignee.sh*), Bash(bash *pr_base.sh*), Bash(bash *instance.sh*), Bash(bash *bootstrap.sh*), Bash(JST_ISSUE_KEY=* bash .jst/bootstrap.sh), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 <!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
@@ -525,10 +525,9 @@ context.
       at step 4 and updates the same PRs at step 10.
     - **Empty (a top-level issue, an epic's or not)** → the reviewer, when run
       on that issue, will review this PR targeting the
-      base branch. `<STATUS_DONE>` is handled when the human merges the
-      PR into the base branch — via GitHub-for-Jira's merge automation
-      if connected, or a manual `jira.sh --role executor issue transition <KEY> --to "<STATUS_DONE>"`
-      otherwise. Don't transition to Done here.
+      base branch, and merging is the human's. `<STATUS_DONE>` is never
+      this skill's: once merged, the machine says the issue is ready for
+      Done, and the human moves it (or their project's automation).
 
 12. **Report back** — branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge

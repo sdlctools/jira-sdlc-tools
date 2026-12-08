@@ -2,7 +2,7 @@
 name: jst-stack
 description: Build a project's `./stack` from its confirmed `.jst/STACK.md` — the stack contract's tool that runs the app in the main checkout and as instance N in every issue worktree — plus `stack.d/` and the `.jst/bootstrap.sh` / `teardown.sh` hooks the executor runs, then try it end to end with the trial (bootstrap, start, its URLs, restart, teardown, a leak check) in a throwaway checkout. For a project that already has a stack, changes only what the document lists. Lands everything as a PR on `chore/jst-stack` with the trial's report. Run it from the project root after the `jst-survey` PR is merged.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *gh.sh*), Bash(bash *stack-resources.sh*), Bash(bash *stack-trial.sh*), Bash(bash *instance.sh*), Bash(bash *bootstrap.sh*), Bash(./stack *), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt): the jira-sdlc web app parses it -->
