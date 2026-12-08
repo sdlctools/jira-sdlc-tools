@@ -1,17 +1,22 @@
 # contract: qa-plan-line
 # kind: marker
 # source: skills/jira-task-executor/SKILL.md
-# parser: core/qa.py (plan_line, PLAN_RE, NONE_RE, plan_refusal, executor_ended)
+# parser: core/qa.py (plan_line, PLAN_RE, NONE_RE, OWED_RE, plan_refusal, executor_ended)
 # literal: QA plan: <path from the worktree root>
 # literal: QA: none, because <reason>
+# literal: QA: owed, because <reason>
 # shape: ^QA plan: [^[:space:]]+$
 # shape: ^QA: none, because [^[:space:]].*$
+# shape: ^QA: owed, because [^[:space:]].*$
 # what: the executor's run report (JSW-51) holds a line of its own, exactly `QA plan: <path from the worktree root>`
 # (the plan it wrote and committed, `docs/qa/<KEY>.md` in the repo whose UI it checks) or `QA: none, because
-# <reason>`. An executor run (new or a revision, never resolve mode) that ends done with a plan queues a qa run in its
-# worktree when the project's QA setting isn't off and this station runs QA; else what it said is kept on the run
-# (Run.qa: none, no_plan, off, no_browser with a run.qa_skipped event, refused). Its last such line counts; a list
-# marker, bold or code around it is read through.
+# <reason>`, or, when the run stopped before writing its plan (out of time, failing tests: JSW-114) on work a browser
+# would show, `QA: owed, because <reason>`: QA is still owed, read as no plan (Run.qa no_plan, its reason
+# `QA owed: <reason>`), so it never clears "QA required" as a `QA: none` does. An executor run (new or a
+# revision, never resolve mode) that ends done with a plan queues a qa run in its worktree when the project's QA
+# setting isn't off and this station runs QA; else what it said is kept on the run (Run.qa: none, no_plan, off,
+# no_browser with a run.qa_skipped event, refused). Its last such line counts; a list marker, bold or code around it
+# is read through.
 
 === plan reads=plan
 QA plan: jira-sdlc-web/docs/qa/JSW-123.md
@@ -29,3 +34,6 @@ QA: none, because the plan was dropped after the review
 
 === near-miss reads=-
 QA plan docs/qa/XX-7.md
+
+=== owed reads=owed
+QA: owed, because the run stopped at its time limit before its QA plan

@@ -33,7 +33,9 @@ to set up, numbered steps with exact URLs, clicks and expected text, the evidenc
 the files each step touches, and a coverage table with a row for every "Done when"
 criterion of the issue. A change with nothing to check in a browser gets no plan. Either
 way, the executor's run report carries one line of its own: `QA plan: <path>` or
-`QA: none, because <reason>`.
+`QA: none, because <reason>`. A run that stops before writing its plan (out of time, or on
+failing tests) on work a browser would show says `QA: owed, because <reason>` instead:
+QA is still owed, so it never clears "QA required" as a `QA: none` does.
 
 The executor isn't the only judge of its own plan: the QA run checks the coverage before
 it starts, and the reviewer judges the plan as well as the code.
