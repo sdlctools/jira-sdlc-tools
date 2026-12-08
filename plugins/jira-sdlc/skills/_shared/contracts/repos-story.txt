@@ -11,7 +11,11 @@
 # (stopped's, else -), qa (JST_QA: off, reported, required), round (the QA rounds run so far: the round its jsw/qa
 # record names, or its newest fixes feature's), rounds (JST_STORY_QA_ROUNDS), findings (how many are open), qa_result
 # (the jsw/qa result on the story's heads now, every head read together: passed, failed, incomplete, invalid, or - when
-# none is recorded on them or one can't be read; JSW-92); then one
+# none is recorded on them or one can't be read; JSW-92), hold (the project's landing lock held for this story,
+# JST_STORY_QA_ON_REFRESH=hold, stories-spec.md §10: `held <since>` while it holds, `expired <since>` once its start is
+# older than JST_QA_HOLD_TTL (other landings no longer wait for it; the user's release-hold still releases it), <since>
+# the hold's start as UTC ISO 8601 or - when the lock doesn't say; - when the lock is free or held for another story or
+# a landing; JSW-92: the app shows it and its Release button from this line, never from a reason); then one
 # `waiting=<KEY> <reason>` line per feature the story waits on that no rule will move (Done in Jira with nothing
 # merged, a closed PR, a dependency outside the story), and one `finding=<comment id> <its first line>` per open
 # finding, oldest first (a comment on the story whose first line starts `Finding: `, until one starting
@@ -42,6 +46,7 @@ round=0
 rounds=3
 findings=1
 qa_result=-
+hold=-
 finding=10231 Finding: the settings page shows no hint for an empty list
 plan=findings -
 key	kind	state	action	who	code	by	reason
@@ -63,6 +68,7 @@ round=0
 rounds=3
 findings=0
 qa_result=-
+hold=-
 waiting=XX-42 Done in Jira, nothing merged
 waiting=XX-44 depends on XX-50, which is not in the story
 key	kind	state	action	who	code	by	reason
@@ -84,6 +90,7 @@ round=0
 rounds=3
 findings=0
 qa_result=-
+hold=-
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
@@ -102,6 +109,7 @@ round=1
 rounds=3
 findings=1
 qa_result=failed
+hold=-
 finding=10240 Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
 plan=findings -
 key	kind	state	action	who	code	by	reason
@@ -122,6 +130,7 @@ round=2
 rounds=3
 findings=0
 qa_result=passed
+hold=-
 key	kind	state	action	who	code	by	reason
 XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
@@ -141,11 +150,29 @@ round=0
 rounds=3
 findings=0
 qa_result=-
+hold=-
 plan=XX-61 passed
 plan=XX-62 -
 key	kind	state	action	who	code	by	reason
 XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
 XX-62	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#62)
+exit=0
+
+=== held
+story=XX-40
+branch=feature/XX-40-the-story
+state=qa
+action=qa
+who=model
+code=-
+qa=required
+round=1
+rounds=3
+findings=0
+qa_result=-
+hold=held 2026-12-08T20:00:00Z
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
 exit=0
 
 === unknown
@@ -160,6 +187,7 @@ round=0
 rounds=3
 findings=1
 qa_result=-
+hold=-
 finding=10231 Finding: the settings page shows no hint for an empty list
 plan=findings -
 key	kind	state	action	who	code	by	reason

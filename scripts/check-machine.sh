@@ -3098,6 +3098,11 @@ hold_world() {
 # 1. The hold never refuses the held story's own work: a failed round's fixes feature lands under it, and the hold stays.
 hold_world h1
 is "13. finding 1: the hold taken at R5, QA due again" "$(hold_of) $(nx XX-40 state)" "XX-40 qa"
+# the story view says the hold, and since when (JSW-92: the app's Release button reads it); its time normalized
+out=$(rpc "$MAIN" story XX-40 --role reviewer); T=$(field "$out" hold | cut -d' ' -f2)
+is "13. JSW-92 story: hold=held <since>, the hold's start as UTC ISO 8601 (R5's, minutes ago at most)" \
+  "$(field "$out" hold | cut -d' ' -f1) $(( $(date +%s) - $(jq -rn --arg t "$T" '$t | fromdate') < 600 ))" "held 1"
+contract_is repos-story held "$(printf '%s\nexit=0' "$out" | sed "s/^hold=held .*/hold=held 2026-12-08T20:00:00Z/")"
 (cd "$QWT" && JSW_RUN=650 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
 out=$(rq "$MAIN" fixes XX-40 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
 rp "$MAIN" advance XX-40 --role assigner >/dev/null
@@ -3182,8 +3187,16 @@ is "13. release-hold (the user's, with a reason): the hold released, the reason 
   "XX-40 0; Landing hold released (user): $REASON; 1"
 out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "  …again: nothing held, no third comment" "$(field "$out" hold) $(field "$out" exit) $(ncomments XX-40)" "none 0 2"
+is "  …the story view: hold=- once released (JSW-92)" "$(field "$(rpo "$MAIN" story XX-40 --role reviewer)" hold)" "-"
 # an expired hold of the story's own is renewed when R5 takes it again (never read as held while any landing takes it over)
 hold_world h2c
+c=$(printf 'jsw lock landing\nholder=someone@elsewhere pid 1\nsince=1\nhold=XX-40\n' | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$c"
+is "  …the story view: an expired hold is said so, with its start (JSW-92)" "$(field "$(rpo "$MAIN" story XX-40 --role reviewer)" hold)" "expired 1970-01-01T00:00:01Z"
+# a hold for another story, and a plain landing lock: no hold for XX-40
+c=$(printf 'jsw lock landing\nholder=someone@elsewhere pid 1\nsince=%s\nhold=XX-90\n' "$(date +%s)" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$c"
+is "  …another story's hold: hold=- on this one (JSW-92)" "$(field "$(rpo "$MAIN" story XX-40 --role reviewer)" hold)" "-"
 c=$(printf 'jsw lock landing\nholder=someone@elsewhere pid 1\nsince=1\nhold=XX-40\n' | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
 git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$c"
 (cd "$QWT" && JSW_RUN=653 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
