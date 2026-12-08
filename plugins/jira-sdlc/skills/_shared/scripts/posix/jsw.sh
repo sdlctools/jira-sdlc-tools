@@ -111,8 +111,9 @@ usage: jsw.sh [--url URL] <command>
                                         the story's), its features, edges, steps, worktree, landing
   story KEY read                        read its plan again (repos.sh plan, a step the app runs)
   story KEY depends FEATURE ON [--remove]
-                                        FEATURE depends on ON, --remove drops it: since JSW-92 the
-                                        user's relink, refused to every session (403): ask the user
+                                        FEATURE depends on ON (Jira's Blocks link, written by the
+                                        app; a cycle or a started FEATURE refused); --remove drops it.
+                                        The plan scope: the lead's (the user's click is a relink)
   story KEY start FEATURE               a ready feature: its branch and worktree from the story's
                                         branch, its executor run in its own instance
   epic …                                a project's epics (JSW-76): Jira's Epic and the app's things
