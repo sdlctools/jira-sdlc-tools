@@ -244,8 +244,9 @@
 #             description lists (`Findings: <ids>`). story=, round=, fixes=<KEY> created|exists, findings=, comment=.
 #   release-hold  release-hold <STORY> --reason <text>: the user's (a stopped or abandoned story, user.sh calls
 #             it): the story's hold on the landing lock (JST_STORY_QA_ON_REFRESH=hold) released, the reason on the
-#             story (`Landing hold released by the user: <reason>`), each once. story=, released=, comment=, or
-#             hold=none when nothing is held. A hold also ends when its story lands or closes, or after
+#             story first (`Releasing the landing hold (user): <reason>`), then `Landing hold released (user):
+#             <reason>` only once it is (a refused release leaves none), each once. story=, released=, comment=
+#             (the released line's), or hold=none when nothing is held. A hold also ends when its story lands or closes, or after
 #             JST_QA_HOLD_TTL.
 #   remove-check  is this worktree safe to delete? One row per repo (the root
 #             and every checked-out member): ok, dirty (uncommitted or

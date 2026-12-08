@@ -57,6 +57,8 @@ land-reland: land re-landing XX-11 (two parents: the base merged in, each pointe
 create: refresh creating a refresh feature
 land-hold: land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)
 land-hold: release-hold (the user's: the hold released, the reason on the story)
+land-hold: land of another issue under an expired hold, its story's own landing busy (refused: the ordinary lock, JSW-113)
+land-hold: release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)
 qa: record qa completing a round (the last plan's result: jsw/qa posted on each head)
 qa: record qa override (jsw/qa on each head, the reason on the story)
 qa: refresh --qa again (the user's QA again recorded on the story's heads)
@@ -566,6 +568,21 @@ sw_story() {   # sw_story <world> <members…> — XX-40 with XX-41 (app work) m
   sw_okd "$(tip app feature/XX-43-the-third)"
   push_change app feature/XX-41-the-first first.txt first >/dev/null; ctl pr acme/app 12 feature/XX-41-the-first feature/XX-40-the-story
   sw_okd "$(tip app feature/XX-41-the-first)"; ctl merge acme/app 12 >/dev/null; land_merge XX-41; }
+# landing_lock <field=value…> — the root's landing lock on origin, set by hand to these fields (a hold, a landing under it)
+landing_lock() { local c
+  c=$( { echo "jsw lock landing"; printf '%s\n' "$@"; } | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+  git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$c"; }
+# lk <MLOCK_HOLD_FOR> <lock.sh function> <args…> — the function called in the main checkout as repos.sh calls it (the
+# locks on the root's origin, JST_LOCK_TTL and JST_QA_HOLD_TTL their defaults): rc=, err=, new= (MLOCK_HOLD_NEW).
+lk() { local f="$1"; shift
+  (cd "$MAIN" || exit 1; ROOT=$MAIN TMOUT_CMD="" ERRF="$LAB/lk-err"; cfg() { return 1; }
+   . "$P/machine/lock.sh"; MLOCK_HOLD_FOR=$f
+   "$@"; printf 'rc=%s\nerr=%s\nnew=%s\n' "$?" "$MLOCK_ERR" "$MLOCK_HOLD_NEW") 2>&1; }
+# another_issue — XX-5, a top-level issue's app PR approved and merged into development: its landing is due
+another_issue() {
+  ctl issue XX-5 Task "The fix"; push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null
+  ctl pr acme/app 11 feature/XX-5-the-fix development; ctl status "$(tip app feature/XX-5-the-fix)" jsw/review success "v1 approved · reviewer · run app:1"
+  ctl merge acme/app 11 >/dev/null; }
 sweep_all() {
   if sw_on feature-next feature-refresh feature-advance; then   # a feature behind its story's branch (R2)
     sw_story swf app
@@ -627,6 +644,13 @@ sweep_all() {
     SW_NAME=land-hold sweep "land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)" write result land XX-40 --role reviewer
     rp "$MAIN" land XX-40 --role reviewer >/dev/null   # the hold taken (healthy)
     SW_NAME=land-hold sweep "release-hold (the user's: the hold released, the reason on the story)" write released release-hold XX-40 --reason "abandoned" --role reviewer
+    # JSW-113: the hold expired, its story's own landing busy under it (JST_LOCK_TTL raised: a long sweep never reads it stale)
+    another_issue; setenv JST_LOCK_TTL 86400
+    landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=1"
+    SW_NAME=land-hold sweep "land of another issue under an expired hold, its story's own landing busy (refused: the ordinary lock, JSW-113)" read result land XX-5 --role reviewer
+    rp "$MAIN" release-hold XX-40 --reason "stopped" --role reviewer >/dev/null   # refused while that landing runs
+    landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"     # the landing ended: the hold put back
+    SW_NAME=land-hold sweep "release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)" write released release-hold XX-40 --reason "stopped" --role reviewer
   fi
   if sw_on qa findings fixes; then   # XX-60, a workspace, JST_QA=required: XX-62's plan passed, a finding open (JSW-90)
     qa_world swq app; qsetenv JST_QA required
@@ -2121,6 +2145,12 @@ PY
 }
 ncomments() { python3 -c "import json; print(len(json.load(open('$FAKE_STATE/jira.json'))['comments'].get('$1', [])))"; }
 comment_first() { python3 -c "import json; print(next((c['text'].split(chr(10))[0] for c in json.load(open('$FAKE_STATE/jira.json'))['comments'].get('$1', []) if c['id'] == '$2'), 'none'))"; }
+# nfirst <KEY> <first line> — how many of <KEY>'s comments have that first line
+nfirst() { python3 - "$FAKE_STATE/jira.json" "$1" "$2" <<'PY'
+import json, sys
+print(sum(1 for c in json.load(open(sys.argv[1]))["comments"].get(sys.argv[2], []) if c["text"].split("\n")[0] == sys.argv[3]))
+PY
+}
 nfixes() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Fixes: ')))"; }
 summary_of() { python3 -c "import json; i=json.load(open('$FAKE_STATE/jira.json'))['issues'].get('$1', {}); print(i.get('summary', 'none'), i.get('parent'))"; }
 # the record of the round's plans (refs/jsw/qa/<STORY> on the root's origin): its result lines
@@ -2359,10 +2389,11 @@ out=$(rp "$MAIN" release-hold XX-41 --reason "wrong story" --role reviewer)
 is "  …release-hold names the held story only: a feature's key refused, the hold kept" "$(field "$out" exit) $(hold_of)" "1 XX-40"
 REASON="abandoned: superseded by XX-70"
 out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
-is "13. release-hold (the user's, with a reason): the hold released, the reason on the story" \
-  "$(field "$out" released) $(nlocks); $(comment_first XX-40 "$C")" "XX-40 0; Landing hold released by the user: $REASON"
+is "13. release-hold (the user's, with a reason): the hold released, the reason on the story, releasing then released" \
+  "$(field "$out" released) $(nlocks); $(comment_first XX-40 "$C"); $(nfirst XX-40 "Releasing the landing hold (user): $REASON")" \
+  "XX-40 0; Landing hold released (user): $REASON; 1"
 out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
-is "  …again: nothing held, no second comment" "$(field "$out" hold) $(field "$out" exit) $(ncomments XX-40)" "none 0 1"
+is "  …again: nothing held, no third comment" "$(field "$out" hold) $(field "$out" exit) $(ncomments XX-40)" "none 0 2"
 # an expired hold of the story's own is renewed when R5 takes it again (never read as held while any landing takes it over)
 hold_world h2c
 c=$(printf 'jsw lock landing\nholder=someone@elsewhere pid 1\nsince=1\nhold=XX-40\n' | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
@@ -2423,6 +2454,48 @@ QA_SKILL="$ROOT/plugins/jira-sdlc/skills/jira-task-qa/SKILL.md"
 QA_TEXT=$(tr '\n' ' ' < "$QA_SKILL" | tr -s ' ')
 is "13. finding 7: the QA skill doesn't record a finding still reproduced again" "$(printf '%s' "$QA_TEXT" | grep -c 'a finding still reproduced included')" 0
 is "  …it says the open finding stays, and only new failures are recorded" "$(printf '%s' "$QA_TEXT" | grep -c 'stays the open finding it is')" 1
+
+# --- JSW-90's round-2 review (run 542, JSW-113): each a scenario that failed before its fix ------------------------------
+lock_at() { git --git-dir "$R/parent.git" rev-parse -q --verify refs/jsw/lock/landing 2>/dev/null || echo none; }
+# 1. An expired hold falls back to the ordinary landing lock, never to none: while the held story's own landing is busy
+# under it (held= past JST_QA_HOLD_TTL, since= fresh), every other taker is refused, naming that landing; once that
+# landing's since= is past JST_LOCK_TTL, the ordinary stale takeover applies.
+hold_world hx; another_issue
+landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=1"; L0=$(lock_at)
+out=$(lab XX-5)
+is "13. JSW-113 1: an expired hold, its story's own landing busy under it: another issue's landing refused, naming that landing" \
+  "$(field "$out" result) $(printf '%s\n' "$out" | grep -c "a landing of XX-40's own") $(lock_at)" "refused 1 $L0"
+out=$(lk "" mlock_take landing)
+is "  …mlock_take landing (another issue's) refused, naming it, the lock as it was" \
+  "$(field "$out" rc) $(printf '%s\n' "$out" | grep -c "a landing of XX-40's own") $(lock_at)" "1 1 $L0"
+out=$(lk XX-50 mlock_hold XX-50)
+is "  …another story's mlock_hold refused too, naming it, the lock as it was" \
+  "$(field "$out" rc) $(printf '%s\n' "$out" | grep -c "a landing of XX-40's own") $(lock_at)" "1 1 $L0"
+landing_lock "holder=XX-40's lander pid 9" "since=1" "hold=XX-40" "held=1"
+out=$(lk XX-50 mlock_hold XX-50)
+is "  …that landing's since= past JST_LOCK_TTL: another story's mlock_hold takes it over (the ordinary stale lock)" \
+  "$(field "$out" rc) $(field "$out" new) $(hold_of)" "0 1 XX-50"
+landing_lock "holder=XX-40's lander pid 9" "since=1" "hold=XX-40" "held=1"
+out=$(lab XX-5)
+is "  …and another issue's landing takes it over and lands" "$(field "$out" result)" landed
+
+# 2. What the story's comments say is true when read: release-hold says "releasing" before it releases, and "released"
+# only once mlock_hold_end did; a refused release leaves no released line, and a later one finishes it, each line once.
+hold_world hy; REASON="stopped: the customer withdrew"
+landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=$(date +%s)"
+out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+is "13. JSW-113 2: release-hold refused (its story's own landing busy under the hold): releasing said, never released, the hold kept" \
+  "$(field "$out" exit) $(hold_of); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
+  "1 XX-40; 1 0"
+landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"   # the landing ended: the hold put back
+out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+is "  …once that landing ended: released, the released line posted, the releasing line not again" \
+  "$(field "$out" released) $(nlocks); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
+  "XX-40 0; 1 1"
+out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+is "  …again: nothing held, nothing new" \
+  "$(field "$out" hold) $(field "$out" exit); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
+  "none 0; 1 1"
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
