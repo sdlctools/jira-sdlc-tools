@@ -41,7 +41,7 @@ mlock_take() {
 # mlock_one <name> — the atomic create (or the stale takeover) of one lock; its commit in MLOCK_C.
 MLOCK_C=""
 mlock_one() {
-  local name="$1" ref="refs/jsw/lock/$1" tree c old since holder age msg
+  local name="$1" ref="refs/jsw/lock/$1" tree c old since holder age msg hold held
   tree=$(git -C "$ROOT" mktree </dev/null) || { MLOCK_ERR="git mktree failed"; return 1; }
   msg="jsw lock $name
 holder=$(mlock_holder)
@@ -54,24 +54,137 @@ since=$(mlock_now)"
   old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null | awk '{ print $1; exit }')
   [ -n "$old" ] || { MLOCK_ERR="can't create $ref on origin: $(awk 'NF { print; exit }' "$ERRF")"; return 1; }
   $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/$name" 2>/dev/null
-  since=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null | sed -n 's/^since=//p')
-  holder=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null | sed -n 's/^holder=//p')
+  # Its message read once, its exit checked (JSW-90): a lock that can't be read is never stale, and never no hold.
+  msg=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null) \
+    || { MLOCK_ERR="$name is locked (refs/jsw/lock/$name), and who holds it can't be read: try again"; return 1; }
+  since=$(printf '%s\n' "$msg" | sed -n 's/^since=//p')
+  holder=$(printf '%s\n' "$msg" | sed -n 's/^holder=//p')
+  hold=$(printf '%s\n' "$msg" | sed -n 's/^hold=//p')
+  held=$(printf '%s\n' "$msg" | sed -n 's/^held=//p')
   case "$since" in ''|*[!0-9]*) since=0 ;; esac
+  case "$held" in *[!0-9]*) held=0 ;; esac
   age=$(( $(mlock_now) - since ))
-  if [ "$age" -le "$(mlock_ttl)" ]; then
+  # A hold (below) never refuses the held story's own work (MLOCK_HOLD_FOR: its features', fixes and refresh features'
+  # included, and its own landing): it is taken over keeping the hold (`held=` its start: busy), and put back when that
+  # landing ends (mlock_drop). Any other landing waits for the hold, or for JST_QA_HOLD_TTL from its start.
+  if [ -n "$hold" ] && [ "$name" = landing ] && [ "$hold" = "$MLOCK_HOLD_FOR" ]; then
+    if [ -n "$held" ] && [ "$age" -le "$(mlock_ttl)" ]; then
+      MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago (refs/jsw/lock/landing: a landing of $hold's own, under its hold): try again once it's done"
+      return 1
+    fi
+    [ -n "$held" ] || held=$since
+    c=$(printf 'jsw lock landing\nholder=%s\nsince=%s\nhold=%s\nheld=%s\n' "$(mlock_holder)" "$(mlock_now)" "$hold" "$held" \
+          | git -C "$ROOT" commit-tree "$tree") || { MLOCK_ERR="git commit-tree failed"; return 1; }
+    MLOCK_HOLD_KEPT="$hold $held $c"
+  elif [ -n "$hold" ] && [ "$(( $(mlock_now) - ${held:-$since} ))" -le "$(qa_hold_ttl)" ]; then
+    MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - ${held:-$since} ))s ago (refs/jsw/lock/landing): it lands first"
+    return 1
+  elif [ -z "$hold" ] && [ "$age" -le "$(mlock_ttl)" ]; then
     MLOCK_ERR="$name is locked by ${holder:-someone} since ${age}s ago (refs/jsw/lock/$name): another writer is on it; try again once it's done"
     return 1
   fi
   if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>"$ERRF"; then
-    printf 'repos: took over a stale lock on %s (%s, %ss old, JST_LOCK_TTL=%s)\n' "$name" "${holder:-someone}" "$age" "$(mlock_ttl)" >&2
+    if [ -n "$hold" ] && [ "$hold" = "$MLOCK_HOLD_FOR" ] && [ "$name" = landing ]; then :   # the story's own work, under its hold
+    else printf 'repos: took over a stale lock on %s (%s, %ss old, JST_LOCK_TTL=%s)\n' "$name" "${holder:-someone}" "$age" "$(mlock_ttl)" >&2; fi
     MLOCK_C=$c; return 0
   fi
+  [ -z "$MLOCK_HOLD_KEPT" ] || [ "${MLOCK_HOLD_KEPT##* }" != "$c" ] || MLOCK_HOLD_KEPT=""
   MLOCK_ERR="$name: the stale lock moved while it was being taken over: try again"
   return 1
 }
 
-# mlock_drop <name> <sha> — delete one lock, only while it is still the one this process took.
+# The hold (JST_STORY_QA_ON_REFRESH=hold, stories-spec.md §10, JSW-90): at a story's Land, when development moved since its
+# QA, the Land refreshes it and holds the project's landing lock for that story until it lands, so nothing else lands into
+# development while QA runs again on the refreshed heads. The lock's message adds `hold=<STORY>`; the process that took it
+# leaves it on origin. It never refuses the story's own work (MLOCK_HOLD_FOR=<STORY>, set to the story of the key that
+# lands: its features, its fixes and refresh features, its own landing): mlock_one takes it over keeping the hold, and
+# mlock_drop puts it back when that landing ends. It ends when the story lands: its own landing landed (MLOCK_HOLD_END),
+# or a read finds it merged or closed (mlock_hold_end, from land and advance); or by the user's release-hold (a stopped
+# or abandoned story, with a reason); or once it is older than JST_QA_HOLD_TTL (default 86400 s), the backstop. Every
+# other landing is refused meanwhile, naming the story.
+MLOCK_HOLD_FOR="" MLOCK_HOLD_KEPT="" MLOCK_HOLD_END="" MLOCK_HOLD_NEW=""
+qa_hold_ttl() { local t; t=$(cfg JST_QA_HOLD_TTL || true); case "$t" in ''|*[!0-9]*) t=86400 ;; esac; printf '%s' "$t"; }
+
+# mlock_landing_read — the landing lock as origin has it: ML_OLD its commit (empty: none), ML_MSG its message. 1 when it
+# can't be read (never "no lock").
+ML_OLD="" ML_MSG=""
+mlock_landing_read() {
+  local ref="refs/jsw/lock/landing" out
+  ML_OLD="" ML_MSG=""
+  out=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 1
+  ML_OLD=$(printf '%s\n' "$out" | awk '{ print $1; exit }')
+  [ -n "$ML_OLD" ] || return 0
+  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/landing" 2>"$ERRF" || return 1
+  ML_MSG=$(git -C "$ROOT" log -1 --format=%B "$ML_OLD" 2>"$ERRF") || return 1
+}
+ml_field() { printf '%s\n' "$ML_MSG" | sed -n "s/^$1=//p"; }
+
+# mlock_hold <STORY> — take refs/jsw/lock/landing as a hold for <STORY>: 0 held (MLOCK_HOLD_NEW set when this call made
+# the hold: created, or a stale lock taken over; empty when it was this story's already, its start renewed unless one of
+# its own landings is busy under it), 1 not (MLOCK_ERR: another landing or hold holds it, it can't be read, or the push
+# failed).
+mlock_hold() {
+  local s="$1" ref="refs/jsw/lock/landing" tree c since holder hold held age
+  MLOCK_HOLD_NEW=""
+  tree=$(git -C "$ROOT" mktree </dev/null 2>"$ERRF") || { MLOCK_ERR="git mktree failed"; return 1; }
+  c=$(printf 'jsw lock landing\nholder=%s\nsince=%s\nhold=%s\n' "$(mlock_holder)" "$(mlock_now)" "$s" | git -C "$ROOT" commit-tree "$tree" 2>"$ERRF") \
+    || { MLOCK_ERR="git commit-tree failed"; return 1; }
+  if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:" origin "$c:$ref" 2>"$ERRF"; then MLOCK_HOLD_NEW=1; return 0; fi
+  mlock_landing_read || { MLOCK_ERR="the landing lock can't be read: try again"; return 1; }
+  [ -n "$ML_OLD" ] || { MLOCK_ERR="can't create $ref on origin: $(awk 'NF { print; exit }' "$ERRF")"; return 1; }
+  hold=$(ml_field hold); held=$(ml_field held); since=$(ml_field since); holder=$(ml_field holder)
+  case "$since" in ''|*[!0-9]*) since=0 ;; esac
+  age=$(( $(mlock_now) - since ))
+  if [ "$hold" = "$s" ]; then
+    # this story's already: a landing of its own busy under it keeps it as it is; else its start renewed (an expired hold
+    # of its own is never read as held while another landing takes it over)
+    if [ -n "$held" ] && [ "$age" -le "$(mlock_ttl)" ]; then return 0; fi
+    $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$ML_OLD" origin "$c:$ref" 2>"$ERRF" && return 0
+    MLOCK_ERR="the landing lock moved while its hold was being renewed: try again"; return 1
+  fi
+  case "$held" in ''|*[!0-9]*) held=$since ;; esac
+  if [ -n "$hold" ] && [ "$(( $(mlock_now) - held ))" -le "$(qa_hold_ttl)" ]; then
+    MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - held ))s ago: it lands first"; return 1
+  fi
+  if [ -z "$hold" ] && [ "$age" -le "$(mlock_ttl)" ]; then
+    MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago: try again once it's done"; return 1
+  fi
+  if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$ML_OLD" origin "$c:$ref" 2>"$ERRF"; then MLOCK_HOLD_NEW=1; return 0; fi
+  MLOCK_ERR="the landing lock moved while it was being taken: try again"; return 1
+}
+
+# mlock_hold_end <STORY> — the hold for <STORY> released: 0 released (it was this story's, and no landing of its own is
+# busy under it), 1 nothing to release (MLOCK_ERR says why: no hold, another story's, or busy), 2 the lock can't be read
+# or the delete failed (MLOCK_ERR).
+mlock_hold_end() {
+  local s="$1" since held
+  mlock_landing_read || { MLOCK_ERR="the landing lock can't be read ($(awk 'NF { print; exit }' "$ERRF"))"; return 2; }
+  [ -n "$ML_OLD" ] || { MLOCK_ERR="the landing lock isn't held"; return 1; }
+  [ "$(ml_field hold)" = "$s" ] || { MLOCK_ERR="the landing lock isn't held for $s ($(ml_field hold | sed 's/^$/no hold/; s/^[A-Za-z]/held for &/'))"; return 1; }
+  held=$(ml_field held); since=$(ml_field since); case "$since" in ''|*[!0-9]*) since=0 ;; esac
+  if [ -n "$held" ] && [ "$(( $(mlock_now) - since ))" -le "$(mlock_ttl)" ]; then
+    MLOCK_ERR="a landing of $s's own is busy under its hold: it puts the hold back when it ends"; return 1
+  fi
+  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/landing:$ML_OLD" origin ":refs/jsw/lock/landing" 2>"$ERRF" \
+    || { MLOCK_ERR="the hold for $s couldn't be released ($(awk 'NF { print; exit }' "$ERRF")): try again"; return 2; }
+  return 0
+}
+
+# mlock_drop <name> <sha> — delete one lock, only while it is still the one this process took. The landing lock taken over
+# from a hold (MLOCK_HOLD_KEPT) is put back as the hold it was instead, unless the held story itself has just landed
+# (MLOCK_HOLD_END=<STORY>): its holder, its start, its story.
 mlock_drop() {
+  local s h c
+  if [ "$1" = landing ] && [ -n "$MLOCK_HOLD_KEPT" ] && [ "${MLOCK_HOLD_KEPT##* }" = "$2" ]; then
+    s=${MLOCK_HOLD_KEPT%% *}; h=$(printf '%s' "$MLOCK_HOLD_KEPT" | cut -d' ' -f2); MLOCK_HOLD_KEPT=""
+    if [ "$MLOCK_HOLD_END" != "$s" ]; then
+      c=$(printf 'jsw lock landing\nholder=%s\nsince=%s\nhold=%s\n' "$(mlock_holder)" "$h" "$s" \
+            | git -C "$ROOT" commit-tree "$(git -C "$ROOT" mktree </dev/null)" 2>/dev/null) \
+        && $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/landing:$2" origin "$c:refs/jsw/lock/landing" 2>/dev/null \
+        || printf 'repos: the hold for %s could not be put back on the landing lock: its own landings take it over still (it is held while the lock is)\n' "$s" >&2
+      return 0
+    fi
+  fi
   $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="refs/jsw/lock/$1:$2" origin ":refs/jsw/lock/$1" 2>/dev/null \
     || printf 'repos: the lock on %s was no longer ours to release\n' "$1" >&2
 }

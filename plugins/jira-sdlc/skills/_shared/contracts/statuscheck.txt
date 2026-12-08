@@ -16,6 +16,9 @@
 # PR into the base) and `ci_required_features` (JST_CI_REQUIRED_FEATURES, every feature PR into a story's branch), each
 # OK naming its workflows, INFO when none is declared (no gate), WARN when one isn't a workflow of its repo's checkout
 # (by file under .github/workflows/, or its name:) or its repo isn't checked out here; never FAIL.
+# The `qa-*` cases keep story QA's settings row instead (JSW-90, stories-spec.md §10): `story_qa`, INFO naming what the
+# story machine reads (JST_QA, JST_STORY_QA_ON_REFRESH, JST_STORY_QA_ROUNDS; `(default)` after an unset one), WARN when a
+# value is none of the allowed ones, saying what it is read as (the strictest: required, ask; rounds 3); never FAIL.
 
 === credentials-project
 ## jira-sdlc statuscheck — no issue key
@@ -92,4 +95,25 @@ exit=1
 |---|---|---|
 | ci_required | WARN | no such workflow: nosuch.yml (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass |
 | ci_required_features | WARN | validator.yml app:ci.yml — not checked out here, so unchecked: app:ci.yml |
+exit=1
+
+=== qa-defaults
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| story_qa | INFO | JST_QA=reported (default) · JST_STORY_QA_ON_REFRESH=keep-if-clean (default) · JST_STORY_QA_ROUNDS=3 (default) |
+exit=1
+
+=== qa-set
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| story_qa | INFO | JST_QA=required · JST_STORY_QA_ON_REFRESH=hold · JST_STORY_QA_ROUNDS=2 |
+exit=1
+
+=== qa-invalid
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| story_qa | WARN | JST_QA='requird' isn't off, reported or required (read as required); JST_STORY_QA_ON_REFRESH='keep' isn't keep-if-clean, hold or ask (read as ask); JST_STORY_QA_ROUNDS='none' isn't a number from 1 (read as 3); reading JST_QA=required · JST_STORY_QA_ON_REFRESH=ask · JST_STORY_QA_ROUNDS=3 |
 exit=1

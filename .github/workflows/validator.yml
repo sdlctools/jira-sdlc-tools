@@ -218,6 +218,10 @@ jobs:
           - {sweep: land, shard: 2/3}
           - {sweep: land-reland}
           - {sweep: create}
+          - {sweep: land-hold}
+          - {sweep: qa}
+          - {sweep: findings}
+          - {sweep: fixes}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh --sweep ${{ matrix.sweep }}

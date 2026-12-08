@@ -627,6 +627,25 @@ if [ -n "$WT_ROOT" ]; then
   done
 fi
 
+# --- story QA's settings (stories-spec.md §10, JSW-90) ---------------------------
+# JST_QA (off | reported | required, default reported), JST_STORY_QA_ON_REFRESH
+# (keep-if-clean | hold | ask, default keep-if-clean) and JST_STORY_QA_ROUNDS (a
+# number, default 3): what the story machine reads. A value that is none of these
+# is read as the strictest (required, ask) or the default (rounds): WARN, never FAIL.
+if [ -n "$WT_ROOT" ]; then
+  QA_V=$(cfg JST_QA || true); QA_R=$(cfg JST_STORY_QA_ON_REFRESH || true); QA_N=$(cfg JST_STORY_QA_ROUNDS || true)
+  QA_BAD=""; QA_D=""
+  case "$QA_V" in off|reported|required) QA_D="JST_QA=$QA_V" ;; '') QA_D="JST_QA=reported (default)" ;;
+    *) QA_D="JST_QA=required"; QA_BAD="$QA_BAD JST_QA='$QA_V' isn't off, reported or required (read as required);" ;; esac
+  case "$QA_R" in keep-if-clean|hold|ask) QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=$QA_R" ;; '') QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=keep-if-clean (default)" ;;
+    *) QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=ask"; QA_BAD="$QA_BAD JST_STORY_QA_ON_REFRESH='$QA_R' isn't keep-if-clean, hold or ask (read as ask);" ;; esac
+  case "$QA_N" in ''|0|*[!0-9]*) [ -z "$QA_N" ] || QA_BAD="$QA_BAD JST_STORY_QA_ROUNDS='$QA_N' isn't a number from 1 (read as 3);"
+       QA_D="$QA_D · JST_STORY_QA_ROUNDS=3$( [ -n "$QA_N" ] || echo ' (default)')" ;;
+    *) QA_D="$QA_D · JST_STORY_QA_ROUNDS=$QA_N" ;; esac
+  if [ -n "$QA_BAD" ]; then row story_qa WARN "${QA_BAD# } reading $QA_D"
+  else row story_qa INFO "$QA_D"; fi
+fi
+
 # --- the current branch's PR(s) ----------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

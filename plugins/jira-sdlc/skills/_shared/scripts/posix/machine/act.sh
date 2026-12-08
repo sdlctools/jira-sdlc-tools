@@ -19,7 +19,8 @@
 #                  nothing (exit 1).
 #
 #   record review approved|changes-requested [<KEY>]
-#                  the reviewer's verdict as the jsw/review commit status on each open PR head (below).
+#                  the reviewer's verdict as the jsw/review commit status on each open PR head (below). record qa,
+#                  record finding, dismiss and fixes are story QA's (machine/qa.sh, JSW-90).
 #
 # advance prints `did=<what> <KEY> <detail>` per action taken, then `remains=<KEY> <state> <action> <who>`
 # per action left for someone else (who=model, user, or a script step not built yet), then
@@ -134,8 +135,12 @@ act_story_worktree() {
 ACT_ERR=""
 act_land() {
   local rc
+  # a hold on the landing lock (JST_STORY_QA_ON_REFRESH=hold) never refuses its story's own work: the story's, its
+  # features' (fixes and refresh features included); the story's own landing ends it
+  MLOCK_HOLD_FOR=$(jq -r '.story // .key' "$MC_DIR/facts.json")
   mlock_take landing || { printf 'repos: land %s: %s\n' "$1" "$MLOCK_ERR" >&2; return 1; }
   land_act "$1" "$2"; rc=$?
+  [ "$rc" -ne 0 ] || [ "$1" != "$MLOCK_HOLD_FOR" ] || MLOCK_HOLD_END=$1
   mlock_release_one landing
   case "$rc" in
     0)  act_did "land $1 ${L_COMMIT:0:12} on $L_BRANCH members=${L_MEMBERS// /,} pr=$L_PR"; return 0 ;;
@@ -151,6 +156,8 @@ act_land() {
 ACT_STOP=""
 act_refresh() {
   local rc
+  # the story's QA record over a clean refresh (R4, JSW-90): kept under keep-if-clean, else QA again
+  RF_QA_KEEP=""; [ "$MC_QA_ON_REFRESH" != keep-if-clean ] || RF_QA_KEEP=1
   refresh_act "$1"; rc=$?
   [ -z "$RF_CREATED" ] || ACT_STOP=1   # a refresh feature created: the step ends here
   case "$rc" in
@@ -183,6 +190,12 @@ act_round() {
     if rf_carry "$f"; then [ -z "$RF_OUT" ] || { act_did "kept $f $(printf '%s' "$RF_OUT" | sed -n 's/^kept=//p' | paste -sd, -)"; n=$((n + 1)); }
     else printf 'repos: %s\n' "$RF_REASON" >&2; fi
   done
+  # The story's QA record carried over a verified clean refresh, not posted on it yet (a keep GitHub refused): posted now.
+  if jq -e '[.repos[] | select(.ok and .story_qa_carry != null)] | length > 0' "$MC_DIR/facts.json" >/dev/null; then
+    RF_OUT="" RF_REASON=""
+    if rf_carry_qa; then act_did "kept $(jq -r '.story // .key' "$MC_DIR/facts.json") $(printf '%s' "$RF_OUT" | sed -n 's/^kept=//p' | paste -sd, -)"; n=$((n + 1))
+    else printf 'repos: %s\n' "$RF_REASON" >&2; fi
+  fi
   [ "$(printf '%s' "$d" | jq -r '.kind')" = single ] && { ACT_N=$n; return 0; }
   for f in $(printf '%s' "$d" | jq -r '.story_read.features[] | select(.state == "landing") | .key'); do
     act_land "$f" "$(printf '%s' "$d" | jq -c --arg k "$f" '.story_read.features[] | select(.key == $k)')"; rc=$?
@@ -192,6 +205,15 @@ act_round() {
   sk=$(printf '%s' "$d" | jq -r '.story_read.story'); sb=$(printf '%s' "$d" | jq -r '.story_read.branch // ""')
   st=$(printf '%s' "$d" | jq -r '.story_read.state'); ac=$(printf '%s' "$d" | jq -r '.story_read.action // ""')
   [ "$(printf '%s' "$d" | jq -r '.story_read.state')" != unknown ] || return 4
+  # A story that has landed (merged: a root-only one has no lander to end it) or closed without landing: its hold on the
+  # landing lock ends (stories-spec §10).
+  if [ "$st" = merged ] || [ "$st $(printf '%s' "$d" | jq -r '.story_read.code // "-"')" = "stopped done-not-merged" ]; then
+    mlock_hold_end "$sk"
+    case $? in
+      0) act_did "release-hold $sk $st" ;;
+      2) printf 'repos: the landing hold for %s (%s) could not be released: %s\n' "$sk" "$st" "$MLOCK_ERR" >&2 ;;
+    esac
+  fi
   if [ "$st" = planned ] && [ "$ac" = cut ]; then act_cut_story "$sk"; n=$((n + 1)); ACT_N=$n; return 0; fi
   # A feature's parentbranch is a cache of its Jira parent's branch (gap 9): corrected, never trusted.
   while IFS=$'\t' read -r f b; do
@@ -287,7 +309,7 @@ rec_run() {
   return 1
 }
 
-v_record() {
+v_record_review() {
   local key state desc d st code lock heads repo slug n sha label dir here out created id
   mc_requires
   key=$OPT_KEY

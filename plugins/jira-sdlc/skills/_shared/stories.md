@@ -158,8 +158,17 @@ app's, under its grant). When the feature's phase is `merged`, also:
 3. Story `qa` → `repos.sh cut <STORY-KEY> --role reviewer` (its worktree), and
    tell the user: QA the story there (every feature's QA plan, together: one
    `/jira-sdlc:jira-task-qa` run per plan, its note `plan=<path>` and
-   `issue=<FEATURE-KEY>`, `qa-plan.md` §4), then run the reviewer from that worktree.
+   `issue=<FEATURE-KEY>`, plus one `findings=<ids>` run when the story has open
+   findings, `qa-plan.md` §4), then run the reviewer from that worktree.
    The web app does that cut and queues those runs by itself (JSW-73).
+   Each run records its plan's result (`repos.sh record qa … --plan`, JSW-90):
+   `jsw/qa` is posted on the story's heads once every plan of the round has one,
+   and `JST_QA` decides whether a failure holds the Land (`stories-spec.md` §10).
+   A failed round under `required` waits for the user: a fixes feature
+   (`repos.sh fixes <STORY>`, confirm-fixes' script, the user's: group, split
+   with `--part`, or leave findings out), a finding dismissed (`repos.sh dismiss`),
+   or "Land without passing QA" (`repos.sh record qa override`, with a reason).
+   No skill runs these three on its own.
 
 **From the story's worktree** (`<RUN-KEY>` is the story): run `plan` first.
 

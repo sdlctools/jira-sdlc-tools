@@ -36,7 +36,7 @@ exit=0
 | Header key | Means |
 | -- | -- |
 | `contract` | the file's name without `.txt`; the source's `contract:` line names it |
-| `kind` | `script` (cases are a script's real output), `marker` (cases are lines a skill ends with, or a note it is given), `file` (cases are a file the app writes or reads: a credential profile, the env template's keys) or `record` (cases are a GitHub commit status a script posts and the machine and the app read back: `jsw/review`, `jsw/qa`, `jsw/land`) |
+| `kind` | `script` (cases are a script's real output), `marker` (cases are lines a skill ends with, or a note it is given, or the first line of a comment a script writes on Jira: a story's findings, JSW-90), `file` (cases are a file the app writes or reads: a credential profile, the env template's keys) or `record` (cases are a GitHub commit status a script posts and the machine and the app read back: `jsw/review`, `jsw/qa`, `jsw/land`) |
 | `source` | (any number) a file the interface lives in, from the plugin root (`plugins/jira-sdlc/`); each carries the line `contract: <name> (contracts/<name>.txt)` |
 | `parser` | where the web app reads it, from `jira-sdlc-web/backend/server/`; `none` when only a skill reads it |
 | `checked-by` | the plugin check that produces each case (`script` and `file`), then any note |

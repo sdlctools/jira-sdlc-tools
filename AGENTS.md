@@ -313,7 +313,11 @@ bash scripts/check-contracts.sh [--no-delegate]
 # GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
 # Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
 # stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
-# (refused), and every case of contracts/record-review.txt read back. Its land --check sweep (JSW-104) fails each git
+# (refused), and every case of contracts/record-review.txt read back. And story QA (JSW-90, its section 13): record qa per
+# plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
+# failed round's fixes feature and a second round, the round limit, the override, R5 under each
+# JST_STORY_QA_ON_REFRESH (the hold letting its story's own work land, ending with the story, release-hold), every case of
+# contracts/record-qa.txt read back; each step re-run creates nothing new. Its land --check sweep (JSW-104) fails each git
 # call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
 # checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
@@ -329,7 +333,7 @@ bash scripts/check-machine.sh [--bash32]
 # strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
 # an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
-# story-next, story-refresh, land, land-reland, create). Its cases are declared in one list, SWEEP_CASES at the top of
+# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
 # naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git

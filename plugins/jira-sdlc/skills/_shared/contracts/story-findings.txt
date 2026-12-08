@@ -1,0 +1,43 @@
+# contract: story-findings
+# kind: marker
+# source: skills/_shared/scripts/posix/machine/qa.sh (record finding, dismiss, fixes)
+# source: skills/_shared/scripts/posix/machine/facts.jq (findings_of)
+# parser: core/machine.py (parse_finding; parse_story's finding= lines)
+# checked-by: scripts/check-machine.sh (record finding, dismiss and fixes write each form on a story; the story read counts what is left open)
+# literal: Finding:
+# literal: Finding dismissed:
+# literal: Findings taken:
+# shape: ^Finding: [^[:space:]].*$
+# shape: ^Finding dismissed: [0-9]+( .+)?$
+# shape: ^Findings taken: [0-9]+(,[0-9]+)* · into [A-Za-z][A-Za-z0-9]*-[0-9]+( .+)?$
+# what: a story's findings (stories-spec.md §9, D5, Q4; JSW-90): comments on the story, each read by its first line (the
+# first paragraph's text; a leading `#`, `*`, `_` or space dropped). `Finding: <text>` is a problem a run noticed outside
+# its own feature (`repos.sh record finding <STORY> --text <text>`: once per text; the run never fixes, reopens or
+# creates anything); its comment id is the finding's id. `Finding dismissed: <id> · <reason>` is the user's dismissal
+# (`repos.sh dismiss`, called by user.sh dismiss: never checked again; a hand-written `Finding dismissed: <id> <why>`
+# reads the same). `Findings taken: <id>,<id>… · into <KEY> (Fixes: round <n>)` is the user's confirm-fixes taking them
+# into a fixes feature (`repos.sh fixes`). A finding is open until a dismissal or a taking names its id: the story read
+# prints `findings=<how many are open>` and one `finding=<id> <its first line>` per open one, oldest first
+# (contracts/repos-story.txt); each QA round runs them as its `findings` plan when they were open as it began
+# (contracts/record-qa.txt). Any other first line is no finding.
+
+=== finding reads=finding
+Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
+
+=== finding-by-a-run reads=finding
+Finding: the settings page shows no hint for an empty list
+
+=== dismissed reads=dismissed
+Finding dismissed: 10240 · not this story's: filed as its own issue
+
+=== dismissed-by-hand reads=dismissed
+Finding dismissed: 10231 the hint ships with XX-43
+
+=== taken reads=taken
+Findings taken: 10231,10240 · into XX-46 (Fixes: round 1)
+
+=== not-a-finding reads=-
+Findings: the header overlaps the menu on a phone
+
+=== lower-case reads=-
+finding: the total is wrong

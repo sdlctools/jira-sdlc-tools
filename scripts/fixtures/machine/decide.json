@@ -1445,15 +1445,27 @@
    "at": "story"
   },
   {
-   "name": "L2: qa → branch — the story's own PRs already open, no QA record (before 3d): its own layer 1",
+   "name": "L2: qa → branch — JST_QA=reported, the story's own PRs already open, no QA record on their heads: its own layer 1",
    "base": "story",
    "at": "story",
-   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\")",
+   "patch": "all_merged | .config.qa = \"reported\" | storypr(20; \"OPEN\")",
    "expect": {
     "state": "in-review",
     "action": "review",
     "who": "model",
     "layer": 1
+   }
+  },
+  {
+   "name": "L2: JST_QA=required, the story's own PRs open, no QA record on their heads (a push since QA): QA again, its worktree to cut (JSW-90)",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\")",
+   "expect": {
+    "state": "qa",
+    "action": "cut",
+    "who": "script",
+    "layer": 2
    }
   },
   {
@@ -1678,14 +1690,26 @@
    }
   },
   {
-   "name": "order layer2/l2/own-prs-open|qa: the story's own PRs open (no QA record), its worktree there: the open PRs pass the gate",
+   "name": "order layer2/l2/own-prs-open|qa: JST_QA=reported, the story's own PRs open (no QA record), its worktree there: the open PRs pass the gate",
    "base": "story",
    "at": "story",
-   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "patch": "all_merged | .config.qa = \"reported\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
    "expect": {
     "state": "in-review",
     "action": "review",
     "layer": 1
+   }
+  },
+  {
+   "name": "L2: JST_QA=required, the story's own PRs open, no QA record, its worktree there: QA by the model (JSW-90)",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .config.qa = \"required\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "expect": {
+    "state": "qa",
+    "action": "qa",
+    "who": "model",
+    "layer": 2
    }
   },
   {
@@ -2076,6 +2100,7 @@
   "layer2/l2/qa-passed|qa-incomplete": "disjoint: a success on every QA head, and an error on one",
   "layer2/story/review-whole|approved": "disjoint: own is in-progress or approved",
   "layer2/feature-answer/blocked|r1-before-cut": "disjoint: the feature is blocked, or ready",
-  "layer1/l1/merged|refresh-broke-gates": "disjoint: every PR merged leaves no open head, and refresh-broke-gates needs an approval on one"
+  "layer1/l1/merged|refresh-broke-gates": "disjoint: every PR merged leaves no open head, and refresh-broke-gates needs an approval on one",
+  "layer2/l2/qa-failed|own-prs-open": "disjoint: own-prs-open needs JST_QA other than required, and a failed QA record reaches qa-failed only under required (off and reported are decided before both, by qa-off and qa-reported)"
  }
 }

@@ -62,7 +62,7 @@ repo.closed_only	(each repo) closed without merging, none open or merged
 repo.record_invalid	(each repo) a jsw/review status on an open head this machine didn't post
 
 === layer2-facts
-read.complete	the read is complete: Jira, the story's comments and every repo (two-valued)
+read.complete	the read is complete: Jira, the story's comments and every repo, and the story's jsw/qa (a record this machine posted not visible yet, a kept record whose refresh can't be checked: incomplete; two-valued)
 issue.done	the story is Done in Jira
 features.any_unknown	a feature's layer-1 state is unknown
 features.none	the story has no features
@@ -76,8 +76,9 @@ own.none_open	none of the story's own PRs open
 own.has_prs	a story PR open or merged (the gate passed the old way, before the QA record)
 qa.off	JST_QA is off
 qa.reported	JST_QA is reported
+qa.required	JST_QA is required (QA missing on the current heads holds even with the story's PRs open: a push since QA makes it stale)
 qa.any_invalid	a jsw/qa status on the story's branch this machine didn't post
-qa.all_passed	a jsw/qa success on every head QA covers
+qa.all_passed	a jsw/qa success on every head QA covers (one kept over a clean refresh while that refresh verifies; under a lander commit, the commit it covers)
 qa.any_incomplete	a jsw/qa error (QA couldn't run every plan)
 qa.any_failed	a jsw/qa failure
 qa.rounds_spent	the QA rounds reached JST_STORY_QA_ROUNDS

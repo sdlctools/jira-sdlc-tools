@@ -136,6 +136,17 @@ sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"
 printf 'JST_CI_REQUIRED=Validator nosuch.yml\nJST_CI_REQUIRED_FEATURES=validator.yml app:ci.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
 contract_run statuscheck ci-required-missing scci "$LAB/own"
 sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"; rm -rf "$LAB/own/.github" "$LAB/own/.jst/jira-sdlc-tools.env.bak"
+# Story QA's settings (JSW-90, stories-spec.md §10): the story_qa row says what the machine reads, defaults named; a value
+# that is none of the allowed ones WARNs, saying what it is read as (the strictest), never FAILs.
+scqa() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| story_qa'; return "$rc"; }
+contract_run statuscheck qa-defaults scqa "$LAB/own"
+printf 'JST_QA=required\nJST_STORY_QA_ON_REFRESH=hold\nJST_STORY_QA_ROUNDS=2\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck qa-set scqa "$LAB/own"
+sed -i.bak '/^JST_QA=\|^JST_STORY_QA_/d' "$LAB/own/.jst/jira-sdlc-tools.env"
+printf 'JST_QA=requird\nJST_STORY_QA_ON_REFRESH=keep\nJST_STORY_QA_ROUNDS=none\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck qa-invalid scqa "$LAB/own"
+sed -i.bak '/^JST_QA=\|^JST_STORY_QA_/d' "$LAB/own/.jst/jira-sdlc-tools.env"; rm -f "$LAB/own/.jst/jira-sdlc-tools.env.bak"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"
