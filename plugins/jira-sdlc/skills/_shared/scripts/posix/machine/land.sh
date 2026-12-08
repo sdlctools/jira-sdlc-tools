@@ -604,7 +604,7 @@ L_HOLD_NEW=""
 land_hold_undo() {
   [ -n "$L_HOLD_NEW" ] || return 0
   L_HOLD_NEW=""; L_HOLD=""
-  mlock_hold_end "$OPT_KEY" || printf 'repos: the hold for %s taken at R5 could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or repos.sh release-hold %s releases it\n' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY" >&2
+  mlock_hold_end "$OPT_KEY" || printf 'repos: the hold for %s taken at R5 could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or user.sh release-hold %s releases it\n' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY" >&2
 }
 # land_hold_done — the story of the key read (MLOCK_HOLD_FOR) has landed or is closed: a hold for it ends (stories-spec §10).
 # Every layout: a story whose own landing ran ends it there; one with no lander (root-only) ends it here once it reads

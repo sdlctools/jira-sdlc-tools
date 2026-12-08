@@ -750,10 +750,12 @@ strongest gate is a prompt the model can't skip.
 | Done | **user**: a click in Jira, or the project's own automation | the machine only notifies "ready for Done" |
 
 **User commands** live in their own script, `user.sh` (merge, land, relink, confirm-fixes, dismiss, override, and
-release-hold: JSW-90, JSW-113), separate from `repos.sh` (JSW-91: `repos.sh merge` and `relink` refuse unless `user.sh`
-runs them):
+release-hold: JSW-90, JSW-113), separate from `repos.sh` (JSW-91: the `repos.sh` verbs under them, `merge`, `relink`,
+`fixes`, `dismiss`, `record qa override` and `release-hold`, refuse unless `user.sh` runs them, and refuse inside an app
+run: the skills pre-approve `repos.sh`):
 
-- the skills' `allowed-tools` are narrowed to the commands each skill needs, so no skill pre-approves `user.sh`;
+- the skills' `allowed-tools` are narrowed to the commands each skill needs, one rule per script anchored on its
+  literal path, so no skill pre-approves `user.sh`, not even through a `user.sh` call's arguments;
 - **no hook** (D16): a `user.sh` call is an ordinary permission request. `jst-install` writes one "always ask" rule
   for it into the project's Claude settings (`permissions.ask`, `Bash(*user.sh*)`), which Claude Code documents as
   prompting in every mode, auto included. In a terminal the user gets the prompt; in an app run it becomes a

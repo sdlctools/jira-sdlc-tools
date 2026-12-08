@@ -293,9 +293,11 @@ $(printf '%s' "$d" | jq -r '
   def cls: if .state == "in-progress" then "progress"
            elif (.state == "in-review" or .state == "approved" or .state == "merging" or .state == "landing") then "review"
            elif .state == "conflict" then (if .from == "in-progress" then "progress" else "review" end)
+           # R5: its own PRs open and only behind its base, the Land refreshes it: still in review, unless changes requested
+           elif .state == "refresh" and .who == "user" then (if any(.rows[]?; .review == "failure") then "progress" else "review" end)
            elif (.state == "collecting" or .state == "refresh" or .state == "qa" or .state == "failed") then "progress"
            else "-" end;
-  (if .story_read then [.story_read | {key: .story, state, from}] + [.story_read.features[] | {key, state, from}]
+  (if .story_read then [.story_read | {key: .story, state, from, who, rows}] + [.story_read.features[] | {key, state, from}]
    else [{key, state, from}] end)[] | [.key, cls] | @tsv')
 EOF
 }

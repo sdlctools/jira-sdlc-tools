@@ -17,7 +17,7 @@
 # stories-spec §11). Inside an app run (JSW_RUN set: the app sets it on every run it starts) it refuses: there, the
 # app's landing queue and its buttons are the route, with their grants and checks.
 #
-# Each verb is the machine's (repos.sh: merge and relink only through here, JSW_USER_SH; confirm-fixes is fixes, override
+# Each verb is the machine's (repos.sh: merge, relink, fixes, dismiss, record qa override and release-hold only through here, JSW_USER_SH; confirm-fixes is fixes, override
 # is record qa override, dismiss and release-hold are theirs): it reads in full first, acts only on a complete read,
 # under the story's lock or the landing lock, and a re-run finishes what a stop left. Output: key=value lines.
 # Exit 0 done; 1 refused (error=, nothing changed: not approved, not covered, blocked, inside an app run, a lock held);
@@ -75,8 +75,8 @@ case "$VERB" in
   merge)         JSW_USER_SH=1 exec bash "$R" merge "$KEY" --role "$ROLE" ;;
   land)          JSW_USER_SH=1 exec bash "$R" merge "$KEY" --land --role "$ROLE" ;;
   relink)        JSW_USER_SH=1 exec bash "$R" relink "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
-  confirm-fixes) exec bash "$R" fixes "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
-  dismiss)       exec bash "$R" dismiss "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
-  override)      exec bash "$R" record qa override "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
-  release-hold)  exec bash "$R" release-hold "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
+  confirm-fixes) JSW_USER_SH=1 exec bash "$R" fixes "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
+  dismiss)       JSW_USER_SH=1 exec bash "$R" dismiss "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
+  override)      JSW_USER_SH=1 exec bash "$R" record qa override "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
+  release-hold)  JSW_USER_SH=1 exec bash "$R" release-hold "$KEY" ${ARGS[@]+"${ARGS[@]}"} --role "$ROLE" ;;
 esac

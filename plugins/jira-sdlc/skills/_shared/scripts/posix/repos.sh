@@ -435,6 +435,20 @@ OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || tru
 [ -z "$OPT_AGAINST" ] || [ "$VERB" = conflicts ] || die_usage "--against is for conflicts only"
 [ -z "$OPT_REPO" ] || [ "$VERB" = since ] || die_usage "--repo is for since only"
 [ -z "$OPT_COMMIT" ] || [ "$VERB" = since ] || [ "$VERB" = land ] || die_usage "--commit is for since and land --check only"
+# The user's decisions (JSW-91): run only through user.sh, which sets JSW_USER_SH (the skills pre-approve repos.sh, never
+# user.sh), and never inside an app run (JSW_RUN: the app's story page and landing queue are its route). merge and relink
+# say their own usage line (machine/merge.sh).
+case "$VERB:$OPT_RECORD:$OPT_VERDICT" in
+  record:qa:override) UVERB=override ;; dismiss:*) UVERB=dismiss ;; fixes:*) UVERB=confirm-fixes ;;
+  release-hold:*) UVERB=release-hold ;; merge:*) UVERB=merge ;; relink:*) UVERB=relink ;; *) UVERB="" ;;
+esac
+if [ -n "$UVERB" ]; then
+  if [ -z "${JSW_USER_SH:-}" ]; then case "$UVERB" in merge|relink) ;; *)
+    die_usage "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT} is the user's: user.sh $UVERB ${OPT_KEY:-<STORY>}" ;; esac; fi
+  if [ -n "${JSW_RUN:-}" ]; then
+    printf 'error=inside an app run: %s is the user'"'"'s (user.sh %s, never in a run)\n' "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT}" "$UVERB"; exit 1
+  fi
+fi
 
 ROOT=$(jst_root) || die_usage "not inside a git repository"
 CFG_DIR="$ROOT/.jst"

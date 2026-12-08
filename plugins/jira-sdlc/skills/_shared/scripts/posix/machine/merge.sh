@@ -41,6 +41,15 @@ mg_fail() {   # mg_fail <exit> <reason>
   mlock_release
   printf 'error=%s\n' "$2"; exit "$1"
 }
+# mg_hold_drop — the Land's R5 failed for good: a hold it took is dropped (land_hold_undo); prints what became of it.
+MG_R5_TRIES=0
+mg_hold_drop() {
+  if [ -n "$L_HOLD_NEW" ]; then
+    if mlock_hold_end "$OPT_KEY" 2>/dev/null; then L_HOLD_NEW=""; L_HOLD=""; printf 'the landing hold it took for %s was dropped' "$OPT_KEY"
+    else printf 'the landing hold it took for %s could not be dropped (%s): it expires after JST_QA_HOLD_TTL, or user.sh release-hold %s releases it' "$OPT_KEY" "$MLOCK_ERR" "$OPT_KEY"; fi
+  elif [ -n "${L_HOLD:-}" ]; then printf 'the landing hold for %s, taken by an earlier Land, is kept' "$OPT_KEY"
+  else printf 'no landing hold was taken'; fi
+}
 
 # mg_qa — the Land's QA gate as read (contracts/user-commands.txt qa=): off, override, passed, failed-reported, or -.
 mg_qa() {
@@ -99,7 +108,13 @@ v_merge() {
         if [ "$st $ac $who" = "refresh refresh user" ]; then
           land_r5; rc=$?
           case "$rc" in
-            0|75) [ -z "$L_REFRESHED" ] || printf 'refreshed=yes\n'; [ -n "$L_REFRESHED" ] || printf 'refreshed=no\n'; continue ;;
+            0)  printf 'refreshed=yes\n'; continue ;;
+            # a refused push: read again and refresh again, as the lander does; refused every time, the hold this Land
+            # took is dropped (its refresh didn't happen), and the error says both
+            75) MG_R5_TRIES=$((MG_R5_TRIES + 1))
+                if [ "$MG_R5_TRIES" -lt "$LAND_ROUNDS" ]; then MG_R5=""; continue; fi
+                printf 'refreshed=no\n'
+                mg_fail 1 "the R5 refresh's push was refused $LAND_ROUNDS times (${RF_REASON%: read again}): $(mg_hold_drop); run it again" ;;
             20) printf 'refreshed=no\n'; mg_fail 1 "$L_REASON" ;;
             4)  mg_fail 4 "$L_REASON" ;;
             *)  mg_fail 1 "$L_REASON" ;;

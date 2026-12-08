@@ -217,7 +217,8 @@ The skills move `<STATUS_IN_PROGRESS>` and `<STATUS_IN_REVIEW>` as they go, and
 `repos.sh advance` reconciles both with what the machine reads (`did=jira …`):
 a branch with no PR, or changes requested, is In Progress; PRs open, approved,
 merging or landing are In Review; a story collecting, refreshing or in QA is In
-Progress. So a run that stopped between a step and its own Jira move is repaired
+Progress, except one whose own PRs are open and only behind its base (R5, the
+Land's refresh): it stays In Review unless changes were requested. So a run that stopped between a step and its own Jira move is repaired
 by the next `advance`. It moves only out of To Do, In Progress or In Review, and
 only on a complete read. **Nothing moves an issue to Done**: once an issue
 merges, a feature merges into its story, or a story lands, `advance` prints
