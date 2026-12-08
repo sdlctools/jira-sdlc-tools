@@ -34,7 +34,8 @@ FAKES="$ROOT/scripts/lib/machine_fakes.py"
 FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
-# feature-advance, story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# feature-advance, story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes; JSW-91's
+# hold-end, advance-jira, user-merge, user-land: the hold ended by the next landing, advance's Jira reconcile, user.sh). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
 # runs every nth call only (the long sweeps are split across jobs). A name nobody declared exits 2, naming it (JSW-112).
 # Every declared case of a name asked for (each named one, or every one) not reached fails the run, naming it, and so
 # does a case reached but not declared, or reached twice; a shard counts as having run a case once it reaches its line.
@@ -59,6 +60,14 @@ land-hold: land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landi
 land-hold: release-hold (the user's: the hold released, the reason on the story)
 land-hold: land of another issue under an expired hold, its story's own landing busy (refused: the ordinary lock, JSW-113)
 land-hold: release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)
+hold-end: land of another issue after the held root-only story merged with nothing run after it (the hold ends: item 254)
+advance-jira: advance's Jira reconcile (XX-7's PR open, Jira To Do: moved to In Review)
+advance-jira: advance's Jira reconcile on a story (cut already, Jira still To Do: the story and its cut feature In Progress)
+user-merge: user.sh merge (a single repo, approved: merged, pinned to its head)
+user-merge: user.sh merge with a member (the member PR, the lander, the root's PR last)
+user-merge: user.sh relink --drop (the link removed in Jira, the dependent's state read after)
+user-land: user.sh land in a single repo under hold (R5: refreshed, the landing hold taken: item 251)
+user-land: user.sh land in a single repo, QA passed again (the story merged, the hold released)
 qa: record qa completing a round (the last plan's result: jsw/qa posted on each head)
 qa: record qa override (jsw/qa on each head, the reason on the story)
 qa: refresh --qa again (the user's QA again recorded on the story's heads)
@@ -98,13 +107,15 @@ export HOME="$LAB/home"; mkdir -p "$HOME"
 export XDG_CONFIG_HOME="$LAB/xdg" XDG_CACHE_HOME="$LAB/cache"
 mkdir -p "$XDG_CACHE_HOME/jira-sdlc"; printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
 export GIT_CONFIG_NOSYSTEM=1
+# A run the web app started has JSW_RUN set (the run a record names, and what user.sh refuses in): every case sets its own
+unset JSW_RUN
 # Fixed dates: every commit (a lander's included) is the same from run to run, so a contract case can show one.
 export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:00:00Z"
 
 if [ -z "$SWEEP" ]; then   # sections 1 and 2 (not with --sweep)
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/machine/merge.sh $P/user.sh $P/ask_rule.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   # …and one bash 3.2 trap: an empty "$(…)" inside ${…:+…} is dropped there, not passed as "" (JSW-89)
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&|\$\{[A-Za-z_0-9]+:\+[^}]*"\$\(' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
@@ -344,6 +355,7 @@ count() { grep -c -- "$1" "$FAKE_STATE/calls.log" 2>/dev/null || true; }
 rp()  { (cd "$1" && shift && bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }       # stdout+stderr, exit=
 rpo() { (cd "$1" && shift && bash "$P/repos.sh" "$@") 2>/dev/null; }                # stdout only
 rpc() { (cd "$1" && shift && bash "$P/repos.sh" "$@"); }                             # as contract_run runs it
+ur()  { (cd "$1" && shift && bash "$P/user.sh" "$@"; echo "exit=$?") 2>&1; }         # user.sh (JSW-91): stdout+stderr, exit=
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
 # git diff and diff-tree honour submodule.<name>.ignore (the root's config, or its .gitmodules), and git diff
 # diff.ignoreSubmodules: with `all`, a gitlink's change drops out of their output (JSW-104; diff-tree in rv_check, JSW-89
@@ -440,7 +452,7 @@ for k in sorted(newest):
     print("status", k[0], k[1], *newest[k])
 jira = json.load(open(os.path.join(sys.argv[1], "jira.json")))
 for k, i in sorted(jira["issues"].items()):
-    print("issue", k, i["summary"], i.get("parent"), i.get("status"))
+    print("issue", k, i["summary"], i.get("parent"), i.get("status"), ",".join(i.get("blocked_by", [])))
 for k, cs in sorted(jira.get("comments", {}).items()):   # the story's findings, dismissals and the rest (JSW-90)
     for c in cs:
         print("comment", k, c["text"].split("\n")[0])
@@ -453,17 +465,19 @@ sw_run() {
   local mode="$1" i="$2" d="$LAB/sweepcalls"; shift 2
   rm -rf "$d"; mkdir -p "$d"
   case "$mode" in
-    git)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH="$i"; unset FAKE_API_NTH; rp "${SW_DIR:-$MAIN}" "$@") ;;
-    api)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_API_NTH="$i"; unset FAKE_GIT_NTH; rp "${SW_DIR:-$MAIN}" "$@") ;;
-    *)    SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0 FAKE_API_NTH=0; rp "${SW_DIR:-$MAIN}" "$@") ;;
+    git)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH="$i"; unset FAKE_API_NTH; ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@") ;;
+    api)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_API_NTH="$i"; unset FAKE_GIT_NTH; ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@") ;;
+    *)    SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0 FAKE_API_NTH=0; ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@") ;;
   esac
 }
 # sw_known <sweep> <failed call> — a known gap outside this issue: the sweep says it on every run and doesn't fail on it.
 # Each names who owns it; take it out when that lands.
 sw_known() {
   case "$1:$2" in
-    land*:*"context=jsw/land"*)
+    land*:*"context=jsw/land"*|hold-end:*"context=jsw/land"*|user-merge:*"context=jsw/land"*|user-land:*"context=jsw/land"*)
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
+    user-land:*"push -q --force-with-lease=refs/jsw/lock/landing:"*" origin :refs/jsw/lock/landing"*)
+      echo "the landed story's hold whose release push failed stays its landing's lock until JST_LOCK_TTL, by design (JSW-113); then the next landing finds the story merged and ends it (item 254)" ;;
     *) return 1 ;;
   esac
 }
@@ -494,7 +508,7 @@ the GitHub/Jira call counter recorded no number"
   [ "$ng" -gt 0 ] || [ "$na" -gt 0 ] || bad="$bad
 the healthy run counted no git and no GitHub/Jira call"
   want=$(field "$SW_OUT" "$fld"); whole=$SW_OUT
-  [ "$kind" = read ] || rp "${SW_DIR:-$MAIN}" "$@" >/dev/null
+  [ "$kind" = read ] || ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@" >/dev/null
   healthy=$(sw_state)
   [ "$healthy" != "$pristine" ] || [ "$kind" = read ] || no "sweep: $label: the healthy run wrote nothing (a scenario that tests nothing)"
   sw_restore
@@ -503,13 +517,13 @@ the healthy run counted no git and no GitHub/Jira call"
   # whole output) and reaches the same world. Once per sweep, not per shard.
   if [ -f "$MAIN/.gitmodules" ] && { [ -z "${SWEEP_SHARD:-}" ] || [ "${SWEEP_SHARD%/*}" = 0 ]; }; then
     for how in $HIDES; do
-      out=$(ignoring "$how" rp "${SW_DIR:-$MAIN}" "$@"); got=$(field "$out" "$fld")
+      out=$(ignoring "$how" ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@"); got=$(field "$out" "$fld")
       if [ "$kind" = read ] && [ "$out" != "$whole" ]; then bad="$bad
 $how hiding pointer moves → another answer: $(diff <(printf '%s\n' "$whole") <(printf '%s\n' "$out") | grep '^[<>]' | head -2 | paste -sd' ' -)"
       elif [ "$got" != "$want" ]; then bad="$bad
 $how hiding pointer moves → $fld=$got (healthy: $want)"; fi
       if [ "$kind" = write ]; then
-        ignoring "$how" rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
+        ignoring "$how" ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
         [ "$cur" = "$healthy" ] || bad="$bad
 $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
         sw_restore
@@ -547,8 +561,8 @@ $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%
             sw_bad "$mode $what → $fld=$got, but it wrote nothing (the healthy run's $fld writes)"
           fi
           if [ "$cur" != "$pristine" ]; then   # it wrote: the next healthy run must finish exactly the healthy result
-            rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
-            [ "$cur" = "$healthy" ] || { rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state); }
+            ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
+            [ "$cur" = "$healthy" ] || { ${SW_RP:-rp} "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state); }
             [ "$cur" = "$healthy" ] || sw_bad "$mode $what → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
             sw_restore
           fi
@@ -663,6 +677,55 @@ sweep_all() {
     landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"     # the landing ended: the hold put back
     SW_NAME=land-hold sweep "release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)" write released release-hold XX-40 --reason "stopped" --role reviewer
   fi
+  if sw_on hold-end; then   # a root-only story under hold, merged by the app's landing queue (nothing of the plugin ran after)
+    QWT=""; mkworld swhe app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+    setenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold; SBH=feature/XX-40-the-story
+    rp "$MAIN" cut XX-40 --role assigner >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+    push_change parent feature/XX-41-the-first root.txt first >/dev/null
+    ctl pr acme/parent 41 feature/XX-41-the-first "$SBH"; ctl merge acme/parent 41 >/dev/null
+    ctl status "$(tip parent "$SBH")" jsw/qa success "v1 passed · round 1 · run app:2"
+    ctl pr acme/parent 30 "$SBH" development; sw_okd "$(tip parent "$SBH")"
+    push_change parent development notes.txt "root work" >/dev/null
+    rp "$MAIN" land XX-40 --role reviewer >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+    (cd "$WT/worktree-XX-40" && cp "$MAIN/.jst/jira-sdlc-tools.local.env" .jst/ && JSW_RUN=652 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+    sw_okd "$(tip parent "$SBH")"; ctl merge acme/parent 30 >/dev/null; another_issue
+    SW_NAME=hold-end sweep "land of another issue after the held root-only story merged with nothing run after it (the hold ends: item 254)" write result land XX-5 --role reviewer
+  fi
+  if sw_on advance-jira; then   # the Jira reconcile (JSW-91, D9): Jira behind what git and GitHub say
+    mkworld swaj; ctl issue XX-7 Task "A single one"
+    push_change parent feature/XX-7-a-single-one work.txt w >/dev/null; ctl pr acme/parent 31 feature/XX-7-a-single-one development
+    SW_NAME=advance-jira sweep "advance's Jira reconcile (XX-7's PR open, Jira To Do: moved to In Review)" write state advance XX-7 --role executor
+    ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "Bee" XX-40; ctl issue XX-42 Subtask "Sea" XX-40; ctl links XX-42 XX-41
+    rp "$MAIN" advance XX-40 --role assigner >/dev/null; ctl jstatus XX-40 "To Do"; ctl jstatus XX-41 "To Do"   # the cuts, then Jira behind
+    SW_NAME=advance-jira sweep "advance's Jira reconcile on a story (cut already, Jira still To Do: the story and its cut feature In Progress)" write state advance XX-40 --role assigner
+  fi
+  if sw_on user-merge; then   # user.sh merge and relink (JSW-91, D7, D12)
+    mkworld swum; ctl issue XX-5 Task "The fix"
+    push_change parent feature/XX-5-the-fix fix.txt fix >/dev/null; ctl pr acme/parent 31 feature/XX-5-the-fix development
+    sw_okd "$(tip parent feature/XX-5-the-fix)"
+    SW_RP=ur SW_NAME=user-merge sweep "user.sh merge (a single repo, approved: merged, pinned to its head)" write state merge XX-5
+    ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "Bee" XX-40; ctl issue XX-42 Subtask "Sea" XX-40; ctl links XX-42 XX-41
+    rp "$MAIN" advance XX-40 --role assigner >/dev/null
+    SW_RP=ur SW_NAME=user-merge sweep "user.sh relink --drop (the link removed in Jira, the dependent's state read after)" write link relink XX-42 --drop XX-41
+    mkworld swumm app; ctl issue XX-5 Task "The fix"
+    push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null; ctl pr acme/app 11 feature/XX-5-the-fix development; sw_okd "$(tip app feature/XX-5-the-fix)"
+    push_change parent feature/XX-5-the-fix root5.txt r >/dev/null; ctl pr acme/parent 4 feature/XX-5-the-fix development; sw_okd "$(tip parent feature/XX-5-the-fix)"
+    SW_RP=ur SW_NAME=user-merge sweep "user.sh merge with a member (the member PR, the lander, the root's PR last)" write state merge XX-5
+  fi
+  if sw_on user-land; then   # user.sh land in a single repo under JST_STORY_QA_ON_REFRESH=hold (JSW-91, item 251)
+    QWT=""; mkworld swul; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SBL=feature/XX-40-the-story
+    setenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+    rp "$MAIN" advance XX-40 --role assigner >/dev/null
+    push_change parent feature/XX-41-the-first root.txt first >/dev/null
+    ctl pr acme/parent 41 feature/XX-41-the-first "$SBL"; sw_okd "$(tip parent feature/XX-41-the-first)"; ctl merge acme/parent 41 >/dev/null
+    ctl status "$(tip parent "$SBL")" jsw/qa success "v1 passed · round 1 · run app:2"
+    ctl pr acme/parent 30 "$SBL" development; sw_okd "$(tip parent "$SBL")"
+    push_change parent development notes.txt "another issue's work" >/dev/null
+    SW_RP=ur SW_NAME=user-land sweep "user.sh land in a single repo under hold (R5: refreshed, the landing hold taken: item 251)" write state land XX-40
+    ur "$MAIN" land XX-40 >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+    (cd "$WT/worktree-XX-40" && cp "$MAIN/.jst/jira-sdlc-tools.local.env" .jst/ && JSW_RUN=640 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+    SW_RP=ur SW_NAME=user-land sweep "user.sh land in a single repo, QA passed again (the story merged, the hold released)" write state land XX-40
+  fi
   if sw_on qa findings fixes; then   # XX-60, a workspace, JST_QA=required: XX-62's plan passed, a finding open (JSW-90)
     qa_world swq app; qsetenv JST_QA required
     qsetenv JST_CREATE_SETTLE 0   # a fixes feature's create recorded and never made is made again at once (as create's)
@@ -719,6 +782,288 @@ is "validator.yml: the machine-sweep matrix sweeps the declared names ($SWEEP_NA
   "$(sed -n 's/^ *- {sweep: \([a-z-]*\).*/\1/p' "$ROOT/.github/workflows/validator.yml" | sort -u | paste -sd' ' -)" \
   "$(printf '%s\n' $SWEEP_NAMES | sort | paste -sd' ' -)"
 
+# --- 14. advance's Jira reconcile, notices and the user commands (JSW-91, stories-spec.md §9, §11; D7, D9, D12, D15, D16) --
+# Defined here, run last (CHECK_MACHINE_ONLY=14 runs it alone, right here: a developer's loop, never CI's). Each scenario
+# failed before its code, but D12's reads (JSW-86's) and the advance that ends a merged story's hold (JSW-90's).
+section14() {
+echo "14. advance's Jira reconcile and notices, D12's waits, an abandoned story, user.sh, the hold in every layout"
+# us <dir> <user.sh args…> — user.sh, as the user runs it: stdout+stderr, then exit=
+us()  { (cd "$1" && shift && bash "$P/user.sh" "$@"; echo "exit=$?") 2>&1; }
+jst() { python3 -c "import json; print(json.load(open('$FAKE_STATE/jira.json'))['issues']['$1'].get('status', 'To Do'))"; }
+nmoves() { python3 -c "import json; print(len(json.load(open('$FAKE_STATE/jira.json')).get('moves', [])))"; }
+merges() { python3 -c "import json; print(' '.join(json.load(open('$FAKE_STATE/gh.json')).get('merges', [])))"; }
+pr_state() { python3 -c "import json; print(next(p['state'] for p in json.load(open('$FAKE_STATE/gh.json'))['repos']['$1']['prs'] if p['number'] == $2))"; }
+merge_of() { python3 -c "import json; print(next(p.get('merge_oid', '-') for p in json.load(open('$FAKE_STATE/gh.json'))['repos']['$1']['prs'] if p['number'] == $2)[:12])"; }
+links_of() { python3 -c "import json; print(','.join(json.load(open('$FAKE_STATE/jira.json'))['issues']['$1'].get('blocked_by', [])) or '-')"; }
+nx() { local k="$1" f; shift; OUT=$(rpo "$MAIN" next "$k" --role reviewer); [ $# -gt 0 ] || set -- state action who
+       for f; do printf '%s\n' "$(field "$OUT" "$f")"; done | paste -sd' ' -; }
+okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
+lab() { rp "$MAIN" land "$1" --role reviewer; }
+adv() { rp "$MAIN" advance "$1" --role "${2:-executor}"; }
+dids() { printf '%s\n' "$1" | grep '^did=jira' | paste -sd';' -; }
+srow() { rpo "$MAIN" story "$1" --role reviewer | awk -F'\t' -v k="$2" '$1 == k { print $3, $6 }'; }
+hold_of() { git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing 2>/dev/null | sed -n 's/^hold=//p'; }
+nlocks() { git --git-dir "$R/parent.git" for-each-ref refs/jsw/lock | wc -l | tr -d ' '; }
+
+# --- D9: In Progress and In Review reconciled by advance: a crash between a step and its Jira move is repaired ----------
+mkworld j1; ctl issue XX-7 Task "A single one"; B7=feature/XX-7-a-single-one
+push_change parent "$B7" work.txt w >/dev/null
+out=$(adv XX-7)
+is "14. D9: a branch, no PR, Jira still To Do (the run pushed and stopped before its move): advance moves it In Progress" \
+  "$(jst XX-7); $(dids "$out")" "In Progress; did=jira XX-7 To Do -> In Progress"
+ctl pr acme/parent 31 "$B7" development
+out=$(adv XX-7)
+is "  …its PR open, Jira In Progress (a crash before In Review): In Review" "$(jst XX-7); $(dids "$out")" "In Review; did=jira XX-7 In Progress -> In Review"
+out=$(adv XX-7)
+is "  …again: nothing to move" "$(dids "$out")-$(nmoves)" "-2"
+ctl status "$(tip parent "$B7")" jsw/review failure "v1 changes requested · reviewer · run app:5"
+out=$(adv XX-7)
+is "  …changes requested, Jira In Review (the reviewer recorded, then stopped): back to In Progress" "$(jst XX-7); $(dids "$out")" "In Progress; did=jira XX-7 In Review -> In Progress"
+push_change parent "$B7" work.txt w2 >/dev/null; okd "$(tip parent "$B7")"
+out=$(adv XX-7)
+is "  …approved on its new head: In Review" "$(jst XX-7); $(dids "$out")" "In Review; did=jira XX-7 In Progress -> In Review"
+ctl jset stale_status '{"XX-7": "In Progress"}'
+out=$(adv XX-7)
+is "  …Jira's search not caught up with that move: nothing moved again, nothing said" \
+  "$(jst XX-7) $(nmoves); $(dids "$out"); $(printf '%s\n' "$out" | grep -c 'jira XX-7')" "In Review 4; ; 0"
+ctl jset stale_status '{}'
+ctl jstatus XX-7 "In Progress"
+ctl jset search_fails true; out=$(adv XX-7); ctl jset search_fails false
+is "  …a Jira read that fails: unknown (exit 4), nothing moved" "$(jst XX-7) $(nmoves) $(field "$out" exit)" "In Progress 4 4"
+ctl set acme/parent errors boom; out=$(adv XX-7); ctl set acme/parent errors ""
+is "  …a GitHub read with errors: unknown (exit 4), nothing moved (never backwards on a stale read)" "$(jst XX-7) $(nmoves) $(field "$out" exit)" "In Progress 4 4"
+ctl jstatus XX-7 Blocked; out=$(adv XX-7)
+is "  …a status of the team's own (not To Do, In Progress or In Review): left as it is" "$(jst XX-7) $(nmoves) $(dids "$out")" "Blocked 4 "
+ctl jstatus XX-7 "In Review"; ctl merge acme/parent 31 >/dev/null
+out=$(adv XX-7)
+is "14. D9: merged: advance says it is ready for Done, and nothing moves it there" \
+  "$(printf '%s\n' "$out" | grep '^notice='); $(jst XX-7) $(nmoves)" "notice=XX-7 ready-for-done; In Review 4"
+ctl jstatus XX-7 Done; out=$(adv XX-7)
+is "  …once the user moved it to Done: no notice, nothing moved" "$(printf '%s\n' "$out" | grep -c '^notice=') $(jst XX-7) $(nmoves)" "0 Done 4"
+ctl issue XX-8 Task "Done early"; push_change parent feature/XX-8-done-early e.txt e >/dev/null
+ctl pr acme/parent 32 feature/XX-8-done-early development; ctl jstatus XX-8 Done
+out=$(adv XX-8)
+is "  …an issue Done in Jira with its PR open: never moved out of Done" "$(jst XX-8) $(nmoves) $(dids "$out")" "Done 4 "
+
+# --- a story: the story and its cut features In Progress; D12: Done with nothing merged holds the story and its dependents --
+mkworld j2; ctl issue XX-40 Story "The story"; SB=feature/XX-40-the-story
+ctl issue XX-41 Subtask "Bee" XX-40; ctl issue XX-42 Subtask "Sea" XX-40; ctl links XX-42 XX-41; ctl issue XX-43 Subtask "Ay" XX-40
+out=$(adv XX-40 assigner)
+is "14. D9 on a story: advance cuts it and its ready features, and moves the story and those In Progress; a blocked one stays To Do" \
+  "$(jst XX-40) / $(jst XX-41) / $(jst XX-43) / $(jst XX-42)" "In Progress / In Progress / In Progress / To Do"
+ctl jstatus XX-41 Done
+out=$(rpo "$MAIN" story XX-40 --role reviewer)
+is "14. D12: a feature Done in Jira with nothing merged: stopped done-not-merged, the story collecting, its wait naming it" \
+  "$(field "$out" state); $(printf '%s\n' "$out" | grep '^waiting=' | paste -sd'|' -); $(srow XX-40 XX-41)" \
+  "collecting; waiting=XX-41 Done in Jira, nothing merged; stopped done-not-merged"
+is "  …its dependent stays blocked, naming it: the executor's guard exits 3" \
+  "$(nx XX-42 state blocked_by) $(rp "$MAIN" next XX-42 --role executor | tail -1)" "blocked XX-41 exit=3"
+out=$(adv XX-40 assigner)
+is "  …advance cuts nothing for it and moves nothing out of Done" \
+  "$(git --git-dir "$R/parent.git" branch --list 'feature/XX-42-*' | wc -l | tr -d ' ') $(jst XX-41) $(jst XX-42)" "0 Done To Do"
+push_change parent feature/XX-43-ay a.txt a >/dev/null; ctl pr acme/parent 43 feature/XX-43-ay "$SB"; ctl close acme/parent 43
+out=$(rpo "$MAIN" story XX-40 --role reviewer)
+is "14. D12: a feature whose PR was closed: stopped closed-pr, the story's wait naming it" \
+  "$(srow XX-40 XX-43); $(printf '%s\n' "$out" | grep '^waiting=XX-43')" "stopped closed-pr; waiting=XX-43 its PR was closed without merging"
+ctl issue XX-41 Task "Bee"   # taken out of the story by the user (converted to a standalone issue)
+out=$(rpo "$MAIN" story XX-40 --role reviewer)
+is "14. D12: the feature taken out of the story: its dependent still blocked, naming it, until the link goes" \
+  "$(srow XX-40 XX-42); $(printf '%s\n' "$out" | grep '^waiting=XX-42')" "blocked -; waiting=XX-42 depends on XX-41, which is not in the story"
+out=$(us "$MAIN" relink XX-42 --drop XX-41)
+is "14. user.sh relink --drop: the link removed in Jira, the dependent ready" \
+  "$(field "$out" key) $(field "$out" link) $(field "$out" state) $(field "$out" exit) $(links_of XX-42)" "XX-42 dropped XX-41 ready 0 -"
+contract_is user-commands relink "$(printf '%s\n' "$out" | sed 's/XX-42/XX-44/; s/XX-41/XX-50/')"
+out=$(us "$MAIN" relink XX-42 --add XX-43)
+is "  …relink --add: the link added, the dependent blocked again" "$(field "$out" link) $(field "$out" state) $(links_of XX-42)" "added XX-43 blocked XX-43"
+out=$(us "$MAIN" relink XX-42 --add XX-43)
+is "  …again: nothing new" "$(field "$out" link) $(field "$out" exit) $(links_of XX-42)" "added XX-43 0 XX-43"
+
+# --- D15: an abandoned story reads closed without landing, once, and nothing waits on it --------------------------------
+mkworld j3; ctl issue XX-50 Story "Gone story"; SB=feature/XX-50-gone-story
+ctl issue XX-51 Subtask "Done part" XX-50; ctl issue XX-52 Subtask "Open part" XX-50
+adv XX-50 assigner >/dev/null
+push_change parent feature/XX-51-done-part d.txt d >/dev/null; ctl pr acme/parent 51 feature/XX-51-done-part "$SB"
+okd "$(tip parent feature/XX-51-done-part)"; ctl merge acme/parent 51 >/dev/null
+push_change parent feature/XX-52-open-part o.txt o >/dev/null; ctl pr acme/parent 52 feature/XX-52-open-part "$SB"
+ctl pr acme/parent 50 "$SB" development
+ctl close acme/parent 52; ctl close acme/parent 50; ctl jstatus XX-50 Done; ctl jstatus XX-51 Done; ctl jstatus XX-52 Done
+out=$(rpo "$MAIN" story XX-50 --role reviewer)
+is "14. D15: an abandoned story (its PRs closed, it and its sub-tasks Done): closed without landing, shown once, nothing waits" \
+  "$(field "$out" state) $(field "$out" code); $(field "$(rpo "$MAIN" next XX-50 --role reviewer)" reason | cut -d: -f1); $(printf '%s\n' "$out" | grep -c '^waiting=')" \
+  "stopped done-not-merged; closed without landing; 0"
+M0=$(nmoves); out=$(adv XX-50 assigner)
+is "  …advance does nothing on it: no cut, no move" "$(printf '%s\n' "$out" | grep -c '^did=') $(nmoves) $(field "$out" exit)" "0 $M0 0"
+
+# --- user.sh: refused inside an app run; merge only what a jsw/review success covers, in order (D7) ----------------------
+mkworld j4; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+push_change parent "$B5" fix.txt fix >/dev/null; ctl pr acme/parent 31 "$B5" development
+out=$(JSW_RUN=9 us "$MAIN" merge XX-5)
+is "14. user.sh inside an app run: refused, nothing merged" "$(field "$out" exit) $(merges)" "1 "
+contract_is user-commands merge-in-app-run "$out"
+H5=$(tip parent "$B5"); out=$(us "$MAIN" merge XX-5)
+is "14. user.sh merge, the PR in review: refused, naming the head no jsw/review success covers" "$(field "$out" exit) $(merges)" "1 "
+contract_is user-commands merge-not-covered "$(printf '%s\n' "$out" | sed "s/${H5:0:12}/456789abcdef/; s/acme\/parent#31/acme\/app#11/")"
+out=$(rp "$MAIN" merge XX-5 --role reviewer)
+is "14. repos.sh merge, not through user.sh: refused (the user's command)" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'user.sh merge') $(merges)" "2 1 "
+okd "$H5"; out=$(us "$MAIN" merge XX-5)
+is "14. user.sh merge, approved: merged, pinned to its head" "$(field "$out" state) $(field "$out" exit) $(merges)" "merged 0 acme/parent#31"
+contract_is user-commands merge "$(printf '%s\n' "$out" | sed "s/$(merge_of acme/parent 31)/89abcdef0123/")"
+out=$(us "$MAIN" merge XX-5)
+is "  …again: merged already, nothing merged twice" "$(field "$out" state) $(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^merged=') $(merges)" "merged 0 0 acme/parent#31"
+ctl issue XX-6 Task "Pushed since"; push_change parent feature/XX-6-pushed-since p.txt p >/dev/null
+ctl pr acme/parent 33 feature/XX-6-pushed-since development; okd "$(tip parent feature/XX-6-pushed-since)"
+push_change parent feature/XX-6-pushed-since p.txt p2 >/dev/null
+out=$(us "$MAIN" merge XX-6)
+is "  …a push since the approval: refused, nothing merged" "$(field "$out" exit) $(pr_state acme/parent 33)" "1 OPEN"
+
+mkworld j5 app; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+push_change app "$B5" fix5.txt fix >/dev/null; ctl pr acme/app 11 "$B5" development; okd "$(tip app "$B5")"
+push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development; okd "$(tip parent "$B5")"
+out=$(us "$MAIN" merge XX-5)
+is "14. user.sh merge with members: the member PR first, the lander, the root's PR last; merged" \
+  "$(field "$out" state) $(field "$out" exit); $(merges); $(git --git-dir "$R/parent.git" ls-tree development app | awk '{ print substr($3, 1, 12) }')" \
+  "merged 0; acme/app#11 acme/parent#4; $(merge_of acme/app 11)"
+L5=$(field "$out" landed)
+contract_is user-commands merge-members "$(printf '%s\n' "$out" | sed "s/$(merge_of acme/app 11)/0123456789ab/; s/$(merge_of acme/parent 4)/fedcba987654/; s/${L5}/89abcdef0123/")"
+
+# --- 251: the hold in a single repo, taken and released by user.sh land as the lander does (both layouts) ---------------
+QWT=""; mkworld j6; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+adv XX-40 assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; okd "$(tip parent feature/XX-41-the-first)"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; okd "$(tip parent "$SB")"
+push_change parent development notes.txt "another issue's work" >/dev/null
+is "14. 251: a single repo's story, Land due, development moved: repos.sh land has nothing to land, takes no hold" \
+  "$(field "$(lab XX-40)" result) $(nlocks)" "nothing 0"
+S30=$(tip parent "$SB"); out=$(us "$MAIN" land XX-40)
+is "14. 251: user.sh land, JST_STORY_QA_ON_REFRESH=hold: refreshed (R5), the landing lock held for the story, QA due again" \
+  "$(field "$out" refreshed) $(hold_of) $(field "$out" state) $(field "$out" exit) $(pr_state acme/parent 30)" "yes XX-40 qa 0 OPEN"
+ctl issue XX-5 Task "The fix"; push_change parent feature/XX-5-the-fix fix.txt fix >/dev/null
+ctl pr acme/parent 31 feature/XX-5-the-fix development; okd "$(tip parent feature/XX-5-the-fix)"
+out=$(us "$MAIN" merge XX-5)
+is "  …another issue's merge meanwhile: refused, the hold named, nothing merged" \
+  "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'held for XX-40') $(pr_state acme/parent 31)" "1 1 OPEN"
+adv XX-40 assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+out=$(us "$MAIN" land XX-40)
+is "  …QA not run again on the refreshed head: refused (JST_QA=required), the hold kept" "$(field "$out" exit) $(field "$out" state) $(hold_of)" "1  XX-40"
+(cd "$QWT" && JSW_RUN=640 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+out=$(us "$MAIN" land XX-40)
+is "  …QA passed again (the approval kept over the clean refresh): user.sh land merges the story, the hold released" \
+  "$(field "$out" qa) $(field "$out" state) $(field "$out" exit) $(pr_state acme/parent 30) $(nlocks)" "passed merged 0 MERGED 0"
+out=$(us "$MAIN" merge XX-5)
+is "  …the other issue merges now" "$(field "$out" state) $(pr_state acme/parent 31)" "merged MERGED"
+
+QWT=""; mkworld j7 app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; adv XX-40 assigner >/dev/null
+push_change app feature/XX-41-the-first README.md first >/dev/null
+ctl pr acme/app 12 feature/XX-41-the-first "$SB"; okd "$(tip app feature/XX-41-the-first)"
+ctl merge acme/app 12 >/dev/null; land_merge XX-41
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+for r in parent app; do okd "$(tip "$r" "$SB")"; done
+push_change parent development notes.txt "another issue's root work" >/dev/null
+out=$(us "$MAIN" land XX-40)
+is "14. 251, with members: user.sh land under hold: refreshed (R5), the hold taken, QA due again, nothing merged" \
+  "$(field "$out" refreshed) $(hold_of) $(field "$out" state) $(field "$out" exit) $(merges)" "yes XX-40 qa 0 "
+adv XX-40 assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+(cd "$QWT" && JSW_RUN=641 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+for r in parent app; do okd "$(tip "$r" "$SB")"; done
+out=$(us "$MAIN" land XX-40)
+is "  …QA passed again and approved: the member PR, the lander, the landing PR; merged, the hold released" \
+  "$(field "$out" qa) $(field "$out" state) $(field "$out" exit); $(merges); $(nlocks)" "passed merged 0; acme/app#20 acme/parent#30; 0"
+contract_is user-commands land "$(printf '%s\n' "$out" | sed "s/$(merge_of acme/app 20)/abcdef012345/; s/$(merge_of acme/parent 30)/fedcba987654/; s/$(field "$out" landed)/89abcdef0123/")"
+
+# --- 254: a root-only story's hold ends with its merge, whoever merged it -------------------------------------------------
+QWT=""; mkworld j8 app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner >/dev/null; adv XX-40 assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; okd "$(tip parent "$SB")"
+push_change parent development notes.txt "another issue's root work" >/dev/null
+lab XX-40 >/dev/null
+adv XX-40 assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+(cd "$QWT" && JSW_RUN=652 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+okd "$(tip parent "$SB")"; ctl merge acme/parent 30 >/dev/null   # the app's landing queue: nothing of the plugin runs after
+is "14. 254: a root-only story under hold, merged by the app's landing queue: the hold still on origin" "$(hold_of)" XX-40
+ctl issue XX-5 Task "The fix"; push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null
+ctl pr acme/app 11 feature/XX-5-the-fix development; okd "$(tip app feature/XX-5-the-fix)"; ctl merge acme/app 11 >/dev/null
+out=$(lab XX-5)
+is "  …the next landing reads the held story merged: the hold ends, it lands" "$(field "$out" result) $(nlocks)" "landed 0"
+QWT=""; mkworld j9 app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+landing_lock "holder=XX-40's land pid 9" "since=$(date +%s)" "hold=XX-40"
+ctl issue XX-5 Task "The fix"; push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null
+ctl pr acme/app 11 feature/XX-5-the-fix development; okd "$(tip app feature/XX-5-the-fix)"; ctl merge acme/app 11 >/dev/null
+out=$(lab XX-5)
+is "  …a hold whose story isn't merged still refuses the next landing" "$(field "$out" result) $(hold_of)" "refused XX-40"
+ctl set acme/parent errors boom; out=$(lab XX-5); ctl set acme/parent errors ""
+is "  …and one whose story can't be read: not landed, the hold kept (unknown never writes)" "$(field "$out" result | sed 's/^unknown$/refused/') $(hold_of)" "refused XX-40"
+
+# --- the user's story QA decisions through user.sh: confirm-fixes, dismiss, override, release-hold -----------------------
+qa_world j10; qsetenv JST_QA required
+F1=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+F2=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the menu overlaps" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+out=$(us "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's")
+is "14. user.sh dismiss: the finding dismissed on the story" "$(field "$out" dismissed) $(field "$out" exit)" "$F2 0"
+contract_is user-commands dismiss "$(printf '%s\n' "$out" | sed "s/XX-60/XX-40/; s/=$F2$/=10231/; s/^comment=.*/comment=10250/")"
+(cd "$QWT" && JSW_RUN=701 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
+out=$(us "$MAIN" override XX-60 --reason "a staging account is missing")
+is "14. user.sh override: jsw/qa success on the story's head, the reason on the story" "$(field "$out" recorded | cut -d' ' -f1,3) $(field "$out" exit)" "parent success 0"
+contract_is user-commands override "$(printf '%s\n' "$out" | sed "s/XX-60/XX-40/; s/$(tip parent "$QSB" | cut -c1-12)/89abcdef0123/; s/^comment=.*/comment=10251/")"
+qa_world j11; qsetenv JST_QA required
+F1=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+(cd "$QWT" && JSW_RUN=701 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
+out=$(us "$MAIN" land XX-60)
+is "14. user.sh land, JST_QA=required and QA failed: refused, the override named" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'user.sh override XX-60')" "1 1"
+contract_is user-commands land-qa-required "$(printf '%s\n' "$out" | sed "s/XX-60/XX-40/g; s/$(tip parent "$QSB" | cut -c1-12)/abcdef012345/")"
+out=$(us "$MAIN" confirm-fixes XX-60)
+FX=$(field "$out" fixes | cut -d' ' -f1)
+is "14. user.sh confirm-fixes: the round's fixes feature, the open finding in it" "$(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings) $(field "$out" exit)" "created $F1 0"
+contract_is user-commands confirm-fixes "$(printf '%s\n' "$out" | sed "s/XX-60/XX-40/; s/$FX/XX-46/; s/^findings=.*/findings=10231,10240/; s/^comment=.*/comment=10252/")"
+out=$(JSW_RUN=9 us "$MAIN" override XX-60 --reason "again")
+is "  …inside an app run: refused" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'inside an app run')" "1 1"
+out=$(us "$MAIN" release-hold XX-60 --reason "stopped")
+is "14. user.sh release-hold: nothing held, said" "$(field "$out" hold) $(field "$out" exit)" "none 0"
+ctl set acme/parent errors boom; out=$(us "$MAIN" merge XX-61); ctl set acme/parent errors ""
+contract_is user-commands unknown "$(printf '%s\n' "$out" | sed 's#^error=.*#error=GitHub: acme/app answered with errors (partial data): nothing done, run it again#')"
+out=$(us "$MAIN" frobnicate XX-60)
+is "14. user.sh: an unknown verb is a usage error (exit 2)" "$(field "$out" exit)" 2
+
+# --- D16: no skill pre-approves user.sh; no "move to Done?" question anywhere -------------------------------------------
+SK="$ROOT/plugins/jira-sdlc/skills"
+# A pattern pre-approves a call when it matches it as Claude Code matches one (a glob: * any text; the legacy ":*"
+# a prefix): each skill's patterns against user.sh's calls, as a skill would write them, env prefixes included.
+allows_user() { python3 - "$SK" <<'PY'
+import glob, os, re, sys
+calls = ['bash "$S/user.sh" merge XX-1', 'bash /p/skills/_shared/scripts/posix/user.sh land XX-1', 'user.sh merge XX-1',
+         './user.sh merge XX-1', 'S=/p bash "$S/user.sh" merge XX-1', 'JST_ISSUE_KEY=XX-1 bash /p/user.sh merge XX-1',
+         'JSW_USER_SH=1 bash /p/repos.sh merge XX-1 --role reviewer']
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "*", "SKILL.md"))):
+    m = re.search(r"^allowed-tools: (.*)$", open(f).read(), re.M)
+    items = [i.strip() for i in re.split(r",\s*(?![^()]*\))", m.group(1))] if m else []
+    for i in items:
+        if i == "Bash":
+            print(f"{os.path.basename(os.path.dirname(f))}: bare Bash"); continue
+        b = re.fullmatch(r"Bash\((.*)\)", i)
+        if not b:
+            continue
+        pat = b.group(1)
+        rx = re.escape(pat[:-2]) + ".*" if pat.endswith(":*") else ".*".join(re.escape(x) for x in pat.split("*"))
+        for c in calls:
+            if re.fullmatch(rx, c):
+                print(f"{os.path.basename(os.path.dirname(f))}: {i} allows {c}")
+PY
+}
+is "14. D16: no skill's allowed-tools is bare Bash, and none pre-approves a user.sh call" "$(allows_user)" ""
+is "14. D9: no skill asks to move an issue to Done, and none moves it there" \
+  "$(grep -rnE --include=SKILL.md --include=review-report.md -e '--to "?<STATUS_DONE>|to <STATUS_DONE>\?|to Done\?' "$SK" | cut -c1-120)" ""
+}
+if [ "${CHECK_MACHINE_ONLY:-}" = 14 ]; then section14; echo; echo "check-machine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
+
 # --- 3. the contracts, in a workspace with one member (app) ------------------------------------------------------
 echo "3. the contracts: repos-next and repos-story, from the real script"
 mkworld w1 app
@@ -735,7 +1080,7 @@ out=$(rpo "$MAIN" next XX-40 --role reviewer)
 is "next: a story with no branch is planned, cut by the script" "$(field "$out" state) $(field "$out" action) $(field "$out" who)" "planned cut script"
 out=$(rp "$MAIN" cut XX-40 --role assigner --add app); is "cut: the story's branch in the root and app (the old cut, the assigner's)" "$(field "$out" cut) $(field "$out" members)" "XX-40 app"
 out=$(rp "$MAIN" advance XX-40 --role assigner)
-is "advance: cuts every ready feature (branch, worktree, members), none blocked" "$(printf '%s\n' "$out" | grep '^did=' | cut -d' ' -f1-3)" \
+is "advance: cuts every ready feature (branch, worktree, members), none blocked" "$(printf '%s\n' "$out" | grep '^did=' | grep -v '^did=jira ' | cut -d' ' -f1-3)" \
   "$(printf 'did=cut XX-41 feature/XX-41-the-first\ndid=cut XX-43 feature/XX-43-the-other')"
 is "  …XX-43's worktree has app on its branch, cut from the story's" \
   "$(git -C "$WT/worktree-XX-43/app" branch --show-current) $(git -C "$WT/worktree-XX-43/app" rev-parse HEAD)" "feature/XX-43-the-other $(tip app "$SB")"
@@ -908,7 +1253,7 @@ is "a merge commit not on its base: stopped, merged-not-in-base" "$(nx XX-7 stat
 
 # A story in a single repo: advance cuts its branch, then (read again) its first feature.
 out=$(rp "$MAIN" advance XX-60 --role assigner)
-is "advance on a planned story: its branch, then its ready feature, in one run" "$(printf '%s\n' "$out" | grep '^did=' | cut -d' ' -f1-3)" \
+is "advance on a planned story: its branch, then its ready feature, in one run" "$(printf '%s\n' "$out" | grep '^did=' | grep -v '^did=jira ' | cut -d' ' -f1-3)" \
   "$(printf 'did=cut XX-60 %s\ndid=cut XX-61 feature/XX-61-base-piece' "$SB")"
 is "  …XX-62 waits for XX-61" "$(printf '%s\n' "$out" | grep '^remains=XX-6[12]')" "remains=XX-61 in-progress execute model"
 out=$(rp "$MAIN" next XX-62 --role executor)
@@ -920,7 +1265,7 @@ git --git-dir "$R/parent.git" branch -q -D feature/XX-61-base-piece
 git -C "$MAIN" worktree remove -f "$WT/worktree-XX-61"; git -C "$MAIN" branch -q -D feature/XX-61-base-piece
 is "a merged feature whose branch is gone reads merged (found by its PR into the story's branch)" "$(nx XX-61)" "merged - -"
 out=$(rp "$MAIN" advance XX-60 --role assigner)
-is "advance: XX-62 became ready, cut it" "$(printf '%s\n' "$out" | grep '^did=' | cut -d' ' -f1-3)" "did=cut XX-62 feature/XX-62-next-piece"
+is "advance: XX-62 became ready, cut it" "$(printf '%s\n' "$out" | grep '^did=' | grep -v '^did=jira ' | cut -d' ' -f1-3)" "did=cut XX-62 feature/XX-62-next-piece"
 # A commit on the story's branch no rule covers: stopped, foreign-commit.
 push_change parent "$SB" stray.txt s >/dev/null
 out=$(rpo "$MAIN" story XX-60 --role reviewer)
@@ -1611,7 +1956,7 @@ rm -rf "$ST" "$ST0"; git --git-dir "$R/parent.git" update-ref refs/heads/develop
 echo "6. refresh: clean (the approval kept), refresh-broke-gates, a conflict pushes nothing anywhere, a story's conflict a refresh feature (once), a story with members that stuck at refresh"
 rf() { rp "$MAIN" refresh "$@" --role executor; }
 # did <advance's output> — its did= lines, short: the verb, the key, what it did (and the refresh feature's key)
-did() { printf '%s\n' "$1" | awk '/^did=/ { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
+did() { printf '%s\n' "$1" | awk '/^did=/ && !/^did=jira / { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
 review_desc() { record_of "$1" | sed -n 's/^description=//p'; }
 
 # A single repo. R6, by hand: an approved single issue behind development (at gates: information until then).
@@ -1932,10 +2277,11 @@ rp "$MAIN" advance XX-60 --role assigner >/dev/null
 push_change parent feature/XX-61-base-piece base.txt b >/dev/null; ctl pr acme/parent 41 feature/XX-61-base-piece $SB60; ctl merge acme/parent 41 >/dev/null
 ctl pr acme/parent 90 $SB60 development
 push_change parent development dev.txt moved >/dev/null
-# (Revision 2: in a single repo, repos.sh land has nothing to land, so next names what acts there: repos.sh refresh.)
-cmd=$(field "$(rpo "$MAIN" next XX-60 --role reviewer)" reason | sed -n 's/.*: repos\.sh \(refresh XX-60\)$/\1/p')
-is "8a. single repo: next names what acts at R5 (repos.sh refresh: land has nothing to land there)" "$cmd" "refresh XX-60"
-rp "$MAIN" $cmd --role executor >/dev/null
+# (Revision 2: in a single repo, repos.sh land has nothing to land, so next names what acts there: JSW-91, the Land,
+# user.sh land, whose R5 refreshes the story in every layout.)
+cmd=$(field "$(rpo "$MAIN" next XX-60 --role reviewer)" reason | sed -n 's/.*(R5: user\.sh \(land XX-60\))$/\1/p')
+is "8a. single repo: next names what acts at R5 (user.sh land: repos.sh land has nothing to land there)" "$cmd" "land XX-60"
+ur "$MAIN" $cmd >/dev/null
 is "  …which refreshes the story, and its review is asked for again" "$(nx XX-60)" "in-review review model"
 
 # 8b. GitHub refuses one re-post: the next refresh reads current and the verdict is gone for good.
@@ -2508,6 +2854,7 @@ is "  …again: nothing held, nothing new" \
   "$(field "$out" hold) $(field "$out" exit); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
   "none 0; 1 1"
 
+section14
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

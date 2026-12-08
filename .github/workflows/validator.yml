@@ -99,7 +99,7 @@ jobs:
     #     _jst_root, _jst_config, ensure_local_env, both ports), check-repos.sh with
     #     scripts/lib/, and this file.
     #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
-    #     with machine/ (its scripts, the jq files and rules/) and strategies/, the
+    #     and user.sh (JSW-91: the user's commands' sweeps) with machine/ (its scripts, the jq files and rules/) and strategies/, the
     #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
     #     check-machine.sh with scripts/lib/ (the fakes, contracts.sh),
     #     gen-machine-tables.sh and scripts/fixtures/machine/ (its default run's,
@@ -128,7 +128,7 @@ jobs:
           sc='plugins/jira-sdlc/skills/_shared/scripts'
           helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
           repos="^($sc/(posix/$helpers\.sh|posix/(strategies|machine)/|win/$helpers\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
-          machine="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
+          machine="^($sc/posix/($helpers\.sh|user\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
           # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
           # --no-renames: a rename is a deletion and an addition, both names listed.
           all=""
@@ -229,6 +229,10 @@ jobs:
           - {sweep: qa}
           - {sweep: findings}
           - {sweep: fixes}
+          - {sweep: hold-end}
+          - {sweep: advance-jira}
+          - {sweep: user-merge}
+          - {sweep: user-land}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh --sweep ${{ matrix.sweep }}

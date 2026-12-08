@@ -147,6 +147,22 @@ sed -i.bak '/^JST_QA=\|^JST_STORY_QA_/d' "$LAB/own/.jst/jira-sdlc-tools.env"
 printf 'JST_QA=requird\nJST_STORY_QA_ON_REFRESH=keep\nJST_STORY_QA_ROUNDS=none\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
 contract_run statuscheck qa-invalid scqa "$LAB/own"
 sed -i.bak '/^JST_QA=\|^JST_STORY_QA_/d' "$LAB/own/.jst/jira-sdlc-tools.env"; rm -f "$LAB/own/.jst/jira-sdlc-tools.env.bak"
+# The user's commands' ask rule (JSW-91, stories-spec.md §11, D16): the user_ask row OK with Bash(*user.sh*) in the
+# project's .claude/settings.json (ask_rule.sh write, jst-install's: once, the file's other keys kept), WARN without it or
+# when the file isn't JSON, never FAIL.
+scask() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| user_ask'; return "$rc"; }
+contract_run statuscheck ask-missing scask "$LAB/own"
+mkdir -p "$LAB/own/.claude"; printf '{"permissions": {"deny": ["Read(x)"]}, "env": {"A": "1"}}\n' > "$LAB/own/.claude/settings.json"
+is "ask_rule.sh write: the rule added, the file's other keys kept" "$(bash "$P/ask_rule.sh" write "$LAB/own" | sed "s#$LAB#<LAB>#"); $(jq -c . "$LAB/own/.claude/settings.json")" \
+  'ask_rule=written <LAB>/own/.claude/settings.json; {"permissions":{"deny":["Read(x)"],"ask":["Bash(*user.sh*)"]},"env":{"A":"1"}}'
+is "  …again: present, the file as it was" "$(bash "$P/ask_rule.sh" write "$LAB/own" | cut -d' ' -f1); $(jq -c . "$LAB/own/.claude/settings.json")" \
+  'ask_rule=present; {"permissions":{"deny":["Read(x)"],"ask":["Bash(*user.sh*)"]},"env":{"A":"1"}}'
+contract_run statuscheck ask-present scask "$LAB/own"
+printf 'not json\n' > "$LAB/own/.claude/settings.json"
+is "  …a settings file that isn't JSON: never overwritten (exit 1)" "$(bash "$P/ask_rule.sh" write "$LAB/own" 2>/dev/null; echo "rc=$?"); $(cat "$LAB/own/.claude/settings.json")" "rc=1; not json"
+contract_run statuscheck ask-unreadable scask "$LAB/own"
+rm -rf "$LAB/own/.claude"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"
