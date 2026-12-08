@@ -1124,6 +1124,24 @@ jsw [--url URL] <command>
   `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
   Tests: `jsw.test.sh`, against a stub server.
 
+### A run's environment
+
+A skill the app runs headless (an executor, a reviewer, a QA run, a job's run, …) gets
+these in its environment, from an allow-list (never the app's own secrets), and reads
+them by name; each is unset in a run outside the app.
+
+| Variable | What it holds |
+| -- | -- |
+| `JSW_RUN` | the run's id in the app: the run a record names (`repos.sh record review`, JSW-87) |
+| `JSW_RUN_LIMIT_MIN` | its time limit in minutes (JSW-114): its project's limit for its kind when it started (Setup → Workers → Run time limits), else the kind's default. Fixed then: a change while it runs moves nothing |
+| `JSW_RUN_DEADLINE` | when that limit runs out, as at its start: ISO 8601 in UTC to the second (`2026-12-08T14:00:00Z`). A **lower bound**: time the run waits on a card (a question or a permission) moves the real deadline later, never earlier; the run's panel shows the live one. A skill plans against it and never treats it as exact |
+| `JSW_TOKEN`, `JSW_URL`, `JSW_JOB`, `JSW_PROJECT` | a job's manager run only (JSW-62): its job token and where the app is, for `jsw` (above) |
+
+The app stops a run that reaches its deadline, its error then naming the limit it hit
+(`timed out at its 120 min executor limit`). The executor reads the two limit variables
+in its step 7 (commit and push before a long check; stop starting checks it can't
+finish); the reviewer and QA get them too.
+
 ### The app's side, call by call
 
 What the app answers to each call, and where it serves it (paths in
