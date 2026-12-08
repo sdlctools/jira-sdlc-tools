@@ -59,36 +59,35 @@ gate nothing and would only misreport who is holding the work. The parent
 stays where it is — normally `<STATUS_IN_REVIEW>` — until it reaches
 `<STATUS_DONE>`.
 
-## The one transition a skill asks about
+## Done is never a skill's
 
-**`<STATUS_DONE>`, at the end of a review run.** When `jira-task-reviewer`
-approved anything, its last step (step 7, after the run report is posted)
-names every approved issue and asks whether to move them to
-`<STATUS_DONE>` — and transitions only what you say yes to. Decline, or run
-it non-interactively, and nothing moves.
+**`<STATUS_DONE>` is yours** (stories-spec D9, JSW-91). No skill moves an issue
+there, and none asks to: an approval is not a merge, and on boards where Done
+means merged, closing the card early would jump ahead of whatever closes it for
+real. Once an issue's PRs merge (a feature into its story's branch, a story
+into its base), `repos.sh advance <KEY>` prints `notice=<KEY> ready-for-done`
+(in the app: an item in Waiting on you), and you close it: by hand, a merge
+workflow like this repo's `jira_issue_transition_on_merge.yml`
+([CI.md](../process/CI.md)), or a Jira rule — either the GitHub-for-Jira app's
+merge automation ([JIRA-GITHUB-API.md](JIRA-GITHUB-API.md)) or your own, e.g.
+*all sub-tasks Done → move the Story to Done*
+([JIRA-KANBAN-BOARD.md](JIRA-KANBAN-BOARD.md)), as long as one member's merge
+never closes an issue whose other PRs are open. With none of them wired up,
+cards stay in `<STATUS_IN_REVIEW>` after their PRs merge — expected, not a bug.
 
-It asks rather than decides because an approval is not a merge. The
-reviewer never merges, so every PR it just approved is still open, and on
-boards where Done means merged, closing the card now would jump ahead of
-whatever closes it for real. Boards that close at approval want exactly the
-opposite. Nothing in the repo says which kind yours is. Mid-loop the
-question doesn't arise at all: step 3d records the verdict and explicitly
-leaves status alone.
-
-Say no and the card is closed by one of the other three rows in the table:
-you by hand, a merge workflow like this repo's
-`jira_issue_transition_on_merge.yml` ([CI.md](../process/CI.md)), or a Jira rule —
-either the GitHub-for-Jira app's merge automation
-([JIRA-GITHUB-API.md](JIRA-GITHUB-API.md)) or your own,
-e.g. *all sub-tasks Done → move the Story to Done*
-([JIRA-KANBAN-BOARD.md](JIRA-KANBAN-BOARD.md)). With none of them wired up and
-the question declined, cards simply stay in `<STATUS_IN_REVIEW>` after their
-PRs merge — expected, not a bug.
+**`<STATUS_IN_PROGRESS>` and `<STATUS_IN_REVIEW>` are reconciled.** The skills
+move them as they go, and `repos.sh advance` moves any issue whose status
+disagrees with what git and GitHub say (a branch with no PR: In Progress; PRs
+open, approved or merging: In Review; changes requested: back to In Progress),
+so a run that stopped between a step and its own Jira move is repaired by the
+next advance. Only out of `<STATUS_TODO>`, `<STATUS_IN_PROGRESS>` or
+`<STATUS_IN_REVIEW>`, and only on a complete read: never out of Done, never out
+of a status of your team's own.
 
 ## What no skill does
 
-- **Nothing sets `<STATUS_DONE>` unprompted.** The reviewer's step-7
-  question is the only skill-side path, and it needs your yes.
+- **Nothing sets `<STATUS_DONE>`.** Not a skill, not the machine: it says
+  "ready for Done", and the move is yours or your automation's.
 - **Nothing sets `<STATUS_TODO>`.** New issues land in whatever status your
   workflow makes the creation default; the token exists so the rest of the
   config can name that state.

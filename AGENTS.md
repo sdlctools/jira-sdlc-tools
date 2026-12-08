@@ -75,6 +75,17 @@ reasoning, caveats, and how we plan to test them live in
   `jira-task-reviewer` 415 → 714 lines while its word count moved by
   *five*.
 
+**Every command a skill's blocks run must be one its `allowed-tools` pre-approves** (JSW-91, D16): no
+skill lists bare `Bash`, so anything else stops for a prompt, and the lead runs unattended. Claude Code
+(probed on 2.1.339) matches a rule against the command's literal text, every part of a compound command
+separately, and never pre-approves a variable in the script path (`bash "$S/x.sh"`), a variable set in the
+same command, a heredoc, a redirection into a file, a subshell or a loop. So: call scripts by their literal
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …` path (the loader substitutes it in both
+the body and `allowed-tools`), write files with the Write tool, and give each script one anchored rule,
+`Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" *)`: a `Bash(bash *X.sh*)` would also
+approve a `user.sh` call whose arguments name X.sh. `scripts/lib/skill_allow_check.py` models this, and
+`check-machine.sh`'s section 14 fails on anything it prints.
+
 For any non-trivial skill change (new skill, restructure, description
 rewrite), use the **skill-creator** skill
 (https://claude.com/plugins/skill-creator; github copy of its guide:
@@ -311,7 +322,7 @@ bash scripts/check-contracts.sh [--no-delegate]
 # no fact null past the read.complete gate; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
 # repos-next and repos-story contract cases from the real script, and scenarios on real git with stateful fakes of
 # GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
-# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
+# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it (in CI, its parts' logs). Also record review (JSW-87) on both layouts: the
 # stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
 # (refused), and every case of contracts/record-review.txt read back. And story QA (JSW-90, its section 13): record qa per
 # plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
@@ -321,8 +332,15 @@ bash scripts/check-contracts.sh [--no-delegate]
 # call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
 # checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
-# search or comment list, or the fakes.
+# search or comment list, or the fakes. Its default run is cut into parts, declared in one list (MACHINE_PARTS at the
+# top of the script, `<part>: <section>…`; JSW-91 round 3): CHECK_MACHINE_ONLY=<part> runs one, CI's machine-part job
+# runs each in its own job (whole, the run had passed the contracts job's 20 minutes), and the contracts job checks
+# their contract cases' coverage from the parts' logs (check-contracts.sh --machine-logs <dir>). A declared section a
+# run didn't reach fails it, naming it, and so does a gated section no part declares; section 1 checks validator.yml's
+# machine-part matrix lists exactly the declared parts. A new section is a gate (`if section <id>; then … fi`) and a
+# place in a part; a helper two sections use goes in the block before section 3.
 bash scripts/check-machine.sh [--bash32]
+CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 
 # the story machine's failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never
 # writes): each git, GitHub and Jira call of next, story, refresh, land, advance and the refresh-feature create fails
@@ -333,7 +351,9 @@ bash scripts/check-machine.sh [--bash32]
 # strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
 # an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
-# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90). Its cases are declared in one list, SWEEP_CASES at the top of
+# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
+# hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
+# user.sh's merge, relink and Land). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
 # naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git
@@ -436,7 +456,8 @@ fonts could flag SVGs whose source never changed.
 
 The seven skill-invoked scripts (`statuscheck`, `ensure_local_env`,
 `get_assignee_email`, `check_assignee`, `jira`, `gh`, `pr_base`), and `repos` with its
-`strategies/` (statuscheck calls it), ship **twice**: the
+`strategies/` (statuscheck calls it), and `ask_rule` (JSW-91: jst-install writes the
+user's commands' "always ask" rule with it, statuscheck's `user_ask` row checks it), ship **twice**: the
 bash original in `_shared/scripts/posix/` (the POSIX path) and a PowerShell 5.1+ port in
 `_shared/scripts/win/` (the Windows path). They're a contract pair — same
 arguments, same markdown-table / stdout, same exit codes and stderr — so the
@@ -506,7 +527,8 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 (`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
-Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
+Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
+§13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
 does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the

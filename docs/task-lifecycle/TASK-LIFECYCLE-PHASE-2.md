@@ -286,9 +286,9 @@ sequenceDiagram
   resolved base — but by then the commit and the push have already landed,
   so what is missing there is the PR, not the work.
 - **Phase 2 never sets Done** — step 11 transitions to *In Review* and
-  stops there. A single issue reaches `<STATUS_DONE>` when its PR is merged
-  into the base branch — by GitHub-for-Jira's merge automation where that is
-  connected, or by hand. A feature's PRs merge into the story's branch: the
+  stops there. A single issue reaches `<STATUS_DONE>` after its PR is merged
+  into the base branch, by hand or by the project's automation (the machine
+  only says it is ready for Done). A feature's PRs merge into the story's branch: the
   reviewer, run again from the feature's worktree after that merge, lands it
   (with member repos) and cuts the features it unblocks; the story itself is
   Done only when its own landing merges. The other exit is a rejection, which sends the issue back to *In

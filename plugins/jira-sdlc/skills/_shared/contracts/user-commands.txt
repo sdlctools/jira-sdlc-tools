@@ -1,36 +1,46 @@
 # contract: user-commands
 # kind: script
-# planned: step 4 of skills/_shared/stories-spec.md §17 (advance and user.sh)
 # source: skills/_shared/scripts/posix/user.sh
 # parser: none
-# checked-by: scripts/check-user.sh
-# what: `user.sh <verb> …` (stories-spec.md §11): the decisions that are the user's, as commands, separate from
-# repos.sh so that no skill pre-approves them. Every call is an ordinary permission request (jst-install writes an
-# "always ask" rule for `Bash(*user.sh*)`): a prompt in a terminal, a card in the app, denied with nobody to ask.
-# Inside an app run (JSW_RUN_TOKEN set) it refuses: there the app's landing queue and buttons are the route, so the
-# app never parses it. Every verb reads the machine first (as `repos.sh next` / `story`) and acts only on a complete
-# read, under the story's lock; a re-run finishes what a crash left. Output: key=value lines.
+# checked-by: scripts/check-machine.sh (section 14: every case from the real user.sh, on real git and the fakes)
+# what: `user.sh <verb> …` (stories-spec.md §11, D7, D16; JSW-91): the decisions that are the user's, as commands,
+# separate from repos.sh so that no skill pre-approves them. Every call is an ordinary permission request (jst-install
+# writes an "always ask" rule for `Bash(*user.sh*)`): a prompt in a terminal, a card in the app, denied with nobody to
+# ask. Inside an app run (JSW_RUN set: the app sets it on every run it starts) it refuses: there the app's landing queue
+# and buttons are the route, so the app never parses it. Every verb reads the machine first (as `repos.sh next` /
+# `story`) and acts only on a complete read, under the story's lock or the landing lock; a re-run finishes what a stop
+# left. [--role assigner|executor|reviewer] picks the Jira credential (default reviewer). Output: key=value lines.
 #   merge <KEY>             merge the issue's (or a feature's) PRs in the machine's order, only commits a jsw/review
-#                           success covers, then the lander with members: `merged=<repo> <slug>#<pr> <merge commit,
-#                           12 hex>` per PR, `landed=<workspace commit, 12 hex>` or -, `state=` after.
-#   land <STORY>            the story's Land: after its QA gate (JST_QA) and its approval; R5's refresh first, then as
-#                           merge: also `refreshed=yes|no` and `qa=` (passed, override, failed-reported, off).
-#   relink <B> --drop <A> | --add <A>    B depends on A, removed or added (Jira's Blocks link): `link=dropped|added
-#                           <A>`, `state=` B's after.
-#   confirm-fixes <STORY> [--findings <ids>] [--leave-out <ids>]    the fixes feature of the failed round, the
-#                           open findings in it but the left-out ones: `round=`, `fixes=<KEY> created|exists` (one key
-#                           per round: a re-run finds it), `findings=<comment ids, comma-separated>`.
-#   dismiss <STORY> --finding <id> --reason <text>    `dismissed=<comment id>`, `comment=<the story comment that
-#                           records it>`.
-#   override <STORY> --reason <text>    the QA override: a jsw/qa success on each head (contracts/record-qa.txt),
-#                           `recorded=<repo> <commit, 12 hex>` per repo, `comment=<the story comment with the reason>`.
-# Exit 0: done. Exit 1: refused, error=<reason>, nothing changed (not approved, not covered, blocked, inside an app
-# run, the lock held). Exit 4: unknown (a read wasn't complete: nothing done). Exit 2: usage, on stderr.
+#                           success covers, each pinned to its head: the member PRs first (the project's member order),
+#                           the lander with members, the root's PR (the landing PR) last. key=, then
+#                           `merged=<repo> <slug>#<pr> <merge commit, 12 hex>` per PR this call merged, `landed=<the
+#                           lander's commit, 12 hex>` or -, `state=` after (merged, or where it stopped). A CI gate
+#                           still pending on a head stops it there: merge again once it passes. A story is refused: its
+#                           merge is its Land.
+#   land <STORY>            the story's Land: R5's refresh first when development moved under its open PRs (in every
+#                           layout; under JST_STORY_QA_ON_REFRESH=hold it takes the landing hold for the story, and a
+#                           refresh that asks QA again ends the call there: `state=qa`, a `reason=` line, exit 0), then
+#                           its QA gate (JST_QA) and its approval, then as merge. story=, `refreshed=yes|no`, `qa=`
+#                           (passed, override, failed-reported, off, -), then as merge. Its merge ends the story's hold.
+#   relink <B> --drop <A> | --add <A>    B depends on A, removed or added (Jira's Blocks link: A blocks B): key=,
+#                           `link=dropped|added <A>`, `state=` B's after (unknown when the read after wasn't complete).
+#   confirm-fixes <STORY> [--findings <ids>] [--leave-out <ids>] [--part <n>]    the fixes feature of the failed round
+#                           (repos.sh fixes): story=, round=, `fixes=<KEY> created|exists` (one key per round and part:
+#                           a re-run finds it), `findings=<comment ids, comma-separated>` (- when none), comment=.
+#   dismiss <STORY> --finding <id> --reason <text>    (repos.sh dismiss) story=, `dismissed=<comment id>`,
+#                           `comment=<the story comment that records it>`.
+#   override <STORY> --reason <text>    the QA override (repos.sh record qa override): a jsw/qa success on each head
+#                           (contracts/record-qa.txt): story=, round=, `recorded=<repo> <commit, 12 hex> success
+#                           <createdAt|exists>` per head, `comment=<the story comment with the reason>`, record=.
+#   release-hold <STORY> --reason <text>    a stopped or abandoned story's landing hold (repos.sh release-hold):
+#                           story=, released=, comment=, or hold=none.
+# Exit 0: done. Exit 1: refused, error=<reason>, nothing more changed (not approved, not covered, blocked, inside an app
+# run, the lock or a hold held; what merged before is listed). Exit 4: unknown (a read wasn't complete: nothing done).
+# Exit 2: usage, on stderr.
 
 === merge
 key=XX-5
-merged=app acme/app#11 0123456789ab
-merged=. acme/parent#4 89abcdef0123
+merged=. acme/parent#31 89abcdef0123
 landed=-
 state=merged
 exit=0
@@ -38,12 +48,13 @@ exit=0
 === merge-members
 key=XX-5
 merged=app acme/app#11 0123456789ab
-merged=server acme/server#7 fedcba987654
+merged=. acme/parent#4 fedcba987654
 landed=89abcdef0123
 state=merged
 exit=0
 
 === merge-not-covered
+key=XX-5
 error=XX-5: no jsw/review success covers acme/app#11's head 456789abcdef: review it first
 exit=1
 
@@ -53,14 +64,18 @@ exit=1
 
 === land
 story=XX-40
-refreshed=yes
+refreshed=no
 qa=passed
 merged=app acme/app#20 abcdef012345
+merged=. acme/parent#30 fedcba987654
 landed=89abcdef0123
 state=merged
 exit=0
 
 === land-qa-required
+story=XX-40
+refreshed=no
+qa=-
 error=XX-40: JST_QA=required and jsw/qa reads failed on abcdef012345: user.sh override XX-40 --reason … to land anyway
 exit=1
 
@@ -75,6 +90,7 @@ story=XX-40
 round=1
 fixes=XX-46 created
 findings=10231,10240
+comment=10252
 exit=0
 
 === dismiss
@@ -85,11 +101,13 @@ exit=0
 
 === override
 story=XX-40
-recorded=. 89abcdef0123
-recorded=app abcdef012345
+round=1
+recorded=parent 89abcdef0123 success 2026-12-02T00:01:02Z
 comment=10251
+record=v1 passed · round 1 · override by the user: a staging account is missing
 exit=0
 
 === unknown
+key=XX-61
 error=GitHub: acme/app answered with errors (partial data): nothing done, run it again
 exit=4

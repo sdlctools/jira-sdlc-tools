@@ -92,8 +92,8 @@ GitHub, where 3a finds them.
 
 Using this template changes shape only. The record (step 4), 3a's re-run
 check and the workflow steps (the reject transition to `<STATUS_IN_PROGRESS>`,
-the "never merge" and "never land" rules, step 7's confirmed `<STATUS_DONE>`
-moves) are untouched — nothing here adds, removes, or reorders a side-effect.
+the "never merge" and "never land" rules, and that nothing moves an issue to
+`<STATUS_DONE>`: Done is the user's) are untouched — nothing here adds, removes, or reorders a side-effect.
 
 ## Outcome catalogue
 
@@ -111,8 +111,8 @@ later, once, from its own worktree.
 
 - **S-APPROVED** — the issue's PR approved, awaiting manual merge. Title: `PR approved — merge manually`. Next step:
   ```
-  PR #<n>: ✅ reviewed and approved. Merging is manual — merge it yourself on GitHub when ready (into <BASE_BRANCH>): <PR URL>.
-  GitHub-for-Jira will auto-transition the issue to <STATUS_DONE> on merge. A single issue needs no re-run; a story's feature does — re-run /jira-sdlc:jira-task-reviewer (bare, from its worktree) after the merge, to cut the features it unblocks.
+  PR #<n>: ✅ reviewed and approved. Merging is yours — merge it on GitHub when ready (into <BASE_BRANCH>): <PR URL>, or tell the session "you merge" and it runs `user.sh merge <RUN-KEY>` behind your permission prompt (only what this approval covers, pinned to its head).
+  Once merged, `repos.sh advance <RUN-KEY>` says it is ready for Done; moving it to <STATUS_DONE> is yours (or your project's automation). A single issue needs no re-run; a story's feature does — re-run /jira-sdlc:jira-task-reviewer (bare, from its worktree) after the merge, to cut the features it unblocks.
   ```
 - **S-CHANGES-REQUESTED** — the issue's PR rejected. Title: `PR changes requested — see findings`. (The `file:line` findings live in the report's `### What I reviewed` section.) Next step:
   ```
@@ -120,7 +120,7 @@ later, once, from its own worktree.
   ```
 - **S-MERGED** — the issue's PR already merged (detected by the phase check). Title: `PR merged — complete`. Next step:
   ```
-  PR #<n>: ✅ merged into <BASE_BRANCH> (Jira auto-transitioned by GitHub-for-Jira). No re-run needed — for a feature, the ### Story section says what comes next.
+  PR #<n>: ✅ merged into <BASE_BRANCH>: ready for Done (moving it to <STATUS_DONE> is yours, or your project's automation's). No re-run needed — for a feature, the ### Story section says what comes next.
   The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack and the worktree ran an instance, run its `.jst/teardown.sh` first (it stops and removes the instance; removing the worktree alone leaves its containers and ports behind). Then `git worktree remove` it (with `--force` when it holds member repos).
   ```
 
@@ -134,7 +134,7 @@ never say "final update" before it has.
 
 - **R-MEMBERS-APPROVED** — every member PR approved, some still open. Title: `Member PRs approved — merge them in order`. Next step:
   ```
-  Every member PR is approved (jsw/review on each head). Merging is manual — merge them in this order: <ORDER, e.g. server-repo#3 → app-repo#7, with one line on why (what depends on what)>. Then the workspace's member pointers are landed by the lander (repos.sh next names it: landing, land, script), not by this skill. This is not the final update.
+  Every member PR is approved (jsw/review on each head). Merging is yours — merge them in this order: <ORDER, e.g. server-repo#3 → app-repo#7, with one line on why (what depends on what)>, then the workspace's member pointers are landed by the lander (repos.sh next names it: landing, land, script), not by this skill, and the landing PR merges last; or tell the session "you merge" and it runs `user.sh merge <RUN-KEY>` behind your permission prompt, which does all of it in that order. This is not the final update.
   ```
 - **R-SOME-BLOCKED** — some PRs approved, some rejected. Title: `Some PRs approved, some blocked — see below`. The approved-vs-blocked split is already visible in `### Pull Request Summary` (✅ vs. ❌ per PR, with URLs) and the per-PR `file:line` findings in `### What I reviewed` — no separate breakdown section. Next step:
   ```

@@ -646,6 +646,16 @@ if [ -n "$WT_ROOT" ]; then
   else row story_qa INFO "$QA_D"; fi
 fi
 
+# --- the user's commands' ask rule (stories-spec.md §11, D16; JSW-91) ---------
+# user.sh (merge, land, the user's story decisions) is never pre-approved by a skill; jst-install writes one "always
+# ask" rule for it into the project's Claude settings (ask_rule.sh write). OK when it is there, WARN when it isn't (or
+# the settings can't be read), saying why; never FAIL: no skill needs it to run, it is the user's gate.
+if [ -n "$WT_ROOT" ]; then
+  UA=$(bash "$SC_DIR/ask_rule.sh" check "$WT_ROOT" 2>/dev/null)
+  case "$UA" in OK*|WARN*) row user_ask "${UA%%	*}" "${UA#*	}" ;;
+    *) row user_ask WARN "ask_rule.sh check gave no answer: the Bash(*user.sh*) ask rule is unchecked" ;; esac
+fi
+
 # --- the current branch's PR(s) ----------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

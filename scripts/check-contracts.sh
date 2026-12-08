@@ -24,9 +24,13 @@
 # A change on purpose: edit the contract file in the same PR (the web app's tests read it
 # at the commit they pin), or rerun with CONTRACT_DUMP=<dir> to get the outputs as printed.
 #
-# Usage:  bash scripts/check-contracts.sh [--no-delegate]
+# Usage:  bash scripts/check-contracts.sh [--no-delegate | --machine-logs <dir>]
 #           --no-delegate   skip check-repos.sh, check-credentials.sh and check-machine.sh (and their
 #                           cases' coverage): sections 1-3 only, in a few seconds
+#           --machine-logs <dir>   run check-repos.sh and check-credentials.sh, not check-machine.sh: its cases come
+#                           from its parts' logs, <dir>/contract-<part>.log, one per part check-machine.sh declares
+#                           (MACHINE_PARTS; CI's machine-part jobs write them, JSW-91 round 3), and a part with no log
+#                           fails the run, naming it; their coverage is checked as one run's
 # Exit 0 — every check passed. Exit 1 — at least one failed, named on stdout.
 
 set -u
@@ -34,7 +38,11 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 PLUGIN="$ROOT/plugins/jira-sdlc"
 P="$PLUGIN/skills/_shared/scripts/posix"
-DELEGATE=1; [ "${1:-}" = "--no-delegate" ] && DELEGATE=""
+DELEGATE=1; MACHINE_LOGS=""
+case "${1:-}" in
+  --no-delegate) DELEGATE="" ;;
+  --machine-logs) [ -d "${2:-}" ] || { echo "check-contracts: --machine-logs needs a directory" >&2; exit 2; }; MACHINE_LOGS=$(cd "$2" && pwd) ;;
+esac
 
 LAB=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$LAB"' EXIT
@@ -373,11 +381,21 @@ done
 # The three run at once (JSW-89: the contracts job's time is the slowest of them, check-machine's, not their sum): each in
 # its own scratch lab, each case's line appended to CONTRACT_LOG in one short write.
 if [ -n "$DELEGATE" ]; then
-  for s in check-repos check-credentials check-machine; do
+  RUNS="check-repos check-credentials check-machine"; [ -z "$MACHINE_LOGS" ] || RUNS="check-repos check-credentials"
+  for s in $RUNS; do
     ( bash "$ROOT/scripts/$s.sh" > "$LAB/$s.out" 2>&1; echo "$?" > "$LAB/$s.rc" ) &
   done
   wait
-  for s in check-repos check-credentials check-machine; do
+  if [ -n "$MACHINE_LOGS" ]; then   # check-machine.sh's parts ran in their own jobs: their logs, every declared part's
+    echo "3. (via scripts/check-machine.sh's parts: their logs in $MACHINE_LOGS)"
+    parts=$(sed -n "/^read -r -d '' MACHINE_PARTS/,/^PARTS\$/p" "$ROOT/scripts/check-machine.sh" | sed -n 's/^\([a-z-]*\): .*/\1/p')
+    [ -n "$parts" ] || no "check-machine.sh declares no part (MACHINE_PARTS)"
+    for p in $parts; do
+      if [ -f "$MACHINE_LOGS/contract-$p.log" ]; then cat "$MACHINE_LOGS/contract-$p.log" >> "$CONTRACT_LOG"; ok "check-machine.sh part $p: its log"
+      else no "check-machine.sh part $p: no log ($MACHINE_LOGS/contract-$p.log): its job didn't run, or wrote none"; fi
+    done
+  fi
+  for s in $RUNS; do
     echo "3. (via scripts/$s.sh)"
     if [ "$(cat "$LAB/$s.rc" 2>/dev/null)" = 0 ]; then ok "scripts/$s.sh passes"
     else no "scripts/$s.sh fails:"; grep -E '^  FAIL|^[^ ]' "$LAB/$s.out" | tail -40 | sed 's/^/      /'; fi

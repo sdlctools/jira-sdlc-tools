@@ -223,10 +223,12 @@ relying on opaque GitHub-for-Jira transition rules:
   that status — the normal case on a re-run after a rejection.
 - `jira-task-reviewer` transitions a rejected issue back to
   `<STATUS_IN_PROGRESS>` (step 3d, `REQUEST_CHANGES` path) so the executor
-  can pick it up again. It never transitions anything to `<STATUS_DONE>` on
-  its own: when a run approved something, its last step (step 7) asks you
-  whether to close those issues and moves only what you approve. Decline,
-  and GitHub-for-Jira automation handles it when the human merges the PRs.
+  can pick it up again. No skill moves anything to `<STATUS_DONE>`, nor asks
+  to (stories-spec D9): once an issue's PRs merge, `repos.sh advance` says it
+  is ready for Done, and moving it is yours, or your project's automation's.
+  `repos.sh advance` also reconciles `<STATUS_IN_PROGRESS>` and
+  `<STATUS_IN_REVIEW>` with what git and GitHub say, so a run that stopped
+  between a step and its own Jira move is repaired by the next advance.
 
 **Member repos (git submodules).** A project whose repos are git submodules
 of a workspace repo can list them in `JST_MEMBERS`: one issue then spans

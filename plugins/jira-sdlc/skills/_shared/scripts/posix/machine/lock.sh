@@ -77,6 +77,9 @@ since=$(mlock_now)"
           | git -C "$ROOT" commit-tree "$tree") || { MLOCK_ERR="git commit-tree failed"; return 1; }
     MLOCK_HOLD_KEPT="$hold $held $c"
   elif [ -n "$hold" ] && [ "$(( $(mlock_now) - ${held:-$since} ))" -le "$(qa_hold_ttl)" ]; then
+    # the held story may have landed or closed with nothing run after it (item 254): read it, and end its hold if so
+    # (not while a landing of its own is busy under it: held= within JST_LOCK_TTL; past it, that landing is gone too)
+    if { [ -z "$held" ] || [ "$age" -gt "$(mlock_ttl)" ]; } && mlock_hold_gone "$hold"; then mlock_one "$name"; return $?; fi
     MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - ${held:-$since} ))s ago (refs/jsw/lock/landing): it lands first"
     return 1
   elif [ -n "$hold" ] && [ -n "$held" ] && [ "$age" -le "$(mlock_ttl)" ]; then
@@ -150,6 +153,9 @@ mlock_hold() {
   fi
   busy=""; [ -z "$held" ] || [ "$age" -gt "$(mlock_ttl)" ] || busy=1   # a landing of the held story's own, under its hold
   case "$held" in ''|*[!0-9]*) held=$since ;; esac
+  if [ -n "$hold" ] && [ "$(( $(mlock_now) - held ))" -le "$(qa_hold_ttl)" ] && [ -z "$busy" ] && mlock_hold_gone "$hold"; then
+    mlock_hold "$s"; return $?   # its story landed or closed with nothing run after it (item 254): its hold ended
+  fi
   if [ -n "$hold" ] && [ "$(( $(mlock_now) - held ))" -le "$(qa_hold_ttl)" ]; then
     MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - held ))s ago: it lands first"; return 1
   fi
@@ -162,6 +168,25 @@ mlock_hold() {
   fi
   if $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$ML_OLD" origin "$c:$ref" 2>"$ERRF"; then MLOCK_HOLD_NEW=1; return 0; fi
   MLOCK_ERR="the landing lock moved while it was being taken: try again"; return 1
+}
+
+# mlock_hold_gone <STORY> — 0 when the story a hold is for has landed (repos.sh next reads it merged) or closed without
+# landing (stopped done-not-merged: abandoned, D15), and its hold is released now: the hold ends with its story whoever
+# merged it, the app's landing queue included, which merges a root-only story's PR and runs no script after (JSW-91, item
+# 254). Read by the next landing the hold would refuse, the only one it stands in the way of. 1 otherwise: the story still
+# open, its read unknown (never a release on a failed read), the release refused or failed (MLOCK_ERR), or no repos.sh to
+# read it with (lock.sh sourced alone). Once per process: a hold that comes back is refused as it is.
+MLOCK_GONE_TRIED=""
+mlock_hold_gone() {
+  local out st
+  [ -n "${OPT_ROLE:-}" ] && [ -n "${SC_DIR:-}" ] && [ -f "$SC_DIR/repos.sh" ] || return 1
+  case " $MLOCK_GONE_TRIED " in *" $1 "*) return 1 ;; esac
+  MLOCK_GONE_TRIED="$MLOCK_GONE_TRIED $1"
+  out=$(cd "$ROOT" && bash "$SC_DIR/repos.sh" next "$1" --role "$OPT_ROLE" 2>/dev/null)
+  st="$(printf '%s\n' "$out" | sed -n 's/^state=//p') $(printf '%s\n' "$out" | sed -n 's/^code=//p')"
+  case "$st" in "merged "*|"stopped done-not-merged") ;; *) return 1 ;; esac
+  mlock_hold_end "$1" || return 1
+  printf 'repos: released the landing hold for %s: it has %s\n' "$1" "$( [ "${st%% *}" = merged ] && echo landed || echo "closed without landing")" >&2
 }
 
 # mlock_hold_end <STORY> — the hold for <STORY> released: 0 released (it was this story's, and no landing of its own is
