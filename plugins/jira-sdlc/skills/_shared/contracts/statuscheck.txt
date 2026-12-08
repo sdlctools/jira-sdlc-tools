@@ -19,6 +19,9 @@
 # The `qa-*` cases keep story QA's settings row instead (JSW-90, stories-spec.md §10): `story_qa`, INFO naming what the
 # story machine reads (JST_QA, JST_STORY_QA_ON_REFRESH, JST_STORY_QA_ROUNDS; `(default)` after an unset one), WARN when a
 # value is none of the allowed ones, saying what it is read as (the strictest: required, ask; rounds 3); never FAIL.
+# The `ask-*` cases keep the user's commands' ask rule row instead (JSW-91, stories-spec.md §11, D16): `user_ask`, OK
+# when `Bash(*user.sh*)` is in permissions.ask of the project's .claude/settings.json (or settings.local.json), WARN when
+# it is missing or the file isn't a JSON object, saying why; never FAIL (no skill needs it to run: it is the user's gate).
 
 === credentials-project
 ## jira-sdlc statuscheck — no issue key
@@ -116,4 +119,25 @@ exit=1
 | check | status | detail |
 |---|---|---|
 | story_qa | WARN | JST_QA='requird' isn't off, reported or required (read as required); JST_STORY_QA_ON_REFRESH='keep' isn't keep-if-clean, hold or ask (read as ask); JST_STORY_QA_ROUNDS='none' isn't a number from 1 (read as 3); reading JST_QA=required · JST_STORY_QA_ON_REFRESH=ask · JST_STORY_QA_ROUNDS=3 |
+exit=1
+
+=== ask-missing
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| user_ask | WARN | no Bash(*user.sh*) rule in .claude/settings.json's permissions.ask: no skill pre-approves user.sh, but a broad Bash allow in your own settings would let a session run the user's merge and land unasked; rerun jst-install to write it |
+exit=1
+
+=== ask-present
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| user_ask | OK | Bash(*user.sh*) in .claude/settings.json's permissions.ask: every user.sh call (merge, land, the user's story decisions) asks you first |
+exit=1
+
+=== ask-unreadable
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| user_ask | WARN | .claude/settings.json isn't a JSON object, so the Bash(*user.sh*) ask rule can't be read: fix it, then rerun jst-install |
 exit=1
