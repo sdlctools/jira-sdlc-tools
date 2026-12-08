@@ -87,6 +87,46 @@ if [ "${1:-}" = --sweep ]; then
     esac
   done
 fi
+# The default run's parts (JSW-91 round 3: the default run passed the contracts job's 20 minutes whole, item 221), the one
+# list, `<part>: <section>…`: CHECK_MACHINE_ONLY=<part> runs one part alone, and CI's machine-part job runs each part in its
+# own job (validator.yml), as the sweeps are split. Every section is gated (`if section <id>`), and the helpers more than
+# one section uses are defined before section 3, so a part needs nothing of another; inside a part a section may build on
+# the one before it (7b on 7, 10 and 11 on 8), so =<section> (a developer's loop: =14) runs one that needs no other.
+# As SWEEP_CASES (JSW-112): a part or section nobody declared exits 2, naming it; a declared section of what was asked for
+# that the run didn't reach fails it, naming it, and so does one reached twice, or a gate no part declares; section 1 (in
+# every run that has it, CI's included) checks validator.yml's machine-part matrix lists exactly the declared parts.
+read -r -d '' MACHINE_PARTS <<'PARTS'
+decide: 1 2
+contracts: 3 4
+lander: 5
+refresh: 6 7 7b
+failures: 8 10 11 12
+qa: 13
+user: 14
+PARTS
+PART_NAMES=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/: .*//' | paste -sd' ' -)
+PART_SECTIONS=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/^[^:]*: //' | paste -sd' ' -)
+ONLY_SECTIONS=""
+if [ -n "${CHECK_MACHINE_ONLY:-}" ] && [ -z "$SWEEP" ]; then
+  x=$CHECK_MACHINE_ONLY
+  if printf '%s\n' "$MACHINE_PARTS" | grep -q "^$x: "; then ONLY_SECTIONS=$(printf '%s\n' "$MACHINE_PARTS" | sed -n "s/^$x: //p")
+  else case " $PART_SECTIONS " in
+    *" $x "*) ONLY_SECTIONS=$x ;;
+    *) echo "check-machine: CHECK_MACHINE_ONLY: no part or section named '$x' (parts: $PART_NAMES; sections: $PART_SECTIONS)" >&2; exit 2 ;;
+  esac; fi
+fi
+SECTIONS_SEEN=""; SECTIONS_RAN=""
+# section <id> — whether this run runs section <id> (every section is one, of exactly one part)
+section() { SECTIONS_SEEN="$SECTIONS_SEEN $1"
+  [ -z "$ONLY_SECTIONS" ] || case " $ONLY_SECTIONS " in *" $1 "*) ;; *) return 1 ;; esac
+  SECTIONS_RAN="$SECTIONS_RAN $1"; return 0; }
+# sections_check — run last: every gate is declared, and every declared section asked for ran exactly once
+sections_check() { local s k
+  for s in $SECTIONS_SEEN; do case " $PART_SECTIONS " in *" $s "*) ;; *) no "section $s: gated, in no part (add it to MACHINE_PARTS)" ;; esac; done
+  for s in ${ONLY_SECTIONS:-$PART_SECTIONS}; do
+    k=$(printf '%s\n' $SECTIONS_RAN | grep -cxF "$s")
+    case "$k" in 1) ;; 0) no "section $s: declared, never reached (no gate runs it, or it is gone)" ;; *) no "section $s: reached $k times" ;; esac
+  done; }
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
@@ -95,6 +135,8 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1"; diff <(printf '%s\n' "$3"
 . "$ROOT/scripts/lib/contracts.sh"
 dup=$(printf '%s\n' "$SWEEP_CASES" | sort | uniq -d | paste -sd';' -)
 [ -z "$dup" ] || no "sweep: SWEEP_CASES declares a case twice (a label names one case of its name): $dup"
+dup=$(printf '%s\n' $PART_SECTIONS | sort | uniq -d | paste -sd' ' -)
+[ -z "$dup" ] || no "parts: MACHINE_PARTS puts a section in two parts: $dup"
 # sw_count <counter file> — a call counter's number: no file is 0 (no call of that kind); a file holding no number
 # (a counter that didn't record) prints 0 and returns 1
 sw_count() { local c; [ -f "$1" ] || { printf 0; return 0; }; c=$(cat "$1")
@@ -114,6 +156,11 @@ export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:
 
 if [ -z "$SWEEP" ]; then   # sections 1 and 2 (not with --sweep)
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
+if section 1; then
+# What CI runs of the default run (validator.yml's machine-part job, one per part) is every declared part, and nothing else
+is "validator.yml: the machine-part matrix runs the declared parts ($PART_NAMES)" \
+  "$(sed -n 's/^ *- {part: \([a-z-]*\)}.*/\1/p' "$ROOT/.github/workflows/validator.yml" | sort | paste -sd' ' -)" \
+  "$(printf '%s\n' $PART_NAMES | sort | paste -sd' ' -)"
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
 MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/machine/merge.sh $P/user.sh $P/ask_rule.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
@@ -133,9 +180,11 @@ if [ -n "$BASH32" ]; then
     fi
   else no "--bash32 needs docker"; fi
 fi
+fi   # section 1
 
 
 # --- 2. decide, on its fixtures --------------------------------------------------------------------------------
+if section 2; then
 echo "2. decide: the fixtures (scripts/fixtures/machine/decide.json)"
 n=$(jq '.cases | length' "$FIXTURES/decide.json")
 i=0
@@ -252,6 +301,7 @@ stale=$(sort -u "$LAB/order-seen" | comm -13 - "$LAB/order-free")
 [ -z "$stale" ] || no "order_free names pairs that aren't adjacent rules: $(printf '%s' "$stale" | paste -sd' ' -)"
 [ "$FAIL" = "$ofail" ] && ok "every adjacent pair: $pinned pinned by a fixture's expect, $free order-free (decide.json order_free)"
 
+fi   # section 2
 fi   # sections 1 and 2
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
@@ -356,9 +406,11 @@ rp()  { (cd "$1" && shift && bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }   
 rpo() { (cd "$1" && shift && bash "$P/repos.sh" "$@") 2>/dev/null; }                # stdout only
 rpc() { (cd "$1" && shift && bash "$P/repos.sh" "$@"); }                             # as contract_run runs it
 ur()  { (cd "$1" && shift && bash "$P/user.sh" "$@"; echo "exit=$?") 2>&1; }         # user.sh (JSW-91): stdout+stderr, exit=
-# rq/rqo — the user's repos.sh verbs (record qa override, dismiss, fixes, release-hold) as user.sh runs them (JSW_USER_SH)
-rq()  { (cd "$1" && shift && JSW_USER_SH=1 bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
-rqo() { (cd "$1" && shift && JSW_USER_SH=1 bash "$P/repos.sh" "$@") 2>/dev/null; }
+# rq/rqo — the user's repos.sh verbs (record qa override, dismiss, fixes, release-hold) as user.sh runs them: JSW_USER_SH
+# set and JSW_RUN unset (user.sh refuses inside an app run, so it never hands one on), whatever the caller exported (the
+# qa, findings and fixes sweeps export the reviewer's run for their record verbs). Section 14's cases prove the refusals.
+rq()  { (cd "$1" && shift && env -u JSW_RUN JSW_USER_SH=1 bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
+rqo() { (cd "$1" && shift && env -u JSW_RUN JSW_USER_SH=1 bash "$P/repos.sh" "$@") 2>/dev/null; }
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
 # git diff and diff-tree honour submodule.<name>.ignore (the root's config, or its .gitmodules), and git diff
 # diff.ignoreSubmodules: with `all`, a gitlink's change drops out of their output (JSW-104; diff-tree in rv_check, JSW-89
@@ -982,6 +1034,39 @@ touch "$W/block"; push_change parent development notes2.txt "more work" >/dev/nu
 out=$(us "$MAIN" land XX-40); rm -f "$R/parent.git/hooks/pre-receive"
 is "  …refused once, then pushed: retried, refreshed (R5), the hold taken, QA due again" \
   "$(field "$out" refreshed) $(hold_of) $(field "$out" state) $(field "$out" exit)" "yes XX-40 qa 0"
+# Round 3: refused because the story branch moved (a push of the story's own meanwhile): the read after it is no refresh
+# any more (its new head unreviewed), so the Land stops there, and the hold its refused refresh took goes with it, said.
+QWT=""; mkworld j6m; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+adv XX-40 assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; okd "$(tip parent feature/XX-41-the-first)"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; okd "$(tip parent "$SB")"
+push_change parent development notes.txt "another issue's work" >/dev/null
+# the hook refuses the Land's push once, and moves the story branch (a commit of its own) as it does: outside the
+# push's quarantine, where a hook may write a ref
+cat > "$R/parent.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+while read o n r; do
+  if [ "\$r" = refs/heads/$SB ] && [ -f "$W/block" ]; then
+    rm "$W/block"
+    env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES sh -c '
+      c=\$(git commit-tree "\$1^{tree}" -p "\$1" -m "the story moved") && git update-ref "refs/heads/$SB" "\$c" "\$1"' - "\$o"
+    exit 1
+  fi
+done
+HOOK
+chmod +x "$R/parent.git/hooks/pre-receive"; touch "$W/block"
+S30=$(tip parent "$SB"); out=$(us "$MAIN" land XX-40); rm -f "$R/parent.git/hooks/pre-receive"
+is "14. user.sh land, R5's push refused because the story branch moved: refused, nothing of the Land pushed, no hold left" \
+  "$(field "$out" exit) $(field "$out" refreshed) $(git --git-dir "$R/parent.git" log -1 --format=%s "refs/heads/$SB") $(hold_of)-$(nlocks)" \
+  "1 no the story moved -0"
+is "  …the error names why it stopped and that the hold it took was dropped" \
+  "$(field "$out" error | grep -c "the landing hold it took for XX-40 was dropped")" 1
+ctl issue XX-5 Task "The fix"; push_change parent feature/XX-5-the-fix fix.txt fix >/dev/null
+ctl pr acme/parent 31 feature/XX-5-the-fix development; okd "$(tip parent feature/XX-5-the-fix)"
+is "  …another issue's merge is not refused by it" "$(field "$(us "$MAIN" merge XX-5)" state) $(pr_state acme/parent 31)" "merged MERGED"
 
 # D9's reconcile on a story waiting for its Land (round 2's finding): approved and only behind its base (R5, the Land's
 # refresh) stays In Review when development moves; changes requested on it while behind: In Progress.
@@ -1087,6 +1172,10 @@ for c in "record qa override XX-60 --reason r" "dismiss XX-60 --finding $F1 --re
   is "  …inside an app run (JSW_RUN), even with JSW_USER_SH: refused" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^error=inside an app run')" "1 1"
 done
 is "  …and nothing changed on the story" "$(rpo "$MAIN" story XX-60 --role reviewer)" "$before"
+# The harness's rq runs them as user.sh does (round 3: it kept a JSW_RUN the qa, findings and fixes sweeps export, and
+# those sweeps tested the refusal instead of the verb): JSW_RUN dropped, whatever the caller has.
+out=$(export JSW_RUN=9; rq "$QWT" release-hold XX-60 --reason r --role reviewer)
+is "  …the harness's rq runs them as the user, even under an exported JSW_RUN" "$(field "$out" hold) $(field "$out" exit)" "none 0"
 ctl set acme/parent errors boom; out=$(us "$MAIN" merge XX-61); ctl set acme/parent errors ""
 contract_is user-commands unknown "$(printf '%s\n' "$out" | sed 's#^error=.*#error=GitHub: acme/app answered with errors (partial data): nothing done, run it again#')"
 out=$(us "$MAIN" frobnicate XX-60)
@@ -1104,6 +1193,41 @@ mkdir -p "$LAB/allow-old/lead"
 printf -- '---\nname: lead\nallowed-tools: Bash(bash *jsw.sh*), Bash(bash *repos.sh*)\n---\n```bash\nbash "$JSW" whoami\n```\n' > "$LAB/allow-old/lead/SKILL.md"
 is "  …the check bites: round 1's lead (bash \"\$JSW\" whoami unapproved, *jsw.sh* and *repos.sh* approving user.sh calls)" \
   "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-old" | sed 's/:.*//; s/ pre-approves.*//' | sort | uniq -c | awk '{ print $1 }' | paste -sd' ' -)" 3
+# Round 3: every user.sh verb, read off user.sh's own dispatch (`<verb>) JSW_USER_SH=1 exec bash "$R" <repos.sh verb> …`),
+# never a list kept here: a rule pre-approving one of them, as user.sh or as the repos.sh call it makes, is caught.
+UX='${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix'
+UVERBS=$(sed -n 's/^ *\([a-z-]*\)) *JSW_USER_SH=1 exec bash "\$R" \([a-z -]*[a-z]\) "\$KEY".*/\1|\2/p' "$P/user.sh")
+is "  …user.sh's verbs, as its dispatch has them, are its usage's ($(printf '%s\n' "$UVERBS" | cut -d'|' -f1 | paste -sd' ' -))" \
+  "$(printf '%s\n' "$UVERBS" | cut -d'|' -f1 | sort | paste -sd' ' -)" \
+  "$(sed -n 's/^#\( *Usage:\)\{0,1\} *bash user\.sh \([a-z-]*\) .*/\2/p' "$P/user.sh" | sort | paste -sd' ' -)"
+rm -rf "$LAB/allow-verbs"; n=0
+while IFS='|' read -r v rv; do
+  n=$((n + 1)); mkdir -p "$LAB/allow-verbs/u$n" "$LAB/allow-verbs/r$n"
+  printf -- '---\nname: u%s\nallowed-tools: Bash(bash "%s/user.sh" %s *)\n---\n' "$n" "$UX" "$v" > "$LAB/allow-verbs/u$n/SKILL.md"
+  printf -- '---\nname: r%s\nallowed-tools: Bash(JSW_USER_SH=1 bash "%s/repos.sh" %s *)\n---\n' "$n" "$UX" "$rv" > "$LAB/allow-verbs/r$n/SKILL.md"
+done <<< "$UVERBS"
+is "  …a rule pre-approving any one user.sh verb ($n), or the repos.sh call it makes, is caught: each skill named" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-verbs" | grep ' pre-approves a user.sh call' | cut -d: -f1 | sort -u | wc -l | tr -d ' ')" "$((2 * n))"
+# …and command substitution ($( ), backticks, <( )) is never pre-approved, quoted or not, and a single & separates
+# commands as ; does (each part must match its own rule): one line each, whatever the rules.
+rm -rf "$LAB/allow-subst"; mkdir -p "$LAB/allow-subst/s"
+{ printf -- '---\nname: s\nallowed-tools: Bash(bash "%s/repos.sh" *), Bash(diff *)\n---\n```bash\n' "$UX"
+  printf 'bash "%s/repos.sh" next $(cat key)\n' "$UX"
+  printf 'bash "%s/repos.sh" next `cat key`\n' "$UX"
+  printf 'bash "%s/repos.sh" next "`cat key`"\n' "$UX"
+  printf 'diff <(bash "%s/repos.sh" list) list.txt\n' "$UX"
+  printf 'bash "%s/repos.sh" next XX-1 & rm -rf scratch\n' "$UX"
+  printf 'bash "%s/repos.sh" next XX-2 2>&1 && bash "%s/repos.sh" next XX-3\n' "$UX" "$UX"   # 2>&1 and && aren't a single &
+  printf '```\n'; } > "$LAB/allow-subst/s/SKILL.md"
+is "  …\$( ), backticks (bare and quoted), <( ) refused; after a single &, the next command must match its own rule" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-subst" | sed 's/^s: //; s/: .*//' | sort | uniq -c | sed 's/^ *//' | paste -sd';' -)" \
+  "1 no rule matches;4 refused (a command substitution)"
+# A skill that offers Windows pre-approves its one form, for pwsh and powershell 5.1, and names it (round 3: only the
+# executor named it, and jira-task-qa offered Windows with no rule for it)
+rm -rf "$LAB/allow-win"; mkdir -p "$LAB/allow-win/w"
+printf -- '---\nname: w\nallowed-tools: Bash(pwsh -NoProfile -File "%s/win/*)\n---\nPOSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`).\n' "${UX%/posix}" > "$LAB/allow-win/w/SKILL.md"
+is "  …a skill offering Windows without the powershell rule or the form named: both said" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-win" | sed 's/^w: offers Windows but //; s/ .*//' | paste -sd' ' -)" "doesn't never"
 # Any wording (round 2: "ends by offering to move approved issues to Done" got past a question-mark grep): a clause that
 # offers, asks, proposes, moves or transitions to Done, unless it says it never does or that it is the user's. Read in
 # the lifecycle skills and the review report whole, and in every skill's description (the lead's away boxes and
@@ -1120,9 +1244,54 @@ mkdir -p "$LAB/descs-old/jira-task-reviewer"
 echo 'description: Reviews the pull requests. Never merges, never lands; ends by offering to move approved issues to Done.' > "$LAB/descs-old/jira-task-reviewer/SKILL.md"
 is "  …the check bites: round 1's reviewer description is caught" "$(nodone "$LAB/descs-old" | wc -l | tr -d ' ')" 1
 }
-if [ "${CHECK_MACHINE_ONLY:-}" = 14 ]; then section14; echo; echo "check-machine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
+
+# --- helpers more than one section uses (round 3 of JSW-91: any section runs alone, CHECK_MACHINE_ONLY) -------------
+nx() { local k="$1" f; shift; OUT=$(rpo "$MAIN" next "$k" --role reviewer); [ $# -gt 0 ] || set -- state action who
+       for f; do printf '%s\n' "$(field "$OUT" "$f")"; done | paste -sd' ' -; }
+lockref() { # lockref <story> <age in s> — someone else's lock on origin
+  local c; c=$(printf 'jsw lock %s\nholder=someone@elsewhere pid 1\nsince=%s\n' "$1" "$(( $(date +%s) - $2 ))" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+  git --git-dir "$R/parent.git" update-ref "refs/jsw/lock/$1" "$c"; }
+record_of() { python3 - "$FAKE_STATE/gh.json" "$1" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); s = [r for r in st["statuses"].get(sys.argv[2], []) if r["context"] == "jsw/review"][-1]
+print(f"context={s['context']}\nstate={s['state']}\ndescription={s['description']}\ncreator={'bot' if s.get('creator', st['viewer']) == st['viewer'] else 'other'}")
+PY
+}
+lab() { rp "$MAIN" land "$1" --role reviewer; }
+failing() { local g="$1" rc; shift; FAKE_GIT_FAIL="$g"; export FAKE_GIT_FAIL; "$@"; rc=$?; unset FAKE_GIT_FAIL; return "$rc"; }   # failing <glob> <cmd…>
+rf() { rp "$MAIN" refresh "$@" --role executor; }
+did() { printf '%s\n' "$1" | awk '/^did=/ && !/^did=jira / { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
+review_desc() { record_of "$1" | sed -n 's/^description=//p'; }
+story_at_landing() { # the story past its QA gate, approved, its member PR merged (M20)
+  rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app feature/XX-41-the-first README.md first >/dev/null
+  ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
+  ctl merge acme/app 12 >/dev/null; land_merge XX-41
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+  ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:3"; done
+  M20=$(ctl merge acme/app 20); }
+okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
+intent() { local c; c=$(printf 'jsw created XX-80\n\ncreating=refresh-XX-80-%s %s\n' "${DEV:0:12}" "$1" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+  git --git-dir "$R/parent.git" update-ref refs/jsw/created/XX-80 "$c"; }
+nrefresh() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
+nfx() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
+_gitfail() { cp "$BIN/git" "$LAB/git.orig"   # every git call matching the case pattern fails, until gitok
+  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo "fatal: injected" >&2; exit 128 ;; esac\n' "$1"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
+_gitfail_nth() { cp "$BIN/git" "$LAB/git.orig"; : > "$LAB/nth"   # only the k-th matching call fails
+  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo x >> "%s"; [ "$(wc -l < "%s")" -ne %s ] || { echo "fatal: injected" >&2; exit 128; } ;; esac\n' "$1" "$LAB/nth" "$LAB/nth" "$2"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
+gitok() { cp "$LAB/git.orig" "$BIN/git"; }
+gitcheck() { "$BIN/git" --version >/dev/null 2>&1 || no "the failing git can't run at all: the test it serves passes for nothing"; }
+gitfail() { _gitfail "$@"; gitcheck; }
+gitfail_nth() { _gitfail_nth "$@"; gitcheck; }
+one_in() { ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
+  rp "$MAIN" cut XX-40 --role assigner --add "${1:-app}" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app $V41 first.txt first >/dev/null; ctl pr acme/app 12 $V41 $VSB; okd "$(tip app $V41)"; ctl merge acme/app 12 >/dev/null; land_merge XX-41; }
+vworld() { git --git-dir "$R/parent.git" for-each-ref --format='%(refname) %(objectname)' refs/heads
+           git --git-dir "$R/app.git" for-each-ref --format='%(refname) %(objectname)' refs/heads; nfx; }
 
 # --- 3. the contracts, in a workspace with one member (app) ------------------------------------------------------
+if section 3; then
 echo "3. the contracts: repos-next and repos-story, from the real script"
 mkworld w1 app
 ctl issue XX-5 Task "The fix"
@@ -1273,8 +1442,10 @@ out=$(rpo "$MAIN" next XX-5 --role reviewer)
 is "one merged, the other still covered: merging" "$(field "$out" state) $(field "$out" action) $(field "$out" who)" "merging merge user"
 ctl pr acme/server 7 feature/XX-5-the-fix development "$H7"; ctl run acme/server "$H7" ci.yml in_progress
 contract_run repos-next stopped rpc "$MAIN" next XX-5 --role reviewer
+fi   # section 3
 
 # --- 4. scenarios -------------------------------------------------------------------------------------------------
+if section 4; then
 echo "4. scenarios: a single repo, the audit's bugs, partial reads, the lock and the lease, jira.sh"
 mkworld ws
 ctl issue XX-7 Task "A single one"
@@ -1285,8 +1456,6 @@ SB=feature/XX-60-solo-story
 
 # A single issue on layer 1, in one repo: ready, in-progress, in-review, approved, merged.
 # nx <KEY> [<field>…] — next's fields (default: state action who), space-separated; the output kept in OUT.
-nx() { local k="$1" f; shift; OUT=$(rpo "$MAIN" next "$k" --role reviewer); [ $# -gt 0 ] || set -- state action who
-       for f; do printf '%s\n' "$(field "$OUT" "$f")"; done | paste -sd' ' -; }
 is "single repo, a single issue with no branch: ready, cut by the script" "$(nx XX-7)" "ready cut script"
 push_change parent feature/XX-7-a-single-one work.txt w >/dev/null
 is "  …a branch, no PR: in-progress, the executor's" "$(nx XX-7)" "in-progress execute model"
@@ -1348,9 +1517,6 @@ is "Jira: one issue per page, one comment per page: still a complete read" "$(fi
 ctl jset page 100; ctl jset comment_page 100
 
 # The lock: a fresh one held elsewhere refuses advance; a stale one is taken over and reported.
-lockref() { # lockref <story> <age in s> — someone else's lock on origin
-  local c; c=$(printf 'jsw lock %s\nholder=someone@elsewhere pid 1\nsince=%s\n' "$1" "$(( $(date +%s) - $2 ))" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
-  git --git-dir "$R/parent.git" update-ref "refs/jsw/lock/$1" "$c"; }
 ctl issue XX-63 Subtask "Third piece" XX-60
 git --git-dir "$R/parent.git" update-ref -d "refs/heads/$SB~0" 2>/dev/null
 lockref XX-60 5
@@ -1401,12 +1567,6 @@ rec() { local run="$1"; shift
 # rv — next XX-8's review column for the repo with the PR.
 rv() { rpo "$MAIN" next XX-8 --role reviewer | awk -F'\t' -v r="$RREPO" '$1 == r { print $7 }'; }
 # record_of <sha> — the newest jsw/review on <sha> in the fake, as the record contract's case is written.
-record_of() { python3 - "$FAKE_STATE/gh.json" "$1" <<'PY'
-import json, sys
-st = json.load(open(sys.argv[1])); s = [r for r in st["statuses"].get(sys.argv[2], []) if r["context"] == "jsw/review"][-1]
-print(f"context={s['context']}\nstate={s['state']}\ndescription={s['description']}\ncreator={'bot' if s.get('creator', st['viewer']) == st['viewer'] else 'other'}")
-PY
-}
 
 for layout in single workspace; do
   if [ "$layout" = single ]; then rec_world rs; else rec_world rw app; fi
@@ -1461,7 +1621,35 @@ for c in $(sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/record-review.txt");
   [ -n "${CONTRACT_LOG:-}" ] && printf 'record-review\t%s\t%s\n' "$c" "$st" >> "$CONTRACT_LOG"
 done
 
+# The jira.sh paged reads and keyed create, on section 4's world (it was section 6's tail: moved with the parts, round 3)
+use ws
+
+# jira.sh: the paged reads and the keyed create.
+J() { (cd "$MAIN" && bash "$P/jira.sh" --role assigner "$@"); }
+ctl jset page 1
+reads; out=$(J issue search --jql "key = XX-60 OR parent = XX-60" --fields summary)
+is "jira.sh issue search: every page, joined, isLast" "$(printf '%s' "$out" | jq -c '[.issues[].key], .isLast' | paste -sd' ' -) $(count 'jira GET /search/jql')" \
+  '["XX-60","XX-61","XX-62","XX-63"] true 4'
+ctl jset search_no_islast true
+is "jira.sh issue search: no final isLast is incomplete, exit 9" "$(J issue search --jql "key = XX-60 OR parent = XX-60" 2>&1; echo "exit=$?")" \
+  "jira: incomplete: the search returned no final isLast page
+exit=9"
+ctl jset search_no_islast false; ctl jset page 100
+ctl jset comment_page 1
+is "jira.sh comment list: every page, joined" "$(J issue comment list XX-60 | jq -c '[.comments[].id], .total' | paste -sd' ' -)" '["1","2"] 2'
+ctl jset comments_total_extra true
+is "jira.sh comment list: fewer than total is incomplete, exit 9" "$(J issue comment list XX-60 2>&1; echo "exit=$?")" \
+  "jira: incomplete: 2 of 3 comments on XX-60 came back
+exit=9"
+ctl jset comments_total_extra false; ctl jset comment_page 100
+printf 'A fixes feature.\n' > "$LAB/desc.txt"
+k1=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
+k2=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
+is "jira.sh issue create --create-key: a re-run finds the first one, never a second" "$k1 $k2 $(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if 'jsw-key-qa-XX-60-r1' in i.get('labels', [])))")" "XX-64 XX-64 1"
+fi   # section 4
+
 # --- 5. the lander (JSW-88, stories-spec.md §13, invariants 2 and 4) ----------------------------------------------
+if section 5; then
 echo "5. the lander: a crash finished by advance, half merged, two landings on one pointer, a refused push, land --check"
 mkworld wl app server
 # mkset <KEY> <summary> <app PR> [<server PR>] — an issue's work in the members (none in the root: its branch at
@@ -1473,7 +1661,6 @@ mkset() { local k="$1" b m n; b="feature/$1-$(printf '%s' "$2" | tr 'A-Z ' 'a-z-
     push_change "$m" "$b" "$k.txt" "$k" >/dev/null; ctl pr "acme/$m" "$n" "$b" development
     ctl status "$(tip "$m" "$b")" jsw/review success "v1 approved · reviewer · run app:501"
   done; }
-lab() { rp "$MAIN" land "$1" --role reviewer; }
 landpr() { python3 -c "import json,sys; st=json.load(open('$FAKE_STATE/gh.json')); print(max(p['number'] for p in st['repos']['acme/parent']['prs'] if p['head'].startswith('feature/$1-')))"; }
 mkset XX-9 "Both members" 61 62; B9=feature/XX-9-both-members
 is "two members, both approved: merge them, then land" "$(nx XX-9)" "approved merge user"
@@ -1866,7 +2053,6 @@ done
 # review run 487). Each case reads `unknown` (exit 4), never a verdict: a broken config, then each git call failing.
 # configured <key> <value> <cmd…> — <cmd> with <key> set in the root's config.
 configured() { local k="$1" v="$2" rc; shift 2; git -C "$MAIN" config "$k" "$v"; "$@"; rc=$?; git -C "$MAIN" config --unset "$k"; return "$rc"; }
-failing() { local g="$1" rc; shift; FAKE_GIT_FAIL="$g"; export FAKE_GIT_FAIL; "$@"; rc=$?; unset FAKE_GIT_FAIL; return "$rc"; }   # failing <glob> <cmd…>
 chk() { rpo "$MAIN" land --check --commit "$1" | tail -1; }
 use wi; git -C "$MAIN" fetch -q origin
 H55=$(mkc "$W1" "$DEV" "XX-50: land app" +evil.sh)   # the re-land's shape, carrying a file nobody reviewed
@@ -2009,13 +2195,12 @@ SWEEP_DIR="$ST" SWEEP_FRESH="$ST0" sweep "XX-52's lander commit, read where app'
 is "  …that sweep took the fetch-then-look-again path (app fetched, then read again)" \
   "$(grep -E "/stale/app fetch -q origin\$" "$LAB/sweep/plain-trace" | wc -l | tr -d ' ') $(grep -c "/stale/app cat-file --batch-check" "$LAB/sweep/plain-trace")" "1 2"
 rm -rf "$ST" "$ST0"; git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
+fi   # section 5
 
 # --- 6. refresh (JSW-89, stories-spec.md §7, §8): R1–R6, members first, the pointer recipe, refresh features ---------
+if section 6; then
 echo "6. refresh: clean (the approval kept), refresh-broke-gates, a conflict pushes nothing anywhere, a story's conflict a refresh feature (once), a story with members that stuck at refresh"
-rf() { rp "$MAIN" refresh "$@" --role executor; }
 # did <advance's output> — its did= lines, short: the verb, the key, what it did (and the refresh feature's key)
-did() { printf '%s\n' "$1" | awk '/^did=/ && !/^did=jira / { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
-review_desc() { record_of "$1" | sed -n 's/^description=//p'; }
 
 # A single repo. R6, by hand: an approved single issue behind development (at gates: information until then).
 mkworld wf
@@ -2085,15 +2270,6 @@ is "  …the approval kept on app's new head: approved, current" "$(nx XX-43 sta
 # The story with members that stuck at refresh (JSW-88 run 447, finding B): its member PR merged, development moved.
 mkworld wsr app
 ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
-story_at_landing() { # the story past its QA gate, approved, its member PR merged (M20)
-  rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
-  push_change app feature/XX-41-the-first README.md first >/dev/null
-  ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
-  ctl merge acme/app 12 >/dev/null; land_merge XX-41
-  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
-  ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
-  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:3"; done
-  M20=$(ctl merge acme/app 20); }
 story_at_landing
 push_change parent development notes.txt "another issue's root work" >/dev/null
 is "a story with members, its member PR merged, development moved: R5, the Land refreshes it" "$(nx XX-40)" "refresh refresh user"
@@ -2118,36 +2294,12 @@ out=$(lab XX-40)
 is "  …land refreshes it by the recipe (app at the pointer containing both), nothing left to land, no stray branch: merging" \
   "$(field "$out" result); $(git --git-dir "$R/parent.git" ls-tree "$(tip parent "$SB")" app | awk '{ print $3 }'); $(nx XX-40); $(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' refs/heads | grep -Ecv '^(development|feature/XX-4[01]-)')" \
   "nothing; $OTHER; merging merge user; 0"
-
-use ws
-
-# jira.sh: the paged reads and the keyed create.
-J() { (cd "$MAIN" && bash "$P/jira.sh" --role assigner "$@"); }
-ctl jset page 1
-reads; out=$(J issue search --jql "key = XX-60 OR parent = XX-60" --fields summary)
-is "jira.sh issue search: every page, joined, isLast" "$(printf '%s' "$out" | jq -c '[.issues[].key], .isLast' | paste -sd' ' -) $(count 'jira GET /search/jql')" \
-  '["XX-60","XX-61","XX-62","XX-63"] true 4'
-ctl jset search_no_islast true
-is "jira.sh issue search: no final isLast is incomplete, exit 9" "$(J issue search --jql "key = XX-60 OR parent = XX-60" 2>&1; echo "exit=$?")" \
-  "jira: incomplete: the search returned no final isLast page
-exit=9"
-ctl jset search_no_islast false; ctl jset page 100
-ctl jset comment_page 1
-is "jira.sh comment list: every page, joined" "$(J issue comment list XX-60 | jq -c '[.comments[].id], .total' | paste -sd' ' -)" '["1","2"] 2'
-ctl jset comments_total_extra true
-is "jira.sh comment list: fewer than total is incomplete, exit 9" "$(J issue comment list XX-60 2>&1; echo "exit=$?")" \
-  "jira: incomplete: 2 of 3 comments on XX-60 came back
-exit=9"
-ctl jset comments_total_extra false; ctl jset comment_page 100
-printf 'A fixes feature.\n' > "$LAB/desc.txt"
-k1=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
-k2=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
-is "jira.sh issue create --create-key: a re-run finds the first one, never a second" "$k1 $k2 $(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if 'jsw-key-qa-XX-60-r1' in i.get('labels', [])))")" "XX-64 XX-64 1"
+fi   # section 6
 
 # --- 7. JSW-89 review (run 489): each failed on 2c3b323 -------------------------------------------------------
+if section 7; then
 echo "7. JSW-89 review findings"
 RSB=feature/XX-40-the-story; R41=feature/XX-41-the-first; R42=feature/XX-42-the-second
-okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
 one_feature_landed() { # a story with members; XX-41 changed app, merged and landed
   ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
   rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
@@ -2237,8 +2389,10 @@ mkdir -p "$LAB/rv"; (
   rv_check "$LAB/rv" "$(command git rev-parse HEAD)" development; echo $? > "$LAB/rv.rc"
 )
 is "7. an unreadable tree comparison is not a verified refresh" "$([ "$(cat "$LAB/rv.rc")" != 0 ] && echo not-verified || echo verified)" not-verified
+fi   # section 7
 
 # --- 7b. JSW-89 revision 1: more of the same shape, each tested --------------------------------------------------------
+if section 7b; then
 echo "7b. refresh: every git and gh exit on a verdict path checked, land and the keyed create on their other ways out"
 # rv_check: a pointer entry that can't be read is not a verified refresh either.
 (
@@ -2287,9 +2441,6 @@ rp "$MAIN" advance XX-80 --role assigner >/dev/null
 push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
 ctl pr acme/parent 81 feature/XX-81-only-piece "$SB80"; ctl merge acme/parent 81 >/dev/null
 DEV=$(push_change parent development core/models.py "dev again")
-intent() { local c; c=$(printf 'jsw created XX-80\n\ncreating=refresh-XX-80-%s %s\n' "${DEV:0:12}" "$1" | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
-  git --git-dir "$R/parent.git" update-ref refs/jsw/created/XX-80 "$c"; }
-nrefresh() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
 intent "$(date +%s)"
 is "5b. a create recorded a moment ago, its issue not in the search: pending, said, nothing created" \
   "$(rp "$MAIN" advance XX-80 --role assigner | grep -c 'was being created') $(nrefresh)" "1 0"
@@ -2307,25 +2458,15 @@ DEV=$(push_change parent development core/models.py "dev again"); intent "$(date
 push_change parent development other.txt "development moves on" >/dev/null
 is "5c. a create recorded under an earlier tip, not settled: pending, said, nothing created" \
   "$(rp "$MAIN" advance XX-80 --role assigner | grep -c 'was being created') $(nrefresh)" "1 0"
+fi   # section 7b
 
 # --- 8. JSW-89 re-review (run 493): each failed on 94e6e65 ---------------------------------------------------------
+if section 8; then
 echo "8. JSW-89 re-review: one git call failing, and the revision's new paths"
 okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
-nfx() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
-_gitfail() { cp "$BIN/git" "$LAB/git.orig"   # every git call matching the case pattern fails, until gitok
-  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo "fatal: injected" >&2; exit 128 ;; esac\n' "$1"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
-_gitfail_nth() { cp "$BIN/git" "$LAB/git.orig"; : > "$LAB/nth"   # only the k-th matching call fails
-  { printf '#!/usr/bin/env bash\ncase " $* " in %s) echo x >> "%s"; [ "$(wc -l < "%s")" -ne %s ] || { echo "fatal: injected" >&2; exit 128; } ;; esac\n' "$1" "$LAB/nth" "$LAB/nth" "$2"; sed 1d "$LAB/git.orig"; } > "$BIN/git"; }
-gitok() { cp "$LAB/git.orig" "$BIN/git"; }
 # The failing git must still run every other call: one that can't start (a shebang the system lacks: bash:3.2 has no
 # /bin/bash) would make every "nothing was pushed" pass for nothing.
-gitcheck() { "$BIN/git" --version >/dev/null 2>&1 || no "the failing git can't run at all: the test it serves passes for nothing"; }
-gitfail() { _gitfail "$@"; gitcheck; }
-gitfail_nth() { _gitfail_nth "$@"; gitcheck; }
 # a story with the member app: XX-41 changed app, merged and landed
-one_in() { ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
-  rp "$MAIN" cut XX-40 --role assigner --add "${1:-app}" >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
-  push_change app $V41 first.txt first >/dev/null; ctl pr acme/app 12 $V41 $VSB; okd "$(tip app $V41)"; ctl merge acme/app 12 >/dev/null; land_merge XX-41; }
 VSB=feature/XX-40-the-story; V41=feature/XX-41-the-first; V42=feature/XX-42-the-second
 # 8a. A single repo: the story's PR under review, development moves. next says "refresh by user: repos.sh land", land
 # answers "nothing" without a read, advance leaves it: the review is never offered again.
@@ -2416,14 +2557,14 @@ L=$(push_change lib development lib.txt "another issue"); pointer development li
 gitfail '*"-C '"$MAIN"'/lib merge-base --is-ancestor '"$S $L"' "*'; rf XX-40 >/dev/null; gitok
 got=$(tip lib $VSB)
 is "8j. a failed ancestor check never makes an empty merge" "$([ "$got" = "$S" ] || [ "$got" = "$L" ] && echo ok || echo empty-merge)" ok
+fi   # section 8
 
 # --- 10. JSW-89 revision 3: JSW-104's failed reads meet refresh and land (each failed on the merge with development) --
+if section 10; then
 # JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a .gitmodules read that
 # fails, and s_list an error= line (exit 2) for a member checkout git can't read. Neither may become a branch name, a
 # refresh feature, a move or "a single repo": unknown, and nothing written.
 echo "10. JSW-104's failed reads in refresh and land: unknown, nothing written"
-vworld() { git --git-dir "$R/parent.git" for-each-ref --format='%(refname) %(objectname)' refs/heads
-           git --git-dir "$R/app.git" for-each-ref --format='%(refname) %(objectname)' refs/heads; nfx; }
 # no answer, or unknown, with a non-zero exit: never a success or a verdict
 noverdict() { case "$(field "$1" result):$(field "$1" exit)" in :0|unknown:0) echo "exit 0" ;; :*|unknown:*) echo ok ;; *) field "$1" result ;; esac; }
 # a story whose every feature merged and landed; development records app past it and has root work: refresh (R4)
@@ -2454,8 +2595,10 @@ for f in "$BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: err
 done
 out=$(rp "$MAIN" land XX-40 --role reviewer)
 is "  …while the same land, nothing failing, refreshes (R5) and lands" "$(field "$out" result)" landed
+fi   # section 10
 
 # --- 11. JSW-89 revision 4 (review runs 487, 503): each failed on d6269b9 ---------------------------------------------
+if section 11; then
 # No git config may hide a pointer move from a verdict (JSW-104's rule, met in rv_check), and a failed read is unknown,
 # never a state (a refresh feature's conflict with development).
 echo "11. rv_check with git told to hide member pointer moves ($HIDES); a refresh feature's failed conflict read"
@@ -2495,8 +2638,10 @@ for g in merge-base merge-tree; do
   gitfail '*" '"$g"' "*"refs/remotes/origin/feature/XX-82-"*" refs/remotes/origin/development "*'; got=$(nx XX-82 state action); gitok
   is "  …its $g against development failing: unknown, never in-progress" "$got" "unknown retry"
 done
+fi   # section 11
 
 # --- 12. JSW-107: refresh's create answers what it did, never its plan ----------------------------------------------------
+if section 12; then
 # The refresh feature's create records its intent first (refs/jsw/created/<STORY>, rc_add). A write of that record that
 # fails creates nothing: refused, exit 1; a read of it that fails: unknown, exit 4. Never result=refresh-feature, the
 # planned state, with nothing created (found by JSW-105's write check, backlog item 199).
@@ -2534,8 +2679,10 @@ printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done
 out=$(rf XX-70); rm -f "$R/parent.git/hooks/pre-receive"
 is "12. refresh, its push refused every round: refused, exit 1, never clean; nothing moved" \
   "$(field "$out" result) $(field "$out" exit) $(tip parent "$B70")" "refused 1 $T70"
+fi   # section 12
 
 # --- 13. story QA (JSW-90, stories-spec.md §9, §10; D5, D6, Q3, Q4, Q5) ------------------------------------------------
+if section 13; then
 # jsw/qa on the story's exact heads, recorded per plan and posted once the round's plans are all in; JST_QA off, reported
 # and required; findings recorded, dismissed and taken into a fixes feature (the user's confirm-fixes, once per round);
 # the round limit; the QA override; R5 under each JST_STORY_QA_ON_REFRESH. Re-running any step creates nothing new. And the
@@ -2911,8 +3058,10 @@ out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "  …again: nothing held, nothing new" \
   "$(field "$out" hold) $(field "$out" exit); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
   "none 0; 1 1"
+fi   # section 13
 
-section14
+if section 14; then section14; fi
+sections_check
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

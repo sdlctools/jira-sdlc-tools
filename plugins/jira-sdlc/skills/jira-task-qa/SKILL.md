@@ -2,7 +2,7 @@
 name: jira-task-qa
 description: Follows the QA plan the executor wrote for the issue whose worktree you are standing in — no issue-key argument; the key comes from the branch. Checks that the plan covers every acceptance criterion, makes sure the issue's instance is up, performs each step in Chrome through Claude in Chrome, and records it as pass, fail or couldn't perform with its evidence (screenshots, a GIF, console and network errors). Ends with a report whose last line is its marker (QA PASSED / FAILED / INCOMPLETE / NOT NEEDED). Never edits, commits or pushes code, never judges the change, and posts nothing to Jira or GitHub. Runs by hand or headless (claude -p --chrome); a rerun after a revision repeats only the steps the fix touched and the ones that didn't pass.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
 ---
 
 <!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->
@@ -44,7 +44,8 @@ than composing your own. The sections named `§n` below are that file's.
   heredoc or a redirection into a file (write files with the Write tool).
 
 - **Script dispatch**: POSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`) from your own
-  runtime, before the first call. The stack contract is bash only.
+  runtime, before the first call. The stack contract is bash only. On Windows, run each as
+  `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 
 - **Jira is read-only here, as `--role reviewer`**: this run reads the issue, as the
   reviewer it reports to does, and needs no role of its own. `jira.sh` is

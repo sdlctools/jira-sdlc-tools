@@ -34,9 +34,10 @@ this file where the two differ: they are the user's.
 
 **The command** is `jsw.sh`, this plugin's command over the app's API
 (`../_shared/jira-api-reference.md` §14 is its reference). Run it by its literal path,
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" <verb> …`, written
-`jsw <verb>` below, never through a variable: Claude Code pre-approves no command whose
-script is a variable, so `jsw …` would stop for a prompt on every call (unset
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" <verb> …` (the text
+below writes `jsw <verb>` for short), never through a variable: Claude Code pre-approves
+no command whose script is a variable, so `bash "$JSW" …` would stop for a prompt on
+every call (unset
 `CLAUDE_PLUGIN_ROOT`: `../_shared/scripts/posix/jsw.sh` from this skill's folder).
 
 It talks to the app at `JSW_URL` (default `http://127.0.0.1:8590`), prints JSON on

@@ -28,7 +28,8 @@ plainly right — describe what **is**, don't design what isn't there.
   never through a variable, and write files with the Write tool: Claude Code pre-approves
   no command whose script is a variable, nor one with a heredoc or a redirection into a file.
 - **Script dispatch**: pick POSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`) from your own
-  runtime before the first call. The blocks below are POSIX.
+  runtime before the first call. The blocks below are POSIX. On Windows, run each as
+  `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 - **`<TOKEN>`s** (`<DEFAULT_BASE_BRANCH>`, `<WORKTREES_DIR>`, …) come from statuscheck's
   rows; `../_shared/project-config.md` describes each.
 - **Never open `.jst/jira-sdlc-tools.local.env`**, nor any other ignored env or secrets

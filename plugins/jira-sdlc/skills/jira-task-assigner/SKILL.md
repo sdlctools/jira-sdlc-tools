@@ -60,7 +60,8 @@ script this skill invokes ships twice: the POSIX `…/scripts/X.sh` and its
 Windows twin `…/scripts/win/X.ps1` (PowerShell 5.1+; identical args, output,
 exit codes). Pick the branch from your own runtime *before the first call* —
 you know your OS without running anything — and use it for every script
-here, credential block included; the blocks below are the POSIX form.
+here, credential block included; the blocks below are the POSIX form. On Windows, run each as
+`pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 Statuscheck's `platform` row only *confirms* that choice afterwards, so it
 can't decide how statuscheck itself is run. It takes a required `--role assigner` (no default credential) and no issue-key argument.
 

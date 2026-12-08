@@ -29,17 +29,25 @@
 
 MG_LINES="" MG_LANDED="-" MG_R5=""
 
+# Every way out of a Land that took a hold at R5 keeps it only for a landing that really continues: a refresh that pushed
+# (QA again on the new heads), or one waiting for its refresh feature. A hold whose refresh wrote nothing (its push refused,
+# and the read after it no longer a refresh: the story branch moved, a review gone) is dropped on the way out, and said.
+# mg_hold_orphan — this Land's hold, with nothing of its refresh written
+mg_hold_orphan() { [ -n "$L_HOLD_NEW" ] && [ -z "${RF_DID:-}" ] && [ -z "${RF_CREATED:-}" ] && [ -z "${RF_PENDING:-}" ]; }
 # mg_out <state> [<exit>] — the merge's answer, then exit (refused and unknown print error= first, through mg_fail)
 mg_out() {
   printf '%s' "$MG_LINES"
   printf 'landed=%s\nstate=%s\n' "$MG_LANDED" "$1"
   mlock_release
+  ! mg_hold_orphan || printf 'repos: %s\n' "$(mg_hold_drop)" >&2
   exit "${2:-0}"
 }
 mg_fail() {   # mg_fail <exit> <reason>
+  local why="$2"
   printf '%s' "$MG_LINES"
   mlock_release
-  printf 'error=%s\n' "$2"; exit "$1"
+  ! mg_hold_orphan || why="$why; $(mg_hold_drop)"
+  printf 'error=%s\n' "$why"; exit "$1"
 }
 # mg_hold_drop — the Land's R5 failed for good: a hold it took is dropped (land_hold_undo); prints what became of it.
 MG_R5_TRIES=0

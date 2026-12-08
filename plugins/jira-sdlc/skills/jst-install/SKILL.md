@@ -39,7 +39,8 @@ create-if-missing or an overwrite of a value the user just confirmed, and
   ships twice: POSIX `…/scripts/posix/X.sh` and the Windows twin
   `…/scripts/win/X.ps1` (identical args, output, exit codes). Pick the branch
   from your own runtime now — you know your OS without running anything — and
-  use it throughout. The blocks below are the POSIX form.
+  use it throughout. The blocks below are the POSIX form. On Windows, run each as
+  `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 - **`<TOKEN>`s** (`<PROJECT-KEY>`, `<DEFAULT_BASE_BRANCH>`, `<STATUS_*>`, …)
   are what you are *collecting* here; they don't exist yet. Every one of them
   is described in `../_shared/project-config.md`.

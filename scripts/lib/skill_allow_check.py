@@ -7,6 +7,10 @@ Models Claude Code's Bash permission matcher as probed live on 2.1.339 (JSW-91 r
 - whatever the rules say, these are never pre-approved: a variable reference ($S, ${JSW}, a loop's $s; $? and
   ${CLAUDE_PLUGIN_ROOT}, which the skill loader substitutes, aside), "$( … )" inside double quotes, a subshell,
   a heredoc or an output redirection (2>&1 aside), and loop keywords (for, while, do, done, break, :).
+- not probed, so modelled the safe way (round 3): any command substitution, $( … ), backticks or <( … ), quoted or not,
+  is never pre-approved, and a single & separates commands as ; does (each part must match a rule of its own).
+- user.sh: every verb, read off its own dispatch (`<verb>) JSW_USER_SH=1 exec bash "$R" <repos.sh verb> "$KEY" …`),
+  is tried in each literal form, as user.sh and as the repos.sh call it makes; a rule naming user.sh is one too.
 - ${CLAUDE_PLUGIN_ROOT} is substituted in both the rules and the body, so it is compared as written.
 
 Usage: skill_allow_check.py <skills-dir>. Prints one line per problem, `<skill>: <what> <command or rule>`, nothing when
@@ -18,18 +22,37 @@ import re
 import sys
 
 ROOT = "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-# user.sh calls, in the literal forms a skill or a user would write: no rule may match one (they must prompt).
-USER_CALLS = [
-    f'bash "{ROOT}/user.sh" merge XX-1',
-    f'bash "{ROOT}/user.sh" land XX-1',
-    f'bash "{ROOT}/user.sh" override XX-1 --reason "repos.sh said so; bash "{ROOT}/repos.sh" x"',
-    f'bash "{ROOT}/user.sh" override XX-1 --reason "see gh.sh and jira.sh and jsw.sh and statuscheck.sh"',
-    'user.sh merge XX-1',
-    './user.sh merge XX-1',
-    'bash /p/user.sh merge XX-1',
-    f'JSW_USER_SH=1 bash "{ROOT}/repos.sh" merge XX-1',
-    f'STATUSCHECK_RERUN="x" bash "{ROOT}/user.sh" merge XX-1',
-]
+USER_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                       "plugins", "jira-sdlc", "skills", "_shared", "scripts", "posix", "user.sh")
+DISPATCH = re.compile(r'^\s*([a-z-]+)\)\s*JSW_USER_SH=1 exec bash "\$R" ([a-z -]*[a-z]) "\$KEY"', re.M)
+
+
+def user_verbs():
+    """[(user.sh verb, the repos.sh verb it runs)], from user.sh's dispatch: never a list kept here."""
+    return DISPATCH.findall(open(USER_SH, encoding="utf-8").read())
+
+
+def user_calls(verbs):
+    """user.sh calls, in the literal forms a skill or a user would write: no rule may match one (they must prompt)."""
+    out = []
+    for v, rv in verbs:
+        out += [
+            f'bash "{ROOT}/user.sh" {v} XX-1',
+            f'bash "{ROOT}/user.sh" {v}',
+            f'bash "{ROOT}/user.sh" {v} XX-1 --reason "repos.sh said so; bash "{ROOT}/repos.sh" x"',
+            f'bash "{ROOT}/user.sh" {v} XX-1 --reason "see gh.sh and jira.sh and jsw.sh and statuscheck.sh"',
+            f'user.sh {v} XX-1',
+            f'./user.sh {v} XX-1',
+            f'bash /p/user.sh {v} XX-1',
+            f'STATUSCHECK_RERUN="x" bash "{ROOT}/user.sh" {v} XX-1',
+            f'JSW_USER_SH=1 bash "{ROOT}/repos.sh" {rv} XX-1',
+            f'JSW_USER_SH=1 bash "{ROOT}/repos.sh" {rv} XX-1 --role reviewer',
+        ]
+    return out
+
+
+WIN_FORM = f'pwsh -NoProfile -File "{ROOT[:-len("posix")]}win/<X>.ps1"'
+WIN_RULES = [f'Bash({sh} -NoProfile -File "{ROOT[:-len("posix")]}win/*)' for sh in ("pwsh", "powershell")]
 REFUSED = [
     (re.compile(r"\$(?!\?|\{CLAUDE_PLUGIN_ROOT\})(\{?[A-Za-z_][A-Za-z0-9_]*)"), "a variable"),
     (re.compile(r"^\(|[;&|]\s*\("), "a subshell"),
@@ -87,7 +110,7 @@ def split_parts(lines):
                 buf += src[i + 1]; i += 1
             elif c == q:
                 q = None
-            elif q == '"' and src.startswith("$(", i):
+            elif q == '"' and (src.startswith("$(", i) or c == "`"):
                 subst = True
             i += 1; continue
         if src.startswith("\\\n", i):
@@ -98,16 +121,21 @@ def split_parts(lines):
             while i < len(src) and src[i] != "\n":
                 i += 1
             continue
+        if c == "`":  # a backtick substitution, to its closing backtick
+            j = src.find("`", i + 1); j = len(src) - 1 if j < 0 else j
+            buf += src[i:j + 1]; i = j + 1; subst = True; continue
+        if src.startswith(("$(", "<(", ">("), i):
+            depth += 1; buf += src[i:i + 2]; i += 2; subst = True; continue
         m = PLACEHOLDER.match(src, i)
         if c == "<" and m:
             buf += m.group(0); i = m.end(); continue
-        if src.startswith("$(", i):
-            depth += 1; buf += "$("; i += 2; continue
         if c == ")" and depth:
             depth -= 1; buf += c; i += 1; continue
         if depth == 0:
-            for op in ("&&", "||", ";", "|", "\n"):
-                if src.startswith(op, i):
+            single_amp = c == "&" and not src.startswith("&&", i) and not src.startswith("&>", i) \
+                and (not buf or buf[-1] not in "<>")  # 2>&1, >&2, &> are redirections, not a separator
+            for op in ("&&", "||", ";", "|", "\n", "&"):
+                if src.startswith(op, i) and (op != "&" or single_amp):
                     cut(); i += len(op); break
             else:
                 buf += c; i += 1
@@ -121,7 +149,7 @@ def split_parts(lines):
         p = re.sub(r"^(if|then|else|elif)\s+", "", p)
         if p in ("", "fi", "then", "else", "{", "}"):
             continue
-        out.append((p, "a command substitution inside quotes" if subst else None))
+        out.append((p, "a command substitution" if subst else None))
     return out
 
 
@@ -139,6 +167,10 @@ def redirects(p):
 
 
 def main(skills_dir):
+    verbs = user_verbs()
+    if not verbs:
+        print(f"user.sh: no verb read off its dispatch ({USER_SH}): the check would try no user.sh call")
+    calls = user_calls(verbs)
     for f in sorted(glob.glob(os.path.join(skills_dir, "*", "SKILL.md"))):
         skill = os.path.basename(os.path.dirname(f))
         text = open(f, encoding="utf-8").read()
@@ -151,9 +183,17 @@ def main(skills_dir):
             if b:
                 pats.append((r, glob_rx(b.group(1))))
         for r, rx in pats:
-            for c in USER_CALLS:
-                if rx.fullmatch(c):
-                    print(f"{skill}: {r} pre-approves a user.sh call: {c}")
+            c = "user.sh" if "user.sh" in r else next((c for c in calls if rx.fullmatch(c)), None)
+            if c:
+                print(f"{skill}: {r} pre-approves a user.sh call: {c}")
+        # A skill that offers Windows (a win/<X>.ps1 in its text) pre-approves its one form, for pwsh and for powershell
+        # 5.1, and names that form, so the model writes the command the rules match (round 3)
+        if re.search(r"win/[A-Za-z_<>*]+\.ps1", text):
+            for r in WIN_RULES:
+                if r not in rules_of(text):
+                    print(f"{skill}: offers Windows but doesn't pre-approve {r}")
+            if WIN_FORM not in text:
+                print(f"{skill}: offers Windows but never names its pre-approved form: {WIN_FORM} …")
         seen = set()
         for blk in blocks(text):
             for p, why in split_parts(blk):

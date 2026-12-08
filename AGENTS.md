@@ -322,7 +322,7 @@ bash scripts/check-contracts.sh [--no-delegate]
 # no fact null past the read.complete gate; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
 # repos-next and repos-story contract cases from the real script, and scenarios on real git with stateful fakes of
 # GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
-# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it. Also record review (JSW-87) on both layouts: the
+# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it (in CI, its parts' logs). Also record review (JSW-87) on both layouts: the
 # stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
 # (refused), and every case of contracts/record-review.txt read back. And story QA (JSW-90, its section 13): record qa per
 # plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
@@ -332,8 +332,15 @@ bash scripts/check-contracts.sh [--no-delegate]
 # call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
 # checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
-# search or comment list, or the fakes.
+# search or comment list, or the fakes. Its default run is cut into parts, declared in one list (MACHINE_PARTS at the
+# top of the script, `<part>: <section>…`; JSW-91 round 3): CHECK_MACHINE_ONLY=<part> runs one, CI's machine-part job
+# runs each in its own job (whole, the run had passed the contracts job's 20 minutes), and the contracts job checks
+# their contract cases' coverage from the parts' logs (check-contracts.sh --machine-logs <dir>). A declared section a
+# run didn't reach fails it, naming it, and so does a gated section no part declares; section 1 checks validator.yml's
+# machine-part matrix lists exactly the declared parts. A new section is a gate (`if section <id>; then … fi`) and a
+# place in a part; a helper two sections use goes in the block before section 3.
 bash scripts/check-machine.sh [--bash32]
+CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 
 # the story machine's failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never
 # writes): each git, GitHub and Jira call of next, story, refresh, land, advance and the refresh-feature create fails
