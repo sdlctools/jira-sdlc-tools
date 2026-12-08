@@ -194,7 +194,11 @@ jobs:
     # per sweep, in parallel (scripts/check-machine.sh --sweep <name>).
     # The long ones split by SWEEP_SHARD (every nth call); measured locally with seven sweeps sharing one machine:
     # land about 23 min, feature-advance 15, the rest 2 to 6. land-reland (JSW-105: the lander's two-parent build)
-    # took 4 min 18 s alone, beside one other sweep: one entry.
+    # took 4 min 18 s alone, beside one other sweep: one entry. land-hold (JSW-113: four cases, 818 git and 26
+    # GitHub/Jira calls) passed the 30-min limit whole (its first case took 26 min in CI): in four shards, run side
+    # by side locally, each took 9 min 4 s to 9 min 54 s (per shard: the first case about 6 min, release-hold 1.7,
+    # the expired hold 0.3, the release after a refused one 1.6; shard 0 the longest, the pointer-hiding runs being
+    # its alone). CI ran the first case about 1.1 times as long as locally: about 11 min a shard.
     # Only when the change touches the machine's paths (changes, above: JSW-109,
     # backlog item 220): its 11 jobs took about 11 min on PR #345, which a docs- or
     # skill-text-only PR no longer waits for.
@@ -218,7 +222,10 @@ jobs:
           - {sweep: land, shard: 2/3}
           - {sweep: land-reland}
           - {sweep: create}
-          - {sweep: land-hold}
+          - {sweep: land-hold, shard: 0/4}
+          - {sweep: land-hold, shard: 1/4}
+          - {sweep: land-hold, shard: 2/4}
+          - {sweep: land-hold, shard: 3/4}
           - {sweep: qa}
           - {sweep: findings}
           - {sweep: fixes}

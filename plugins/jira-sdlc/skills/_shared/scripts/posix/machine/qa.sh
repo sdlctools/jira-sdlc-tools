@@ -27,9 +27,10 @@
 #       round that failed); a later part (--part <n>) also while the round's first part is open (the story collecting).
 #   release-hold <STORY> --reason <text>
 #       The user's (a stopped or abandoned story: user.sh calls it, nothing else may): the story's hold on the landing lock
-#       (JST_STORY_QA_ON_REFRESH=hold, machine/lock.sh) released, the reason on the story as a comment
-#       (`Landing hold released by the user: <reason>`), each once. A hold ends on its own when its story lands, or after
-#       JST_QA_HOLD_TTL.
+#       (JST_STORY_QA_ON_REFRESH=hold, machine/lock.sh) released, the reason on the story as a comment before it
+#       (`Releasing the landing hold (user): <reason>`), and `Landing hold released (user): <reason>` only once
+#       mlock_hold_end did it (a refused release leaves none; a re-run posts it once the hold is gone), each once. A hold
+#       ends on its own when its story lands, or after JST_QA_HOLD_TTL.
 #
 # Every verb reads the machine first (an unknown read writes nothing: exit 4), writes under the story's lock, and is
 # idempotent: re-run, it finds what it made (`exists`) and finishes what a crash left, never a second status, finding,
@@ -356,29 +357,39 @@ v_fixes() {
 }
 
 v_release_hold() {
-  local reason first cid rc
+  local reason going gone gid cid rc
   qa_line "$OPT_REASON" "--reason"; reason=$QL
   qa_read "$OPT_KEY"
   [ "$QK" = "$OPT_KEY" ] || fail "$OPT_KEY is a feature: release-hold names its story ($QK)"
   printf 'story=%s\n' "$QK"
+  # Said in an order that's never false when read (JSW-113): the reason as "releasing" first, then the release, then
+  # "released" once mlock_hold_end did it. Each line once: a re-run finds them, and finishes what a stop left.
+  going="Releasing the landing hold (user): $reason"; gone="Landing hold released (user): $reason"
+  gid=$(qa_comment_id "$going"); cid=$(qa_comment_id "$gone")
   mlock_landing_read || { printf 'error=the landing lock can'"'"'t be read (%s): read again\n' "$(awk 'NF { print; exit }' "$ERRF")"; exit 4; }
-  if [ -z "$ML_OLD" ] || [ -z "$(ml_field hold)" ]; then printf 'hold=none\n'; exit 0; fi
-  [ "$(ml_field hold)" = "$QK" ] || fail "the landing lock is held for $(ml_field hold), not $QK: release-hold names the held story"
-  # the reason first, then the release: a re-run after a failed release finds the comment and releases
-  first="Landing hold released by the user: $reason"
-  cid=$(qa_comment_id "$first")
-  mlock_take "$QK" || fail "$MLOCK_ERR"
+  if [ -z "$ML_OLD" ] || [ -z "$(ml_field hold)" ]; then
+    # no hold: released already. A release whose released line didn't post (it stopped after mlock_hold_end) gets it now.
+    if [ -z "$gid" ] || [ -n "$cid" ]; then printf 'hold=none\n'; exit 0; fi
+    mlock_take "$QK" || fail "$MLOCK_ERR"
+  else
+    [ "$(ml_field hold)" = "$QK" ] || fail "the landing lock is held for $(ml_field hold), not $QK: release-hold names the held story"
+    mlock_take "$QK" || fail "$MLOCK_ERR"
+    if [ -z "$gid" ]; then
+      qa_comment "$QK" "$going" "The user's release-hold (repos.sh release-hold) is releasing the landing lock held for $QK's QA (JST_STORY_QA_ON_REFRESH=hold): a \"Landing hold released\" line follows once it is released, never before." \
+        || { rc=$?; mlock_release; qa_said "$rc" "the release's reason (nothing released: run it again)"; }
+    fi
+    mlock_hold_end "$QK"
+    case $? in
+      0) ;;
+      1) mlock_release; fail "$MLOCK_ERR" ;;
+      *) mlock_release; printf 'error=%s\n' "$MLOCK_ERR"; exit 4 ;;
+    esac
+  fi
   if [ -z "$cid" ]; then
-    qa_comment "$QK" "$first" "The landing lock held for $QK's QA (JST_STORY_QA_ON_REFRESH=hold) released by the user (repos.sh release-hold): other landings go on; if $QK lands later, its QA is read on its heads as usual." \
-      || { rc=$?; mlock_release; qa_said "$rc" "the release's comment (nothing released: run it again)"; }
+    qa_comment "$QK" "$gone" "The landing lock held for $QK's QA (JST_STORY_QA_ON_REFRESH=hold) is released: other landings go on; if $QK lands later, its QA is read on its heads as usual." \
+      || { rc=$?; mlock_release; qa_said "$rc" "the released line (the hold is released: run it again to post it)"; }
     cid=$QC_ID
   fi
-  mlock_hold_end "$QK"
-  case $? in
-    0) ;;
-    1) mlock_release; fail "$MLOCK_ERR" ;;
-    *) mlock_release; printf 'error=%s\n' "$MLOCK_ERR"; exit 4 ;;
-  esac
   mlock_release
   printf 'released=%s\ncomment=%s\n' "$QK" "$cid"
   exit 0
