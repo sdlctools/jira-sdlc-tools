@@ -367,9 +367,10 @@ context.
       - **The time left can't cover what remains** → don't start a check you
         can't finish: push, open or update the PRs (step 10), skip step 11's
         transition (the issue stays `<STATUS_IN_PROGRESS>`), and report
-        (step 12) what's done, what's left and which checks didn't run. No
-        plan written yet (7d) → its QA line is `QA: owed`, never `QA: none`
-        (step 12).
+        (step 12) what's done, what's left and which checks didn't run. Its QA
+        line is step 12's: work a browser would show with no plan written yet
+        (7d), or a revision's plan not yet updated for this run's change →
+        `QA: owed`; `QA: none` only when nothing would show in a browser.
 
     - **7a. Find this project's test commands.** Which runner a project
       uses, how it selects a single test, and how it runs the whole suite
@@ -560,12 +561,15 @@ context.
 12. **Report back** — branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge
     order — the issue's new status, and on a line of its own exactly one of
-    `QA plan: <path from the worktree root>`, `QA: none, because <reason>`
-    (nothing a browser would show) or `QA: owed, because <reason>` (7d; a
-    caller queues the QA run from it). `QA: owed` is for a run that stopped
-    before writing its plan (out of time, 7c's failing tests) on work a
-    browser would show: the app reads `QA: none` as QA cleared, which would let
-    unfinished work past "QA required", and `QA: owed` as still owed. It ends with the
+    `QA plan: <path from the worktree root>` (7d; a caller queues the QA run
+    from it), `QA: none, because <reason>` (nothing a browser would show) or
+    `QA: owed, because <reason>`. `QA: owed` is for a run that stopped
+    before its plan covers its work (out of time, 7c's failing tests) on work
+    a browser would show: no plan written yet, or a revision that changed the
+    UI and stopped before updating an earlier round's plan (a `QA plan:` line
+    would queue QA on the stale plan, whose pass would clear unfinished work).
+    The app reads `QA: none` as QA cleared, which would let unfinished work
+    past "QA required", and `QA: owed` as still owed (no run queued). It ends with the
     "Found outside this issue" section (`../_shared/found-outside.md`: what
     you noticed beyond the issue, never fixed in the diff; `None` when empty).
     Post this same report

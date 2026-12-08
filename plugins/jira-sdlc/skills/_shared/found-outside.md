@@ -31,7 +31,7 @@ the section holds the one line `None`.
 
 A run on a story's feature (an executor or a reviewer) that notices a problem
 outside its feature also records it on the story, once (JSW-90,
-`stories-spec.md` §9): `bash "$S/repos.sh" record finding <STORY-KEY> --text "<the problem, one line>" --role <its role>`. The story's QA checks it, and the
+`stories-spec.md` §9): `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record finding <STORY-KEY> --text "<the problem, one line>" --role <its role>`. The story's QA checks it, and the
 user takes it into a fixes feature or dismisses it; the run never fixes,
 reopens or creates anything for it.
 

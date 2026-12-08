@@ -362,6 +362,8 @@ parser, local over team, the credential group from one source), and the gate
 scripts are driven by their **exit code**. There
 is no login script to run first — each call simply picks its role:
 
+<!-- skill-allow-check: not run (how the scripts pick their role; each skill runs these by the literal path its SKILL.md writes) -->
+
 ```bash
 # jira-task-assigner — the address to put on the new issues' assignee, and nothing else:
 ASSIGNEE_EMAIL=$(bash skills/_shared/scripts/posix/get_assignee_email.sh) || exit 1
