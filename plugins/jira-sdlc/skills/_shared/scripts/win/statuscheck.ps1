@@ -581,6 +581,27 @@ if ($WtRoot) {
     }
 }
 
+# --- story QA's settings (stories-spec.md §10, JSW-90) -------------------------
+# Twin of statuscheck.sh's block: JST_QA, JST_STORY_QA_ON_REFRESH and
+# JST_STORY_QA_ROUNDS as the story machine reads them; a bad value WARNs.
+if ($WtRoot) {
+    $qaV = [string](Get-Cfg 'JST_QA'); $qaR = [string](Get-Cfg 'JST_STORY_QA_ON_REFRESH'); $qaN = [string](Get-Cfg 'JST_STORY_QA_ROUNDS')
+    $qaBad = ''; $qaD = ''
+    if ($qaV -in @('off', 'reported', 'required')) { $qaD = "JST_QA=$qaV" }
+    elseif (-not $qaV) { $qaD = 'JST_QA=reported (default)' }
+    else { $qaD = 'JST_QA=required'; $qaBad += " JST_QA='$qaV' isn't off, reported or required (read as required);" }
+    if ($qaR -in @('keep-if-clean', 'hold', 'ask')) { $qaD += " · JST_STORY_QA_ON_REFRESH=$qaR" }
+    elseif (-not $qaR) { $qaD += ' · JST_STORY_QA_ON_REFRESH=keep-if-clean (default)' }
+    else { $qaD += ' · JST_STORY_QA_ON_REFRESH=ask'; $qaBad += " JST_STORY_QA_ON_REFRESH='$qaR' isn't keep-if-clean, hold or ask (read as ask);" }
+    if ($qaN -match '^[0-9]+$' -and $qaN -ne '0' -and $qaN -notmatch '^0+$') { $qaD += " · JST_STORY_QA_ROUNDS=$qaN" }
+    else {
+        if ($qaN) { $qaBad += " JST_STORY_QA_ROUNDS='$qaN' isn't a number from 1 (read as 3);" }
+        $qaD += ' · JST_STORY_QA_ROUNDS=3' + $(if (-not $qaN) { ' (default)' } else { '' })
+    }
+    if ($qaBad) { Add-Row story_qa WARN "$($qaBad.Substring(1)) reading $qaD" }
+    else { Add-Row story_qa INFO $qaD }
+}
+
 # --- the current branch's PR(s) ------------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter

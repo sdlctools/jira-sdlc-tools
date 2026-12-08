@@ -16,7 +16,9 @@ Three entry points, one state directory ($FAKE_STATE):
                                           anything else is an error, so an unexpected call shows.
   machine_fakes.py curl <curl arguments…> what Jira's REST API answers through jira.sh's curl: /search/jql (paged
                                           by nextPageToken to isLast), /issue/<K>/comment (paged by startAt),
-                                          POST /issue (a create, its labels kept).
+                                          POST /issue (a create, its labels and description kept: issue view shows
+                                          the description, JSW-90), POST /issue/<K>/comment (its
+                                          text kept, one line per paragraph, under an id of its own).
   machine_fakes.py ctl <command> …        the harness's hands: open, merge and close PRs (a merge is a real git
                                           merge in the bare repo), post commit statuses, CI runs, issues,
                                           links and comments, and the switches that make a read partial.
@@ -350,6 +352,7 @@ def curl_main(args):
         ans = issue_json(st, m.group(1))
         ans["fields"]["subtasks"] = [{"key": k} for k, i in sorted(st["issues"].items()) if i.get("parent") == m.group(1) and i["type"] == "Subtask"]
         ans["fields"]["comment"] = {"comments": [], "total": 0}
+        ans["fields"]["description"] = adf(st["issues"][m.group(1)].get("description", "")) if st["issues"][m.group(1)].get("description") else None
         return say(200, ans)
     m = re.fullmatch(r"/issue/([A-Z]+-\d+)/comment", path)
     if method == "GET" and m:
@@ -362,14 +365,27 @@ def curl_main(args):
         total = len(cs) + (1 if st.get("comments_total_extra") else 0)
         return say(200, {"startAt": start, "maxResults": size, "total": total,
                          "comments": [{"id": c["id"], "created": c.get("created", ""), "body": adf(c["text"])} for c in page]})
+    m = re.fullmatch(r"/issue/([A-Z]+-\d+)/comment", path)
+    if method == "POST" and m:                 # comment add (JSW-90: findings, dismissals, the QA override's reason)
+        if m.group(1) not in st["issues"]:
+            return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+        doc = json.loads(body)["body"]
+        text = "\n".join("".join(t.get("text", "") for t in p.get("content", [])) for p in doc.get("content", []))
+        st["next_comment"] = st.get("next_comment", 20000) + 1
+        st["comments"].setdefault(m.group(1), []).append({"id": str(st["next_comment"]), "text": text})
+        save("jira.json", st)
+        return say(201, {"id": str(st["next_comment"])})
     if method == "POST" and path == "/issue":
         f = json.loads(body)["fields"]
         project = f["project"]["key"]
         n = 1 + max([int(k.split("-")[1]) for k in st["issues"] if k.startswith(project + "-")] + [0])
         key = f"{project}-{n}"
         st["next_id"] = st.get("next_id", 10000) + 1
+        doc = f.get("description") or {}
         st["issues"][key] = {"id": st["next_id"], "summary": f["summary"], "type": f["issuetype"]["name"],
-                             "parent": (f.get("parent") or {}).get("key"), "labels": f.get("labels", []), "status": "To Do"}
+                             "parent": (f.get("parent") or {}).get("key"), "labels": f.get("labels", []), "status": "To Do",
+                             # its description as plain text, one line per paragraph (JSW-90: a fixes feature's list)
+                             "description": "\n".join("".join(t.get("text", "") for t in p.get("content", [])) for p in doc.get("content", []))}
         save("jira.json", st)
         return say(201, {"id": str(st["next_id"]), "key": key})
     return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})

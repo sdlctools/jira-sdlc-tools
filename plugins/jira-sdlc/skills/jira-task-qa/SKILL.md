@@ -13,7 +13,8 @@ and you don't need to: the plan says what to open, what to do and what to expect
 
 **What you never do**, because the reviewer relies on this run being a witness and not
 a participant: edit code or the plan, judge the design or the diff, commit, push, or
-post to Jira or GitHub. A step that can't be done as written is `couldn't perform`,
+post to Jira or GitHub (a story's QA records its result and its failures through the two
+`repos.sh` records of step 6, nothing else). A step that can't be done as written is `couldn't perform`,
 never a step of your own instead. **The browser is Claude in Chrome and nothing else**:
 never Playwright MCP or any other browser tool, and nothing installed for this run (a
 new dependency is the user's call, not a QA run's).
@@ -28,7 +29,7 @@ than composing your own. The sections named `§n` below are that file's.
   branch, `feature/<KEY>-<slug>` / `hotfix/<KEY>-<slug>`), never an argument.
 
 - **The note** is the block below (empty on a run by hand): `key=value` lines
-  (`plan=`, `issue=`, `evidence=`, `previous=`, `since=`, §4), each optional. Any other
+  (`plan=`, `issue=`, `findings=`, `evidence=`, `previous=`, `since=`, §4), each optional. Any other
   line is free-form context for this run.
 
   ```
@@ -94,6 +95,12 @@ there is said in the report, not a stop. A stop is `QA INCOMPLETE 0/0: <the row 
 
 ## 2. The issue and the plan
 
+**A story's QA** (`stories.md`): the worktree's branch is a story's (`bash "$S/repos.sh" next <KEY> --role reviewer`
+prints `kind=story`; its reason names the round, `QA round <n>`, and the plans still to run). One run per plan: the
+note's `issue=<FEATURE-KEY>` (that feature's `docs/qa/<FEATURE-KEY>.md` on the story's branch), or `findings=<comment ids>` (the round's `findings` plan: the story's open findings, each read from `repos.sh story <KEY> --role reviewer`'s
+`finding=` lines). A `findings=` run has no issue and no plan file: each finding is one step, `Do` reproduce what it
+says, `Expect` it no longer happens, its coverage row the finding itself.
+
 The issue is the note's `issue=` when it has one (a story's QA: one feature's plan, run
 in the story's worktree, §4), else `<KEY>`:
 
@@ -135,7 +142,9 @@ bash "$S/instance.sh" lookup                      # instance=<N>, or instance=no
 ./stack status --instance <N>; echo "status exit: $?"
 ```
 
-`instance=none` → `QA INCOMPLETE 0/<n>: no instance for this worktree (the executor's step 1 assigns one)`. Status exit 0 → up. Otherwise start it, once:
+`instance=none` → `QA INCOMPLETE 0/<n>: no instance for this worktree (the executor's step 1 assigns one)`, except
+in a story's worktree, which no executor runs in: there give it one, as the executor's step 1a does
+(`bash "$S/instance.sh" assign <KEY>`, then `.jst/bootstrap.sh` with its `JST_*` variables and `JST_INSTANCE`), once. Status exit 0 → up. Otherwise start it, once:
 
 ```bash
 ./stack start --instance <N> 2>&1 | tail -40; echo "start exit: ${PIPESTATUS[0]}"
@@ -204,13 +213,31 @@ Close your tab (`tabs_close_mcp`) when the steps are done. Write `console.txt` a
 or a body), even when empty ("none seen"). For a rerun, copy each carried step's evidence
 files from `previous=` into the folder.
 
-## 6. The GIF, the report, the marker
+## 6. The GIF, a story's records, the report, the marker
 
 ```bash
 cd "<evidence>" && F=$(ls step-*.jpg step-*.png 2>/dev/null | sort -V) && [ -n "$F" ] && \
   { command -v magick >/dev/null && C="magick" || C="convert"; command -v "$C" >/dev/null && \
     "$C" -delay 150 -loop 0 $F -resize '1280x>' qa.gif && echo "gif: qa.gif" || echo "gif: frames only"; }
 ```
+
+**A story's QA records what it found** (step 2), before the report, from the story's worktree (`<P>` the note's
+`issue=` key, or `findings`; `<n>` the round from step 2): each step that failed with a problem no open finding
+already names is a new finding on the story; a finding still reproduced (a `findings` step, or a failed step that an
+open finding's `finding=` line in `repos.sh story <KEY> --role reviewer` describes) stays the open finding it is: it fails the plan, the report names its id, and
+nothing is recorded for it again (one problem, one finding, whatever the rounds). Then this plan's result, its outcome
+by §6's table (`PASSED` and `NOT NEEDED` → `passed`, `FAILED` → `failed`, `INCOMPLETE` → `incomplete`: no browser, no
+plan, a gap):
+
+```bash
+S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
+bash "$S/repos.sh" record finding <KEY> --text "QA round <n>, plan <P> step <k>: <what failed, one line>" --role reviewer
+bash "$S/repos.sh" record qa <passed|failed|incomplete> --plan <P> --role reviewer
+```
+
+`waits=` names the round's plans still to run (the status is posted once every plan has a result), `exists` that
+this was recorded already; an `error=` line goes in the report (exit 4: once more; exit 1: relay it). Say what was
+recorded in the report's notes.
 
 Then the report (§6's template, every section): the coverage table with its gaps, one line
 per step in the exact form `<n>. pass|fail|couldn't perform — … — evidence: <files, or none>`, the

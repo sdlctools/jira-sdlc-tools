@@ -34,7 +34,7 @@ FAKES="$ROOT/scripts/lib/machine_fakes.py"
 FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
-# feature-advance, story-next, story-refresh, land, land-reland, create). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# feature-advance, story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
 # runs every nth call only (the long sweeps are split across jobs). A name nobody declared exits 2, naming it (JSW-112).
 # Every declared case of a name asked for (each named one, or every one) not reached fails the run, naming it, and so
 # does a case reached but not declared, or reached twice; a shard counts as having run a case once it reaches its line.
@@ -55,6 +55,15 @@ story-refresh: refresh on a story (members first, the pointer recipe)
 land: land with R5 (the story refreshed, then landed)
 land-reland: land re-landing XX-11 (two parents: the base merged in, each pointer the commit containing both)
 create: refresh creating a refresh feature
+land-hold: land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)
+land-hold: release-hold (the user's: the hold released, the reason on the story)
+qa: record qa completing a round (the last plan's result: jsw/qa posted on each head)
+qa: record qa override (jsw/qa on each head, the reason on the story)
+qa: refresh --qa again (the user's QA again recorded on the story's heads)
+findings: record finding (a comment on the story)
+findings: dismiss (the user's, on the story)
+fixes: fixes (a failed round's fixes feature, its findings taken)
+fixes: fixes --part 2 (a later part of a confirmed round, the findings part 1 left)
 CASES
 SWEEP_NAMES=$(printf '%s\n' "$SWEEP_CASES" | sed 's/: .*//' | awk '!seen[$0]++' | paste -sd' ' -)
 SWEEP=""; SWEEP_ONLY=""
@@ -93,7 +102,7 @@ export GIT_AUTHOR_DATE="2026-12-02T00:00:00Z" GIT_COMMITTER_DATE="2026-12-02T00:
 if [ -z "$SWEEP" ]; then   # sections 1 and 2 (not with --sweep)
 # --- 1. bash 3.2 ---------------------------------------------------------------------------------------------
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
+MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   # …and one bash 3.2 trap: an empty "$(…)" inside ${…:+…} is dropped there, not passed as "" (JSW-89)
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&|\$\{[A-Za-z_0-9]+:\+[^}]*"\$\(' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
@@ -357,6 +366,29 @@ relander() {
   c=$(git -C "$d" commit-tree "$(git -C "$d" write-tree)" -p "$p1" -p "$p2" -m "$2")
   git -C "$d" push -q -f origin "$c:refs/heads/$1"; echo "$c"; rm -rf "$d"; }
 
+# --- story QA's worlds (JSW-90, section 13 and the qa, findings and fixes sweeps) ------------------------------------
+QSB=feature/XX-60-the-qa-story
+# qsetenv <KEY> <value> — setenv, in the story's worktree's local env too (each checkout has its own copy)
+qsetenv() { setenv "$1" "$2"; [ ! -f "${QWT:-/nonexistent}/.jst/jira-sdlc-tools.local.env" ] || {
+  sed -i.bak "/^$1=/d" "$QWT/.jst/jira-sdlc-tools.local.env"; printf '%s=%s\n' "$1" "$2" >> "$QWT/.jst/jira-sdlc-tools.local.env"; }; }
+# qa_world <world> [<member>] — XX-60 with XX-61 and XX-62 merged into its branch, each with its QA plan (XX-61's in the
+# member when there is one), the story current: advance has cut its worktree for QA (QWT).
+qa_world() {
+  local m="${2:-}" r
+  mkworld "$1" ${m:+"$m"}
+  ctl issue XX-60 Story "The QA story"; ctl issue XX-61 Subtask "The first" XX-60; ctl issue XX-62 Subtask "The second" XX-60
+  [ -z "$m" ] || rp "$MAIN" cut XX-60 --role assigner --add "$m" >/dev/null
+  rp "$MAIN" advance XX-60 --role assigner >/dev/null
+  r=${m:-parent}
+  push_change "$r" feature/XX-61-the-first docs/qa/XX-61.md "plan 61" >/dev/null
+  ctl pr "acme/$r" 61 feature/XX-61-the-first "$QSB"; ctl merge "acme/$r" 61 >/dev/null
+  [ -z "$m" ] || land_merge XX-61
+  push_change parent feature/XX-62-the-second docs/qa/XX-62.md "plan 62" >/dev/null
+  ctl pr acme/parent 62 feature/XX-62-the-second "$QSB"; ctl merge acme/parent 62 >/dev/null
+  rp "$MAIN" advance XX-60 --role assigner >/dev/null
+  QWT="$WT/worktree-XX-60"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+}
+
 # --- 9. the failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never writes) --
 # Each scenario's world is built once and kept. The command runs once healthy (its answer; a writing command runs
 # again, and the world after both is the healthy one), counting its git calls (the fake git's FAKE_GIT_NTH, JSW-104's)
@@ -377,6 +409,11 @@ sw_state() {   # sw_state — what a run may write: branches and records on ever
     for ref in $(git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/created); do
       git --git-dir "$r" log -1 --format=%B "$ref" | sed -n "s#^creating=\([^ ]*\).*#$ref \1#p" | sort -u
     done
+    # story QA's (JSW-90): the record of its rounds, and a hold on the landing lock (JST_STORY_QA_ON_REFRESH=hold)
+    for ref in $(git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/qa); do
+      git --git-dir "$r" log -1 --format=%B "$ref" | grep -E '^(result|round|again)=' | sed "s#^#$ref #" | sort
+    done
+    git --git-dir "$r" log -1 --format=%B refs/jsw/lock/landing 2>/dev/null | sed -n 's/^hold=/hold /p'
   done
   git -C "$MAIN" worktree list --porcelain | grep -E '^(worktree|branch) ' | sort
   python3 - "$FAKE_STATE" <<'PY'
@@ -394,6 +431,9 @@ for k in sorted(newest):
 jira = json.load(open(os.path.join(sys.argv[1], "jira.json")))
 for k, i in sorted(jira["issues"].items()):
     print("issue", k, i["summary"], i.get("parent"), i.get("status"))
+for k, cs in sorted(jira.get("comments", {}).items()):   # the story's findings, dismissals and the rest (JSW-90)
+    for c in cs:
+        print("comment", k, c["text"].split("\n")[0])
 PY
 }
 sw_restore() { rm -rf "$W"; cp -a "$W.sweep" "$W"; }
@@ -403,9 +443,9 @@ sw_run() {
   local mode="$1" i="$2" d="$LAB/sweepcalls"; shift 2
   rm -rf "$d"; mkdir -p "$d"
   case "$mode" in
-    git)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH="$i"; unset FAKE_API_NTH; rp "$MAIN" "$@") ;;
-    api)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_API_NTH="$i"; unset FAKE_GIT_NTH; rp "$MAIN" "$@") ;;
-    *)    SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0 FAKE_API_NTH=0; rp "$MAIN" "$@") ;;
+    git)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH="$i"; unset FAKE_API_NTH; rp "${SW_DIR:-$MAIN}" "$@") ;;
+    api)  SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_API_NTH="$i"; unset FAKE_GIT_NTH; rp "${SW_DIR:-$MAIN}" "$@") ;;
+    *)    SW_OUT=$(export FAKE_GIT_DIR="$d" FAKE_GIT_NTH=0 FAKE_API_NTH=0; rp "${SW_DIR:-$MAIN}" "$@") ;;
   esac
 }
 # sw_known <sweep> <failed call> — a known gap outside this issue: the sweep says it on every run and doesn't fail on it.
@@ -444,7 +484,7 @@ the GitHub/Jira call counter recorded no number"
   [ "$ng" -gt 0 ] || [ "$na" -gt 0 ] || bad="$bad
 the healthy run counted no git and no GitHub/Jira call"
   want=$(field "$SW_OUT" "$fld"); whole=$SW_OUT
-  [ "$kind" = read ] || rp "$MAIN" "$@" >/dev/null
+  [ "$kind" = read ] || rp "${SW_DIR:-$MAIN}" "$@" >/dev/null
   healthy=$(sw_state)
   [ "$healthy" != "$pristine" ] || [ "$kind" = read ] || no "sweep: $label: the healthy run wrote nothing (a scenario that tests nothing)"
   sw_restore
@@ -453,13 +493,13 @@ the healthy run counted no git and no GitHub/Jira call"
   # whole output) and reaches the same world. Once per sweep, not per shard.
   if [ -f "$MAIN/.gitmodules" ] && { [ -z "${SWEEP_SHARD:-}" ] || [ "${SWEEP_SHARD%/*}" = 0 ]; }; then
     for how in $HIDES; do
-      out=$(ignoring "$how" rp "$MAIN" "$@"); got=$(field "$out" "$fld")
+      out=$(ignoring "$how" rp "${SW_DIR:-$MAIN}" "$@"); got=$(field "$out" "$fld")
       if [ "$kind" = read ] && [ "$out" != "$whole" ]; then bad="$bad
 $how hiding pointer moves → another answer: $(diff <(printf '%s\n' "$whole") <(printf '%s\n' "$out") | grep '^[<>]' | head -2 | paste -sd' ' -)"
       elif [ "$got" != "$want" ]; then bad="$bad
 $how hiding pointer moves → $fld=$got (healthy: $want)"; fi
       if [ "$kind" = write ]; then
-        ignoring "$how" rp "$MAIN" "$@" >/dev/null; cur=$(sw_state)
+        ignoring "$how" rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
         [ "$cur" = "$healthy" ] || bad="$bad
 $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
         sw_restore
@@ -485,8 +525,10 @@ $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%
           write:*) sw_bad "$mode $what → $fld=$got (healthy: $want)" ;;
         esac
         if [ "$kind" = write ]; then
-          # A lock whose release failed is left until it goes stale (JST_LOCK_TTL), by design: it expires here at once.
-          for r in "$R"/*.git; do git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/lock | while read -r l; do git --git-dir "$r" update-ref -d "$l"; done; done
+          # A lock whose release failed is left until it goes stale (JST_LOCK_TTL), by design: it expires here at once. A
+          # hold (JST_STORY_QA_ON_REFRESH=hold) is no released lock: it stays, and is part of the world (sw_state).
+          for r in "$R"/*.git; do git --git-dir "$r" for-each-ref --format='%(refname)' refs/jsw/lock | while read -r l; do
+            git --git-dir "$r" log -1 --format=%B "$l" | grep -q '^hold=' || git --git-dir "$r" update-ref -d "$l"; done; done
           cur=$(sw_state)
           # A result (land's, refresh's: what the run did, not a state read after it) is a success only with the healthy
           # run's writes behind it: a failed call that answers it and wrote nothing claims what didn't happen (JSW-105: a
@@ -495,8 +537,8 @@ $how hiding pointer moves → a world no healthy run reaches: $(diff <(printf '%
             sw_bad "$mode $what → $fld=$got, but it wrote nothing (the healthy run's $fld writes)"
           fi
           if [ "$cur" != "$pristine" ]; then   # it wrote: the next healthy run must finish exactly the healthy result
-            rp "$MAIN" "$@" >/dev/null; cur=$(sw_state)
-            [ "$cur" = "$healthy" ] || { rp "$MAIN" "$@" >/dev/null; cur=$(sw_state); }
+            rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state)
+            [ "$cur" = "$healthy" ] || { rp "${SW_DIR:-$MAIN}" "$@" >/dev/null; cur=$(sw_state); }
             [ "$cur" = "$healthy" ] || sw_bad "$mode $what → a world no healthy run reaches: $(diff <(printf '%s\n' "$healthy") <(printf '%s\n' "$cur") | grep '^[<>]' | head -3 | paste -sd' ' -)"
             sw_restore
           fi
@@ -575,6 +617,36 @@ sweep_all() {
     rp "$MAIN" land XX-11 --role reviewer >/dev/null; land_merge XX-12
     SW_NAME=land-reland sweep "land re-landing XX-11 (two parents: the base merged in, each pointer the commit containing both)" \
       write result land XX-11 --role reviewer
+  fi
+  if sw_on land-hold; then   # as land's, under JST_STORY_QA_ON_REFRESH=hold and JST_QA=required (JSW-90)
+    sw_story swlh app; ctl merge acme/app 14 >/dev/null; land_merge XX-43; setenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+    for r in parent app; do ctl status "$(tip $r feature/XX-40-the-story)" jsw/qa success "v1 passed · round 1 · run app:2"; done
+    ctl pr acme/app 20 feature/XX-40-the-story development; ctl pr acme/parent 30 feature/XX-40-the-story development
+    for r in parent app; do sw_okd "$(tip $r feature/XX-40-the-story)"; done; ctl merge acme/app 20 >/dev/null
+    push_change parent development notes.txt "root work" >/dev/null
+    SW_NAME=land-hold sweep "land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)" write result land XX-40 --role reviewer
+    rp "$MAIN" land XX-40 --role reviewer >/dev/null   # the hold taken (healthy)
+    SW_NAME=land-hold sweep "release-hold (the user's: the hold released, the reason on the story)" write released release-hold XX-40 --reason "abandoned" --role reviewer
+  fi
+  if sw_on qa findings fixes; then   # XX-60, a workspace, JST_QA=required: XX-62's plan passed, a finding open (JSW-90)
+    qa_world swq app; qsetenv JST_QA required
+    qsetenv JST_CREATE_SETTLE 0   # a fixes feature's create recorded and never made is made again at once (as create's)
+    (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record qa passed --plan XX-62 --role reviewer >/dev/null 2>&1)
+    SWF=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+    export JSW_RUN=701
+    ! sw_on qa || SW_DIR=$QWT SW_NAME=qa sweep "record qa completing a round (the last plan's result: jsw/qa posted on each head)" write record record qa failed --plan XX-61 --role reviewer
+    ! sw_on qa || SW_NAME=qa sweep "record qa override (jsw/qa on each head, the reason on the story)" write record record qa override XX-60 --reason "a staging account is missing" --role reviewer
+    ! sw_on qa || SW_NAME=qa sweep "refresh --qa again (the user's QA again recorded on the story's heads)" write result refresh XX-60 --qa again --role executor
+    ! sw_on findings || SW_DIR=$QWT SW_NAME=findings sweep "record finding (a comment on the story)" write finding record finding XX-60 --text "the header overlaps the menu" --role reviewer
+    ! sw_on findings || SW_NAME=findings sweep "dismiss (the user's, on the story)" write dismissed dismiss XX-60 --finding "$SWF" --reason "not this story's" --role reviewer
+    if sw_on fixes; then
+      (cd "$QWT" && bash "$P/repos.sh" record qa failed --plan XX-61 --role reviewer >/dev/null 2>&1)
+      SW_NAME=fixes sweep "fixes (a failed round's fixes feature, its findings taken)" write fixes fixes XX-60 --role assigner
+      SWF2=$( (cd "$QWT" && bash "$P/repos.sh" record finding XX-60 --text "the footer is cut off" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
+      rp "$MAIN" fixes XX-60 --leave-out "$SWF2" --role assigner >/dev/null   # part 1, healthy: the first finding
+      SW_NAME=fixes sweep "fixes --part 2 (a later part of a confirmed round, the findings part 1 left)" write fixes fixes XX-60 --part 2 --role assigner
+    fi
+    unset JSW_RUN
   fi
   if sw_on create; then    # a single repo: the story conflicts with development: its refresh feature, once
     mkworld swc; setenv JST_CREATE_SETTLE 0   # a create recorded and never made is made again at once (5b tests the wait)
@@ -2023,6 +2095,334 @@ printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done
 out=$(rf XX-70); rm -f "$R/parent.git/hooks/pre-receive"
 is "12. refresh, its push refused every round: refused, exit 1, never clean; nothing moved" \
   "$(field "$out" result) $(field "$out" exit) $(tip parent "$B70")" "refused 1 $T70"
+
+# --- 13. story QA (JSW-90, stories-spec.md §9, §10; D5, D6, Q3, Q4, Q5) ------------------------------------------------
+# jsw/qa on the story's exact heads, recorded per plan and posted once the round's plans are all in; JST_QA off, reported
+# and required; findings recorded, dismissed and taken into a fixes feature (the user's confirm-fixes, once per round);
+# the round limit; the QA override; R5 under each JST_STORY_QA_ON_REFRESH. Re-running any step creates nothing new. And the
+# review's findings (run 540): the hold lets its story's own work land and ends with it (or the user's release-hold); a
+# failed read of the QA record is unknown; "QA again" is never undone by a carry; a fixes feature takes only what it was
+# confirmed with; a round's fixes split into parts under required; the QA skill never records an open finding again.
+echo "13. story QA: record qa, JST_QA, findings, fixes features, the round limit, the override, R5's JST_STORY_QA_ON_REFRESH"
+# qrec <JSW_RUN> <record qa args…> — record qa from the story's worktree; stdout+stderr, then exit=.
+qrec() { local run="$1"; shift; (cd "$QWT" && JSW_RUN="$run" bash "$P/repos.sh" record qa "$@" --role reviewer; echo "exit=$?") 2>&1; }
+# fnd <text> — record finding from the story's worktree, as a run would.
+fnd() { (cd "$QWT" && JSW_RUN=602 bash "$P/repos.sh" record finding XX-60 --text "$1" --role reviewer; echo "exit=$?") 2>&1; }
+sq() { field "$(rpo "$MAIN" story XX-60 --role reviewer)" "$1"; }   # one field of the story read
+# nqa <sha> — how many jsw/qa statuses <sha> has; qa_desc <sha> — the newest one's description (none when there is none)
+nqa() { python3 -c "import json; print(sum(1 for s in json.load(open('$FAKE_STATE/gh.json'))['statuses'].get('$1', []) if s['context'] == 'jsw/qa'))"; }
+qa_desc() { python3 -c "import json; r=[s for s in json.load(open('$FAKE_STATE/gh.json'))['statuses'].get('$1', []) if s['context'] == 'jsw/qa']; print(r[-1]['description'] if r else 'none')"; }
+# qa_record_of <sha> — the newest jsw/qa on <sha>, as the record contract's case is written
+qa_record_of() { python3 - "$FAKE_STATE/gh.json" "$1" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); s = [r for r in st["statuses"].get(sys.argv[2], []) if r["context"] == "jsw/qa"][-1]
+print(f"context={s['context']}\nstate={s['state']}\ndescription={s['description']}\ncreator={'bot' if s.get('creator', st['viewer']) == st['viewer'] else 'other'}")
+PY
+}
+ncomments() { python3 -c "import json; print(len(json.load(open('$FAKE_STATE/jira.json'))['comments'].get('$1', [])))"; }
+comment_first() { python3 -c "import json; print(next((c['text'].split(chr(10))[0] for c in json.load(open('$FAKE_STATE/jira.json'))['comments'].get('$1', []) if c['id'] == '$2'), 'none'))"; }
+nfixes() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Fixes: ')))"; }
+summary_of() { python3 -c "import json; i=json.load(open('$FAKE_STATE/jira.json'))['issues'].get('$1', {}); print(i.get('summary', 'none'), i.get('parent'))"; }
+# the record of the round's plans (refs/jsw/qa/<STORY> on the root's origin): its result lines
+qa_plans_rec() { git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/qa/XX-60 2>/dev/null | grep -c '^result='; }
+story_row() { rpo "$MAIN" story XX-60 --role reviewer | awk -F'\t' -v k="$1" '$1 == k { print $2, $3, $4, $5 }'; }
+
+# --- a single repo, JST_QA=required: a round per plan, findings, a fixes feature, round 2 passing ---------------------
+qa_world qs; qsetenv JST_QA required
+H=$(tip parent "$QSB")
+is "13. every feature merged, the story current: its worktree cut on its branch's tip; QA by the model" \
+  "$(nx XX-60) $(git -C "$QWT" rev-parse HEAD)" "qa qa model $H"
+out=$(rpo "$MAIN" next XX-60 --role reviewer)
+is "  …its reason names the round and the plans to run" "$(field "$out" reason | sed -n 's/.*\(QA round [0-9]*\).*plans* \(.*\) to run.*/\1: \2/p')" "QA round 1: XX-61 and XX-62"
+qsetenv JST_QA off
+is "13. JST_QA=off: no story QA, the story past its gate: its own PRs to open and review" "$(nx XX-60)" "in-progress review model"
+out=$(qrec 600 passed)
+is "  …record qa refuses (no QA to record), nothing posted" "$(field "$out" exit) $(nqa "$H")" "1 0"
+qsetenv JST_QA required
+out=$(qrec 601 passed --plan XX-61)
+is "13. record qa --plan XX-61 passed: kept in the round's record, nothing posted while XX-62's is missing" \
+  "$(field "$out" plan) $(field "$out" waits) $(field "$out" exit) $(nqa "$H") $(qa_plans_rec)" "XX-61 passed XX-62 0 0 1"
+is "  …the story stays qa, round 0 run" "$(nx XX-60) $(sq round)" "qa qa model 0"
+out=$(qrec 601 passed --plan XX-61)
+is "  …again: nothing new (one result per plan and heads)" "$(field "$out" waits) $(field "$out" exit) $(qa_plans_rec)" "XX-62 0 1"
+out=$(qrec 601 passed --plan XX-99)
+is "  …a plan the round doesn't have: refused" "$(field "$out" exit) $(qa_plans_rec)" "1 1"
+out=$(qrec 602 failed --plan XX-62)
+is "13. record qa --plan XX-62 failed: every plan in, jsw/qa posted once on the head: failure, round 1" \
+  "$(field "$out" record); $(nqa "$H"); $(qa_desc "$H")" "v1 failed · round 1 · run app:602; 1; v1 failed · round 1 · run app:602"
+is "  …JST_QA=required: failed, the user confirms a fixes feature; round 1" "$(nx XX-60) $(sq round)" "failed confirm-fixes user 1"
+out=$(qrec 602 failed --plan XX-62)
+is "  …again: no second status" "$(field "$out" exit) $(nqa "$H")" "0 1"
+contract_is record-qa failed "$(qa_record_of "$H" | sed 's/run app:602/run app:415/')"
+
+# findings: recorded by a run, once; dismissed by the user, once
+out=$(fnd "QA round 1, plan XX-62 step 2: the total is wrong"); F1=$(field "$out" finding | cut -d' ' -f1)
+is "13. record finding: a comment on the story, its first line the finding; findings=1" \
+  "$(field "$out" finding | cut -d' ' -f2) $(sq findings); $(comment_first XX-60 "$F1")" "created 1; Finding: QA round 1, plan XX-62 step 2: the total is wrong"
+out=$(fnd "QA round 1, plan XX-62 step 2: the total is wrong")
+is "  …again: the same finding, no second comment" "$(field "$out" finding) $(ncomments XX-60)" "$F1 exists 1"
+out=$(fnd "the header overlaps the menu on a phone"); F2=$(field "$out" finding | cut -d' ' -f1)
+is "  …another: findings=2" "$(sq findings)" 2
+out=$(rp "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer); D2=$(field "$out" comment)
+is "13. dismiss (the user's): recorded on the story with its reason; findings=1" \
+  "$(field "$out" dismissed) $(sq findings); $(comment_first XX-60 "$D2")" "$F2 1; Finding dismissed: $F2 · not this story's: filed as its own issue"
+out=$(rp "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer)
+is "  …again: the same comment, nothing new" "$(field "$out" comment) $(ncomments XX-60)" "$D2 3"
+out=$(rp "$MAIN" dismiss XX-60 --finding 999 --reason "no such finding" --role reviewer)
+is "  …a comment that is no open finding: refused, nothing posted" "$(field "$out" exit) $(ncomments XX-60)" "1 3"
+
+# the user confirms the round's fixes feature: once, its findings taken
+out=$(rp "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+is "13. fixes (confirm-fixes' script): the round's fixes feature, an ordinary feature of the story, the open findings in it" \
+  "$(field "$out" round) $(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings); $(summary_of "$FX")" "1 created $F1; Fixes: round 1 XX-60"
+is "  …its findings taken: none open; the story collecting, the fixes feature ready, the script's to cut" \
+  "$(sq findings) $(nx XX-60 state); $(story_row "$FX")" "0 collecting; fixes ready cut script"
+out=$(rp "$MAIN" fixes XX-60 --role assigner)
+is "  …again: the same fixes feature, no second issue, no second comment" "$(field "$out" fixes) $(nfixes) $(ncomments XX-60)" "$FX exists 1 4"
+rp "$MAIN" advance XX-60 --role assigner >/dev/null
+FB=$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' "refs/heads/feature/$FX-*")
+push_change parent "$FB" "docs/qa/$FX.md" "plan fixes" >/dev/null
+ctl pr acme/parent 63 "$FB" "$QSB"; ctl merge acme/parent 63 >/dev/null
+rp "$MAIN" advance XX-60 --role assigner >/dev/null
+is "13. the fixes feature merged: QA again, round 1 behind it" "$(nx XX-60) $(sq round)" "qa qa model 1"
+QR0=$(qa_plans_rec); out=$(qrec 603 passed --plan XX-61)
+is "  …a run whose worktree is behind the story's branch: refused (QA what is pushed), nothing kept" "$(field "$out" exit) $(qa_plans_rec)" "1 $QR0"
+git -C "$QWT" pull -q --ff-only origin "$QSB" 2>/dev/null; H2=$(tip parent "$QSB")
+for p in XX-61 XX-62 "$FX"; do out=$(qrec 603 passed --plan "$p"); done
+is "13. round 2, every plan passed: jsw/qa success, round 2; the story past its gate" \
+  "$(qa_desc "$H2"); $(nx XX-60)" "v1 passed · round 2 · run app:603; in-progress review model"
+
+# --- the round limit, an incomplete round, the override -----------------------------------------------------------------
+qa_world qr; qsetenv JST_QA required; qsetenv JST_STORY_QA_ROUNDS 1; H=$(tip parent "$QSB")
+out=$(qrec 610 incomplete)
+is "13. QA incomplete (a whole round recorded at once): stopped, qa-incomplete, the user decides" "$(nx XX-60 state action who code)" "stopped decide user qa-incomplete"
+out=$(qrec 611 failed)
+is "13. the round limit (JST_STORY_QA_ROUNDS=1): round 1 failed, the same heads' round: stopped, qa-rounds" \
+  "$(qa_desc "$H"); $(nx XX-60 state code)" "v1 failed · round 1 · run app:611; stopped qa-rounds"
+out=$(rp "$MAIN" fixes XX-60 --role assigner)
+is "  …no fixes feature past the limit: refused, nothing created" "$(field "$out" exit) $(nfixes)" "1 0"
+REASON="the failing step needs a staging account we don't have yet"
+out=$(rp "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
+is "13. the override (the user's, with a reason): jsw/qa success on the exact head, the reason on the story" \
+  "$(qa_desc "$H"); $(nx XX-60); $(comment_first XX-60 "$C")" \
+  "v1 passed · round 1 · override by the user: $REASON; in-progress review model; QA override by the user: round 1 · $REASON"
+contract_is record-qa override "$(qa_record_of "$H")"
+out=$(rp "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer)
+is "  …again: no second status, no second comment" "$(field "$out" exit) $(nqa "$H") $(ncomments XX-60)" "0 3 1"
+
+# --- JST_QA=reported: a failure doesn't hold; validity --------------------------------------------------------------------
+qa_world qp; H=$(tip parent "$QSB")
+out=$(qrec 415 passed)
+contract_is record-qa passed "$(qa_record_of "$H")"
+out=$(qrec 621 failed)
+is "13. JST_QA=reported (the default): a failed round doesn't hold the story: past its gate, the report shown at Land" \
+  "$(nx XX-60) $(sq qa)" "in-progress review model reported"
+ctl status "$H" jsw/qa success "v1 passed · round 1 · run app:621" other-account
+is "13. a look-alike jsw/qa (another account's): stopped, record-invalid" "$(nx XX-60 state code)" "stopped record-invalid"
+ctl set acme/parent stale 1; out=$(qrec 622 passed)
+is "13. a read right after record qa, GitHub answering the older status: unknown, read again" "$(nx XX-60 state action)" "unknown retry"
+ctl reveal; ctl set acme/parent stale ""
+is "  …once GitHub shows it: past the gate" "$(nx XX-60)" "in-progress review model"
+# under reported, a failed round's fixes feature is still the user's to confirm (the story isn't held, so isn't failed),
+# whatever the round limit: the limit is a hold (stopped qa-rounds), and under reported a failure never holds (§10)
+qa_world qf; qsetenv JST_STORY_QA_ROUNDS 1; out=$(qrec 631 failed); out=$(rp "$MAIN" fixes XX-60 --role assigner)
+is "13. JST_QA=reported, round 1 failed at the round limit: the user can still confirm its fixes feature (no finding open: none taken)" \
+  "$(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings) $(summary_of "$(field "$out" fixes | cut -d' ' -f1)")" "created - Fixes: round 1 XX-60"
+use qp; QWT="$WT/worktree-XX-60"
+# every case of the record contract, read by the machine as it says (reads=), under JST_QA=required
+qsetenv JST_QA required
+for c in $(sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/record-qa.txt"); do
+  want=$(sed -n "s/^=== $c .*reads=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/record-qa.txt")
+  body=$(contract_body record-qa "$c")
+  v() { printf '%s\n' "$body" | sed -n "s/^$1=//p"; }
+  creator=$(v creator); [ "$creator" = bot ] && creator=bot || creator=other-account
+  case "$(v description)" in *" · kept over a clean refresh of "*) continue ;; esac   # read only over a refresh (below)
+  ctl status "$H" "$(v context)" "$(v state)" "$(v description)" "$creator"
+  case "$(nx XX-60 state code)" in
+    "in-progress -") got=passed ;; "failed -") got=failed ;; "stopped qa-incomplete") got=incomplete ;;
+    "stopped record-invalid") got=invalid ;; *) got="$(nx XX-60 state code)" ;; esac
+  [ "$want" = override ] && [ "$got" = passed ] && got=override
+  if [ "$got" = "$want" ]; then ok "contract record-qa/$c: the machine reads it $want"; st=ok
+  else no "contract record-qa/$c: reads=$want, the machine reads $got"; st=FAIL; fi
+  [ -n "${CONTRACT_LOG:-}" ] && printf 'record-qa\t%s\t%s\n' "$c" "$st" >> "$CONTRACT_LOG"
+done
+
+# --- R5, with members: what the Land does with QA when development moved since it (JST_STORY_QA_ON_REFRESH) --------------
+# qa_landing <world> <setting> — XX-40 past its gate (jsw/qa passed round 1 on its heads, approved), its member PR
+# merged; then development moves. JST_QA=required.
+qa_landing() {
+  QWT=""; mkworld "$1" app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+  qsetenv JST_QA required; [ "$2" = default ] || setenv JST_STORY_QA_ON_REFRESH "$2"
+  story_at_landing
+  push_change parent development notes.txt "another issue's root work" >/dev/null
+}
+qa_landing qk default
+S30=$(tip parent "$SB"); out=$(lab XX-40); L30=$(tip parent "$SB")
+is "13. R5, keep-if-clean (the default): the Land refreshes, keeps QA over the clean refresh, lands" \
+  "$(field "$out" result); $(qa_desc "$(git --git-dir "$R/parent.git" rev-parse "$L30^1")")" "landed; v1 passed · round 1 · run app:2 · kept over a clean refresh of ${S30:0:12}"
+is "  …the kept record covers the landing PR's head (under the lander commit): merging" "$(nx XX-40)" "merging merge user"
+contract_is record-qa kept-over-refresh "$(qa_record_of "$(git --git-dir "$R/parent.git" rev-parse "$L30^1")" | sed "s/${S30:0:12}/0123456789ab/; s/run app:2/run app:415/")"
+
+qa_landing qh hold
+S30=$(tip parent "$SB"); out=$(lab XX-40); N30=$(tip parent "$SB")
+is "13. R5, hold: refreshed, QA not kept (QA again), the landing lock held for XX-40" \
+  "$(field "$out" result); $(qa_desc "$N30"); $(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing 2>/dev/null | sed -n 's/^hold=//p')" \
+  "nothing; none; XX-40"
+is "  …the story reads qa (required: QA again on the new heads)" "$(nx XX-40 state)" "qa"
+ctl issue XX-5 Task "The fix"; push_change app feature/XX-5-the-fix fix.txt fix >/dev/null
+ctl pr acme/app 11 feature/XX-5-the-fix development; ctl status "$(tip app feature/XX-5-the-fix)" jsw/review success "v1 approved · reviewer · run app:1"
+ctl merge acme/app 11 >/dev/null; out=$(lab XX-5)
+is "  …another landing meanwhile: refused, the hold named" "$(field "$out" result) $(printf '%s\n' "$out" | grep -c 'held for XX-40')" "refused 1"
+rp "$MAIN" advance XX-40 --role assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+(cd "$QWT" && JSW_RUN=640 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+out=$(lab XX-40)
+is "  …QA passed again on the refreshed heads: the story lands, the hold released" \
+  "$(field "$out" result) $(git --git-dir "$R/parent.git" for-each-ref refs/jsw/lock | wc -l | tr -d ' ')" "landed 0"
+
+qa_landing qa ask
+S30=$(tip parent "$SB"); A30=$(tip app "$SB"); out=$(lab XX-40)
+is "13. R5, ask: the Land stops, names both choices, writes nothing" \
+  "$(field "$out" result) $(printf '%s\n' "$out" | grep -c -- '--qa keep'); $(tip parent "$SB") $(tip app "$SB")" "nothing 1; $S30 $A30"
+out=$(rf XX-40 --qa keep)
+is "  …the user keeps it: refreshed, QA kept over the clean refresh; then the Land lands" \
+  "$(field "$out" result) $(qa_desc "$(tip parent "$SB")" | sed 's/.* · kept/kept/'); $(field "$(lab XX-40)" result)" \
+  "refreshed kept over a clean refresh of ${S30:0:12}; landed"
+
+# --- the review's findings (JSW-90, reviewer run 540): each a scenario that failed before its fix ------------------------
+hold_of() { git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing 2>/dev/null | sed -n 's/^hold=//p'; }
+nlocks() { git --git-dir "$R/parent.git" for-each-ref refs/jsw/lock | wc -l | tr -d ' '; }
+# hold_world <world> — XX-40 (app and the root) past its QA gate and approved, its PRs open, JST_QA=required and
+# JST_STORY_QA_ON_REFRESH=hold; development moves; the Land refreshes it and holds the landing lock (R5); QA is due again.
+hold_world() {
+  QWT=""; mkworld "$1" app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+  qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+  rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+  push_change app feature/XX-41-the-first README.md first >/dev/null
+  ctl pr acme/app 12 feature/XX-41-the-first "$SB"; ctl status "$(tip app feature/XX-41-the-first)" jsw/review success "v1 approved · reviewer · run app:1"
+  ctl merge acme/app 12 >/dev/null; land_merge XX-41
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"; done
+  ctl pr acme/app 20 "$SB" development; ctl pr acme/parent 30 "$SB" development
+  for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:3"; done
+  push_change parent development notes.txt "another issue's root work" >/dev/null
+  lab XX-40 >/dev/null
+  rp "$MAIN" advance XX-40 --role assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+}
+# 1. The hold never refuses the held story's own work: a failed round's fixes feature lands under it, and the hold stays.
+hold_world h1
+is "13. finding 1: the hold taken at R5, QA due again" "$(hold_of) $(nx XX-40 state)" "XX-40 qa"
+(cd "$QWT" && JSW_RUN=650 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
+out=$(rp "$MAIN" fixes XX-40 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+rp "$MAIN" advance XX-40 --role assigner >/dev/null
+FB=$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' "refs/heads/feature/$FX-*")
+push_change app "$FB" fix.txt fix "$SB" >/dev/null
+ctl pr acme/app 70 "$FB" "$SB"; ctl status "$(tip app "$FB")" jsw/review success "v1 approved · reviewer · run app:4"; ctl merge acme/app 70 >/dev/null
+out=$(lab "$FX")
+is "  …the story's fixes feature lands under its story's hold (it waited for the story, the story for it, before)" \
+  "$(field "$out" result) $(printf '%s\n' "$out" | grep -c 'held for XX-40')" "landed 0"
+is "  …the hold is kept after the feature's landing (never turned into a plain lock its release deletes)" "$(hold_of) $(nlocks)" "XX-40 1"
+ctl merge acme/parent "$(field "$out" pr | sed 's#.*/##')" >/dev/null   # the feature's landing PR, merged last
+ctl issue XX-5 Task "The fix"; push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null
+ctl pr acme/app 11 feature/XX-5-the-fix development; ctl status "$(tip app feature/XX-5-the-fix)" jsw/review success "v1 approved · reviewer · run app:1"
+ctl merge acme/app 11 >/dev/null
+is "  …another issue's landing is still refused, the hold named" "$(lab XX-5 | grep -c 'held for XX-40')" 1
+# the held story's own landing that doesn't land (its push refused) keeps the hold; one that lands releases it
+git -C "$QWT" pull -q --ff-only origin "$SB" 2>/dev/null; git -C "$QWT/app" pull -q --ff-only origin "$SB" 2>/dev/null
+(cd "$QWT" && JSW_RUN=651 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+for r in parent app; do ctl status "$(tip "$r" "$SB")" jsw/review success "v1 approved · reviewer · run app:5"; done
+ctl merge acme/app 20 >/dev/null
+out=$(FAKE_GIT_FAIL="*push*refs/heads/$SB*" lab XX-40)
+is "  …the story's own landing refused (its push fails): the hold kept, not deleted" "$(field "$out" result | grep -c landed) $(hold_of)" "0 XX-40"
+out=$(lab XX-40)
+is "  …the story lands: the hold released" "$(field "$out" result) $(nlocks)" "landed 0"
+
+# 2. The hold ends with its story: a root-only story's PR merged (no lander runs) releases it on the next read that
+# writes; a stopped or abandoned story's is released by the user (repos.sh release-hold, with a reason, recorded).
+QWT=""; mkworld h2 app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+rp "$MAIN" cut XX-40 --role assigner >/dev/null; rp "$MAIN" advance XX-40 --role assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; ctl status "$(tip parent "$SB")" jsw/review success "v1 approved · reviewer · run app:3"
+push_change parent development notes.txt "another issue's root work" >/dev/null
+out=$(lab XX-40)
+is "13. finding 2: a root-only story, R5 under hold: refreshed, the landing lock held for it" "$(hold_of)" XX-40
+rp "$MAIN" advance XX-40 --role assigner >/dev/null; QWT="$WT/worktree-XX-40"; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+(cd "$QWT" && JSW_RUN=652 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+ctl status "$(tip parent "$SB")" jsw/review success "v1 approved · reviewer · run app:4"
+ctl merge acme/parent 30 >/dev/null
+is "  …its PR merged: the story reads merged" "$(nx XX-40 state)" merged
+rp "$MAIN" advance XX-40 --role assigner >/dev/null
+is "  …advance releases the hold of a merged story" "$(nlocks)" 0
+hold_world h2b
+out=$(rp "$MAIN" release-hold XX-41 --reason "wrong story" --role reviewer)
+is "  …release-hold names the held story only: a feature's key refused, the hold kept" "$(field "$out" exit) $(hold_of)" "1 XX-40"
+REASON="abandoned: superseded by XX-70"
+out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
+is "13. release-hold (the user's, with a reason): the hold released, the reason on the story" \
+  "$(field "$out" released) $(nlocks); $(comment_first XX-40 "$C")" "XX-40 0; Landing hold released by the user: $REASON"
+out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+is "  …again: nothing held, no second comment" "$(field "$out" hold) $(field "$out" exit) $(ncomments XX-40)" "none 0 1"
+# an expired hold of the story's own is renewed when R5 takes it again (never read as held while any landing takes it over)
+hold_world h2c
+c=$(printf 'jsw lock landing\nholder=someone@elsewhere pid 1\nsince=1\nhold=XX-40\n' | git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)")
+git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$c"
+(cd "$QWT" && JSW_RUN=653 bash "$P/repos.sh" record qa passed --role reviewer >/dev/null 2>&1)
+push_change parent development notes2.txt "more root work" >/dev/null
+lab XX-40 >/dev/null
+is "  …R5 again under its own expired hold: the hold renewed (since now)" \
+  "$(hold_of) $(( $(date +%s) - $(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing | sed -n 's/^since=//p') < 600 ))" "XX-40 1"
+
+# 3. A failed read of the QA record is unknown: it never posts a QA success with a plan missing.
+qa_world q3; qsetenv JST_QA required; H=$(tip parent "$QSB")
+out=$(fnd "the total is wrong"); F3=$(field "$out" finding | cut -d' ' -f1)
+qrec 660 passed --plan XX-61 >/dev/null
+rp "$MAIN" dismiss XX-60 --finding "$F3" --reason "filed elsewhere" --role reviewer >/dev/null
+is "13. finding 3: the record's read failing, next reads unknown" "$(FAKE_GIT_FAIL='*refs/jsw/qa/XX-60^*' nx XX-60 state)" unknown
+out=$(FAKE_GIT_FAIL='*refs/jsw/qa/XX-60^*' qrec 661 passed --plan XX-62)
+is "  …record qa: unknown (exit 4), nothing posted" "$(field "$out" exit) $(nqa "$H")" "4 0"
+out=$(qrec 661 passed --plan XX-62)
+is "  …read again: the findings plan (open as the round began) still to run, nothing posted" "$(field "$out" waits) $(nqa "$H")" "findings 0"
+
+# 4. "QA again" under keep-if-clean: nothing carries the old record onto the refreshed heads.
+qa_landing q4 default
+rp "$MAIN" refresh XX-40 --qa again --role executor >/dev/null; N4=$(tip parent "$SB")
+is "13. finding 4: refresh --qa again under keep-if-clean: no record on the new head, QA due again" "$(qa_desc "$N4") $(nx XX-40 state)" "none qa"
+out=$(rp "$MAIN" advance XX-40 --role assigner)
+is "  …advance carries nothing over" "$(printf '%s\n' "$out" | grep -c '^did=kept') $(qa_desc "$N4")" "0 none"
+
+# 5. A re-run of fixes takes only what its fixes feature took: never a finding recorded later, nor one left out.
+qa_world q5; qsetenv JST_QA required
+qrec 670 failed >/dev/null
+out=$(rp "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(fnd "found after the round"); F5=$(field "$out" finding | cut -d' ' -f1)
+out=$(rp "$MAIN" fixes XX-60 --role assigner)
+is "13. finding 5: fixes again after a finding recorded later: the same feature, nothing taken, the finding open" \
+  "$(field "$out" fixes) $(field "$out" findings) $(sq findings)" "$FX exists - 1"
+qa_world q5b; qsetenv JST_QA required
+out=$(fnd "left out by the user"); F5=$(field "$out" finding | cut -d' ' -f1)
+qrec 671 failed >/dev/null
+out=$(rp "$MAIN" fixes XX-60 --leave-out "$F5" --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rp "$MAIN" fixes XX-60 --role assigner)
+is "  …fixes again after leaving one out: it stays out, open" "$(field "$out" fixes) $(field "$out" findings) $(sq findings)" "$FX exists - 1"
+
+# 6. Splitting a round's fixes under required: each part its own keyed fixes feature, a re-run makes nothing new.
+qa_world q6; qsetenv JST_QA required
+out=$(fnd "first problem"); G1=$(field "$out" finding | cut -d' ' -f1)
+out=$(fnd "second problem"); G2=$(field "$out" finding | cut -d' ' -f1)
+qrec 680 failed >/dev/null
+out=$(rp "$MAIN" fixes XX-60 --findings "$G1" --role assigner); P1=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rp "$MAIN" fixes XX-60 --part 2 --role assigner); P2=$(field "$out" fixes | cut -d' ' -f1)
+is "13. finding 6: fixes --part 2 under required, part 1 confirmed: its own feature, the rest of the findings" \
+  "$(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings); $(summary_of "$P2")" "created $G2; Fixes: round 1 (part 2) XX-60"
+out=$(rp "$MAIN" fixes XX-60 --part 2 --role assigner)
+is "  …again: the same part, no new issue" "$(field "$out" fixes) $(nfixes)" "$P2 exists 2"
+
+# 7. The QA skill records a failed step that an open finding already is as that finding: never a second one.
+QA_SKILL="$ROOT/plugins/jira-sdlc/skills/jira-task-qa/SKILL.md"
+QA_TEXT=$(tr '\n' ' ' < "$QA_SKILL" | tr -s ' ')
+is "13. finding 7: the QA skill doesn't record a finding still reproduced again" "$(printf '%s' "$QA_TEXT" | grep -c 'a finding still reproduced included')" 0
+is "  …it says the open finding stays, and only new failures are recorded" "$(printf '%s' "$QA_TEXT" | grep -c 'stays the open finding it is')" 1
 
 echo
 echo "check-machine: $PASS passed, $FAIL failed"

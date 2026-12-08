@@ -86,8 +86,9 @@ import "rules/refresh" as $refresh {search: "./"};
        state: $story.state, action: $story.action, who: $story.who, code: $story.code,
        from: $story.from, reason: $story.reason, behind: $story.behind, rows: $story.rows,
        done: $si.done, qa: $F.config.qa, round: $n2.params.round, rounds: $F.config.rounds,
-       findings: ([$F.comments.items[] | select(.first | test("^Finding dismissed: [0-9]+")) | .first | capture("^Finding dismissed: (?<id>[0-9]+)") | .id] as $dismissed
-                  | [$F.comments.items[] | select((.first | startswith("Finding: ")) and (.id as $i | $dismissed | index($i)) == null) | {id, first}]),
+       findings: $n2.params.findings,
+       # the round's QA (JSW-90): the heads, plans, results and next round record qa acts on
+       qa_round: $n2.params.qa,
        waiting: [$features[] | if .code == "done-not-merged" then "\(.key) Done in Jira, nothing merged"
                                elif .code == "closed-pr" then "\(.key) its PR was closed without merging"
                                elif (.outer | length) > 0 then "\(.key) depends on \(.outer | andjoin), which \(if (.outer | length) == 1 then "is" else "are" end) not in the story"

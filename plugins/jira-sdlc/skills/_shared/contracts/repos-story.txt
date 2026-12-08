@@ -13,7 +13,8 @@
 # `waiting=<KEY> <reason>` line per feature the story waits on that no rule will move (Done in Jira with nothing
 # merged, a closed PR, a dependency outside the story), and one `finding=<comment id> <its first line>` per open
 # finding, oldest first (a comment on the story whose first line starts `Finding: `, until one starting
-# `Finding dismissed: <its id>` dismisses it); then the features as TSV after their header, `key kind state action
+# `Finding dismissed: <its id>` dismisses it, or one starting `Findings taken: <ids> · into <KEY>` takes it into a fixes
+# feature: contracts/story-findings.txt); then the features as TSV after their header, `key kind state action
 # who code by reason`, in dependency order: kind is feature, refresh (a refresh feature, §8: its summary starts
 # `Refresh: `) or fixes (a fixes feature, §9: `Fixes: round <n>`), state, action, who and code as `repos.sh next`
 # prints them for that feature, by what it waits for (comma-separated, else -), reason one line for a person, never
