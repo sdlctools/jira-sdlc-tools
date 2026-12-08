@@ -651,7 +651,8 @@ mc_collect() {
   # refspecs, so none yet is no error.
   MC_ROOT_FETCH_ERR=""
   $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
-      "+refs/jsw/created/*:refs/jsw/created/*" "+refs/jsw/qa/*:refs/jsw/qa/*" 2>"$ERRF" || MC_ROOT_FETCH_ERR=$(mc_err)
+      "+refs/jsw/created/*:refs/jsw/created/*" "+refs/jsw/qa/*:refs/jsw/qa/*" "+refs/jsw/lock/*:refs/jsw/locks/*" 2>"$ERRF" \
+    || MC_ROOT_FETCH_ERR=$(mc_err)
   mc_jira "$1"
   [ -z "$MC_REFUSE" ] || return 0
   [ -n "$MC_KEYS" ] || MC_KEYS=$1
@@ -681,6 +682,17 @@ EOF
   msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { [ -n "$lerr" ] || lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
   printf '%s\n' "$msg" | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
     > "$MC_DIR/posted.json"
+  # The landing lock (machine/lock.sh) as the root's one fetch brought it (--prune: a released lock is gone here too): the
+  # story it holds for (hold=), since when (held=, the hold's start while a landing of its own runs under it, else
+  # since=), and whether that start is past JST_QA_HOLD_TTL. The story view's hold= line (JSW-92: the app's Release
+  # button). A failed read is incomplete, never "no hold".
+  local lmsg="" lhold="" lstart="" lexp=false
+  lmsg=$(mc_record refs/jsw/locks/landing) || { [ -n "$lerr" ] || lerr="the landing lock can't be read"; lmsg=""; }
+  lhold=$(printf '%s\n' "$lmsg" | sed -n 's/^hold=//p' | head -1)
+  lstart=$(printf '%s\n' "$lmsg" | sed -n 's/^held=//p' | head -1)
+  [ -n "$lstart" ] || lstart=$(printf '%s\n' "$lmsg" | sed -n 's/^since=//p' | head -1)
+  case "$lstart" in ''|*[!0-9]*) lstart="" ;; esac
+  if [ -n "$lhold" ] && [ -n "$lstart" ] && [ "$(( $(mlock_now) - lstart ))" -gt "$(qa_hold_ttl)" ]; then lexp=true; fi
   # The record of a story's QA rounds (machine/qa.sh): each plan's result on the heads it ran on, and each round's start.
   printf '%s\n' "$qmsg" | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ")) as $l
     | {results: [$l[] | select(.[0] | startswith("result=")) | {heads: (.[0] | ltrimstr("result=")), plan: .[1], result: .[2], run: .[3]}],
@@ -703,12 +715,14 @@ EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
     --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
-    --arg at "${MC_AT:--}" --arg lerr "$lerr" \
+    --arg at "${MC_AT:--}" --arg lerr "$lerr" --arg lhold "$lhold" --arg lstart "$lstart" --argjson lexp "$lexp" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
     --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" --slurpfile qarec "$MC_DIR/qarecord.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
      config: {base: $base, production: $prod, qa: $qa, rounds: $rounds, qa_on_refresh: $qor}, qa_record: $qarec[0],
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
      repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at,
+     landing_hold: {story: (if $lhold == "" then null else $lhold end),
+                    since: (if $lstart == "" then null else ($lstart | tonumber) end), expired: $lexp},
      local: {ok: ($lerr == ""), reason: $lerr}}' > "$MC_DIR/facts.json"
 }

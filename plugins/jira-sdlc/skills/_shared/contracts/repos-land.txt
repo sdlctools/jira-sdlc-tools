@@ -1,7 +1,7 @@
 # contract: repos-land
 # kind: script
 # source: skills/_shared/scripts/posix/repos.sh (land, machine/land.sh)
-# parser: core/landing.py (parse_land, run_lander, lander_covers)
+# parser: none (JSW-92: the app's landing runs the lander through repos.sh merge, contracts/repos-merge.txt)
 # checked-by: scripts/check-machine.sh (and scripts/check-repos.sh: single)
 # what: the lander (stories-spec.md §13, JSW-88) and its rule.
 # `repos.sh land <KEY> --role <role>`: once every member PR of KEY's set has merged (next: state=landing), it moves the

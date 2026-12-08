@@ -317,6 +317,14 @@ mine_reads() {
   grep -qF '.payload.by_agent_session' "$f" && echo 'event run.queued .payload.by_agent_session'
 }
 contract_run jsw-api mine mine_reads
+# JSW-92: what entry check calls and sends (jsw.sh), and what repos.sh's guard reads of the answer (user_entry).
+entry_reads() {
+  local f="$P/jsw.sh" r="$P/repos.sh"
+  grep -qF '"/api/v1/entries/$2/confirm/?key=$(_enc "$4")&command=$(_enc "$6")"' "$f" && echo 'GET /api/v1/entries/<id>/confirm/?key=<KEY>&command=<command>'
+  grep -qF "'X-Jsw-Entry-Secret: %s" "$f" && ! grep -q "entry check.*Authorization" "$f" && echo 'sends X-Jsw-Entry-Secret'
+  grep -qF "'select(.confirmed == true and .key == \$k and .command == \$c) | .started // empty'" "$r" && echo 'reads .confirmed .key .command .started'
+}
+contract_run jsw-api entry-confirm entry_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"

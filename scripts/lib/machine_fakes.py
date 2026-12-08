@@ -155,6 +155,9 @@ def gh_main(args):
     if os.environ.get("GH_TOKEN", "") != "fake-token":
         print("fake gh: GH_TOKEN is not the project's PAT", file=sys.stderr)
         return 4
+    if os.environ.get("JSW_ENTRY_SECRET") and STATE:  # JSW-92: the entry's secret never reaches a call after the confirm
+        with open(os.path.join(STATE, "secret-seen"), "a") as seen:
+            seen.write(" ".join(args)[:120] + "\n")
     if args[:2] == ["api", "graphql"]:
         query = ""
         i = 2
@@ -335,12 +338,57 @@ def jql_match(st, jql):
     return []
 
 
+APP_URL = "http://app.invalid"   # the web app, as jsw.sh calls it (JSW_URL): its entry confirm route only (JSW-92)
+
+
+def app_answer(method, url, headers):
+    """The app's ``GET entries/<id>/confirm/?key=&command=`` as core/entries.py's ``confirm`` answers it
+    (contracts/jsw-api.txt entry-confirm, contracts/user-entry.txt), on ``app.json``'s entries (ctl entry): an entry
+    confirmed once is used; and the version handshake."""
+    path, _, q = url[len(APP_URL):].partition("?")
+    if path == "/status/version/":
+        return 200, {"api": 1, "events": 1}
+    m = re.fullmatch(r"/api/v1/entries/(\d+)/confirm/", path)
+    if method != "GET" or not m:
+        return 404, {"error": f"fake app: no route {method} {path}"}
+    log(f"app {method} {path}?{q}")
+    qs = urllib.parse.parse_qs(q)
+    key, command = qs.get("key", [""])[0], qs.get("command", [""])[0]
+    app = load("app.json", {"entries": {}})
+    row = app.setdefault("entries", {}).get(m.group(1))
+    if row is None:
+        return 404, {"error": f"no entry {m.group(1)}"}
+    if headers.get("authorization") or headers.get("x-jsw-conversation"):
+        return 409, {"error": "a session's, a run's or a conversation's call can't confirm an entry: only its own job can"}
+    if headers.get("x-jsw-entry-secret", "") != row["secret"]:
+        return 409, {"error": f"entry {m.group(1)}'s secret doesn't match"}
+    if row.get("used"):
+        return 409, {"error": f"entry {m.group(1)} was used"}
+    if row["key"] != key:
+        return 409, {"error": f"entry {m.group(1)} is {row['key']}'s, not {key}'s"}
+    if row["command"] != command:
+        return 409, {"error": f"entry {m.group(1)} is {row['command']}, not {command}"}
+    row["used"] = True
+    save("app.json", app)
+    return 200, {"confirmed": True, "entry": int(m.group(1)), "key": key, "command": command,
+                 "started": row["started"], "by": "admin"}
+
+
 def curl_main(args):
     out, method, url, body, cfg = "/dev/null", "GET", "", "", ""
+    headers = {}
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "-o":
+        if a == "-H":
+            h = args[i + 1]
+            lines = open(h[1:], encoding="utf-8").read().splitlines() if h.startswith("@") else [h]
+            for line in lines:
+                k, _, v = line.partition(":")
+                if v.strip():
+                    headers[k.strip().lower()] = v.strip()
+            i += 2
+        elif a == "-o":
             out = args[i + 1]; i += 2
         elif a == "-X":
             method = args[i + 1]; i += 2
@@ -361,6 +409,8 @@ def curl_main(args):
         sys.stdout.write(str(code))
         return 0
 
+    if url.startswith(APP_URL):
+        return say(*app_answer(method, url, headers))
     if api_fault(f"jira {method} {url.partition('/rest/api/3')[2][:150]}"):
         return say(503, {"errorMessages": ["fake Jira: unavailable (injected)"]})
     if 'user = "' not in cfg:
@@ -550,6 +600,16 @@ def ctl(args):
         st["comments"].setdefault(a[0], []).append({"id": a[1], "text": a[2]})
     elif cmd == "jset":                        # jset <switch> <json value>: page, comment_page, search_no_islast, stale_status, …
         st[a[0]] = json.loads(a[1])
+    elif cmd == "entry":                       # entry <id> <key> <command> <started> <secret>: the app's entry row, unused
+        app = load("app.json", {"entries": {}})
+        app.setdefault("entries", {})[a[0]] = {"key": a[1], "command": a[2], "started": a[3], "secret": a[4]}
+        save("app.json", app)
+        return 0
+    elif cmd == "entry-used":                  # entry-used <id>: the app's entry, confirmed once already
+        app = load("app.json", {"entries": {}})
+        app["entries"][a[0]]["used"] = True
+        save("app.json", app)
+        return 0
     else:
         print(f"machine_fakes ctl: unknown command {cmd}", file=sys.stderr)
         return 2

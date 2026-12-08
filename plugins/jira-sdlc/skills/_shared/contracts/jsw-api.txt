@@ -12,7 +12,10 @@
 # the answer's keys (`pending`: what the session caused that queues a run a moment later, so the wait isn't idle
 # meanwhile), and the run.queued payload key that tells a run the
 # session queued itself (no wake) from one queued on its behalf (a wake). An app without the route answers
-# 404, which jsw says is an older app (exit 4).
+# 404, which jsw says is an older app (exit 4). `entry-confirm` (JSW-92) is what `entry check` calls and repos.sh's
+# guard reads before any user command run through the app's entry (contracts/user-entry.txt): the route and query, the
+# one header it sends (the entry's secret, never a token), and the answer's keys; the app refuses (409) anything but an
+# unused entry of that command and key, asked by its own job alone, and answers 404 for no such entry.
 
 === handshake
 {"api": 1, "events": 1}
@@ -22,4 +25,10 @@ exit=0
 GET /api/v1/agent/runs/?live=1&after=<N>
 reads .session.id .runs[].id .pending
 event run.queued .payload.by_agent_session
+exit=0
+
+=== entry-confirm
+GET /api/v1/entries/<id>/confirm/?key=<KEY>&command=<command>
+sends X-Jsw-Entry-Secret
+reads .confirmed .key .command .started
 exit=0

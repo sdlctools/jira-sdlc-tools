@@ -105,7 +105,8 @@ there is said in the report, not a stop. A stop is `QA INCOMPLETE 0/0: <the row 
 ## 2. The issue and the plan
 
 **A story's QA** (`stories.md`): the worktree's branch is a story's (`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role reviewer`
-prints `kind=story`; its reason names the round, `QA round <n>`, and the plans still to run). One run per plan: the
+prints `kind=story`; its reason names the round, `QA round <n>`, and `repos.sh story <KEY> --role reviewer` lists the
+round's plans, one `plan=<KEY|findings> <result>` line each, `-` for the ones still to run). One run per plan: the
 note's `issue=<FEATURE-KEY>` (that feature's `docs/qa/<FEATURE-KEY>.md` on the story's branch), or `findings=<comment ids>` (the round's `findings` plan: the story's open findings, each read from `repos.sh story <KEY> --role reviewer`'s
 `finding=` lines). A `findings=` run has no issue and no plan file: each finding is one step, `Do` reproduce what it
 says, `Expect` it no longer happens, its coverage row the finding itself.
