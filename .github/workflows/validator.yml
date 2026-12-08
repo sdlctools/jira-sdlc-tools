@@ -78,7 +78,9 @@ jobs:
     # section 1 (part decide) checks this matrix lists exactly the declared parts (the JSW-112 rule).
     # Measured locally on the round-3 change (20 cores, the seven parts side by side with three sweeps running): decide
     # (sections 1, 2) 1 min 11 s, contracts (3, 4) 2 min 12 s, lander (5) 3 min 9 s, refresh (6, 7, 7b) 2 min 43 s,
-    # failures (8, 10, 11, 12) 2 min 2 s, qa (13) 4 min 55 s, user (14) 2 min 27 s: the longest a quarter of the limit.
+    # failures (8, 10, 11, 12) 2 min 2 s, qa (13) 4 min 55 s, user (14) 2 min 27 s. In CI on PR #352 (d87dd15): decide
+    # 58 s, contracts 2 min 47 s, lander 3 min 20 s, refresh 2 min 57 s, failures 1 min 51 s, qa 4 min 9 s, user 2 min
+    # 55 s; the contracts job after them 2 min 34 s: the longest about a fifth of the limit.
     # Each writes the contract cases it checked to its log (CONTRACT_LOG), uploaded for the contracts job's coverage.
     name: Story machine (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -114,7 +116,8 @@ jobs:
     name: Contracts with the jira-sdlc web app
     # check-contracts.sh with check-repos.sh and check-credentials.sh; check-machine.sh's cases come from the
     # machine-part jobs' logs (--machine-logs: a part with no log fails it), so every case is still checked as covered.
-    # Whole, with check-machine.sh run here, it took 10 min 55 s on PR #345 and 19 min 11 s on PR #352's round-1 head.
+    # Whole, with check-machine.sh run here, it took 10 min 55 s on PR #345 and 19 min 11 s on PR #352's round-1 head;
+    # without it, 2 min 34 s (PR #352, d87dd15).
     needs: machine-part
     if: always()   # its own checks run whatever the parts concluded; a missing part's log fails its coverage
     runs-on: ubuntu-latest
