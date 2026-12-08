@@ -260,12 +260,23 @@ mlock_posted() { MLOCK_POSTED="${MLOCK_POSTED}posted=$*
 
 # mledger_write <name> — the old ledger's lines and this process's, pushed over the old ledger (or none). A failure
 # is said on stderr and changes nothing else: the statuses are posted; only a stale read can't be told from none.
+# A failed read of the old ledger (ls-remote, fetch, its message) is unknown, never "no lines" (JSW-115): the write is
+# refused, so the ledger is never pushed shorter than it was.
 mledger_write() {
-  local ref="refs/jsw/posted/$1" old lines c
-  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null | awk '{ print $1; exit }')
+  local ref="refs/jsw/posted/$1" old lines c body
+  if ! old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null); then
+    printf 'repos: %s could not be read (unknown): what this run posted is not in it, nothing written; a read right after it may not tell a stale answer from none\n' "$ref" >&2
+    return 1
+  fi
+  old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
   lines=""
-  if [ -n "$old" ] && $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>/dev/null; then
-    lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null | grep '^posted=')
+  if [ -n "$old" ]; then
+    if ! $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>/dev/null \
+       || ! body=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null); then
+      printf 'repos: %s could not be read (unknown): what this run posted is not in it, nothing written (never a shorter ledger); a read right after it may not tell a stale answer from none\n' "$ref" >&2
+      return 1
+    fi
+    lines=$(printf '%s\n' "$body" | grep '^posted=')
   fi
   lines=$(printf '%s\n%s' "$lines" "$MLOCK_POSTED" | grep '^posted=' | tail -n "$MLEDGER_KEEP")
   c=$(printf 'jsw posted %s\n\n%s\n' "$1" "$lines" | git -C "$ROOT" commit-tree "$(git -C "$ROOT" mktree </dev/null)" 2>/dev/null) \
