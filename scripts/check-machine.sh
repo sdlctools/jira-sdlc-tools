@@ -356,6 +356,9 @@ rp()  { (cd "$1" && shift && bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }   
 rpo() { (cd "$1" && shift && bash "$P/repos.sh" "$@") 2>/dev/null; }                # stdout only
 rpc() { (cd "$1" && shift && bash "$P/repos.sh" "$@"); }                             # as contract_run runs it
 ur()  { (cd "$1" && shift && bash "$P/user.sh" "$@"; echo "exit=$?") 2>&1; }         # user.sh (JSW-91): stdout+stderr, exit=
+# rq/rqo — the user's repos.sh verbs (record qa override, dismiss, fixes, release-hold) as user.sh runs them (JSW_USER_SH)
+rq()  { (cd "$1" && shift && JSW_USER_SH=1 bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
+rqo() { (cd "$1" && shift && JSW_USER_SH=1 bash "$P/repos.sh" "$@") 2>/dev/null; }
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
 # git diff and diff-tree honour submodule.<name>.ignore (the root's config, or its .gitmodules), and git diff
 # diff.ignoreSubmodules: with `all`, a gitlink's change drops out of their output (JSW-104; diff-tree in rv_check, JSW-89
@@ -665,7 +668,7 @@ sweep_all() {
     push_change parent development notes.txt "root work" >/dev/null
     SW_NAME=land-hold sweep "land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)" write result land XX-40 --role reviewer
     rp "$MAIN" land XX-40 --role reviewer >/dev/null   # the hold taken (healthy)
-    SW_NAME=land-hold sweep "release-hold (the user's: the hold released, the reason on the story)" write released release-hold XX-40 --reason "abandoned" --role reviewer
+    SW_RP=rq SW_NAME=land-hold sweep "release-hold (the user's: the hold released, the reason on the story)" write released release-hold XX-40 --reason "abandoned" --role reviewer
     # JSW-113: the hold expired, its story's own landing busy under it (the clock stopped: the refusal names the lock's age,
     # and a long sweep never reads it stale)
     another_issue; export FAKE_NOW; FAKE_NOW=$(date +%s)
@@ -673,9 +676,9 @@ sweep_all() {
     SW_NAME=land-hold sweep "land of another issue under an expired hold, its story's own landing busy (refused: the ordinary lock, JSW-113)" read result land XX-5 --role reviewer
     unset FAKE_NOW
     landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=1"
-    rp "$MAIN" release-hold XX-40 --reason "stopped" --role reviewer >/dev/null   # refused while that landing runs
+    rq "$MAIN" release-hold XX-40 --reason "stopped" --role reviewer >/dev/null   # refused while that landing runs
     landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"     # the landing ended: the hold put back
-    SW_NAME=land-hold sweep "release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)" write released release-hold XX-40 --reason "stopped" --role reviewer
+    SW_RP=rq SW_NAME=land-hold sweep "release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)" write released release-hold XX-40 --reason "stopped" --role reviewer
   fi
   if sw_on hold-end; then   # a root-only story under hold, merged by the app's landing queue (nothing of the plugin ran after)
     QWT=""; mkworld swhe app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40
@@ -733,16 +736,16 @@ sweep_all() {
     SWF=$( (cd "$QWT" && JSW_RUN=700 bash "$P/repos.sh" record finding XX-60 --text "the total is wrong" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
     export JSW_RUN=701
     ! sw_on qa || SW_DIR=$QWT SW_NAME=qa sweep "record qa completing a round (the last plan's result: jsw/qa posted on each head)" write record record qa failed --plan XX-61 --role reviewer
-    ! sw_on qa || SW_NAME=qa sweep "record qa override (jsw/qa on each head, the reason on the story)" write record record qa override XX-60 --reason "a staging account is missing" --role reviewer
+    ! sw_on qa || SW_RP=rq SW_NAME=qa sweep "record qa override (jsw/qa on each head, the reason on the story)" write record record qa override XX-60 --reason "a staging account is missing" --role reviewer
     ! sw_on qa || SW_NAME=qa sweep "refresh --qa again (the user's QA again recorded on the story's heads)" write result refresh XX-60 --qa again --role executor
     ! sw_on findings || SW_DIR=$QWT SW_NAME=findings sweep "record finding (a comment on the story)" write finding record finding XX-60 --text "the header overlaps the menu" --role reviewer
-    ! sw_on findings || SW_NAME=findings sweep "dismiss (the user's, on the story)" write dismissed dismiss XX-60 --finding "$SWF" --reason "not this story's" --role reviewer
+    ! sw_on findings || SW_RP=rq SW_NAME=findings sweep "dismiss (the user's, on the story)" write dismissed dismiss XX-60 --finding "$SWF" --reason "not this story's" --role reviewer
     if sw_on fixes; then
       (cd "$QWT" && bash "$P/repos.sh" record qa failed --plan XX-61 --role reviewer >/dev/null 2>&1)
-      SW_NAME=fixes sweep "fixes (a failed round's fixes feature, its findings taken)" write fixes fixes XX-60 --role assigner
+      SW_RP=rq SW_NAME=fixes sweep "fixes (a failed round's fixes feature, its findings taken)" write fixes fixes XX-60 --role assigner
       SWF2=$( (cd "$QWT" && bash "$P/repos.sh" record finding XX-60 --text "the footer is cut off" --role reviewer 2>/dev/null) | sed -n 's/^finding=\([0-9]*\) .*/\1/p')
-      rp "$MAIN" fixes XX-60 --leave-out "$SWF2" --role assigner >/dev/null   # part 1, healthy: the first finding
-      SW_NAME=fixes sweep "fixes --part 2 (a later part of a confirmed round, the findings part 1 left)" write fixes fixes XX-60 --part 2 --role assigner
+      rq "$MAIN" fixes XX-60 --leave-out "$SWF2" --role assigner >/dev/null   # part 1, healthy: the first finding
+      SW_RP=rq SW_NAME=fixes sweep "fixes --part 2 (a later part of a confirmed round, the findings part 1 left)" write fixes fixes XX-60 --part 2 --role assigner
     fi
     unset JSW_RUN
   fi
@@ -955,6 +958,51 @@ is "  …QA passed again (the approval kept over the clean refresh): user.sh lan
 out=$(us "$MAIN" merge XX-5)
 is "  …the other issue merges now" "$(field "$out" state) $(pr_state acme/parent 31)" "merged MERGED"
 
+# R5's push refused under user.sh land (round 2's finding): retried as the lander does; refused every time, the hold it
+# took is dropped and the error says so (no other issue's merge refused for the TTL by a refresh that never happened).
+QWT=""; mkworld j6r; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
+adv XX-40 assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; okd "$(tip parent feature/XX-41-the-first)"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; okd "$(tip parent "$SB")"
+push_change parent development notes.txt "another issue's work" >/dev/null
+printf '#!/bin/sh\nwhile read o n r; do [ "$r" = refs/heads/%s ] && exit 1; done; exit 0\n' "$SB" > "$R/parent.git/hooks/pre-receive"; chmod +x "$R/parent.git/hooks/pre-receive"
+S30=$(tip parent "$SB"); out=$(us "$MAIN" land XX-40)
+is "14. user.sh land, R5's push refused every time: exit 1, nothing pushed, the hold it took dropped" \
+  "$(field "$out" exit) $(field "$out" refreshed) $(tip parent "$SB" | cut -c1-12) $(hold_of)-$(nlocks)" "1 no ${S30:0:12} -0"
+is "  …the error says the push was refused, how often, and that the hold was dropped" \
+  "$(field "$out" error | grep -c "R5 refresh's push was refused 3 times.*the landing hold it took for XX-40 was dropped")" 1
+ctl issue XX-5 Task "The fix"; push_change parent feature/XX-5-the-fix fix.txt fix >/dev/null
+ctl pr acme/parent 31 feature/XX-5-the-fix development; okd "$(tip parent feature/XX-5-the-fix)"
+is "  …another issue's merge is not refused by it" "$(field "$(us "$MAIN" merge XX-5)" state) $(pr_state acme/parent 31)" "merged MERGED"
+printf '#!/bin/sh\nwhile read o n r; do if [ "$r" = refs/heads/%s ] && [ -f %s/block ]; then rm %s/block; exit 1; fi; done\n' "$SB" "$W" "$W" > "$R/parent.git/hooks/pre-receive"
+touch "$W/block"; push_change parent development notes2.txt "more work" >/dev/null
+out=$(us "$MAIN" land XX-40); rm -f "$R/parent.git/hooks/pre-receive"
+is "  …refused once, then pushed: retried, refreshed (R5), the hold taken, QA due again" \
+  "$(field "$out" refreshed) $(hold_of) $(field "$out" state) $(field "$out" exit)" "yes XX-40 qa 0"
+
+# D9's reconcile on a story waiting for its Land (round 2's finding): approved and only behind its base (R5, the Land's
+# refresh) stays In Review when development moves; changes requested on it while behind: In Progress.
+QWT=""; mkworld j6c; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
+qsetenv JST_QA required
+adv XX-40 assigner >/dev/null
+push_change parent feature/XX-41-the-first root.txt first >/dev/null
+ctl pr acme/parent 41 feature/XX-41-the-first "$SB"; okd "$(tip parent feature/XX-41-the-first)"; ctl merge acme/parent 41 >/dev/null
+ctl status "$(tip parent "$SB")" jsw/qa success "v1 passed · round 1 · run app:2"
+ctl pr acme/parent 30 "$SB" development; okd "$(tip parent "$SB")"
+adv XX-40 >/dev/null
+is "14. D9: a story approved, its Land due: In Review" "$(jst XX-40) $(nx XX-40 state)" "In Review approved"
+push_change parent development notes.txt "another issue's work" >/dev/null
+out=$(adv XX-40)
+is "  …development moves (R5: the Land's refresh): it stays In Review, nothing moved" \
+  "$(jst XX-40) $(nx XX-40 state who) $(printf '%s\n' "$out" | grep -c '^did=jira XX-40')" "In Review refresh user 0"
+ctl status "$(tip parent "$SB")" jsw/review failure "v1 changes requested · reviewer · run app:9"
+out=$(adv XX-40)
+is "  …changes requested on it while behind: In Progress" "$(jst XX-40); $(dids "$out" | grep -o 'did=jira XX-40[^;]*')" \
+  "In Progress; did=jira XX-40 In Review -> In Progress"
+
 QWT=""; mkworld j7 app; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story
 qsetenv JST_QA required; setenv JST_STORY_QA_ON_REFRESH hold
 rp "$MAIN" cut XX-40 --role assigner --add app >/dev/null; adv XX-40 assigner >/dev/null
@@ -1028,6 +1076,17 @@ out=$(JSW_RUN=9 us "$MAIN" override XX-60 --reason "again")
 is "  …inside an app run: refused" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'inside an app run')" "1 1"
 out=$(us "$MAIN" release-hold XX-60 --reason "stopped")
 is "14. user.sh release-hold: nothing held, said" "$(field "$out" hold) $(field "$out" exit)" "none 0"
+# The user's decisions are reachable only through user.sh (round 2: the skills pre-approve repos.sh): repos.sh's own
+# verbs refuse without it (exit 2, naming the user.sh command), and inside an app run even with JSW_USER_SH (exit 1).
+before=$(rpo "$MAIN" story XX-60 --role reviewer)
+for c in "record qa override XX-60 --reason r" "dismiss XX-60 --finding $F1 --reason r" "fixes XX-60" "release-hold XX-60 --reason r"; do
+  out=$(rp "$MAIN" $c --role reviewer)
+  is "14. repos.sh ${c%% XX-60*}, not through user.sh: refused, the user.sh command named" \
+    "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c "is the user's: user.sh ")" "2 1"
+  out=$( (cd "$QWT" && JSW_RUN=9 JSW_USER_SH=1 bash "$P/repos.sh" $c --role reviewer; echo "exit=$?") 2>&1)
+  is "  …inside an app run (JSW_RUN), even with JSW_USER_SH: refused" "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^error=inside an app run')" "1 1"
+done
+is "  …and nothing changed on the story" "$(rpo "$MAIN" story XX-60 --role reviewer)" "$before"
 ctl set acme/parent errors boom; out=$(us "$MAIN" merge XX-61); ctl set acme/parent errors ""
 contract_is user-commands unknown "$(printf '%s\n' "$out" | sed 's#^error=.*#error=GitHub: acme/app answered with errors (partial data): nothing done, run it again#')"
 out=$(us "$MAIN" frobnicate XX-60)
@@ -1035,32 +1094,31 @@ is "14. user.sh: an unknown verb is a usage error (exit 2)" "$(field "$out" exit
 
 # --- D16: no skill pre-approves user.sh; no "move to Done?" question anywhere -------------------------------------------
 SK="$ROOT/plugins/jira-sdlc/skills"
-# A pattern pre-approves a call when it matches it as Claude Code matches one (a glob: * any text; the legacy ":*"
-# a prefix): each skill's patterns against user.sh's calls, as a skill would write them, env prefixes included.
-allows_user() { python3 - "$SK" <<'PY'
-import glob, os, re, sys
-calls = ['bash "$S/user.sh" merge XX-1', 'bash /p/skills/_shared/scripts/posix/user.sh land XX-1', 'user.sh merge XX-1',
-         './user.sh merge XX-1', 'S=/p bash "$S/user.sh" merge XX-1', 'JST_ISSUE_KEY=XX-1 bash /p/user.sh merge XX-1',
-         'JSW_USER_SH=1 bash /p/repos.sh merge XX-1 --role reviewer']
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "*", "SKILL.md"))):
-    m = re.search(r"^allowed-tools: (.*)$", open(f).read(), re.M)
-    items = [i.strip() for i in re.split(r",\s*(?![^()]*\))", m.group(1))] if m else []
-    for i in items:
-        if i == "Bash":
-            print(f"{os.path.basename(os.path.dirname(f))}: bare Bash"); continue
-        b = re.fullmatch(r"Bash\((.*)\)", i)
-        if not b:
-            continue
-        pat = b.group(1)
-        rx = re.escape(pat[:-2]) + ".*" if pat.endswith(":*") else ".*".join(re.escape(x) for x in pat.split("*"))
-        for c in calls:
-            if re.fullmatch(rx, c):
-                print(f"{os.path.basename(os.path.dirname(f))}: {i} allows {c}")
-PY
-}
-is "14. D16: no skill's allowed-tools is bare Bash, and none pre-approves a user.sh call" "$(allows_user)" ""
-is "14. D9: no skill asks to move an issue to Done, and none moves it there" \
-  "$(grep -rnE --include=SKILL.md --include=review-report.md -e '--to "?<STATUS_DONE>|to <STATUS_DONE>\?|to Done\?' "$SK" | cut -c1-120)" ""
+# Every command a skill's blocks run is one its allowed-tools pre-approves, as Claude Code 2.1.339 matches it (probed,
+# round 2: the literal text, each part of a compound command, never a variable in the script path, a variable set in the
+# same command, a heredoc, a redirection, a subshell or a loop), and no rule matches a user.sh call, in any literal form,
+# through its arguments included (scripts/lib/skill_allow_check.py: one line per problem).
+is "14. D16: every command in every skill is pre-approved by its own allowed-tools (no bare Bash), and none pre-approves user.sh" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$SK")" ""
+mkdir -p "$LAB/allow-old/lead"
+printf -- '---\nname: lead\nallowed-tools: Bash(bash *jsw.sh*), Bash(bash *repos.sh*)\n---\n```bash\nbash "$JSW" whoami\n```\n' > "$LAB/allow-old/lead/SKILL.md"
+is "  …the check bites: round 1's lead (bash \"\$JSW\" whoami unapproved, *jsw.sh* and *repos.sh* approving user.sh calls)" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-old" | sed 's/:.*//; s/ pre-approves.*//' | sort | uniq -c | awk '{ print $1 }' | paste -sd' ' -)" 3
+# Any wording (round 2: "ends by offering to move approved issues to Done" got past a question-mark grep): a clause that
+# offers, asks, proposes, moves or transitions to Done, unless it says it never does or that it is the user's. Read in
+# the lifecycle skills and the review report whole, and in every skill's description (the lead's away boxes and
+# jst-install's workflow smoke test name the move legitimately in their bodies).
+nodone() { LC_ALL=C.UTF-8 grep -rnoiE --include=SKILL.md --include=review-report.md \
+    -e '[^.;:—]*(offer|ask|propos|prompt|suggest)[a-z]*[^.;]{0,60}(\bDone\b|<STATUS_DONE>)[^.;]*' \
+    -e '[^.;:—]*(move|moving|transition)[a-z]*[^.;]{0,60}\bto `?"?(Done\b|<STATUS_DONE>)[^.;]*' "$@" \
+  | LC_ALL=C.UTF-8 grep -viE ':[0-9]+:.*(never|is yours|is the user.s|are the user.s|the (user|human) moves|no skill)'; }
+rm -rf "$LAB/descs"; for f in "$SK"/*/SKILL.md; do
+  mkdir -p "$LAB/descs/$(basename "$(dirname "$f")")"; grep '^description:' "$f" > "$LAB/descs/$(basename "$(dirname "$f")")/SKILL.md"; done
+is "14. D9: no skill offers or asks to move an issue to Done, in any wording or its description, and none moves it there" \
+  "$(nodone "$SK"/jira-task-*/SKILL.md "$SK/_shared/templates/review-report.md" "$LAB/descs" | sed "s#^$LAB/descs/##" | cut -c1-140)" ""
+mkdir -p "$LAB/descs-old/jira-task-reviewer"
+echo 'description: Reviews the pull requests. Never merges, never lands; ends by offering to move approved issues to Done.' > "$LAB/descs-old/jira-task-reviewer/SKILL.md"
+is "  …the check bites: round 1's reviewer description is caught" "$(nodone "$LAB/descs-old" | wc -l | tr -d ' ')" 1
 }
 if [ "${CHECK_MACHINE_ONLY:-}" = 14 ]; then section14; echo; echo "check-machine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
 
@@ -2550,21 +2608,21 @@ out=$(fnd "QA round 1, plan XX-62 step 2: the total is wrong")
 is "  …again: the same finding, no second comment" "$(field "$out" finding) $(ncomments XX-60)" "$F1 exists 1"
 out=$(fnd "the header overlaps the menu on a phone"); F2=$(field "$out" finding | cut -d' ' -f1)
 is "  …another: findings=2" "$(sq findings)" 2
-out=$(rp "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer); D2=$(field "$out" comment)
+out=$(rq "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer); D2=$(field "$out" comment)
 is "13. dismiss (the user's): recorded on the story with its reason; findings=1" \
   "$(field "$out" dismissed) $(sq findings); $(comment_first XX-60 "$D2")" "$F2 1; Finding dismissed: $F2 · not this story's: filed as its own issue"
-out=$(rp "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer)
+out=$(rq "$MAIN" dismiss XX-60 --finding "$F2" --reason "not this story's: filed as its own issue" --role reviewer)
 is "  …again: the same comment, nothing new" "$(field "$out" comment) $(ncomments XX-60)" "$D2 3"
-out=$(rp "$MAIN" dismiss XX-60 --finding 999 --reason "no such finding" --role reviewer)
+out=$(rq "$MAIN" dismiss XX-60 --finding 999 --reason "no such finding" --role reviewer)
 is "  …a comment that is no open finding: refused, nothing posted" "$(field "$out" exit) $(ncomments XX-60)" "1 3"
 
 # the user confirms the round's fixes feature: once, its findings taken
-out=$(rp "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
 is "13. fixes (confirm-fixes' script): the round's fixes feature, an ordinary feature of the story, the open findings in it" \
   "$(field "$out" round) $(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings); $(summary_of "$FX")" "1 created $F1; Fixes: round 1 XX-60"
 is "  …its findings taken: none open; the story collecting, the fixes feature ready, the script's to cut" \
   "$(sq findings) $(nx XX-60 state); $(story_row "$FX")" "0 collecting; fixes ready cut script"
-out=$(rp "$MAIN" fixes XX-60 --role assigner)
+out=$(rq "$MAIN" fixes XX-60 --role assigner)
 is "  …again: the same fixes feature, no second issue, no second comment" "$(field "$out" fixes) $(nfixes) $(ncomments XX-60)" "$FX exists 1 4"
 rp "$MAIN" advance XX-60 --role assigner >/dev/null
 FB=$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' "refs/heads/feature/$FX-*")
@@ -2586,15 +2644,15 @@ is "13. QA incomplete (a whole round recorded at once): stopped, qa-incomplete, 
 out=$(qrec 611 failed)
 is "13. the round limit (JST_STORY_QA_ROUNDS=1): round 1 failed, the same heads' round: stopped, qa-rounds" \
   "$(qa_desc "$H"); $(nx XX-60 state code)" "v1 failed · round 1 · run app:611; stopped qa-rounds"
-out=$(rp "$MAIN" fixes XX-60 --role assigner)
+out=$(rq "$MAIN" fixes XX-60 --role assigner)
 is "  …no fixes feature past the limit: refused, nothing created" "$(field "$out" exit) $(nfixes)" "1 0"
 REASON="the failing step needs a staging account we don't have yet"
-out=$(rp "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
+out=$(rq "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
 is "13. the override (the user's, with a reason): jsw/qa success on the exact head, the reason on the story" \
   "$(qa_desc "$H"); $(nx XX-60); $(comment_first XX-60 "$C")" \
   "v1 passed · round 1 · override by the user: $REASON; in-progress review model; QA override by the user: round 1 · $REASON"
 contract_is record-qa override "$(qa_record_of "$H")"
-out=$(rp "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer)
+out=$(rq "$MAIN" record qa override XX-60 --reason "$REASON" --role reviewer)
 is "  …again: no second status, no second comment" "$(field "$out" exit) $(nqa "$H") $(ncomments XX-60)" "0 3 1"
 
 # --- JST_QA=reported: a failure doesn't hold; validity --------------------------------------------------------------------
@@ -2612,7 +2670,7 @@ ctl reveal; ctl set acme/parent stale ""
 is "  …once GitHub shows it: past the gate" "$(nx XX-60)" "in-progress review model"
 # under reported, a failed round's fixes feature is still the user's to confirm (the story isn't held, so isn't failed),
 # whatever the round limit: the limit is a hold (stopped qa-rounds), and under reported a failure never holds (§10)
-qa_world qf; qsetenv JST_STORY_QA_ROUNDS 1; out=$(qrec 631 failed); out=$(rp "$MAIN" fixes XX-60 --role assigner)
+qa_world qf; qsetenv JST_STORY_QA_ROUNDS 1; out=$(qrec 631 failed); out=$(rq "$MAIN" fixes XX-60 --role assigner)
 is "13. JST_QA=reported, round 1 failed at the round limit: the user can still confirm its fixes feature (no finding open: none taken)" \
   "$(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings) $(summary_of "$(field "$out" fixes | cut -d' ' -f1)")" "created - Fixes: round 1 XX-60"
 use qp; QWT="$WT/worktree-XX-60"
@@ -2698,7 +2756,7 @@ hold_world() {
 hold_world h1
 is "13. finding 1: the hold taken at R5, QA due again" "$(hold_of) $(nx XX-40 state)" "XX-40 qa"
 (cd "$QWT" && JSW_RUN=650 bash "$P/repos.sh" record qa failed --role reviewer >/dev/null 2>&1)
-out=$(rp "$MAIN" fixes XX-40 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-40 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
 rp "$MAIN" advance XX-40 --role assigner >/dev/null
 FB=$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' "refs/heads/feature/$FX-*")
 push_change app "$FB" fix.txt fix "$SB" >/dev/null
@@ -2742,14 +2800,14 @@ is "  …its PR merged: the story reads merged" "$(nx XX-40 state)" merged
 rp "$MAIN" advance XX-40 --role assigner >/dev/null
 is "  …advance releases the hold of a merged story" "$(nlocks)" 0
 hold_world h2b
-out=$(rp "$MAIN" release-hold XX-41 --reason "wrong story" --role reviewer)
+out=$(rq "$MAIN" release-hold XX-41 --reason "wrong story" --role reviewer)
 is "  …release-hold names the held story only: a feature's key refused, the hold kept" "$(field "$out" exit) $(hold_of)" "1 XX-40"
 REASON="abandoned: superseded by XX-70"
-out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
+out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer); C=$(field "$out" comment)
 is "13. release-hold (the user's, with a reason): the hold released, the reason on the story, releasing then released" \
   "$(field "$out" released) $(nlocks); $(comment_first XX-40 "$C"); $(nfirst XX-40 "Releasing the landing hold (user): $REASON")" \
   "XX-40 0; Landing hold released (user): $REASON; 1"
-out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "  …again: nothing held, no third comment" "$(field "$out" hold) $(field "$out" exit) $(ncomments XX-40)" "none 0 2"
 # an expired hold of the story's own is renewed when R5 takes it again (never read as held while any landing takes it over)
 hold_world h2c
@@ -2765,7 +2823,7 @@ is "  …R5 again under its own expired hold: the hold renewed (since now)" \
 qa_world q3; qsetenv JST_QA required; H=$(tip parent "$QSB")
 out=$(fnd "the total is wrong"); F3=$(field "$out" finding | cut -d' ' -f1)
 qrec 660 passed --plan XX-61 >/dev/null
-rp "$MAIN" dismiss XX-60 --finding "$F3" --reason "filed elsewhere" --role reviewer >/dev/null
+rq "$MAIN" dismiss XX-60 --finding "$F3" --reason "filed elsewhere" --role reviewer >/dev/null
 is "13. finding 3: the record's read failing, next reads unknown" "$(FAKE_GIT_FAIL='*refs/jsw/qa/XX-60^*' nx XX-60 state)" unknown
 out=$(FAKE_GIT_FAIL='*refs/jsw/qa/XX-60^*' qrec 661 passed --plan XX-62)
 is "  …record qa: unknown (exit 4), nothing posted" "$(field "$out" exit) $(nqa "$H")" "4 0"
@@ -2782,16 +2840,16 @@ is "  …advance carries nothing over" "$(printf '%s\n' "$out" | grep -c '^did=k
 # 5. A re-run of fixes takes only what its fixes feature took: never a finding recorded later, nor one left out.
 qa_world q5; qsetenv JST_QA required
 qrec 670 failed >/dev/null
-out=$(rp "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-60 --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
 out=$(fnd "found after the round"); F5=$(field "$out" finding | cut -d' ' -f1)
-out=$(rp "$MAIN" fixes XX-60 --role assigner)
+out=$(rq "$MAIN" fixes XX-60 --role assigner)
 is "13. finding 5: fixes again after a finding recorded later: the same feature, nothing taken, the finding open" \
   "$(field "$out" fixes) $(field "$out" findings) $(sq findings)" "$FX exists - 1"
 qa_world q5b; qsetenv JST_QA required
 out=$(fnd "left out by the user"); F5=$(field "$out" finding | cut -d' ' -f1)
 qrec 671 failed >/dev/null
-out=$(rp "$MAIN" fixes XX-60 --leave-out "$F5" --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
-out=$(rp "$MAIN" fixes XX-60 --role assigner)
+out=$(rq "$MAIN" fixes XX-60 --leave-out "$F5" --role assigner); FX=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-60 --role assigner)
 is "  …fixes again after leaving one out: it stays out, open" "$(field "$out" fixes) $(field "$out" findings) $(sq findings)" "$FX exists - 1"
 
 # 6. Splitting a round's fixes under required: each part its own keyed fixes feature, a re-run makes nothing new.
@@ -2799,11 +2857,11 @@ qa_world q6; qsetenv JST_QA required
 out=$(fnd "first problem"); G1=$(field "$out" finding | cut -d' ' -f1)
 out=$(fnd "second problem"); G2=$(field "$out" finding | cut -d' ' -f1)
 qrec 680 failed >/dev/null
-out=$(rp "$MAIN" fixes XX-60 --findings "$G1" --role assigner); P1=$(field "$out" fixes | cut -d' ' -f1)
-out=$(rp "$MAIN" fixes XX-60 --part 2 --role assigner); P2=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-60 --findings "$G1" --role assigner); P1=$(field "$out" fixes | cut -d' ' -f1)
+out=$(rq "$MAIN" fixes XX-60 --part 2 --role assigner); P2=$(field "$out" fixes | cut -d' ' -f1)
 is "13. finding 6: fixes --part 2 under required, part 1 confirmed: its own feature, the rest of the findings" \
   "$(field "$out" fixes | cut -d' ' -f2) $(field "$out" findings); $(summary_of "$P2")" "created $G2; Fixes: round 1 (part 2) XX-60"
-out=$(rp "$MAIN" fixes XX-60 --part 2 --role assigner)
+out=$(rq "$MAIN" fixes XX-60 --part 2 --role assigner)
 is "  …again: the same part, no new issue" "$(field "$out" fixes) $(nfixes)" "$P2 exists 2"
 
 # 7. The QA skill records a failed step that an open finding already is as that finding: never a second one.
@@ -2840,16 +2898,16 @@ is "  …and another issue's landing takes it over and lands" "$(field "$out" re
 # only once mlock_hold_end did; a refused release leaves no released line, and a later one finishes it, each line once.
 hold_world hy; REASON="stopped: the customer withdrew"
 landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=$(date +%s)"
-out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "13. JSW-113 2: release-hold refused (its story's own landing busy under the hold): releasing said, never released, the hold kept" \
   "$(field "$out" exit) $(hold_of); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
   "1 XX-40; 1 0"
 landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"   # the landing ended: the hold put back
-out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "  …once that landing ended: released, the released line posted, the releasing line not again" \
   "$(field "$out" released) $(nlocks); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
   "XX-40 0; 1 1"
-out=$(rp "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
+out=$(rq "$MAIN" release-hold XX-40 --reason "$REASON" --role reviewer)
 is "  …again: nothing held, nothing new" \
   "$(field "$out" hold) $(field "$out" exit); $(nfirst XX-40 "Releasing the landing hold (user): $REASON") $(nfirst XX-40 "Landing hold released (user): $REASON")" \
   "none 0; 1 1"
