@@ -2,7 +2,7 @@
 name: lead
 description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows who the app sees, what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
 disable-model-invocation: true
-allowed-tools: Bash(bash *jsw.sh*), Bash(cat *), Bash(ls *), Bash(jq *), Read
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" *), Bash(echo *), Bash(cat *), Bash(ls *), Bash(jq *), Read
 ---
 
 <!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
@@ -33,12 +33,11 @@ conversation's system prompt (the line's `--append-system-prompt`). They outrank
 this file where the two differ: they are the user's.
 
 **The command** is `jsw.sh`, this plugin's command over the app's API
-(`../_shared/jira-api-reference.md` §14 is its reference). Set it once per shell
-block, since an unset variable silently becomes a wrong path:
-
-```bash
-JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"   # unset CLAUDE_PLUGIN_ROOT: ../_shared/scripts/posix/jsw.sh from this skill's folder
-```
+(`../_shared/jira-api-reference.md` §14 is its reference). Run it by its literal path,
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" <verb> …`, written
+`jsw <verb>` below, never through a variable: Claude Code pre-approves no command whose
+script is a variable, so `jsw …` would stop for a prompt on every call (unset
+`CLAUDE_PLUGIN_ROOT`: `../_shared/scripts/posix/jsw.sh` from this skill's folder).
 
 It talks to the app at `JSW_URL` (default `http://127.0.0.1:8590`), prints JSON on
 stdout and a reason on stderr, and never prints the token. It is POSIX only, so this
@@ -52,7 +51,7 @@ the binding is exactly what makes "the lead" mean this conversation.
 of its message, because its exit code decides whether anything else happens:
 
 ```bash
-bash "$JSW" login --code "<the code>"; echo "login exit: $?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" login --code "<the code>"; echo "login exit: $?"
 ```
 
 | exit | what it means | do |
@@ -65,7 +64,7 @@ bash "$JSW" login --code "<the code>"; echo "login exit: $?"
 its id, so it may be the lead already. Ask before asking the user for anything:
 
 ```bash
-bash "$JSW" whoami
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" whoami
 ```
 
 `kind` `agent` with `session.role` `lead` and `session.state` `live` → this
@@ -87,22 +86,22 @@ that manager, which can't plan, and the lead's code comes from the Lead view. St
 Three reads, which can go in one message (none changes anything):
 
 ```bash
-bash "$JSW" whoami                               # who the app sees, the away grant, what you started with
-bash "$JSW" status                               # the issues in flight, every project's
-bash "$JSW" backlog idea question list           # the ideas' open questions, every project's
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" whoami                     # who the app sees, the away grant, what you started with
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" status                     # the issues in flight, every project's
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" backlog idea question list # the ideas' open questions, every project's
 ```
 
 Then, from `whoami`'s `session.lead`:
 
 - **`brief.moved`** true → the previous lead's brief was written or rewritten after your
   line was built (it stayed live until your login, or a late one was made since): read
-  it again, alone, `bash "$JSW" lead brief --text`, and where the two differ that read
+  it again, alone, `jsw lead brief --text`, and where the two differ that read
   wins over the line's. `moved` false → the brief on the line is the latest: don't read
   it again. `brief.without` true → the user chose to start you without one; its facts
   are `jsw recap --session <brief.of.id> --markdown`, read when a question needs them.
 
 - **`instructions.moved`** true → the user changed the standing instructions after
-  your line was made: `bash "$JSW" lead instructions --text`, and work by that text.
+  your line was made: `jsw lead instructions --text`, and work by that text.
 
 - **`whoami`** — `name` is what every row and event you write will say
   (`lead-3 for admin`); `session.conversation_id` is this conversation. `session.away`
@@ -111,7 +110,7 @@ Then, from `whoami`'s `session.lead`:
 
 - **`status`** — each row is an issue with its `group`: `waiting` (on someone:
   `waiting_on` says on what, an open card included), `running`, `rest`, `quiet`.
-  For a row waiting on a card, `bash "$JSW" run show <its latest_run.id>` gives the
+  For a row waiting on a card, `jsw run show <its latest_run.id>` gives the
   card's questions under `asks`.
 
 - **The questions** — each is an idea's open question, waiting on the user's answer.
@@ -139,7 +138,7 @@ Keep these for the whole conversation; they are why the app can trust what it re
 
 - **Drive the app through `jsw`.** Its verbs check your rights and record what you
   did under your name; a database shell, a hand-written `curl` or the user's browser
-  session does neither. `bash "$JSW" --help` lists the verbs. If the project keeps a
+  session does neither. `jsw --help` lists the verbs. If the project keeps a
   map of operations for agents (its `AGENTS.md` or `CLAUDE.md` names it), read it
   before acting by hand.
 - **You and the user plan together.** Your planning writes (ideas, triage, requests,
@@ -193,20 +192,17 @@ Keep these for the whole conversation; they are why the app can trust what it re
 **The watch** (the rule above), run with Bash's `run_in_background`:
 
 ```bash
-JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"; AFTER=""   # re-arming: the after it last printed
-while :; do
-  OUT=$(bash "$JSW" wait --mine --timeout 9m ${AFTER:+--after "$AFTER"}); RC=$?
-  A=$(jq -r '.after // empty' <<<"$OUT" 2>/dev/null); AFTER=${A:-$AFTER}
-  [ "$RC" = 0 ] && [ "$(jq -r .woke <<<"$OUT")" = timeout ] || break
-done; echo "$OUT"; echo "exit=$RC after=$AFTER"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" wait --mine --timeout 9m --after <after>; echo "exit=$?"
 ```
 
-On its notice: read `woke`, `run` and `event`, tell the user, act if it needs you, then
-start it again with `AFTER` set to the `after` it printed. A non-zero exit (`woke`
-`error`: the app restarted, a read failed) printed that `after` too: tell the user, and
-start it again from it once the app answers, so nothing that happened meanwhile is
-missed. `idle`: none of yours is in flight or about to be queued; start it with the
-next run you queue.
+The first time, leave out `--after <after>`; every time after, put the `after` the last
+wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
+again at once with that `after`, and say nothing to the user. Anything else: read
+`woke`, `run` and `event`, tell the user, act if it needs you, then start it again with
+the `after` it printed. A non-zero exit (`woke` `error`: the app restarted, a read
+failed) printed that `after` too: tell the user, and start it again from it once the app
+answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
+flight or about to be queued; start it with the next run you queue.
 
 ## 5. Planning a request: the user picks its team
 
@@ -215,12 +211,12 @@ A request's **team** (JSW-61) is the station's set of worker profiles, one per r
 profile from it. Which models do the work is the user's call, so before
 `backlog request plan`:
 
-1. `bash "$JSW" teams`: each team, each role's `profile`, `model` and `effort`
+1. `jsw teams`: each team, each role's `profile`, `model` and `effort`
    (`profile` null: the built-in default's), which is the `default`, and `builtin`.
 2. Ask the user **which team**, in one question: each team by name with its four
    roles' model and effort, the default marked (none: the built-in default, its four
    roles the same way).
-3. Plan with their pick: `bash "$JSW" backlog request plan ID --team NAME --project SLUG`.
+3. Plan with their pick: `jsw backlog request plan ID --team NAME --project SLUG`.
 
 Never pick a team or a profile yourself, and add no `--profile` unless the user asked
 for one for the assigner run. To change a request's team later (while `planning` or

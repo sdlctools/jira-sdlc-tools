@@ -1,8 +1,8 @@
 ---
 name: jira-task-reviewer
-description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. Records the verdict as the jsw/review commit status on each head (repos.sh record review), posts the report to GitHub and Jira, sends rejected issues back to In Progress, and stops at the story machine's next action. Never merges, never lands; ends by offering to move approved issues to Done.
+description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. Records the verdict as the jsw/review commit status on each head (repos.sh record review), posts the report to GitHub and Jira, sends rejected issues back to In Progress, and stops at the story machine's next action. Never merges, never lands, and leaves the Done status to the user; ends at the story machine's next action, listing the PRs to merge in their order.
 disable-model-invocation: true
-allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *check_assignee.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-reviewer" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 <!-- contract: reviewer-verdict (contracts/reviewer-verdict.txt): the jira-sdlc web app parses it -->
@@ -48,10 +48,12 @@ can't decide how statuscheck itself is run. It takes a required `--role reviewer
   (`../_shared/jira-api-reference.md` §9), **GitHub access is `gh.sh` /
   `gh.ps1`** — any `gh` arguments, run with this project's PAT for that one
   command (gh holds no login, so a bare `gh` acts as whoever logged it in
-  last) — where `S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"`; the
-  steps write `jira.sh <cmd>` / `gh.sh <cmd>` for brevity. Every Bash call is a fresh shell, so re-set
-  `S` at the top of each block that needs it — an unset `S` silently becomes
-  `bash "/jira.sh"`. It authenticates **per-request as `--role reviewer`** —
+  last). The steps write `jira.sh <cmd>` / `gh.sh <cmd>` for brevity; run
+  every script by its literal path,
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`, as the
+  blocks write it, never through a variable: Claude Code pre-approves no
+  command whose script is a variable, nor one with a heredoc or a redirection
+  into a file (write files with the Write tool). It authenticates **per-request as `--role reviewer`** —
   no login step and no stored credential; every Jira write below carries
   `--role reviewer` and picks up the reviewer credential on that one call.
 - **Your GitHub identity** = `gh.sh api user --jq .login` — resolve it once
@@ -79,7 +81,7 @@ step to follow it (see the Jira-access bullet) — this only provisions config,
 never an unignored credential.
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh" || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"
 ```
 
 **Discovery and healthcheck — run before step 1**, as the only tool call in
@@ -138,13 +140,10 @@ don't exist yet.
   reachable):
 
   ```bash
-  S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/pr_base.ps1 on Windows
-  OUT=$(bash "$S/pr_base.sh" --role reviewer --parent-key "<PARENT_KEY>"); RC=$?
-  BASE_BRANCH=$(printf '%s\n' "$OUT" | sed -n 's/^base=//p')
-  printf '%s\nBASE_BRANCH=%s (rc=%s)\n' "$OUT" "$BASE_BRANCH" "$RC"
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" --role reviewer --parent-key "<PARENT_KEY>"; echo "rc=$?"   # win/pr_base.ps1 on Windows
   ```
 
-  Act on `source=`: `git-config` or `jira-comment` → proceed;
+  Its `base=` is `<BASE_BRANCH>`. Act on `source=`: `git-config` or `jira-comment` → proceed;
   `branch-search` or `env-default` → proceed but flag it in the report;
   `unresolved` (exit 1) → ask the user. Then apply §13's prefix/base sanity
   check to a top-level issue: a `hotfix/` `<BRANCH>` sitting on
@@ -167,8 +166,7 @@ a set of one): `gate` for this issue's own branch — the phase check below runs
 it — and `prs` for any other:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-bash "$S/repos.sh" prs --branch "<other-branch>" [--state open]
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<other-branch>" [--state open]   # win/repos.ps1 on Windows
 ```
 
 `gate` prints `phase=`, `reason=`, `root=` (the PR from `<BRANCH>` in the
@@ -187,8 +185,7 @@ Run `gate` and act on its `phase=` — never on `current_pr`, which can't see
 member repos:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-bash "$S/repos.sh" gate --branch "<BRANCH>" --base "<BASE_BRANCH>"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" gate --branch "<BRANCH>" --base "<BASE_BRANCH>"   # win/repos.ps1 on Windows
 ```
 
 | phase | means | do |
@@ -229,8 +226,7 @@ variable: each Bash call is a fresh shell, and an unexpanded `$SELF` makes the
 jq filter `== ""`, so 3a silently reports "not reviewed yet" forever.
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/gh.ps1 on Windows
-bash "$S/gh.sh" api user --jq .login    # -> <SELF>, e.g. task-executor-bot
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" api user --jq .login    # -> <SELF>, e.g. task-executor-bot; win/gh.ps1 on Windows
 ```
 
 If this errors, gh isn't installed or the PAT is missing or rejected: see *Edge cases*.
@@ -242,7 +238,7 @@ Before reviewing a PR, check whether **this skill's GitHub identity**
 comment on it:
 
 ```bash
-gh.sh pr view <prNumber> -R <slug> --json reviews --jq '.reviews[] | select(.author.login == "<SELF>") | [.commit.oid, .body] | @tsv'
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr view <prNumber> -R <slug> --json reviews --jq '.reviews[] | select(.author.login == "<SELF>") | [.commit.oid, .body] | @tsv'
 ```
 
 Take the **most recent** self-review body (they come back in chronological
@@ -282,7 +278,7 @@ review state to key on.
 ### 3b. Fetch the diff
 
 ```bash
-gh.sh pr diff <prNumber> -R <slug>
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr diff <prNumber> -R <slug>
 ```
 
 Read the full diff. If it's very large (>1000 lines), list changed files via
@@ -342,16 +338,10 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
 - **If APPROVE (all dimensions pass):** fill the canonical template with the
   per-PR approve outcome **for this kind of PR** — **S-APPROVED** for the
   issue's own PR, **R-MEMBER-APPROVED** for a member repo's PR. Set `### Verdict recorded` → GitHub: APPROVED comment on PR #<n>; Jira: — (step 6),
-  status not moved. Verdict-header line `APPROVED — <one-line summary>`:
+  status not moved. Verdict-header line `APPROVED — <one-line summary>`. Write the report (that line, then the full canonical report, scoped to this PR) to `/tmp/<KEY>-report.md` with the Write tool, then post it:
 
   ```bash
-  S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/gh.ps1 on Windows
-  cat > /tmp/<KEY>-report.md <<'EOF'
-  APPROVED — <one-line summary>
-
-  ## Review Status: ...        # the full canonical report, scoped to this PR
-  EOF
-  bash "$S/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
   ```
 
   Don't move the Jira status here: the PR is only approved, not merged, and
@@ -361,18 +351,12 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
   canonical template with the per-PR reject outcome **for this kind of PR** —
   **S-CHANGES-REQUESTED** for the issue's own PR, **R-MEMBER-CHANGES-REQUESTED**
   for a member repo's PR — and verdict-header line `CHANGES REQUESTED — <one-line summary>`; the `file:line` findings for each failed dimension go in the
-  report's `### What I reviewed` section (never dropped). Post it, then
+  report's `### What I reviewed` section (never dropped). Write it to `/tmp/<KEY>-report.md` with the Write tool, post it, then
   transition the issue back to `<STATUS_IN_PROGRESS>`:
 
   ```bash
-  S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/gh.ps1 + win/jira.ps1 on Windows
-  cat > /tmp/<KEY>-report.md <<'EOF'
-  CHANGES REQUESTED — <one-line summary>
-
-  ## Review Status: ...        # the full canonical report, incl. file:line findings
-  EOF
-  bash "$S/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
-  bash "$S/jira.sh" --role reviewer issue transition <RUN-KEY> --to "<STATUS_IN_PROGRESS>"
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role reviewer issue transition <RUN-KEY> --to "<STATUS_IN_PROGRESS>"
   ```
 
   Remember this PR as blocked. Continue the loop — review the next PR.
@@ -387,8 +371,7 @@ story machine and the web app read (`jsw/review` on each PR's head commit,
 naming this run):
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only (the story machine)
-bash "$S/repos.sh" record review <approved|changes-requested> --role reviewer
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record review <approved|changes-requested> --role reviewer   # POSIX only (the story machine)
 ```
 
 `recorded=` per head and `record=` → done; `error=` → relay it and stop (it
@@ -397,7 +380,7 @@ is code you never read); exit 4 → read again in a few seconds. Then read where
 the issue stands, and end the run there:
 
 ```bash
-bash "$S/repos.sh" next <RUN-KEY> --role reviewer
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <RUN-KEY> --role reviewer
 ```
 
 Its `state=`, `action=`, `who=` and `reason=` are the next step: say it in the
@@ -452,8 +435,7 @@ session runs the user's command, which asks their permission (the project's
 success covers:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # POSIX only (the story machine)
-bash "$S/user.sh" merge <RUN-KEY>        # a story's Land: user.sh land <STORY>
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/user.sh" merge <RUN-KEY>   # a story's Land: user.sh land <STORY>; POSIX only (the story machine)
 ```
 
 Never run it unasked, nor to get past a refusal: its `error=` is the answer

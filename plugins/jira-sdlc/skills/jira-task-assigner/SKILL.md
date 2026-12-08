@@ -2,7 +2,7 @@
 name: jira-task-assigner
 description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs.
 disable-model-invocation: true
-allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *get_assignee_email.sh*), Bash(bash *create_parent_and_subtasks.sh*), Bash(bash *list_subtasks.sh*), Bash(bash *instance.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/create_parent_and_subtasks.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/list_subtasks.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
@@ -83,8 +83,7 @@ anything batched alongside it has already run before that decision existed.
 Override the rerun hint so its remedies name this skill:
 
 ```bash
-STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" \
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
+STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
 ```
 
 It resolves `<PROJECT-KEY>` and `<DEFAULT_BASE_BRANCH>` from the env files
@@ -287,8 +286,8 @@ pull below, then follow `../_shared/stories.md` § *Creating it* in place of
 isn't an Epic of this project: stop and tell the user, nothing created.
 
 ```bash
-bash "$S/jira.sh" --role assigner issue view <EPIC-KEY> --fields issuetype,project \
-  | jq -e --arg p "<PROJECT-KEY>" '.fields.issuetype.hierarchyLevel == 1 and .fields.project.key == $p' >/dev/null
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue view <EPIC-KEY> --fields issuetype,project \
+  | jq -e '.fields.issuetype.hierarchyLevel == 1 and .fields.project.key == "<PROJECT-KEY>"'
 ```
 
 Then the single issue, or the story, is created with `--parent <EPIC-KEY>`
@@ -330,10 +329,10 @@ creates (a story's features too) is assigned to it. On non-zero, relay the
 script's stderr and **stop**.
 
 ```bash
-ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh") || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"   # prints <ASSIGNEE_EMAIL>
 ```
 
-1. Create the `Task`/`Bug` → `<PARENT-KEY>`, passing `--assignee "$ASSIGNEE_EMAIL"` and
+1. Create the `Task`/`Bug` → `<PARENT-KEY>`, passing `--assignee "<ASSIGNEE_EMAIL>"` and
    `--desc-file <file>` holding the step 3 findings and the step 4 acceptance
    criteria.
 
@@ -356,13 +355,14 @@ ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_as
    adding `--add` only when 5D put members in scope:
 
    ```bash
-   ( cd <WORKTREES_DIR>/worktree-<PARENT-KEY> && \
-     bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision )
+   cd <WORKTREES_DIR>/worktree-<PARENT-KEY> && bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision
    # with in-scope members, instead: … repos.sh provision --add "<in-scope members>"
    ```
 
-   The subshell matters: the rest of this skill runs from the main checkout,
-   where the Jira credentials are — a fresh worktree has none yet.
+   Then `cd` back to the main checkout: the rest of this skill runs from there,
+   where the Jira credentials are — a fresh worktree has none yet. (A worktree
+   outside the session's working directories makes Claude Code ask before the
+   `cd`, whatever this skill allows.)
 
    It checks out every member at its recorded commit; with `--add` it also
    cuts each listed member's issue branch from that member's base, pushes it,
@@ -392,20 +392,23 @@ comment posted before reporting back.
 
 **Client mechanics — things to never forget** (`jira.sh` on POSIX /
 `jira.ps1` on Windows; full command surface in `../_shared/jira-api-reference.md`
-§9; the steps write `jira.sh <cmd>` for brevity — actually invoke it as
-`bash "$S/jira.sh" <cmd>` where `S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"`):
+§9; the steps write `jira.sh <cmd>` for brevity — actually invoke it by its
+literal path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" <cmd>`,
+never through a variable: Claude Code pre-approves no command whose script is a
+variable, nor one with a heredoc or a redirection into a file, so write
+`--desc-file` files with the Write tool):
 
 - **Auth**: no login step — every call carries `--role assigner` and
   authenticates per-request on the assigner credential (`../_shared/jira-api-reference.md`
   §9). (Step 1's healthcheck already verified that this credential auths.)
 - **Project health check**: already verified by step 1's healthcheck.
 - **Create issue**:
-  `jira.sh --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "..." --desc-file <file> --assignee "$ASSIGNEE_EMAIL"`
+  `jira.sh --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "..." --desc-file <file> --assignee "<ASSIGNEE_EMAIL>"`
   A story's features add `--type "Subtask"` and `--parent "<STORY-KEY>"`; a
   named epic adds `--parent "<EPIC-KEY>"` to the issue or story (above).
   `create` **prints the new key on stdout** — capture it directly (`KEY=$(jira.sh … issue create …)`); there is no browse URL to parse, links are
   assembled (`../_shared/project-config.md` § *Issue browse links*). **Always pass
-  `--assignee "$ASSIGNEE_EMAIL"`** on every create — the issue or story AND each
+  `--assignee "<ASSIGNEE_EMAIL>"`** on every create — the issue or story AND each
   feature — resolved once at the top of 6A. One flag does it on create; do
   not issue a separate `issue assign`.
 - **Revise an issue this run created** with `jira.sh --role assigner issue edit <KEY> [--summary "..."] [--desc-file <file>]`,

@@ -2,7 +2,7 @@
 name: jira-task-qa
 description: Follows the QA plan the executor wrote for the issue whose worktree you are standing in — no issue-key argument; the key comes from the branch. Checks that the plan covers every acceptance criterion, makes sure the issue's instance is up, performs each step in Chrome through Claude in Chrome, and records it as pass, fail or couldn't perform with its evidence (screenshots, a GIF, console and network errors). Ends with a report whose last line is its marker (QA PASSED / FAILED / INCOMPLETE / NOT NEEDED). Never edits, commits or pushes code, never judges the change, and posts nothing to Jira or GitHub. Runs by hand or headless (claude -p --chrome); a rerun after a revision repeats only the steps the fix touched and the ones that didn't pass.
 disable-model-invocation: true
-allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *instance.sh*), Bash(./stack *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
 ---
 
 <!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->
@@ -37,16 +37,18 @@ than composing your own. The sections named `§n` below are that file's.
   ```
 
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root; unset (a non-Claude client), the
-  scripts are at `../_shared/scripts/posix/` relative to this skill's folder. Below,
-  `S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"`; every Bash call is a fresh
-  shell, so set `S` in each block that uses it.
+  scripts are at `../_shared/scripts/posix/` relative to this skill's folder. Run each
+  by its literal path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`,
+  as the blocks write it, never through a variable: Claude Code pre-approves no command
+  whose script is a variable, nor one using a variable set in the same command, a
+  heredoc or a redirection into a file (write files with the Write tool).
 
-- **Script dispatch**: POSIX (`$S/X.sh`) or Windows (`…/win/X.ps1`) from your own
+- **Script dispatch**: POSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`) from your own
   runtime, before the first call. The stack contract is bash only.
 
 - **Jira is read-only here, as `--role reviewer`**: this run reads the issue, as the
   reviewer it reports to does, and needs no role of its own. `jira.sh` is
-  `bash "$S/jira.sh"`.
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh"`.
 
 - **Never open `.jst/jira-sdlc-tools.local.env`, a credential profile, or any secrets
   file**: they hold the project's tokens, and nothing here needs them.
@@ -63,12 +65,19 @@ than composing your own. The sections named `§n` below are that file's.
 ## 0. The evidence folder, before anything else
 
 So that every ending has a `report.md`, make the folder first: the note's `evidence=`, else
-a new one keyed on the branch's issue key (`unknown` when the branch has none):
+a new one, `/tmp/jira-task-qa/<KEY>-<stamp>`, keyed on the branch's issue key (the
+`<KEY>` of `feature/<KEY>-…` or `hotfix/<KEY>-…`; `unknown` when the branch has none) and
+the time:
 
 ```bash
-K=$(git branch --show-current | sed -nE 's#^(feature|hotfix)/([A-Z][A-Z0-9]*-[0-9]+)-.*#\2#p')
-E="${TMPDIR:-/tmp}/jira-task-qa/${K:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"   # or the note's evidence=
-mkdir -p "$E" && echo "evidence=$E"
+git branch --show-current
+date -u +%Y%m%dT%H%M%SZ
+```
+
+then, with the folder written out (`<evidence>` from here on):
+
+```bash
+mkdir -p "<evidence>"
 ```
 
 Keep only §7's files in it.
@@ -78,8 +87,7 @@ Keep only §7's files in it.
 Run it as the only call in its message: its rows decide whether anything else runs.
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "$S/statuscheck.sh" --role reviewer
+STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role reviewer
 ```
 
 | row | needed because | stop when |
@@ -95,7 +103,7 @@ there is said in the report, not a stop. A stop is `QA INCOMPLETE 0/0: <the row 
 
 ## 2. The issue and the plan
 
-**A story's QA** (`stories.md`): the worktree's branch is a story's (`bash "$S/repos.sh" next <KEY> --role reviewer`
+**A story's QA** (`stories.md`): the worktree's branch is a story's (`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role reviewer`
 prints `kind=story`; its reason names the round, `QA round <n>`, and the plans still to run). One run per plan: the
 note's `issue=<FEATURE-KEY>` (that feature's `docs/qa/<FEATURE-KEY>.md` on the story's branch), or `findings=<comment ids>` (the round's `findings` plan: the story's open findings, each read from `repos.sh story <KEY> --role reviewer`'s
 `finding=` lines). A `findings=` run has no issue and no plan file: each finding is one step, `Do` reproduce what it
@@ -105,8 +113,7 @@ The issue is the note's `issue=` when it has one (a story's QA: one feature's pl
 in the story's worktree, §4), else `<KEY>`:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/jira.sh" --role reviewer issue view <the issue> --fields 'summary,description,status,comment'
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role reviewer issue view <the issue> --fields 'summary,description,status,comment'
 ```
 
 Take the summary and the description's **"Done when"** criteria (the acceptance
@@ -137,17 +144,16 @@ the previous `report.md`, compute the set, and say it in the report's header lin
 With a contract stack (the `stack` row reads `stack contract 1`), from the worktree root:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/instance.sh" lookup                      # instance=<N>, or instance=none
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" lookup                      # instance=<N>, or instance=none
 ./stack status --instance <N>; echo "status exit: $?"
 ```
 
 `instance=none` → `QA INCOMPLETE 0/<n>: no instance for this worktree (the executor's step 1 assigns one)`, except
 in a story's worktree, which no executor runs in: there give it one, as the executor's step 1a does
-(`bash "$S/instance.sh" assign <KEY>`, then `.jst/bootstrap.sh` with its `JST_*` variables and `JST_INSTANCE`), once. Status exit 0 → up. Otherwise start it, once:
+(`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" assign <KEY>`, then `.jst/bootstrap.sh` with its `JST_*` variables and `JST_INSTANCE`), once. Status exit 0 → up. Otherwise start it, once:
 
 ```bash
-./stack start --instance <N> 2>&1 | tail -40; echo "start exit: ${PIPESTATUS[0]}"
+./stack start --instance <N> 2>&1; echo "start exit: $?"
 ```
 
 Non-zero → `QA INCOMPLETE 0/<n>: instance <N> didn't come up: <its last ::step-failed:: line>`.
@@ -215,11 +221,15 @@ files from `previous=` into the folder.
 
 ## 6. The GIF, a story's records, the report, the marker
 
+The GIF strings the step screenshots together, in step order (`ls "<evidence>"`; none →
+no GIF), each frame written out:
+
 ```bash
-cd "<evidence>" && F=$(ls step-*.jpg step-*.png 2>/dev/null | sort -V) && [ -n "$F" ] && \
-  { command -v magick >/dev/null && C="magick" || C="convert"; command -v "$C" >/dev/null && \
-    "$C" -delay 150 -loop 0 $F -resize '1280x>' qa.gif && echo "gif: qa.gif" || echo "gif: frames only"; }
+convert -delay 150 -loop 0 "<evidence>/step-1.png" "<evidence>/step-2.png" -resize '1280x>' "<evidence>/qa.gif"
 ```
+
+(`magick` in place of `convert` where only ImageMagick 7 is installed.) Exit 0 → `gif: qa.gif`
+in the evidence line; no ImageMagick, or it fails → `gif: frames only`.
 
 **A story's QA records what it found** (step 2), before the report, from the story's worktree (`<P>` the note's
 `issue=` key, or `findings`; `<n>` the round from step 2): each step that failed with a problem no open finding
@@ -230,9 +240,8 @@ by §6's table (`PASSED` and `NOT NEEDED` → `passed`, `FAILED` → `failed`, `
 plan, a gap):
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/repos.sh" record finding <KEY> --text "QA round <n>, plan <P> step <k>: <what failed, one line>" --role reviewer
-bash "$S/repos.sh" record qa <passed|failed|incomplete> --plan <P> --role reviewer
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record finding <KEY> --text "QA round <n>, plan <P> step <k>: <what failed, one line>" --role reviewer
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record qa <passed|failed|incomplete> --plan <P> --role reviewer
 ```
 
 `waits=` names the round's plans still to run (the status is posted once every plan has a result), `exists` that

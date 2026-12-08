@@ -75,6 +75,17 @@ reasoning, caveats, and how we plan to test them live in
   `jira-task-reviewer` 415 → 714 lines while its word count moved by
   *five*.
 
+**Every command a skill's blocks run must be one its `allowed-tools` pre-approves** (JSW-91, D16): no
+skill lists bare `Bash`, so anything else stops for a prompt, and the lead runs unattended. Claude Code
+(probed on 2.1.339) matches a rule against the command's literal text, every part of a compound command
+separately, and never pre-approves a variable in the script path (`bash "$S/x.sh"`), a variable set in the
+same command, a heredoc, a redirection into a file, a subshell or a loop. So: call scripts by their literal
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …` path (the loader substitutes it in both
+the body and `allowed-tools`), write files with the Write tool, and give each script one anchored rule,
+`Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" *)`: a `Bash(bash *X.sh*)` would also
+approve a `user.sh` call whose arguments name X.sh. `scripts/lib/skill_allow_check.py` models this, and
+`check-machine.sh`'s section 14 fails on anything it prints.
+
 For any non-trivial skill change (new skill, restructure, description
 rewrite), use the **skill-creator** skill
 (https://claude.com/plugins/skill-creator; github copy of its guide:

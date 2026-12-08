@@ -2,7 +2,7 @@
 name: jst-survey
 description: Survey a project's architecture and write `.jst/STACK.md` — what the project is (repo layout and run pattern), its components, which resources an issue worktree shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every issue's worktree can later run its own working instance of the app. Reads the repo the way a new team member would, asks at most four questions, and opens the document as a PR to the base branch on `chore/jst-survey`; merging it is the confirmation. Never writes in the main checkout and never opens a secret file. Run it from the project root after `jst-install`; `/jira-sdlc:jst-stack` builds the stack from the merged document.
 disable-model-invocation: true
-allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *gh.sh*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN='rerun /jira-sdlc:jst-survey' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt): the jira-sdlc web app parses it -->
@@ -23,9 +23,11 @@ plainly right — describe what **is**, don't design what isn't there.
   the workspace root). If `git remote get-url origin` names `jira-sdlc-tools`, you're in
   the toolkit's own clone — stop and ask.
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root. Unset (a non-Claude client) → the scripts
-  are at `../_shared/scripts/posix/` relative to this skill's folder. Below,
-  `S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"`.
-- **Script dispatch**: pick POSIX (`$S/X.sh`) or Windows (`…/win/X.ps1`) from your own
+  are at `../_shared/scripts/posix/` relative to this skill's folder. Run each script by
+  its literal path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`,
+  never through a variable, and write files with the Write tool: Claude Code pre-approves
+  no command whose script is a variable, nor one with a heredoc or a redirection into a file.
+- **Script dispatch**: pick POSIX (`…/posix/X.sh`) or Windows (`…/win/X.ps1`) from your own
   runtime before the first call. The blocks below are POSIX.
 - **`<TOKEN>`s** (`<DEFAULT_BASE_BRANCH>`, `<WORKTREES_DIR>`, …) come from statuscheck's
   rows; `../_shared/project-config.md` describes each.
@@ -45,8 +47,7 @@ Two reference files hold the substance; read both before step 3:
 ## 1 · Healthcheck
 
 ```bash
-STATUSCHECK_RERUN='rerun /jira-sdlc:jst-survey' \
-  bash "$S/statuscheck.sh" --role assigner
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-survey' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
 ```
 
 The survey needs git, GitHub and the worktrees folder — not Jira. Read these rows:
@@ -68,7 +69,7 @@ in its own worktree: say so and carry on. A non-zero exit from those rows is exp
 ```bash
 git fetch origin <DEFAULT_BASE_BRANCH>
 git cat-file -e origin/<DEFAULT_BASE_BRANCH>:.jst/STACK.md && echo "document: on base" || echo "document: none"
-bash "$S/gh.sh" pr list -R <owner>/<repo> --head chore/jst-survey --state open --json number,url
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr list -R <owner>/<repo> --head chore/jst-survey --state open --json number,url
 ```
 
 Run `gh.sh` from the **main checkout** (it reads the PAT from the main checkout's
@@ -103,14 +104,14 @@ With member repos, `git submodule status` in the main checkout: a `+` marks a me
 checked out away from the commit the workspace records. Describe the recorded commit
 (`git -C <member> show <sha>:<file>`), and say in the report which member was elsewhere.
 
-The worktree, at `W=<WORKTREES_DIR>/worktree-jst-survey`:
+The worktree, at `<W>` = `<WORKTREES_DIR>/worktree-jst-survey`:
 
-- `W` exists → it must be clean (`git -C "$W" status --porcelain` empty), or stop and ask:
-  it may hold someone's work. Clean: revising an open PR → `git -C "$W" checkout -B chore/jst-survey origin/chore/jst-survey`
+- `<W>` exists → it must be clean (`git -C "<W>" status --porcelain` empty), or stop and ask:
+  it may hold someone's work. Clean: revising an open PR → `git -C "<W>" checkout -B chore/jst-survey origin/chore/jst-survey`
   (after `git fetch origin chore/jst-survey`); otherwise it's left from an earlier, merged
-  survey → `git -C "$W" checkout -B chore/jst-survey origin/<DEFAULT_BASE_BRANCH>`.
-- Revising an open PR → `git fetch origin chore/jst-survey && git worktree add -B chore/jst-survey "$W" origin/chore/jst-survey`.
-- Otherwise → `git worktree add -B chore/jst-survey "$W" origin/<DEFAULT_BASE_BRANCH>`
+  survey → `git -C "<W>" checkout -B chore/jst-survey origin/<DEFAULT_BASE_BRANCH>`.
+- Revising an open PR → `git fetch origin chore/jst-survey && git worktree add -B chore/jst-survey "<W>" origin/chore/jst-survey`.
+- Otherwise → `git worktree add -B chore/jst-survey "<W>" origin/<DEFAULT_BASE_BRANCH>`
   (`-B` resets a stale local branch left by an earlier, merged survey).
 
 With member repos, the worktree holds only the workspace: don't `git submodule update`
@@ -119,7 +120,7 @@ there. Read the members in the main checkout.
 ## 3 · Read the repo
 
 Follow `survey-method.md` → *Read the repo as a new team member would*. Read tracked files
-in `W` (it is exactly the base branch); read the members, and list the ignored paths, in the
+in `<W>` (it is exactly the base branch); read the members, and list the ignored paths, in the
 main checkout:
 
 ```bash
@@ -153,8 +154,8 @@ the first two hold an unchecked item, so leave one only when it truly is the use
 
 ## 5 · Write `.jst/STACK.md`
 
-In `W`, from `stack-doc-template.md`, keeping every section ("none" where it applies). The
-header names the base branch and its short sha (`git -C "$W" rev-parse --short HEAD`).
+In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it applies). The
+header names the base branch and its short sha (`git -C "<W>" rev-parse --short HEAD`).
 Values the repo gave you are facts; values you decided carry their reason in the *Why*
 column. No secret values anywhere — names of env files and variables only.
 
@@ -167,20 +168,20 @@ databases as `[(…)]`, labels quoted when they hold punctuation, and **no `;`**
 Commit **only** `.jst/STACK.md`:
 
 ```bash
-git -C "$W" add .jst/STACK.md
-git -C "$W" commit -m "jst-survey: .jst/STACK.md (<layout>, <pattern>)"
-git -C "$W" push -u origin chore/jst-survey
+git -C "<W>" add .jst/STACK.md
+git -C "<W>" commit -m "jst-survey: .jst/STACK.md (<layout>, <pattern>)"
+git -C "<W>" push -u origin chore/jst-survey
 ```
 
 A pre-commit or pre-push hook that fails: show its output and stop — don't `--no-verify`.
 Then, from the main checkout, unless the PR is already open:
 
 ```bash
-bash "$S/gh.sh" pr create -R <owner>/<repo> --base <DEFAULT_BASE_BRANCH> --head chore/jst-survey \
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr create -R <owner>/<repo> --base <DEFAULT_BASE_BRANCH> --head chore/jst-survey \
   --title "jst-survey: the stack document" --body-file /tmp/jst-survey-pr.md
 ```
 
-The body: the project type, the components in one line each, the resource decisions that
+The body, in `/tmp/jst-survey-pr.md` (the Write tool): the project type, the components in one line each, the resource decisions that
 matter most (database, ports, shared services), the changes to an existing stack, any
 assumed answers, what's under *Before jst-stack* and *Open questions*, and "Merging this PR
 confirms the document; then run `/jira-sdlc:jst-stack`."
@@ -191,6 +192,6 @@ To the user, briefly: the project type, the components, the decisions you made a
 answers you used (and which were assumed), the changes to an existing stack, what must
 happen before `jst-stack` and what's still open, the PR. Then the next step: review the document in the
 PR (edit it there if anything is wrong), merge it, then run `/jira-sdlc:jst-stack`. The
-worktree `W` can go once the PR is merged (`git worktree remove "$W"`).
+worktree `<W>` can go once the PR is merged (`git worktree remove "<W>"`).
 
 Last line: `STACK DOC WRITTEN <PR url>`.

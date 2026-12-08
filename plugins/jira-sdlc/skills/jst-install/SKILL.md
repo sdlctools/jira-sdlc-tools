@@ -2,7 +2,7 @@
 name: jst-install
 description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
 disable-model-invocation: true
-allowed-tools: Bash(bash *statuscheck.sh*), Bash(bash *ensure_local_env.sh*), Bash(bash *jira.sh*), Bash(bash *gh.sh*), Bash(bash *repos.sh*), Bash(bash *check_assignee.sh*), Bash(bash *get_assignee_email.sh*), Bash(bash *jst-credentials.sh*), Bash(bash *ask_rule.sh*), Bash(cp *), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(pwsh *), Bash(powershell *), Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jst-credentials.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ask_rule.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(cp *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(gh --version), Bash(jq --version), Bash(python3 --version), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(cut *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 You are walking a new user through first-time setup of this plugin **in their
@@ -72,8 +72,7 @@ the path, the key list, and the docs link. `../_shared/project-config.md`
 Each section ends by running the same script the three skills run:
 
 ```bash
-STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' \
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
 ```
 
 Call that **the gate command**; the sections below say "run the gate" rather
@@ -149,11 +148,15 @@ existing repo and an existing Jira board together; it makes neither.
 
 ```bash
 mkdir -p .jst
-grep -qxF 'jira-sdlc-tools.local.env' .jst/.gitignore 2>/dev/null \
-  || echo 'jira-sdlc-tools.local.env' >> .jst/.gitignore
-[ -f .jst/jira-sdlc-tools.local.env ] \
-  || cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/jira-sdlc-tools.local.env.example" \
-        .jst/jira-sdlc-tools.local.env
+```
+
+Then `.jst/.gitignore` must hold the line `jira-sdlc-tools.local.env`: Write it
+with that line when the file is missing, Edit it to append the line when the
+file lacks it, leave it when it has it. Only then the local env, from the
+template, and only when there's none yet:
+
+```bash
+test -f .jst/jira-sdlc-tools.local.env || cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/jira-sdlc-tools.local.env.example" .jst/jira-sdlc-tools.local.env
 ```
 
 Gitignore *first*, then create the file: the order matters because a file
@@ -168,7 +171,7 @@ remember, and a `.gitignore` the team already curates is left alone. Statuscheck
 the rule came from. Appending rather than overwriting keeps a rule the user
 added there themselves.
 
-That `[ -f ]` guard is load-bearing — **an existing local.env is never
+That `test -f` guard is load-bearing — **an existing local.env is never
 overwritten**, since replacing a filled-in one costs the user four live
 credentials. The template it copies is placeholders only, which is what makes
 this the one safe write into that file; it ships inside `_shared/` rather than
@@ -373,11 +376,10 @@ class of wrong value instead of warning about it.
 Four steps, **in this order** — the statuses call is per-project, so it cannot
 happen until the key is settled.
 
-**STEP 1 — fetch the projects this credential can see.**
+**STEP 1 — fetch the projects this credential can see** (`win/jira.ps1` on Windows).
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-bash "$S/jira.sh" --role executor raw GET /project/search \
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor raw GET /project/search \
   | jq -r '.values[] | "\(.key)\t\(.name)\t\(.projectTypeKey)/\(.style)"'
 ```
 
@@ -395,7 +397,7 @@ one → confirm it rather than assuming it.
 its issue types:
 
 ```bash
-bash "$S/jira.sh" --role executor raw GET /project/<CHOSEN-KEY>/statuses \
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor raw GET /project/<CHOSEN-KEY>/statuses \
   | jq -r '[.[].statuses[].name] | unique | .[]'
 ```
 
@@ -468,17 +470,22 @@ On a yes, walk the **configured** names from 3c — not the documented defaults;
 the point is to test the config, not the documentation:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-KEY=$(bash "$S/jira.sh" --role assigner issue create --project <PROJECT-KEY> \
-        --type Task --summary 'jst-install smoke test — safe to delete')
-for s in "<STATUS_TODO>" "<STATUS_IN_PROGRESS>" "<STATUS_IN_REVIEW>" "<STATUS_DONE>"; do
-  if bash "$S/jira.sh" --role executor issue transition "$KEY" --to "$s"
-    then echo "allowed: $s"; else echo "not offered from the current status: $s"; fi
-done
-bash "$S/jira.sh" --role assigner issue delete "$KEY" --with-subtasks
-bash "$S/jira.sh" --role executor issue view "$KEY" --fields summary
-echo "deleted if that exited 4 (HTTP 404): $?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue create --project <PROJECT-KEY> --type Task --summary 'jst-install smoke test — safe to delete'
 ```
+
+It prints the new issue's key (`<KEY>` below; `win/jira.ps1` on Windows). Then
+the transition once per configured name, `<name>` each of `<STATUS_TODO>`,
+`<STATUS_IN_PROGRESS>`, `<STATUS_IN_REVIEW>` and `<STATUS_DONE>`, in that order (one
+call each), and the cleanup:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue transition <KEY> --to "<name>"; echo "<name> exit: $?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue delete <KEY> --with-subtasks
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue view <KEY> --fields summary; echo "deleted if that exited 4 (HTTP 404): $?"
+```
+
+Exit 0 on a transition → the workflow allows it; non-zero → not offered from the
+current status.
 
 (Use an issue type the project actually has if it has no `Task`.) That proves
 the four names, every transition the workflow really permits, the assigner
@@ -487,7 +494,7 @@ credential via create/delete and the executor credential via transition.
 Two things to get right when reading the output:
 
 - **A refused transition is a fact about the board, not a setup error.** Report
-  which ones the workflow allows and move on. The first name in the loop is
+  which ones the workflow allows and move on. The first name tried is
   often the status the issue was created in already, and workflows legitimately
   restrict which statuses reach which.
 - **Verify the delete instead of trusting it.** `delete` prints nothing on
@@ -510,10 +517,9 @@ passed proves anything about it. A pair that's missing its email half, or a
 token pasted into the wrong variable, shows up here and nowhere earlier:
 
 ```bash
-for r in assigner executor reviewer; do
-  STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' \
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role "$r"
-done
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role reviewer
 ```
 
 **4b. Read the result.** Every row should be OK or INFO. The install-irrelevant

@@ -2,7 +2,7 @@
 name: handover
 description: Writes the lead conversation's handover brief into the jira-sdlc web app, for the next lead to start with (its start line carries it, under an 8,000-character budget) — what only this whole conversation holds (the user's intent and unrecorded words, what was tried and dropped, the next step), never the facts the app records. Run by the user in the live lead conversation (/jira-sdlc:handover), before they start the next lead in Settings → Lead; running it again replaces the brief with a new version. Its final message is the brief itself. Creates no code, starts nothing, makes no other lead.
 disable-model-invocation: true
-allowed-tools: Bash(bash *jsw.sh*), Bash(cat *), Bash(jq *), Read
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" *), Bash(wc -m *), Bash(cat *), Bash(jq *), Read, Write
 ---
 
 <!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
@@ -49,27 +49,25 @@ user would pay for the run and still have no brief.
 
 ## Otherwise: the live lead writes it
 
-**The command** is `jsw.sh`, this plugin's command over the app's API. Set it once per
-shell block:
-
-```bash
-JSW="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh"   # unset CLAUDE_PLUGIN_ROOT: ../_shared/scripts/posix/jsw.sh from this skill's folder
-```
-
+**The command** is `jsw.sh`, this plugin's command over the app's API, run by its literal
+path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" <verb> …`, never
+through a variable: Claude Code pre-approves no command whose script is a variable (unset
+`CLAUDE_PLUGIN_ROOT`: `../_shared/scripts/posix/jsw.sh` from this skill's folder).
 It is POSIX only, so this skill is too. It sends this conversation's id on every call by
 itself; never set `CLAUDE_CODE_SESSION_ID`, `JSW_TOKEN` or a token file by hand.
 
-1. **Check you are the lead**: `bash "$JSW" whoami`. Go on only when `session.role` is
+1. **Check you are the lead**: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" whoami`. Go on only when `session.role` is
    `lead` and `session.state` is `live`. Anything else: say the brief can't be written
    from here (only the live lead's conversation writes its own; for one that ended, the
    Lead view makes it from its conversation), show the brief you would have written,
    and stop.
 
-2. **Write the brief to a file** (`/tmp/jsw-handover.md`, with a quoted heredoc so
-   nothing in it is expanded), then store it:
+2. **Write the brief to a file**, `/tmp/jsw-handover.md`, with the Write tool (no shell
+   heredoc: Claude Code asks before a shell redirection writes a file), count it
+   (`wc -m /tmp/jsw-handover.md`), then store it:
 
    ```bash
-   bash "$JSW" lead handover --body-file /tmp/jsw-handover.md
+   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead handover --body-file /tmp/jsw-handover.md
    ```
 
    Exit `0` → stored, a new version (`handover.version`). Exit `5` whose reason says the
