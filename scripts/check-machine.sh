@@ -262,7 +262,15 @@ if [ -n "\${FAKE_GIT_NTH:-}" ] && [ "\$1" != --git-dir ]; then   # not the fakes
 fi
 exec $REALGIT "\$@"
 GIT
-chmod +x "$BIN/gh" "$BIN/curl" "$BIN/git"
+# date: FAKE_NOW=<epoch> stops the clock the lock reads (`date +%s`), so a read sweep over a refusal that names a lock's
+# age answers the same each time (JSW-113); unset, the real one.
+REALDATE=$(command -v date)
+cat > "$BIN/date" <<DATE
+#!/bin/sh
+[ -n "\${FAKE_NOW:-}" ] && [ "\$*" = "+%s" ] && { echo "\$FAKE_NOW"; exit 0; }
+exec $REALDATE "\$@"
+DATE
+chmod +x "$BIN/gh" "$BIN/curl" "$BIN/git" "$BIN/date"
 export PATH="$BIN:$PATH"
 CREDS='JIRA_ASSIGNER_EMAIL=a@example.invalid\nJIRA_ASSIGNER_TOKEN=fake\nJIRA_EXECUTOR_EMAIL=e@example.invalid\nJIRA_EXECUTOR_TOKEN=fake\nJIRA_REVIEWER_EMAIL=r@example.invalid\nJIRA_REVIEWER_TOKEN=fake\nGITHUB_PAT_TOKEN=fake-token\n'
 
@@ -644,10 +652,13 @@ sweep_all() {
     SW_NAME=land-hold sweep "land with R5 under JST_STORY_QA_ON_REFRESH=hold (refreshed, the landing lock held for the story)" write result land XX-40 --role reviewer
     rp "$MAIN" land XX-40 --role reviewer >/dev/null   # the hold taken (healthy)
     SW_NAME=land-hold sweep "release-hold (the user's: the hold released, the reason on the story)" write released release-hold XX-40 --reason "abandoned" --role reviewer
-    # JSW-113: the hold expired, its story's own landing busy under it (JST_LOCK_TTL raised: a long sweep never reads it stale)
-    another_issue; setenv JST_LOCK_TTL 86400
-    landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=1"
+    # JSW-113: the hold expired, its story's own landing busy under it (the clock stopped: the refusal names the lock's age,
+    # and a long sweep never reads it stale)
+    another_issue; export FAKE_NOW; FAKE_NOW=$(date +%s)
+    landing_lock "holder=XX-40's lander pid 9" "since=$FAKE_NOW" "hold=XX-40" "held=1"
     SW_NAME=land-hold sweep "land of another issue under an expired hold, its story's own landing busy (refused: the ordinary lock, JSW-113)" read result land XX-5 --role reviewer
+    unset FAKE_NOW
+    landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40" "held=1"
     rp "$MAIN" release-hold XX-40 --reason "stopped" --role reviewer >/dev/null   # refused while that landing runs
     landing_lock "holder=XX-40's lander pid 9" "since=$(date +%s)" "hold=XX-40"     # the landing ended: the hold put back
     SW_NAME=land-hold sweep "release-hold after a refused one (the releasing line kept, the hold released, then the released line: JSW-113)" write released release-hold XX-40 --reason "stopped" --role reviewer
