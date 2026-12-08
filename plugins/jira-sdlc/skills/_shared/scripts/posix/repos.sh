@@ -293,7 +293,8 @@
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next, read_next: kept per issue, JSW-92).
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story, read_story: the story page and its steps, JSW-92).
 # contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (machine/facts.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
-# contract: repos-land (contracts/repos-land.txt): land, land --check: read by jira-sdlc-web core/landing.py (parse_land, run_lander, lander_covers).
+# contract: repos-land (contracts/repos-land.txt): land, land --check: run by repos.sh merge, never parsed by the app (JSW-92).
+# contract: repos-merge (contracts/repos-merge.txt): merge through the app's landing (JSW_LANDING): read by jira-sdlc-web core/landing.py (parse_merge, land).
 # contract: record-land (contracts/record-land.txt): land posts it on its commit; read by jira-sdlc-web core/machine.py (parse_record).
 # contract: record-qa (contracts/record-qa.txt): record qa posts it (machine/qa.sh); read back by the machine (machine/facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
 # contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines on the story (machine/qa.sh); read by the machine (machine/facts.jq findings_of) and by jira-sdlc-web core/machine.py (parse_finding, through parse_story's finding=).

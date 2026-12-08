@@ -23,9 +23,19 @@
 #       B depends on A (Jira's "Blocks" link: A blocks B), removed or added; B's state after (D12: the user takes a feature
 #       out of a story, or re-points a dependency).
 #
-# Output: key= (story= with --land), then refreshed= and qa= with --land, merged=<repo> <slug>#<n> <merge commit, 12 hex>
-# per PR merged by this call, landed=<the lander's commit, 12 hex> or -, state= after; error=<reason> with exit 1 refused
-# (nothing more merged), 4 unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed.
+# Output: key= (story= with --land), then landing=<id> <user|policy> through the app's landing, refreshed= and qa= with
+# --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, landed=<the lander's commit, 12
+# hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold released and
+# the next features cut at once, JSW-92), state= after; error=<reason> with exit 1 refused (nothing more merged), 4
+# unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed. A CI gate that stopped it
+# says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never the reason).
+#
+# contract: repos-merge (contracts/repos-merge.txt): the app's landing entry, read by jira-sdlc-web core/landing.py.
+# Two entries (JSW-92, D16 holds: every merge traces to the user's decision): user.sh (JSW_USER_SH: a permission the user
+# grants), or the app's landing (JSW_LANDING=<landing id>, JSW_LANDING_SECRET its secret): before reading anything it asks
+# the app (jsw.sh landing check) that this landing is live for this key and was started by the user's Merge or by policy
+# under the user's away box; an id the app doesn't confirm is refused, so neither a run nor a typed id can fake one.
+# Inside an app run (JSW_RUN) both are refused (repos.sh's guard).
 
 MG_LINES="" MG_LANDED="-" MG_R5=""
 
@@ -37,11 +47,42 @@ mg_hold_orphan() { land_hold_orphan; }
 # mg_out <state> [<exit>] — the merge's answer, then exit (refused and unknown print error= first, through mg_fail)
 mg_out() {
   printf '%s' "$MG_LINES"
-  printf 'landed=%s\nstate=%s\n' "$MG_LANDED" "$1"
+  printf 'landed=%s\n' "$MG_LANDED"
   mlock_release
+  [ -z "$MG_ADVANCE" ] || mg_advance
+  printf 'state=%s\n' "$1"
   ! mg_hold_orphan || printf 'repos: %s\n' "$(mg_hold_drop)" >&2
   exit "${2:-0}"
 }
+# mg_advance — the set merged (by this call, or found merged by a re-run): advance at once (the Jira reconcile, ready for Done, the next features cut),
+# so nothing waits for the next sync or a hand-run advance (JSW-92). Its did= and notice= lines; a failure is said on
+# stderr, never a failed merge (the PRs have merged: advance again).
+MG_ADVANCE=""
+mg_advance() {
+  local out rc
+  out=$(bash "$SC_DIR/repos.sh" advance "$OPT_KEY" --role "$OPT_ROLE" 2>"$ERRF"); rc=$?
+  printf '%s\n' "$out" | grep -E '^(did|notice)=' || true
+  [ "$rc" -eq 0 ] || printf 'repos: merged, but advance %s answered exit %s (%s): repos.sh advance %s\n' "$OPT_KEY" "$rc" \
+    "$(printf '%s\n' "$out" | sed -n 's/^error=//p' | head -1)" "$OPT_KEY" >&2
+}
+
+# mg_landing <key> — the app's landing entry: the app confirms landing JSW_LANDING is live for <key> and was started by the
+# user or by policy under the user's away box (jsw.sh landing check: contracts/jsw-api.txt). Prints landing=<id> <started>;
+# refused (exit 1) when the app doesn't confirm it, unknown (exit 4) when the app can't be asked. Nothing is read before.
+mg_landing() {
+  local out rc started
+  printf '%s' "$JSW_LANDING" | grep -Eqx '[0-9]+' || { printf 'error=JSW_LANDING is a landing id (got %s): nothing done\n' "$JSW_LANDING"; exit 1; }
+  out=$(bash "$SC_DIR/jsw.sh" landing check "$JSW_LANDING" --key "$1" 2>"$ERRF"); rc=$?
+  case "$rc" in
+    0) started=$(printf '%s' "$out" | jq -r 'select(.confirmed == true and .key == $k) | .started // empty' --arg k "$1" 2>/dev/null)
+       case "$started" in user|policy) printf 'landing=%s %s\n' "$JSW_LANDING" "$started" ;;
+         *) printf 'error=the app'"'"'s answer for landing %s doesn'"'"'t confirm it for %s: nothing done\n' "$JSW_LANDING" "$1"; exit 1 ;; esac ;;
+    4) printf 'error=landing %s is unknown to the app: nothing done\n' "$JSW_LANDING"; exit 1 ;;
+    3|5) printf 'error=the app doesn'"'"'t confirm landing %s for %s (%s): nothing done\n' "$JSW_LANDING" "$1" "$(mc_err)"; exit 1 ;;
+    *) printf 'error=the app can'"'"'t confirm landing %s now (%s): nothing done, run it again\n' "$JSW_LANDING" "$(mc_err)"; exit 4 ;;
+  esac
+}
+
 mg_fail() {   # mg_fail <exit> <reason>
   local why="$2"
   printf '%s' "$MG_LINES"
@@ -77,7 +118,7 @@ mg_qa() {
 MG_ERR=""
 mg_merge_one() {
   local pr
-  if JSW_LANDING="user.sh" $TMOUT_CMD bash "$GH_SH" pr merge "$3" -R "$2" --merge --match-head-commit "$4" >/dev/null 2>"$ERRF"; then return 0; fi
+  if JSW_LANDING="${MG_ENTRY:-user.sh}" $TMOUT_CMD bash "$GH_SH" pr merge "$3" -R "$2" --merge --match-head-commit "$4" >/dev/null 2>"$ERRF"; then return 0; fi
   MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"
   # a merge that went through and answered an error (a timeout): GitHub's own record says
   pr=$(land_pr_read "$2" "$3") || return 1
@@ -86,9 +127,11 @@ mg_merge_one() {
 
 v_merge() {
   local key="$OPT_KEY" round u st ac who code kind reason rows r repo slug n head rv ci done_any="" qa="-" lander rc why
-  [ -n "${JSW_USER_SH:-}" ] || die_usage "$( [ -n "$OPT_LANDFLAG" ] && echo "a story's Land is the user's: user.sh land $key" || echo "merge is the user's: user.sh merge $key")"
+  [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_LANDING:-}" ] || die_usage "$( [ -n "$OPT_LANDFLAG" ] && echo "a story's Land is the user's: user.sh land $key" || echo "merge is the user's: user.sh merge $key")"
   mc_requires; mc_scratch
   if [ -n "$OPT_LANDFLAG" ]; then printf 'story=%s\n' "$key"; else printf 'key=%s\n' "$key"; fi
+  MG_ENTRY=""
+  if [ -z "${JSW_USER_SH:-}" ]; then mg_landing "$key"; MG_ENTRY=$JSW_LANDING; fi
   for round in 1 2 3 4 5 6 7 8; do
     mc_read "$key" next
     u=$(land_unit "$key")
@@ -147,6 +190,7 @@ v_merge() {
           if [ -n "$MLOCK_HELD$MLOCK_MORE" ]; then MLOCK_HOLD_END=$key
           else mlock_hold_end "$key" 2>/dev/null && printf 'repos: released the landing hold for %s: it has landed\n' "$key" >&2; fi
         fi
+        MG_ADVANCE=1   # a re-run that finds it merged advances too: what a stop after the last merge left is done
         mg_out merged ;;
       landing)
         mlock_take landing || mg_fail 1 "$MLOCK_ERR"
@@ -173,8 +217,10 @@ v_merge() {
           rv=${r%% *}; ci=$(printf '%s' "$r" | cut -d' ' -f2)
           [ "$rv" = success ] || mg_fail 1 "$key: no jsw/review success covers $slug#$n's head ${head:0:12}: review it first"
           case "$ci" in
-            pending) mg_fail 1 "$key: $slug#$n's CI is still running on ${head:0:12}: merge again once it passes (user.sh merge $key)" ;;
-            red)     mg_fail 1 "$key: $slug#$n's CI failed on ${head:0:12}: fix it first" ;;
+            pending) MG_LINES="${MG_LINES}ci=pending $slug#$n ${head:0:12}
+"; mg_fail 1 "$key: $slug#$n's CI is still running on ${head:0:12}: merge again once it passes (user.sh merge $key)" ;;
+            red)     MG_LINES="${MG_LINES}ci=red $slug#$n ${head:0:12}
+"; mg_fail 1 "$key: $slug#$n's CI failed on ${head:0:12}: fix it first" ;;
           esac
           mg_merge_one "$repo" "$slug" "$n" "$head" || mg_fail 1 "$MG_ERR"
           MG_LINES="${MG_LINES}merged=$repo $slug#$n "

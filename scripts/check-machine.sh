@@ -971,6 +971,59 @@ push_change parent feature/XX-6-pushed-since p.txt p2 >/dev/null
 out=$(us "$MAIN" merge XX-6)
 is "  …a push since the approval: refused, nothing merged" "$(field "$out" exit) $(pr_state acme/parent 33)" "1 OPEN"
 
+# --- JSW-92: the app's landing (JSW_LANDING=<id>): repos.sh merge merges only a landing the app confirms is live for this
+# issue and was started by the user or by policy (jsw.sh landing check, the fake app at app.invalid). D16 holds. ------------
+# la <landing id> <secret> <repos.sh args…> — repos.sh as the app's landing job runs it: no user.sh, no conversation
+# (LA_CONV=<id>: called from that Claude Code conversation, as an agent's session would be)
+la() { local id="$1" sec="$2"; shift 2
+       (cd "$MAIN" && env -u JSW_USER_SH -u CLAUDE_CODE_SESSION_ID ${LA_CONV:+CLAUDE_CODE_SESSION_ID=$LA_CONV} \
+          JSW_URL=http://app.invalid JSW_LANDING="$id" JSW_LANDING_SECRET="$sec" bash "$P/repos.sh" "$@"; echo "exit=$?") 2>&1; }
+mkworld j4l; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+push_change parent "$B5" fix.txt fix >/dev/null; ctl pr acme/parent 31 "$B5" development; okd "$(tip parent "$B5")"
+ctl jstatus XX-5 "In Review"
+ctl landing 7 XX-5 running user s7; ctl landing 8 XX-5 done user s8; ctl landing 9 XX-6 running policy s9
+out=$(la 99 s7 merge XX-5 --role reviewer)
+is "14. JSW-92: the app's landing, an id the app doesn't know: refused, nothing read or merged" \
+  "$(field "$out" exit) $(field "$out" error | grep -c 'unknown to the app') $(merges)" "1 1 "
+contract_is repos-merge landing-unknown "$(printf '%s\n' "$out" | grep -v '^repos:')"
+out=$(la 8 s8 merge XX-5 --role reviewer)
+is "  …a finished landing: refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c 'is done, not running') $(merges)" "1 1 "
+contract_is repos-merge landing-finished "$(printf '%s\n' "$out" | grep -v '^repos:')"
+out=$(la 9 s9 merge XX-5 --role reviewer)
+is "  …another issue's landing: refused, nothing merged" "$(field "$out" exit) $(field "$out" error | grep -c "XX-6's, not XX-5's") $(merges)" "1 1 "
+contract_is repos-merge landing-other-issue "$(printf '%s\n' "$out" | grep -v '^repos:')"
+out=$(la 7 guessed merge XX-5 --role reviewer)
+is "  …the live landing's id without its secret (a typed id): refused, nothing merged" "$(field "$out" exit) $(merges)" "1 "
+out=$(LA_CONV=c-1 la 7 s7 merge XX-5 --role reviewer)
+is "  …from a conversation (an agent's session): refused by the app, nothing merged" "$(field "$out" exit) $(merges)" "1 "
+out=$(JSW_RUN=9 la 7 s7 merge XX-5 --role reviewer)
+is "  …inside an app run, with the live landing's id: refused before the app is asked, nothing merged" \
+  "$(field "$out" exit) $(field "$out" error | grep -c 'inside an app run') $(merges)" "1 1 "
+contract_is repos-merge landing-in-app-run "$out"
+out=$(la x s7 merge XX-5 --role reviewer)
+is "  …JSW_LANDING not an id: refused" "$(field "$out" exit) $(merges)" "1 "
+out=$(la 7 s7 merge XX-5 --role reviewer)
+is "14. JSW-92: the app's confirmed landing: merged, pinned to its head, the landing named, advance run at once (ready for Done)" \
+  "$(field "$out" landing) $(field "$out" state) $(field "$out" exit) $(merges) $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done')" \
+  "7 user merged 0 acme/parent#31 1"
+contract_is repos-merge merge-landing "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/parent 31)/89abcdef0123/")"
+# item 250: a story's QA hold refuses another issue's landing as it refuses user.sh merge: nothing merged, the story named
+ctl issue XX-6 Task "Held"; push_change parent feature/XX-6-held h.txt h >/dev/null
+ctl pr acme/parent 33 feature/XX-6-held development; okd "$(tip parent feature/XX-6-held)"; ctl landing 9 XX-6 running policy s9
+git --git-dir "$R/parent.git" update-ref refs/jsw/lock/landing "$(git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" rev-parse 'development^{tree}')" -m "$(printf 'jsw lock landing\nholder=test\nsince=%s\nhold=XX-40\n' "$(date +%s)")")"
+out=$(la 9 s9 merge XX-6 --role reviewer)
+is "14. item 250: the app's landing of another issue under a story's QA hold: refused, nothing merged, the story named" \
+  "$(field "$out" exit) $(printf '%s\n' "$out" | grep -c 'held for XX-40') $(pr_state acme/parent 33)" "1 1 OPEN"
+contract_is repos-merge merge-held "$(printf '%s\n' "$out" | grep -v '^repos:' | sed 's/ since [0-9]*s ago / since 5s ago /')"
+git --git-dir "$R/parent.git" update-ref -d refs/jsw/lock/landing
+# the CI gate as a field: ci=pending names the PR and its head, so the app's CI wait never parses the reason
+setenv JST_CI_REQUIRED ci.yml; ctl run acme/parent "$(tip parent feature/XX-6-held)" ci.yml in_progress
+out=$(la 9 s9 merge XX-6 --role reviewer)
+is "14. JSW-92: CI still running on the head: refused with ci=pending <slug>#<n> <head>, nothing merged" \
+  "$(field "$out" exit) $(field "$out" ci) $(pr_state acme/parent 33)" "1 pending acme/parent#33 $(tip parent feature/XX-6-held | cut -c1-12) OPEN"
+contract_is repos-merge merge-ci-pending "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(tip parent feature/XX-6-held | cut -c1-12)/456789abcdef/g")"
+setenv JST_CI_REQUIRED ""
+
 mkworld j5 app; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
 push_change app "$B5" fix5.txt fix >/dev/null; ctl pr acme/app 11 "$B5" development; okd "$(tip app "$B5")"
 push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development; okd "$(tip parent "$B5")"

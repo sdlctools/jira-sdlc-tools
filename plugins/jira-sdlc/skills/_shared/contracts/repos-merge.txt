@@ -1,0 +1,63 @@
+# contract: repos-merge
+# kind: script
+# source: skills/_shared/scripts/posix/machine/merge.sh (repos.sh merge)
+# parser: core/landing.py (parse_merge, run_landing)
+# checked-by: scripts/check-machine.sh (section 14: every case from the real repos.sh, on real git and the fakes)
+# what: `repos.sh merge <KEY> [--land] --role <role>` run by the app's landing queue (JSW-92): the same merge, lander and
+# order as user.sh merge (contracts/user-commands.txt), through its second entry, JSW_LANDING=<landing id> with
+# JSW_LANDING_SECRET=<the landing's secret> and JSW_URL=<the app>. Before reading anything it asks the app
+# (`jsw.sh landing check <id> --key <KEY>`, contracts/jsw-api.txt landing-confirm) that this landing is live for this
+# key and was started by the user's Merge or by policy under the user's away box; anything the app doesn't confirm is
+# refused, nothing read or merged (an unknown id, a finished landing, another issue's, a wrong secret, a call carrying
+# a session's token or a conversation). Inside an app run (JSW_RUN) it is refused before the app is asked. D16 holds.
+# Output, key=value lines in this order: key= (story= with --land), `landing=<id> <user|policy>`, then (--land)
+# refreshed= and qa=, `merged=<repo> <slug>#<n> <merge commit, 12 hex>` per PR this call merged, `ci=pending|red
+# <slug>#<n> <head, 12 hex>` when the CI gate stopped it on that PR (the app's CI wait reads this field, never the
+# error's words: pending → merge again later, red → stop), `landed=<the lander's commit, 12 hex>` or -, once the set
+# has merged advance's `did=` and `notice=<KEY> ready-for-done` lines (repos-next.txt's advance, run at once: ready for
+# Done, the next features cut, a hold released), `state=` after (merged; qa when a Land's refresh asks QA again, with a
+# reason= line after it). error=<reason>: never parsed beyond showing it. What merged before a refusal is listed.
+# Exit 0 done; 1 refused (error=, nothing more merged: the app doesn't confirm the landing, inside an app run, not
+# covered, CI, a lock or a story's QA hold: item 250, the story named); 4 unknown (a read wasn't complete, or the app
+# couldn't be asked: nothing done); 2 usage, on stderr.
+
+=== merge-landing
+key=XX-5
+landing=7 user
+merged=. acme/parent#31 89abcdef0123
+landed=-
+notice=XX-5 ready-for-done
+state=merged
+exit=0
+
+=== merge-ci-pending
+key=XX-6
+landing=9 policy
+ci=pending acme/parent#33 456789abcdef
+error=XX-6: acme/parent#33's CI is still running on 456789abcdef: merge again once it passes (user.sh merge XX-6)
+exit=1
+
+=== merge-held
+key=XX-6
+landing=9 policy
+error=landing is held for XX-40's QA (JST_STORY_QA_ON_REFRESH=hold) since 5s ago (refs/jsw/lock/landing): it lands first
+exit=1
+
+=== landing-unknown
+key=XX-5
+error=landing 99 is unknown to the app: nothing done
+exit=1
+
+=== landing-finished
+key=XX-5
+error=the app doesn't confirm landing 8 for XX-5 (jsw: landing 8 is done, not running): nothing done
+exit=1
+
+=== landing-other-issue
+key=XX-5
+error=the app doesn't confirm landing 9 for XX-5 (jsw: landing 9 is XX-6's, not XX-5's): nothing done
+exit=1
+
+=== landing-in-app-run
+error=inside an app run: merge is the user's (user.sh merge, never in a run)
+exit=1

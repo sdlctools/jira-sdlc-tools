@@ -12,7 +12,10 @@
 # the answer's keys (`pending`: what the session caused that queues a run a moment later, so the wait isn't idle
 # meanwhile), and the run.queued payload key that tells a run the
 # session queued itself (no wake) from one queued on its behalf (a wake). An app without the route answers
-# 404, which jsw says is an older app (exit 4).
+# 404, which jsw says is an older app (exit 4). `landing-confirm` (JSW-92) is what `landing check` calls and repos.sh
+# merge's landing entry reads (machine/merge.sh): the route and query, the one header it sends (the landing's secret, never
+# a token), and the answer's keys; the app refuses (409) anything but its own running landing of that key, asked by its
+# job alone, and answers 404 for no such landing.
 
 === handshake
 {"api": 1, "events": 1}
@@ -22,4 +25,10 @@ exit=0
 GET /api/v1/agent/runs/?live=1&after=<N>
 reads .session.id .runs[].id .pending
 event run.queued .payload.by_agent_session
+exit=0
+
+=== landing-confirm
+GET /api/v1/landings/<id>/confirm/?key=<KEY>
+sends X-Jsw-Landing-Secret
+reads .confirmed .key .started
 exit=0

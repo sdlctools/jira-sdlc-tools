@@ -1,7 +1,7 @@
 # contract: gh-merge
 # kind: script
 # source: skills/_shared/scripts/posix/gh.sh (pr merge)
-# parser: core/landing.py (merge, land), core/merge_policy.py
+# parser: none (JSW-92: the app no longer runs gh.sh pr merge; repos.sh merge does, machine/merge.sh, with JSW_LANDING its landing id or user.sh)
 # checked-by: scripts/check-credentials.sh
 # what: `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`, the landing queue's merge (JSW-21): a
 # merge commit, pinned (JSW-33) to the head the approval's run ended on (Run.heads), so a push after it is refused by

@@ -103,6 +103,9 @@ usage: jsw.sh [--url URL] <command>
          [--include sync] [--limit N] [--follow [--timeout D]]
   merge KEY                             merge by policy, through the app's landing queue; a story
                                         (JSW-73): its landing into its base, the land-story scope
+  landing check ID --key KEY            (repos.sh merge's, JSW-92) the app confirms landing ID is live
+                                        for KEY and was the user's Merge or policy under the away box;
+                                        sent with JSW_LANDING_SECRET only, never a token
   story KEY                             a story (JSW-73): its plan as last read (each feature's state,
                                         the story's), its features, edges, steps, worktree, landing
   story KEY read                        read its plan again (repos.sh plan, a step the app runs)
@@ -1293,6 +1296,23 @@ cmd_merge() {
   _out
 }
 
+# ─── landing check (JSW-92) ─────────────────────────────────────────────────
+
+# landing check ID --key KEY — the app confirms that landing ID is live for KEY and was started by the user (Merge) or by
+# policy under the user's away box: repos.sh merge's landing entry (machine/merge.sh, JSW_LANDING) asks it before it
+# reads anything. Sent with the landing's secret (JSW_LANDING_SECRET, which the app hands its landing job alone) and with
+# no token and no conversation: a session's or a run's call is refused by the app, so neither can confirm a landing.
+cmd_landing() {
+  [ "${1-}" = check ] && [ $# -eq 4 ] && [ "$3" = --key ] || usage
+  _int ID "$2"
+  printf '%s' "$4" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die "$EX_USAGE" "--key is an issue key (got '$4')"
+  : > "$HDR_FILE"
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf 'X-Jsw-Conversation: %s\n' "$CLAUDE_CODE_SESSION_ID" >> "$HDR_FILE"
+  [ -n "${JSW_LANDING_SECRET:-}" ] && printf 'X-Jsw-Landing-Secret: %s\n' "$JSW_LANDING_SECRET" >> "$HDR_FILE"
+  _call GET "/api/v1/landings/$2/confirm/?key=$(_enc "$4")"
+  _out
+}
+
 # ─── story (JSW-73) ─────────────────────────────────────────────────────────
 
 cmd_story() {
@@ -1367,7 +1387,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|story|epic|recap|lead|job) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|landing|story|epic|recap|lead|job) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -1394,6 +1414,7 @@ case "$cmd" in
   backlog) cmd_backlog "$@" ;;
   events)  cmd_events "$@" ;;
   merge)   cmd_merge "$@" ;;
+  landing) cmd_landing "$@" ;;
   story)   cmd_story "$@" ;;
   epic)    cmd_epic "$@" ;;
   recap)   cmd_recap "$@" ;;
