@@ -712,7 +712,7 @@ ______________________________________________________________________
 | `JST_QA` | `off` · `reported` · `required` | off: no story QA · reported: QA runs and is shown at Land, a failure doesn't hold · required: QA must pass before Land, with the user's recorded override |
 | `JST_STORY_QA_ON_REFRESH` | `keep-if-clean` (default) · `hold` · `ask` | what R5 does when `development` moved since QA: keep the result if the refresh was clean and CI is green (a resolved conflict → QA again; "run QA again anyway" offered: `refresh --qa again`, recorded so nothing carries the old result) · hold the project's landing lock from R5 until the story lands or closes (its own features and fixes features land under it; the user's `release-hold` for a stopped or abandoned story) · ask the user |
 | `JST_STORY_QA_ROUNDS` | a number, default 3 | under `required`, failed rounds before nothing more is automatic; under `reported` a failure never holds, nor does the limit |
-| `JST_QA_HOLD_TTL` | seconds, default 86400 | how long `hold`'s landing lock blocks every other landing before it is stale (JSW-90) |
+| `JST_QA_HOLD_TTL` | seconds, default 86400 | how long `hold`'s landing lock blocks every other landing before it is stale (JSW-90); an expired hold with a landing of its story's own busy under it is still that landing's lock, stale only past `JST_LOCK_TTL` (JSW-113) |
 | `JST_CI_REQUIRED` | workflow names, per repo, or empty | CI every PR into `development` must pass (D13) |
 | `JST_CI_REQUIRED_FEATURES` | workflow names, per repo, or empty | CI every feature PR into a story branch must pass (D13) |
 

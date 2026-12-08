@@ -79,6 +79,10 @@ since=$(mlock_now)"
   elif [ -n "$hold" ] && [ "$(( $(mlock_now) - ${held:-$since} ))" -le "$(qa_hold_ttl)" ]; then
     MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - ${held:-$since} ))s ago (refs/jsw/lock/landing): it lands first"
     return 1
+  elif [ -n "$hold" ] && [ -n "$held" ] && [ "$age" -le "$(mlock_ttl)" ]; then
+    # an expired hold falls back to the ordinary lock, never to none (JSW-113): a landing of its story's own is busy under it
+    MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago (refs/jsw/lock/landing: a landing of $hold's own, under its expired hold): try again once it's done"
+    return 1
   elif [ -z "$hold" ] && [ "$age" -le "$(mlock_ttl)" ]; then
     MLOCK_ERR="$name is locked by ${holder:-someone} since ${age}s ago (refs/jsw/lock/$name): another writer is on it; try again once it's done"
     return 1
@@ -101,7 +105,9 @@ since=$(mlock_now)"
 # mlock_drop puts it back when that landing ends. It ends when the story lands: its own landing landed (MLOCK_HOLD_END),
 # or a read finds it merged or closed (mlock_hold_end, from land and advance); or by the user's release-hold (a stopped
 # or abandoned story, with a reason); or once it is older than JST_QA_HOLD_TTL (default 86400 s), the backstop. Every
-# other landing is refused meanwhile, naming the story.
+# other landing is refused meanwhile, naming the story. An expired hold falls back to the ordinary lock, never to none
+# (JSW-113): while a landing of its story's own is busy under it (`held=` set, `since=` within JST_LOCK_TTL), every other
+# taker (mlock_one's, mlock_hold's) is still refused.
 MLOCK_HOLD_FOR="" MLOCK_HOLD_KEPT="" MLOCK_HOLD_END="" MLOCK_HOLD_NEW=""
 qa_hold_ttl() { local t; t=$(cfg JST_QA_HOLD_TTL || true); case "$t" in ''|*[!0-9]*) t=86400 ;; esac; printf '%s' "$t"; }
 
@@ -124,7 +130,7 @@ ml_field() { printf '%s\n' "$ML_MSG" | sed -n "s/^$1=//p"; }
 # its own landings is busy under it), 1 not (MLOCK_ERR: another landing or hold holds it, it can't be read, or the push
 # failed).
 mlock_hold() {
-  local s="$1" ref="refs/jsw/lock/landing" tree c since holder hold held age
+  local s="$1" ref="refs/jsw/lock/landing" tree c since holder hold held age busy
   MLOCK_HOLD_NEW=""
   tree=$(git -C "$ROOT" mktree </dev/null 2>"$ERRF") || { MLOCK_ERR="git mktree failed"; return 1; }
   c=$(printf 'jsw lock landing\nholder=%s\nsince=%s\nhold=%s\n' "$(mlock_holder)" "$(mlock_now)" "$s" | git -C "$ROOT" commit-tree "$tree" 2>"$ERRF") \
@@ -142,9 +148,14 @@ mlock_hold() {
     $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$ML_OLD" origin "$c:$ref" 2>"$ERRF" && return 0
     MLOCK_ERR="the landing lock moved while its hold was being renewed: try again"; return 1
   fi
+  busy=""; [ -z "$held" ] || [ "$age" -gt "$(mlock_ttl)" ] || busy=1   # a landing of the held story's own, under its hold
   case "$held" in ''|*[!0-9]*) held=$since ;; esac
   if [ -n "$hold" ] && [ "$(( $(mlock_now) - held ))" -le "$(qa_hold_ttl)" ]; then
     MLOCK_ERR="landing is held for $hold's QA (JST_STORY_QA_ON_REFRESH=hold) since $(( $(mlock_now) - held ))s ago: it lands first"; return 1
+  fi
+  # an expired hold falls back to the ordinary lock, never to none (JSW-113)
+  if [ -n "$hold" ] && [ -n "$busy" ]; then
+    MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago (a landing of $hold's own, under its expired hold): try again once it's done"; return 1
   fi
   if [ -z "$hold" ] && [ "$age" -le "$(mlock_ttl)" ]; then
     MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago: try again once it's done"; return 1
