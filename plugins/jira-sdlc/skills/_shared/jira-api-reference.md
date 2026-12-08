@@ -870,7 +870,8 @@ jsw [--url URL] <command>
                                              used), 409 refused, 404 none
   story KEY                                  GET stories/KEY/: the plan as last read, features, edges, steps
   story KEY read                             POST stories/KEY/read/ (sync): read the plan again
-  story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan)
+  story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove}: the user's
+                                             relink (JSW-92), refused to every session (403)
   story KEY start FEATURE                    POST stories/KEY/features/FEATURE/start/ (run): cut it, its executor run
   epic list                                  GET projects/<slug>/epics/: every Epic, with done and left (JSW-76)
   epic show KEY                              GET epics/KEY/: each kind with its state, done and left per kind and in all
