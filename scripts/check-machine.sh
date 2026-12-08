@@ -1040,6 +1040,22 @@ is "14. user.sh merge with members: the member PR first, the lander, the root's 
   "merged 0; acme/app#11 acme/parent#4; $(merge_of acme/app 11)"
 L5=$(field "$out" landed)
 contract_is user-commands merge-members "$(printf '%s\n' "$out" | sed "s/$(merge_of acme/app 11)/0123456789ab/; s/$(merge_of acme/parent 4)/fedcba987654/; s/${L5}/89abcdef0123/")"
+# review run 575: the app's landing of a workspace stops on the landing PR's CI (the lander's new head has no run yet) and
+# still names the lander's commit (landed=), so the app's next check knows it from a head pushed by someone else
+mkworld j5c app; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+push_change app "$B5" fix5.txt fix >/dev/null; ctl pr acme/app 11 "$B5" development; okd "$(tip app "$B5")"
+push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development; H4=$(tip parent "$B5"); okd "$H4"
+setenv JST_CI_REQUIRED ci.yml; ctl run acme/parent "$H4" ci.yml completed success
+ctl entry 11 XX-5 merge policy s11; out=$(la 11 s11 merge XX-5 --role reviewer)
+L5=$(tip parent "$B5")
+is "14. review run 575: the app's landing, the member merged, the lander committed, stopped on the landing PR's CI: landed= names the lander's commit" \
+  "$(field "$out" exit) $(field "$out" landed) $(field "$out" ci) $(merges) $(git --git-dir "$R/parent.git" rev-parse "$L5^1")" \
+  "1 ${L5:0:12} pending acme/parent#4 ${L5:0:12} acme/app#11 $H4"
+contract_is repos-merge merge-landed-ci-pending "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/app 11)/0123456789ab/; s/${L5:0:12}/89abcdef0123/g")"
+ctl run acme/parent "$L5" ci.yml completed success; ctl entry 12 XX-5 merge policy s12; out=$(la 12 s12 merge XX-5 --role reviewer)
+is "  …merged again once it passes: the landing PR merges, nothing landed by this call" \
+  "$(field "$out" exit) $(field "$out" state) $(field "$out" landed) $(merges)" "0 merged - acme/app#11 acme/parent#4"
+setenv JST_CI_REQUIRED ""
 
 # --- 251: the hold in a single repo, taken and released by user.sh land as the lander does (both layouts) ---------------
 QWT=""; mkworld j6; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story

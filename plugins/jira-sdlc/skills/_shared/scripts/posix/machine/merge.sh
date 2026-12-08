@@ -24,11 +24,12 @@
 #       out of a story, or re-points a dependency).
 #
 # Output: entry=<id> <user|policy> first through the app's entry (repos.sh's guard), key= (story= with --land), refreshed= and qa= with
-# --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, landed=<the lander's commit, 12
-# hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold released and
-# the next features cut at once, JSW-92), state= after; error=<reason> with exit 1 refused (nothing more merged), 4
-# unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed. A CI gate that stopped it
-# says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never the reason).
+# --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, landed=<the commit this call's
+# lander made, 12 hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold
+# released and the next features cut at once, JSW-92), state= after; error=<reason> with exit 1 refused (nothing more
+# merged), 4 unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed. A CI gate that
+# stopped it says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never
+# the reason). A refusal after this call's lander committed says landed=<it> before its error= too (review run 575).
 #
 # contract: repos-merge (contracts/repos-merge.txt): the app's landing runs it, read by jira-sdlc-web core/landing.py.
 # Two entries (JSW-92, D16 holds: every merge traces to the user's decision), both checked by repos.sh's guard before
@@ -67,6 +68,9 @@ mg_advance() {
 mg_fail() {   # mg_fail <exit> <reason>
   local why="$2"
   printf '%s' "$MG_LINES"
+  # a stop after this call's lander committed (the landing PR's CI pending on its new head) still names that commit: the
+  # app's next check tells the lander's head from one pushed by someone else by it (review run 575)
+  [ "$MG_LANDED" = - ] || printf 'landed=%s\n' "$MG_LANDED"
   mlock_release
   ! mg_hold_orphan || why="$why; $(mg_hold_drop)"
   printf 'error=%s\n' "$why"; exit "$1"
@@ -176,7 +180,8 @@ v_merge() {
         mlock_take landing || mg_fail 1 "$MLOCK_ERR"
         land_act "$key" "$u"; rc=$?
         case "$rc" in
-          0)  MG_LANDED=${L_COMMIT:0:12}; continue ;;
+          # only a commit the lander made: pointers already there (no commit) leave the branch's own head unnamed
+          0)  [ -z "$LAND_C" ] || MG_LANDED=${LAND_C:0:12}; continue ;;
           75|10) continue ;;
           4)  mg_fail 4 "$L_REASON: nothing more done, run it again" ;;
           *)  mg_fail 1 "$L_REASON" ;;
