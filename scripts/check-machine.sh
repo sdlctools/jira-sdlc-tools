@@ -1008,6 +1008,8 @@ out=$(la 7 s7 merge XX-5 --role reviewer)
 is "14. JSW-92: the app's confirmed entry: merged, pinned to its head, the entry named, advance run at once (ready for Done)" \
   "$(field "$out" entry) $(field "$out" state) $(field "$out" exit) $(merges) $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done')" \
   "7 user merged 0 acme/parent#31 1"
+is "  …the entry's secret unset once confirmed: no gh call after it saw JSW_ENTRY_SECRET" \
+  "$(cat "$FAKE_STATE/secret-seen" 2>/dev/null | wc -l | tr -d ' ')" 0
 contract_is repos-merge merge-landing "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/parent 31)/89abcdef0123/")"
 out=$(la 7 s7 merge XX-5 --role reviewer)
 is "  …the same entry again (used): refused, nothing read" "$(field "$out" exit) $(field "$out" error | grep -c 'was used')" "1 1"
@@ -2918,6 +2920,13 @@ qa_world qs; qsetenv JST_QA required
 H=$(tip parent "$QSB")
 is "13. every feature merged, the story current: its worktree cut on its branch's tip; QA by the model" \
   "$(nx XX-60) $(git -C "$QWT" rev-parse HEAD)" "qa qa model $H"
+# JSW-92 (review run 571): no worktree (wiped, or a feature merged on GitHub, never advanced): qa, cut by the script; the
+# app runs advance on that answer, and only once the worktree exists does the machine ask for QA
+git -C "$MAIN" worktree remove --force "$QWT"
+is "13. the story's worktree gone: qa, cut by the script (rules/layer2.json, qa-cut)" "$(nx XX-60)" "qa cut script"
+contract_run repos-story qa-cut rpc "$MAIN" story XX-60 --role reviewer
+rp "$MAIN" advance XX-60 --role assigner >/dev/null; cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$QWT/.jst/" 2>/dev/null
+is "  …advance cuts it again on the branch's tip: QA by the model" "$(nx XX-60) $(git -C "$QWT" rev-parse HEAD)" "qa qa model $H"
 out=$(rpo "$MAIN" next XX-60 --role reviewer)
 is "  …its reason names the round and the plans to run" "$(field "$out" reason | sed -n 's/.*\(QA round [0-9]*\).*plans* \(.*\) to run.*/\1: \2/p')" "QA round 1: XX-61 and XX-62"
 qsetenv JST_QA off

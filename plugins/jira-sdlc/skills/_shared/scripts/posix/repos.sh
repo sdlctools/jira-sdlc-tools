@@ -443,8 +443,10 @@ OPT_AGAINST=$(printf '%s' "$OPT_AGAINST" | tr ',' ' ' | xargs 2>/dev/null || tru
 # JSW_ENTRY_SECRET, JSW_URL; contracts/user-entry.txt): the user's click on the story page, the issue's Merge, or a merge
 # by policy under the user's away box made an entry row in the app with a secret, handed to the one repos.sh call the
 # app's job makes for it. Before anything is read, user_entry asks the app (jsw.sh entry check) to confirm that entry is
-# this command's, for this key, unused, and its job's; anything else is refused, nothing done. Never inside an app run
-# (JSW_RUN): neither entry. The verb's name is user.sh's (merge --land is land).
+# this command's, for this key, unused, and its job's; anything else is refused, nothing done. The check asks the app at
+# the caller's JSW_URL: it trusts whoever set the environment (the app's job), as it trusts JSW_ENTRY. The secret is
+# unset once confirmed, so nothing this call runs (gh, git, the lander) sees it. Never inside an app run (JSW_RUN):
+# neither entry. The verb's name is user.sh's (merge --land is land).
 case "$VERB:$OPT_RECORD:$OPT_VERDICT" in
   record:qa:override) UVERB=override ;; dismiss:*) UVERB=dismiss ;; fixes:*) UVERB=confirm-fixes ;;
   release-hold:*) UVERB=release-hold ;; merge:*) UVERB=merge ;; relink:*) UVERB=relink ;; *) UVERB="" ;;
@@ -478,6 +480,7 @@ if [ -n "$UVERB" ]; then
     printf 'error=inside an app run: %s is the user'"'"'s (user.sh %s, never in a run)\n' "$VERB${OPT_RECORD:+ $OPT_RECORD $OPT_VERDICT}" "$UVERB"; exit 1
   fi
   [ -n "${JSW_USER_SH:-}" ] || user_entry "$UVERB" "$OPT_KEY"
+  unset JSW_ENTRY_SECRET   # confirmed (or user.sh's): single use, never handed on
 fi
 
 ROOT=$(jst_root) || die_usage "not inside a git repository"

@@ -155,6 +155,9 @@ def gh_main(args):
     if os.environ.get("GH_TOKEN", "") != "fake-token":
         print("fake gh: GH_TOKEN is not the project's PAT", file=sys.stderr)
         return 4
+    if os.environ.get("JSW_ENTRY_SECRET") and STATE:  # JSW-92: the entry's secret never reaches a call after the confirm
+        with open(os.path.join(STATE, "secret-seen"), "a") as seen:
+            seen.write(" ".join(args)[:120] + "\n")
     if args[:2] == ["api", "graphql"]:
         query = ""
         i = 2

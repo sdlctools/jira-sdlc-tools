@@ -30,9 +30,10 @@
 # prints them for that feature, by what it waits for (comma-separated, else -), reason one line for a person, never
 # parsed. A feature taken out of the story (deleted, or converted to a standalone issue) is no longer listed; a
 # feature that depended on it names it in its reason and waiting= line.
-# Exit 0: a complete read, whatever the states. Exit 4: unknown (the read wasn't complete: state=unknown, no write on
-# this story). Exit 1: refused, error=<reason> (the key is not a Story with sub-tasks: `repos.sh next` reads it).
-# Exit 2: usage, on stderr.
+# The story's QA worktree not cut yet (or gone) reads state=qa action=cut who=script (qa-cut): the caller runs advance,
+# which cuts it; action=qa only once it exists (qa-round). Exit 0: a complete read, whatever the states. Exit 4:
+# unknown (the read wasn't complete: state=unknown, no write on this story). Exit 1: refused, error=<reason> (the key
+# is not a Story with sub-tasks: `repos.sh next` reads it). Exit 2: usage, on stderr.
 
 === collecting
 story=XX-40
@@ -152,6 +153,26 @@ findings=0
 qa_result=-
 hold=-
 plan=XX-61 passed
+plan=XX-62 -
+key	kind	state	action	who	code	by	reason
+XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
+XX-62	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#62)
+exit=0
+
+=== qa-cut
+story=XX-60
+branch=feature/XX-60-the-qa-story
+state=qa
+action=cut
+who=script
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+qa_result=-
+hold=-
+plan=XX-61 -
 plan=XX-62 -
 key	kind	state	action	who	code	by	reason
 XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
