@@ -108,3 +108,5 @@ s_refresh() { v_refresh; }
 s_dismiss() { v_dismiss; }
 s_fixes()   { v_fixes; }
 s_release_hold() { v_release_hold; }
+s_merge()   { v_merge; }
+s_relink()  { v_relink; }

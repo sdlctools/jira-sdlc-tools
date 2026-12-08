@@ -14,18 +14,22 @@
 #                  proceeds from the current story branch), a feature behind its story's branch once no run holds its
 #                  worktree (R2), the story before QA (R4). Never R5: that is the Land's (repos.sh land), never on
 #                  every push to development. A refresh feature created ends the step (the next read finds it
-#                  through the machine's record). The Jira reconcile is added by the step that builds it: until then
-#                  advance names it in `remains=`. An unknown read changes nothing (exit 4); a held lock changes
-#                  nothing (exit 1).
+#                  through the machine's record). Last, the Jira reconcile (JSW-91, stories-spec §11, D9): on a complete
+#                  read of what the acts left, each issue of the read (the issue; a story and every feature) whose
+#                  Jira status disagrees with its state is moved, In Progress or In Review only, so a run that
+#                  stopped between a step and its own Jira move is repaired here; nothing ever moves an issue to
+#                  Done, or out of it, or out of a status of the team's own: a merged one gets a "ready for Done"
+#                  notice instead. An unknown read changes nothing (exit 4); a held lock changes nothing (exit 1).
 #
 #   record review approved|changes-requested [<KEY>]
 #                  the reviewer's verdict as the jsw/review commit status on each open PR head (below). record qa,
 #                  record finding, dismiss and fixes are story QA's (machine/qa.sh, JSW-90).
 #
-# advance prints `did=<what> <KEY> <detail>` per action taken, then `remains=<KEY> <state> <action> <who>`
-# per action left for someone else (who=model, user, or a script step not built yet), then
-# `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts only through
-# git and GitHub (the lander opens the landing PR and posts jsw/land); nothing here writes to Jira.
+# advance prints `did=<what> <KEY> <detail>` per action taken (`did=jira <KEY> <status> -> <status>` per Jira move),
+# then `notice=<KEY> ready-for-done` per issue merged and not Done yet (Done is the user's: stories-spec §11), then
+# `remains=<KEY> <state> <action> <who>` per action left for someone else (who=model, user, or a script step not built
+# yet), then `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts through git and
+# GitHub (the lander opens the landing PR and posts jsw/land), and in Jira only through the reconcile's status moves.
 
 # The machine's decide (JSW-103): answer.jq composes facts.jq's named facts, the ordered rules in rules/*.json and
 # eval.jq (jq modules, found next to it); land.sh reads it through the same variable.
@@ -256,6 +260,53 @@ EOF
   ACT_N=$n
 }
 
+# act_jira <decision> — the Jira reconcile (JSW-91, D9): each issue of the decision whose status isn't what its state
+# says, moved there: in-progress (and a story collecting, refreshing, in QA or failed QA) → STATUS_IN_PROGRESS; in-review,
+# approved, merging, landing → STATUS_IN_REVIEW; a conflict → the one it came from. Only out of STATUS_TODO,
+# STATUS_IN_PROGRESS or STATUS_IN_REVIEW: never out of Done (nor into it: merged is a notice, the user moves it), never out
+# of a status of the team's own. The decision is a complete read (advance checked it). A move Jira refuses because the
+# issue is already there (its search hadn't caught up with an earlier move) is nothing; any other failure is said on stderr
+# and left to the next advance.
+act_jira() {
+  local d="$1" ip ir td k cls cur done want rc now
+  ip=$(cfg STATUS_IN_PROGRESS || true); ip=${ip:-In Progress}
+  ir=$(cfg STATUS_IN_REVIEW || true); ir=${ir:-In Review}
+  td=$(cfg STATUS_TODO || true); td=${td:-To Do}
+  while IFS=$'\t' read -r k cls; do
+    [ -n "$k" ] && [ "$cls" != - ] || continue
+    cur=$(jq -r --arg k "$k" '[.jira.issues[] | select(.key == $k)] | first // {} | .status // ""' "$MC_DIR/facts.json")
+    done=$(jq -r --arg k "$k" '[.jira.issues[] | select(.key == $k)] | first // {} | .done // false' "$MC_DIR/facts.json")
+    [ "$done" = false ] || continue
+    want=$ip; [ "$cls" = progress ] || want=$ir
+    [ "$cur" != "$want" ] || continue
+    [ "$cur" = "$td" ] || [ "$cur" = "$ip" ] || [ "$cur" = "$ir" ] || continue
+    bash "$JIRA_SH" --role "$OPT_ROLE" issue transition "$k" --to "$want" >/dev/null 2>"$ERRF"; rc=$?
+    case "$rc" in
+      0) act_did "jira $k $cur -> $want" ;;
+      8) # no transition to it from where it is: already there (a search not caught up), or a workflow without that move
+         now=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$k" --fields status 2>/dev/null | jq -r '.fields.status.name // ""' 2>/dev/null)
+         [ "$now" = "$want" ] || printf 'repos: jira %s: no transition from %s to %s in its workflow: move it by hand\n' "$k" "${now:-its status}" "$want" >&2 ;;
+      *) printf 'repos: jira %s: the move to %s failed (%s): the next advance tries again\n' "$k" "$want" "$(mc_err)" >&2 ;;
+    esac
+  done <<EOF
+$(printf '%s' "$d" | jq -r '
+  def cls: if .state == "in-progress" then "progress"
+           elif (.state == "in-review" or .state == "approved" or .state == "merging" or .state == "landing") then "review"
+           elif .state == "conflict" then (if .from == "in-progress" then "progress" else "review" end)
+           elif (.state == "collecting" or .state == "refresh" or .state == "qa" or .state == "failed") then "progress"
+           else "-" end;
+  (if .story_read then [.story_read | {key: .story, state, from}] + [.story_read.features[] | {key, state, from}]
+   else [{key, state, from}] end)[] | [.key, cls] | @tsv')
+EOF
+}
+
+# act_notices <decision> — `notice=<KEY> ready-for-done` per issue of the decision merged and not Done in Jira.
+act_notices() {
+  printf '%s' "$1" | jq -r '
+    (if .story_read then [.story_read | {key: .story, notice}] + [.story_read.features[] | {key, notice}]
+     else [{key, notice}] end)[] | select(.notice == "ready-for-done") | "notice=\(.key) ready-for-done"'
+}
+
 ACT_DECISION="" ACT_N=0
 v_advance() {
   local key lock round rc d
@@ -269,12 +320,21 @@ v_advance() {
     act_round; rc=$?
     [ "$rc" -eq 0 ] || { mlock_release; printf '%s' "$ACT_DID"; printf 'error=%s: read again (an unknown read changes nothing)\n' "${ACT_ERR:-$(printf '%s' "$ACT_DECISION" | jq -r '.story_read.reason // .reason')}"; exit 4; }
     [ "$ACT_N" -gt 0 ] || break
-    [ -z "$ACT_STOP" ] || break   # a refresh feature created: the next advance cuts it
+    [ -z "$ACT_STOP" ] || { mc_collect "$OPT_KEY" advance; break; }   # a refresh feature created: the next advance cuts it
     mc_collect "$OPT_KEY" advance
   done
+  # The Jira reconcile, on what the acts left (the last read, past every act): only on a complete read of it.
+  d=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || { mlock_release; fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"; }
+  if [ "$(printf '%s' "$d" | jq -r '.story_read.state // .state')" != unknown ] && [ -z "$MC_REFUSE" ] \
+     && jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0)' "$MC_DIR/facts.json" >/dev/null; then
+    act_jira "$d"
+  else
+    printf 'repos: the Jira reconcile waits for a complete read: advance again\n' >&2
+    d=$ACT_DECISION
+  fi
   mlock_release
-  d=$ACT_DECISION
   printf '%s' "$ACT_DID"
+  act_notices "$d"
   printf '%s' "$d" | jq -r '
     (if .story_read then
        ([.story_read | select(.action != "-") | "remains=\(.story) \(.state) \(.action) \(.who)"]
