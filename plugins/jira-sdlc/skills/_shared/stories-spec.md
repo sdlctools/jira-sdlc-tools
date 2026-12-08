@@ -574,7 +574,8 @@ from the features, QA record and findings), review the whole, approved, Land, la
 2. In Jira, move the Story and its open sub-tasks to Done, with a comment on the Story saying it was abandoned and why.
 3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace and each member) and remove its
    worktrees (`git worktree remove`).
-4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other landings are refused, naming it), release
+4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other landings are refused, naming it;
+   `repos.sh story <KEY>`'s `hold=` line says so, and since when), release
    it with a reason: `user.sh release-hold <KEY> --reason <text>` (the reason goes on the story). Once the story reads
    closed, the next `advance`, or the next landing the hold would refuse, releases it too; `JST_QA_HOLD_TTL` is the
    backstop.

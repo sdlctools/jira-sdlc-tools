@@ -36,7 +36,7 @@
 # https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
 #
 # contract: gh (contracts/gh.txt): read by jira-sdlc-web core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal).
-# contract: gh-merge (contracts/gh-merge.txt): pr merge: read by jira-sdlc-web core/landing.py (merge, land), core/merge_policy.py.
+# contract: gh-merge (contracts/gh-merge.txt): pr merge: run by repos.sh merge (machine/merge.sh), never parsed by the app (JSW-92).
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u

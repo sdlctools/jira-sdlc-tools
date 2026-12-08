@@ -119,8 +119,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, RUNS[body["id"]])
             if p == "/stub/emit":
                 return self.send(201, event(body["type"], body["subject_type"], body["subject_id"], body.get("payload", {})))
-        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv})
+        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv,
+                    "secret": self.headers.get("X-Jsw-Entry-Secret") or ""})
         token = auth[7:] if auth.startswith("Bearer ") else ""
+        if p.startswith("/api/v1/entries/") and p.endswith("/confirm/"):  # JSW-92: the entry's own job only
+            ident = p.split("/")[4]
+            if ident != "7":
+                return self.send(404, {"error": f"no entry {ident}"})
+            if auth or conv or self.headers.get("X-Jsw-Entry-Secret") != "s7":
+                return self.send(409, {"error": "a session's, a run's or a conversation's call can't confirm an entry"})
+            return self.send(200, {"confirmed": True, "entry": 7, "key": q.get("key"), "command": q.get("command"),
+                                   "started": "user", "by": "admin"})
         if p == "/status/version/":   # no auth, as the app's
             if CONFIG["api"] is None:
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
@@ -970,6 +979,18 @@ has "and says its exit and after" "exit=0 after=" "$(cat "$OUT")"
 stub config '{"mine": [30], "mine_fail": true}'
 watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watch ends with the after to re-arm from" || _c no "a failed wait: the watch ends with the after to re-arm from ($(tail -1 "$OUT"))"
 stub config '{"mine_fail": false, "mine": []}'
+
+# JSW-92: entry check sends the entry's secret, never a token (even with JSW_TOKEN set), and says the answer.
+JSW_TOKEN=tok-lead JSW_ENTRY_SECRET=s7 CLAUDE_CODE_SESSION_ID= J entry check 7 --key JSW-5 --command dismiss >"$OUT" 2>"$ERR"
+rc "entry check, the entry's job -> 0" 0 $?
+eq "it asks the confirm route with the key and the command" '["/api/v1/entries/7/confirm/","JSW-5","dismiss"]' "$(last -c '[.path, .query.key, .query.command]')"
+eq "with the secret and no token" '["s7",""]' "$(last -c '[.secret, .auth]')"
+eq "the answer is printed" "user dismiss" "$(jq -r '"\(.started) \(.command)"' "$OUT")"
+JSW_ENTRY_SECRET=s7 CLAUDE_CODE_SESSION_ID=conv-A J entry check 7 --key JSW-5 --command merge >"$OUT" 2>"$ERR"
+rc "from a conversation: refused by the app -> 5" 5 $?
+JSW_ENTRY_SECRET=s7 CLAUDE_CODE_SESSION_ID= J entry check 8 --key JSW-5 --command merge >"$OUT" 2>"$ERR"; rc "no such entry -> 4" 4 $?
+J entry check x --key JSW-5 --command merge >"$OUT" 2>"$ERR"; rc "an id that isn't one -> 2" 2 $?
+J entry check 7 --key JSW-5 >"$OUT" 2>"$ERR"; rc "no --command -> 2" 2 $?
 unset JSW_TOKEN
 
 echo "== $PASS passed, $FAIL failed =="

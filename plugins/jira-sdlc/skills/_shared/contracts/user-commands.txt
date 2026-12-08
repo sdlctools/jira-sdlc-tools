@@ -7,16 +7,21 @@
 # separate from repos.sh so that no skill pre-approves them. Every call is an ordinary permission request (jst-install
 # writes an "always ask" rule for `Bash(*user.sh*)`): a prompt in a terminal, a card in the app, denied with nobody to
 # ask. Inside an app run (JSW_RUN set: the app sets it on every run it starts) it refuses: there the app's landing queue
-# and buttons are the route, so the app never parses it. Every verb reads the machine first (as `repos.sh next` /
+# and story page are the route, through the app's confirmed entry (contracts/user-entry.txt: the same repos.sh verbs, the
+# same lines after an entry= line), so the app never runs or parses user.sh itself. Every verb reads the machine first (as `repos.sh next` /
 # `story`) and acts only on a complete read, under the story's lock or the landing lock; a re-run finishes what a stop
 # left. [--role assigner|executor|reviewer] picks the Jira credential (default reviewer). Output: key=value lines.
 #   merge <KEY>             merge the issue's (or a feature's) PRs in the machine's order, only commits a jsw/review
 #                           success covers, each pinned to its head: the member PRs first (the project's member order),
 #                           the lander with members, the root's PR (the landing PR) last. key=, then
 #                           `merged=<repo> <slug>#<pr> <merge commit, 12 hex>` per PR this call merged, `landed=<the
-#                           lander's commit, 12 hex>` or -, `state=` after (merged, or where it stopped). A CI gate
-#                           still pending on a head stops it there: merge again once it passes. A story is refused: its
-#                           merge is its Land.
+#                           lander's commit, 12 hex>` or -, once the set has merged advance's did= and `notice=<KEY>
+#                           ready-for-done` lines (JSW-92: ready for Done and a hold released at once), `state=` after
+#                           (merged, or where it stopped). A CI gate still pending on a head stops it there (`ci=pending
+#                           <slug>#<n> <head>` before its error=, then landed= when this call's lander committed): merge
+#                           again once it passes. A story is refused: its
+#                           merge is its Land. The app's landing runs the same merge through its own entry
+#                           (JSW_ENTRY, confirmed by the app): contracts/user-entry.txt, repos-merge.txt.
 #   land <STORY>            the story's Land: R5's refresh first when development moved under its open PRs (in every
 #                           layout; under JST_STORY_QA_ON_REFRESH=hold it takes the landing hold for the story, and a
 #                           refresh that asks QA again ends the call there: `state=qa`, a `reason=` line, exit 0), then
@@ -42,6 +47,7 @@
 key=XX-5
 merged=. acme/parent#31 89abcdef0123
 landed=-
+notice=XX-5 ready-for-done
 state=merged
 exit=0
 
@@ -50,6 +56,7 @@ key=XX-5
 merged=app acme/app#11 0123456789ab
 merged=. acme/parent#4 fedcba987654
 landed=89abcdef0123
+notice=XX-5 ready-for-done
 state=merged
 exit=0
 
@@ -69,6 +76,8 @@ qa=passed
 merged=app acme/app#20 abcdef012345
 merged=. acme/parent#30 fedcba987654
 landed=89abcdef0123
+notice=XX-40 ready-for-done
+notice=XX-41 ready-for-done
 state=merged
 exit=0
 
