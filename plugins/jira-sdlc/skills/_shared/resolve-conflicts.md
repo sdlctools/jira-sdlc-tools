@@ -6,11 +6,11 @@
 `mode=resolve-conflicts`. Every other run keeps step 2's rule: never resolve a
 merge conflict on its own.
 
-A merge conflict pauses the issue: `repos.sh gate` reads `phase=conflict`
+A merge conflict pauses the issue: `repos.sh next` reads `state=conflict`
 (the branch conflicts with its base in a repo whose merge is still ahead), and
 nothing reviews, lands or merges it until it is resolved and the resolution
 is reviewed. This run is one way out. It merges the base, resolves the files
-the gate named using both sides' intent, adds tests for any overlap, runs the
+the machine named using both sides' intent, adds tests for any overlap, runs the
 gates, and pushes **one merge commit per repo**. The reviewer's *resolution
 review* checks it next. The run is asked for by a human, or started by a
 standing grant (the web app's). Claude Code's own permission asks inside it
@@ -22,14 +22,13 @@ doesn't: a resolution needs no running instance, and starting one claims an
 instance number and copies a database for nothing. Step 3's status transition
 doesn't run either: the issue keeps its status. Then follow R1 to R8 below in place of steps 2 to 12. Run each
 script by its literal path, as written below, never through a variable: the
-skill's allowed-tools pre-approve no other form. Everything below is POSIX. On
-Windows, use the `win/` twins, in the skill's Windows form, with the same
-arguments and output.
+skill's allowed-tools pre-approve no other form. Everything below is POSIX
+only: the story machine has no Windows port yet.
 
 **Stop and ask** (AskUserQuestion), and end with the not-resolved marker if
 the answer doesn't settle it, on anything outside this mode's scope:
 
-- a conflicted file the gate didn't name;
+- a conflicted file the pause didn't name;
 - a sensitive file (below) without the `sensitive=yes` line;
 - a gate that fails and can't be fixed within the resolution;
 - a conflict whose two intents you can't both read.
@@ -40,13 +39,13 @@ it.
 **A refresh feature** (JSW-89, `stories-spec.md` §8) is the one other shape: a
 story's sub-task "Refresh: development into the story", which `repos.sh refresh`
 creates when the story conflicts with `<DEFAULT_BASE_BRANCH>`. Its branch is cut
-from the story's, so the gate (against its base) reads no conflict: its
+from the story's, so it has no conflict against its own base: its
 conflict is with `<DEFAULT_BASE_BRANCH>`. `repos.sh next <KEY> --role executor`
 reads `kind=refresh` and `state=conflict`, its `reason=` naming each repo and its
 files. For it, read R1 to R7 with these changes:
 
 - **R1**: the work is `repos.sh conflicts --branch <its branch> --against <DEFAULT_BASE_BRANCH>`'s
-  rows against `<DEFAULT_BASE_BRANCH>`, not the base's; `phase=` doesn't apply.
+  rows against `<DEFAULT_BASE_BRANCH>`, not the base's.
 - **R3**: merge what development's *workspace* records, never a member's own
   tip, into every member whose branch lacks it (a conflict row or not: the
   root's pointer needs a commit that contains both sides),
@@ -65,12 +64,13 @@ files. For it, read R1 to R7 with these changes:
 run on its own first):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" gate --branch "<BRANCH>"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role executor
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" conflicts --branch "<BRANCH>"
 ```
 
-- `phase=` anything but `conflict` → nothing to resolve. End with
-  `CONFLICT NOT RESOLVED: the gate reads <phase>, not conflict`.
+- `state=` anything but `conflict` → nothing to resolve. End with
+  `CONFLICT NOT RESOLVED: the machine reads <state>, not conflict`
+  (`unknown`, exit 4: read once more first).
 - The `conflicts` rows **against the base** (`against` = `origin/<base>`)
   with `result=conflict` are the work: per repo, its `files`, then
   `sensitive` and `recipe`. Rows against another issue's branch are warnings
@@ -115,8 +115,8 @@ and ask.
   `git merge --no-ff --no-commit origin/<base>`.
 
 Before resolving, compare git's conflicted files
-(`git -C <repo> diff --name-only --diff-filter=U`) with the gate's. Any file
-the gate didn't name → `git -C <repo> merge --abort` and stop: the base moved
+(`git -C <repo> diff --name-only --diff-filter=U`) with the `conflicts` rows'. Any file
+they didn't name → `git -C <repo> merge --abort` and stop: the base moved
 again since the pause, so the pause and this run disagree. Refresh in the app
 reads it again.
 
@@ -145,9 +145,9 @@ The recipes, applied first and named in the report:
   number has already been applied somewhere shared (another instance's
   database, a deployed one), add a merge migration instead (the framework's
   own: Django's `makemigrations --merge`). Then check the merged tree for two
-  leaves with the same number in one app. Once the base is merged, the gate
+  leaves with the same number in one app. Once the base is merged, the machine
   reads the second shape as clean whether you renumbered or not, so R7's
-  lifted gate doesn't prove this recipe. When the shape is a member's only
+  lifted pause doesn't prove this recipe. When the shape is a member's only
   conflict, `sync` has already committed its merge: renumber, then
   `git commit --amend` it with R6's message, so the repo keeps one merge
   commit carrying the trailer.
@@ -194,9 +194,9 @@ merge.
 
 ## R7. Check the pause lifted, then report
 
-- `repos.sh gate` again. It should read something other than `conflict`
-  (normally `review`). Still `conflict` → end with
-  `CONFLICT NOT RESOLVED: the gate still reads conflict: <reason>`.
+- `repos.sh next <KEY> --role executor` again. It should read something other
+  than `conflict` (normally `in-review`). Still `conflict` → end with
+  `CONFLICT NOT RESOLVED: the machine still reads conflict: <reason>`.
 
 - Post one comment per PR whose repo you resolved
   (`gh.sh pr comment <pr> -R <slug> --body-file …`): the merge commit and the
@@ -205,7 +205,7 @@ merge.
 - Post the run report as the issue's Jira comment (step 12's mechanics), and
   say it in chat. It covers:
 
-  - the conflict as the gate named it;
+  - the conflict as the machine named it;
   - each hunk, with what it kept from each side;
   - the recipes used;
   - the tests added and the gates' results;

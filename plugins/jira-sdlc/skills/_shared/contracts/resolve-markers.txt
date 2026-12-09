@@ -14,7 +14,7 @@
 # /jira-sdlc:jira-task-executor whose note's first line is `mode=resolve-conflicts` runs the executor's resolve mode
 # in the issue's worktree (a `sensitive=yes` line when a human chose it for sensitive files). Its last line is its
 # marker, exactly `CONFLICT RESOLVED <repo>@<sha> [<repo>@<sha>…]` (7-40 lowercase hex) or `CONFLICT NOT RESOLVED:
-# <reason>`; a near-miss is no marker. The run's outcome is resolved / not_resolved; then the app reads the gate again.
+# <reason>`; a near-miss is no marker. The run's outcome is resolved / not_resolved; then the app reads the machine (repos.sh next) again.
 
 === note reads=resolve
 mode=resolve-conflicts

@@ -37,16 +37,6 @@ All paths below are relative to the plugin root (`plugins/jira-sdlc/`).
 | `ensure_local_env` | `skills/_shared/scripts/win/ensure_local_env.ps1` | Gives a linked worktree the whole `.jst/` contract — `.gitignore`, `jira-sdlc-tools.env`, `jira-sdlc-tools.local.env` — copying each from the main checkout when absent (creating `.jst/` there if needed) and never overwriting. Refuses to write the credential file unless git ignores that path in the worktree, establishing the `.jst/.gitignore` rule first. No-op in the main checkout. Exit 0/1. | **assigner, executor, reviewer** — run **first** in each skill (before login, before statuscheck); also invoked as a child by `statuscheck.ps1`'s own `env_local` gate |
 | `get_assignee_email` | `skills/_shared/scripts/win/get_assignee_email.ps1` | Prints the email every issue should be assigned to (`JIRA_EXECUTOR_EMAIL`, required — no fallback). One line on stdout. Exit 0/1, reason on stderr. | **assigner** only (to set sub-task assignees) |
 | `check_assignee` | `skills/_shared/scripts/win/check_assignee.ps1` `[--role <role>] [ISSUE-KEY]` | Is this issue assigned to the account `jira.ps1` authenticates as? Compares **accountId** (not email — email is hidden on others' assignee objects). Exit 0 = mine → CONTINUE; 1 = unassigned / someone else / unreadable → STOP + fix on stderr. | **executor** only (before working an issue) |
-| `list_subtasks` | `skills/_shared/scripts/win/list_subtasks.ps1` `-Parent <KEY> [-Role <role>] [-EnvPath …] [-Json]` | Lists a Jira parent's sub-tasks (key + summary); `jira.ps1 issue view` omits `subtasks` by default, so it requests `subtasks,issuetype`. Text or `-Json` output. Exit 0/1/<curl code>. | **None of the three skills** (they fetch subtasks inline). Operator/standalone helper a human runs from the CLI; documented in `docs/JIRA-REST.md` §10 |
-
-> **Note on `list_subtasks`:** its POSIX sibling is
-> `skills/_shared/scripts/posix/list_subtasks.sh` — a bash original like
-> the other five, in the normal bash↔ps1 parity loop. One asymmetry remains:
-> the bash twin requires `jq` to address the nested per-sub-task fields
-> reliably (see the script's own comment), while the `.ps1` port still needs
-> neither `python3` nor `jq` (see "No python, no jq" below) — so on a
-> `jq`-less POSIX box, the `.ps1` port run under `pwsh` is still the one that
-> works.
 
 ## PowerShell 5.1 + 7 compatibility (load-bearing)
 
@@ -92,15 +82,13 @@ and were live-run on a real Windows 11 box against a real Jira instance under:
   installs *alongside* 5.1 — `pwsh` ↔ 7, `powershell` ↔ 5.1, nothing overwritten).
 
 `statuscheck.ps1` reports `PowerShell 5 + …` or `PowerShell 7 + …` under the
-respective runtime; `check_assignee.ps1` and
-`list_subtasks.ps1` were exercised live against Jira under both.
+respective runtime; `check_assignee.ps1` was exercised live against Jira under both.
 
 ## One gotcha to never undo
 
 ### 1. No python, no jq — the ports are dependency-free
 
-The `win/*.ps1` ports parse `jira.ps1`'s JSON output (and, for `list_subtasks`,
-the subtask list) with PowerShell's **built-in `ConvertFrom-Json`** — they need
+The `win/*.ps1` ports parse `jira.ps1`'s JSON output with PowerShell's **built-in `ConvertFrom-Json`** — they need
 neither `python3` nor `jq`. This matters on default Windows 11, where `python3`
 on PATH is an "App Execution Alias" stub (prints a Microsoft Store nag, exits
 non-zero — *not* real Python): the **bash** `check_assignee.sh`, which parses
@@ -116,9 +104,6 @@ side-step it.
   twin must stay in sync" — the parity contract, the `STATUSCHECK_FORCE_OS`-forced
   bash↔pwsh diff loop, and the residual Windows-only surface a Linux+pwsh diff
   can't reproduce.
-- `docs/JIRA-REST.md` §10 — `list_subtasks.sh` /
-  `create_parent_and_subtasks.sh` operator helpers (the ps1 twin is the
-  Windows form of the former).
 - `skills/_shared/project-config.md` — the `.jst/jira-sdlc-tools.env` /
   `.jst/jira-sdlc-tools.local.env` variables the ports resolve (PROJECT-KEY,
   JIRA\_*_EMAIL, JIRA_*\_TOKEN, JIRA_ACCOUNT_URL, status names, etc.).

@@ -11,6 +11,12 @@ layouts were laid against seven questions, Model A was weighed against Model B, 
 concretely with git submodules (§6). Where it differs from what was built, for example the clone-instead-of-worktree
 idea in §6, which was later dropped, [Design and rules](./design.md) is current.
 
+Its terms are the session's: "the parent-and-sub-tasks track" is what it called by an older one-word name, replaced by stories (JSW-72) and the
+story machine (`repos.sh next`, `story`, `advance`; the old `plan` and `gate` were deleted in JSW-93), and since
+then `repos.sh` runs on Linux and macOS only (its PowerShell port retired). For what runs now, read
+[`repos.sh`](./repos-sh.md) and
+[`stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
+
 |  |  |
 | -- | -- |
 | Status | History: the working notes of the session that chose submodules, kept as written |
@@ -84,7 +90,7 @@ issue, not stored per repo.
 | -- | -- | -- |
 | Shape | What the proposal specifies | Cross-repo work is split into sub-tasks, one per repo, ordered with Jira "blocks" links |
 | Gains | Cross-repo review is natural: the reviewer sees both sides of a contract change together | Nearly every existing invariant survives, including merge → Done per sub-task |
-| Costs | A PR set, a Done gate over the set, and turning off Jira's merge → Done automation (the first merge would close the issue) | More Jira noise; small changes forced into multistep; the contract check only happens at the parent stage |
+| Costs | A PR set, a Done gate over the set, and turning off Jira's merge → Done automation (the first merge would close the issue) | More Jira noise; small changes forced into the parent-and-sub-tasks track; the contract check only happens at the parent stage |
 
 **Recommendation:** build A's abstraction, since B is A with a set size of 1 per leaf. Teams that prefer B can still
 decompose that way (proposal Q4). But B is a good **zero-code first pilot**, and it isolates which problems are about
@@ -229,5 +235,5 @@ Pre-pilot fix: the workspace `CLAUDE.md` says the workspace and the server have 
   landing. Results and two design findings are in the strategy doc's §10.
 - **2026-10-24:** phases 4–6 done. The executor and assigner work across members. SKL-4 (reject → fix → land) and SKL-5
   (the first fully automatic chain) are Done. `remove-check` cleared the finished pilot worktrees, jst-install has step
-  2e, and the site has a Multi-repo projects page. Deferred: multistep (since JSW-72, stories) and hotfix across members, the type-1 strategy,
+  2e, and the site has a Multi-repo projects page. Deferred: the parent-and-sub-tasks track (since JSW-72, stories) and hotfix across members, the type-1 strategy,
   and a real Windows run.

@@ -233,9 +233,8 @@ fetches all), `-f/--fields` (default `issuetype,key,assignee,priority,status,sum
 
 On comment-heavy issues `--fields '*all'` is almost entirely `comment`
 bytes — the canonical lists in the lean file are the narrow,
-purpose-fitted replacement. (Helper scripts narrow further to just the
-fields they parse — `list_subtasks.sh` requests only
-`subtasks,issuetype`; see §10.)
+purpose-fitted replacement. (Narrow further to just the fields you parse:
+a parent's sub-tasks are `--fields 'subtasks,issuetype'`.)
 
 ### Checking an issue's type and parent
 
@@ -367,45 +366,10 @@ ______________________________________________________________________
 
 ## 10. Helper scripts
 
-The `scripts/` directory next to the lean reference
-(`skills/_shared/scripts/posix/`) bundles two reusable patterns used while
-seeding issues from a review. These are **human-run helpers, not
-invoked by any skill.**
-
-- [`scripts/posix/create_parent_and_subtasks.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/create_parent_and_subtasks.sh)
-  — create a parent work item plus N sub-tasks from a directory of body
-  files, driven by a `manifest.tsv`. This is the "turn a review into
-  tracked sub-tasks" helper: write one `.md` per finding, list them in
-  the manifest, run the script.
-- [`scripts/posix/list_subtasks.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/list_subtasks.sh)
-  — given a parent key, print every sub-task's key + summary by parsing
-  `jira.sh workitem view <PARENT> --json --fields 'subtasks,issuetype'`
-  (the only fields it parses — narrower than the §3 canonical lists; the
-  default `--json` omits `subtasks`, which is easy to miss — see §3).
-  Requires `jq` (the payload is an array of sub-task objects with their
-  own nested `fields.summary`, which a whole-file grep can't reliably
-  address).
-
-Both read `<PROJECT-KEY>` from `.jst/jira-sdlc-tools.env` (team-shared) in
-the project root (override with `--project` or the `PROJECT_KEY` env
-var). Run them from the project root.
-
-```bash
-# Seed a review as a parent + sub-tasks:
-mkdir -p /tmp/review/sub
-echo "C1 summary" > /tmp/review/parent-summary.txt
-printf 'c1\tC1: fix branch-context duplication\n' > /tmp/review/sub/manifest.tsv
-echo "## Problem\n..." > /tmp/review/sub/c1.md
-# (add one manifest row + one .md per finding)
-create_parent_and_subtasks.sh \
-  --parent-summary "$(cat /tmp/review/parent-summary.txt)" \
-  --parent-body /tmp/review/parent.md \
-  --subtasks-dir /tmp/review/sub \
-  --parent-type Story
-
-# List what landed under the parent:
-list_subtasks.sh --parent <PARENT-KEY>
-```
+None any more. The two operator helpers this section described, `create_parent_and_subtasks.sh` (a parent and its
+sub-tasks from a manifest) and `list_subtasks.sh` (a parent's sub-tasks), were deleted with their `win/` twins
+(JSW-93): no skill, check or the web app ran them. `jira.sh issue create` (`--parent` for a sub-task) and
+`jira.sh issue view <PARENT-KEY> --fields 'subtasks,issuetype'` do the same.
 
 ______________________________________________________________________
 

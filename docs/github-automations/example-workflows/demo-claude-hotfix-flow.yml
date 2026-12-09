@@ -29,7 +29,7 @@
 # The hotfix *branch semantics* are real, though: job 1 relies on
 # jira-task-assigner step 5C (JST-184), which on an explicit hotfix directive
 # cuts `hotfix/<KEY>-<slug>` from the fetched `origin/<PRODUCTION_BRANCH>` and
-# forces single-step scope. Before JST-184 landed, the same prompt produced a
+# forces a single issue (never a story). Before JST-184 landed, the same prompt produced a
 # plain `feature/<KEY>` branch off the base branch and a PR aimed at staging.
 #
 # Read demo-claude-feature-flow.yml next to this file: the two differ only in
@@ -68,8 +68,8 @@
 # `-- ISSUE TITLE --` / `-- ISSUE BODY --` sections around a fixed middle
 # paragraph — never issue content — stating the run is headless (no
 # clarifying questions; stop and fail on genuine ambiguity) and carrying the
-# explicit emergency-hotfix directive that engages assigner step 5C: a
-# single-step hotfix/<KEY>-<slug> branch off origin/<PRODUCTION_BRANCH>. Issue
+# explicit emergency-hotfix directive that engages assigner step 5C: one
+# hotfix/<KEY>-<slug> branch (a single issue) off origin/<PRODUCTION_BRANCH>. Issue
 # bodies are attacker-supplied text, so they are pulled into env vars first and
 # written to a temp file with `printf`, never interpolated into a shell
 # command.
@@ -166,7 +166,9 @@
 #     credentials actions/checkout persisted in `.git/config`.
 #  4. **Self-review.** Job 3's gh session is the same account that opened the
 #     PR in job 2, and GitHub blocks approving your own PR — the reviewer
-#     skill already posts its verdict as a PR *comment* for this reason.
+#     skill's verdict is the `jsw/review` commit status on the PR's head
+#     (repos.sh record review: the PAT needs Commit statuses: write), and its
+#     report a PR *comment*, for this reason.
 #  5. **The skills come from the marketplace, not from this checkout.** Every
 #     job installs the plugin with `claude plugin marketplace add` +
 #     `claude plugin install`, which clones the plugin repo's *default* branch
@@ -478,15 +480,15 @@ jobs:
           # headless CI run with no interactive turn, so genuine ambiguity
           # must halt with a failure rather than a guess or a clarifying
           # question — and it carries the explicit emergency-hotfix directive
-          # that engages assigner step 5C (JST-184): a single-step
-          # hotfix/<KEY>-<slug> branch off origin/<PRODUCTION_BRANCH>. Drop
+          # that engages assigner step 5C (JST-184): one hotfix/<KEY>-<slug>
+          # branch (a single issue) off origin/<PRODUCTION_BRANCH>. Drop
           # that directive and this silently becomes a feature-flow run
           # instead (plain feature/<KEY>, PR aimed at the base branch). printf
           # from env vars so the issue text stays data, never interpolated
           # into the script.
           {
             printf -- '-- ISSUE TITLE --\n%s\n\n' "$ISSUE_TITLE"
-            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. The issue below is an explicit request for an emergency production hotfix: take the hotfix path (step 5C) — create a single-step hotfix/<KEY>-<slug> branch off origin/%s, never feature/. If the bug report is simple and concrete enough to size and turn directly into a Jira issue, proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n' "$PRODUCTION_BRANCH"
+            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. The issue below is an explicit request for an emergency production hotfix: take the hotfix path (step 5C) — create one hotfix/<KEY>-<slug> branch off origin/%s for a single issue (never a story), never feature/. If the bug report is simple and concrete enough to size and turn directly into a Jira issue, proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n' "$PRODUCTION_BRANCH"
             printf -- '-- ISSUE BODY --\n%s' "${ISSUE_BODY:-}"
             # Whatever was typed after the trigger command, as its own labelled
             # section: extra steering for THIS run, while the issue above stays
@@ -1241,8 +1243,8 @@ jobs:
         run: |
           set -euo pipefail
           # Bare, no key: the reviewer derives the issue from the branch. This
-          # is a single-step top-level issue (5C forces single-step for a
-          # hotfix), so it reviews one PR — the one into the production branch.
+          # is a single issue (5C never makes a story of a hotfix), so it
+          # reviews one PR — the one into the production branch.
           claude \
             --model $DEFAULT_REVIEWER_MODEL \
             --dangerously-skip-permissions \
@@ -1316,8 +1318,9 @@ jobs:
           set -euo pipefail
           # Same shape as jobs 1/2 — see job 1's comment step for the
           # truncation and printf rationale. The verdict itself is not parsed
-          # out of the log: the reviewer posts it on the PR (as a comment, not
-          # an approval — caveat 4) and transitions Jira, and the transcript
+          # out of the log: the reviewer records it as the jsw/review commit
+          # status on the PR's head (not an approval — caveat 4), posts its
+          # report on the PR as a comment, and transitions Jira; the transcript
           # below carries its reasoning.
           LOG="$RUNNER_TEMP/$ROLE.log"
           BODY="$RUNNER_TEMP/$ROLE-comment.md"
@@ -1327,7 +1330,7 @@ jobs:
             printf -- '- Jira issue: **%s**\n' "$KEY"
             printf -- '- Branch: `%s`\n' "$BRANCH"
             printf -- '- PR reviewed: %s\n' "${PR_URL:-unknown}"
-            printf -- '- Verdict: on the PR itself, as a comment prefixed `APPROVED — …` / `CHANGES REQUESTED — …`\n'
+            printf -- '- Verdict: the `jsw/review` commit status on the PR head; the report is a comment on the PR\n'
             printf -- '- Nothing was merged — the reviewer never merges.\n'
             printf '\n#### Full %s transcript\n\n' "$ROLE"
             printf '`````text\n'

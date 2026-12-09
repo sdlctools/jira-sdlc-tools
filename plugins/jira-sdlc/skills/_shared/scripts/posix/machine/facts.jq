@@ -276,6 +276,9 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         "root.open":          known($READ; ($rootopen | length) > 0),
         "root.merged":        known($READ; (($RV.eff.state // "") == "MERGED")),
         "review.any_failure": known($READ and $review_read; ($rv | index("failure")) != null),
+        # an open head with no record of its own: new commits since the verdict (a record is posted on every head at
+        # once, so beside a failure this is a fix pushed), or a PR opened since
+        "review.any_unrecorded": known($READ and $review_read; ($rv | index("none")) != null),
         "review.all_success": known($READ and $review_read; ($rv | all(. == "success"))),
         "ci.red":             known($READ and $ci_read; ($red | length) > 0),
         # a failed dry-run merge isn't a conflict: it is an incomplete read (vunknown, the gate), against the base, and
@@ -329,6 +332,7 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
                      elif ($pend | length) > 0 then "; CI pending on \($pend | andjoin): merge once it's green" else "" end)),
         half_merged_moved: "\($merged | map(prlabel(.r; .eff)) | andjoin) merged, \([$open[] | select(review_of(.r; .eff) != "success") | prlabel(.r; .eff)] | andjoin) open and its head moved since the approval",
         changes: "changes requested on \([$open[] | select(review_of(.r; .eff) == "failure") | prlabel(.r; .eff)] | andjoin): the executor's turn",
+        changes_moved: "changes were requested on the set, and \([$open[] | select(review_of(.r; .eff) == "none") | prlabel(.r; .eff)] | andjoin) moved since (\([$open[] | select(review_of(.r; .eff) == "failure") | prlabel(.r; .eff)] | andjoin) still carries the verdict): review the set again",
         approved_red: "approved, but CI is red on \($red | andjoin): fix it",
         approved: ("a jsw/review success covers every head: merge "
                    + (if $C.MEMBERS and ($mparts | length) > 0

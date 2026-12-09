@@ -9,9 +9,9 @@
 #
 # WHAT RUNS THIS: jira-task-executor, in its step 1, once per worktree, at the
 # moment someone is about to work in it — automatically, with no confirmation
-# prompt. Why the executor and not the assigner: a multistep assigner run
-# creates N worktrees in one unattended pass and would stand up N running
-# environments at once.
+# prompt. Why the executor and not whatever cuts the worktree: a story's ready
+# features get their worktrees cut together, unattended, and would stand up
+# that many running environments at once.
 #
 # FAIL-SOFT: a non-zero exit is reported in the executor's output and the run
 # continues. You cannot block the executor from here, so don't try — exit

@@ -1,7 +1,7 @@
 # The resolution review: a conflict-resolving merge, reviewed against both sides
 
-`jira-task-reviewer` loads this file from step 3a. A PR's latest verdict from
-this identity is `APPROVED —`, but `repos.sh since` reads
+`jira-task-reviewer` loads this file from step 3a. The commit this identity
+last reviewed on a PR carries a `jsw/review` success, but `repos.sh since` reads
 `verdict=resolution-review`: every commit pushed since is a merge that resolved
 a conflict or a clean merge of the base. Anything else pushed since (a plain
 commit, a rebase, a clean merge with edits of its own) is 3a's full re-review,
@@ -15,8 +15,8 @@ then counts as the review after the merge commit. It is a fresh run. A run whose
 notes start `mode=resolution-review` was asked for it by the web app, after a
 merge-conflict pause, and its notes quote the conflict.
 
-The same PR, the same verdict contract (`APPROVED — ` / `CHANGES REQUESTED — `,
-the canonical report, 3d's mechanics). Only what is read and judged differs.
+The same PR, the same verdict (step 4's `jsw/review` record), the canonical
+report and 3d's mechanics. Only what is read and judged differs.
 
 ## 1. What to review
 
@@ -69,17 +69,17 @@ All must pass to approve:
 
 ## 3. The verdict
 
-Post it as 3d does: the GitHub comment, the Jira transition on CHANGES
-REQUESTED, and the canonical report; then record it as step 4 does
+Post it as 3d does: the GitHub comment, the Jira transition on changes
+requested, and the canonical report; then record it as step 4 does
 (`repos.sh record review`): the record on the merge's head is the verdict the
-app and the machine read. Its first line names the resolution, for
-example `APPROVED — the resolution of <repo>'s merge <M7> keeps both sides` or
-`CHANGES REQUESTED — <repo>'s merge <M7> drops <OTHER-KEY>'s <what>`. The
+app and the machine read. Its `### Review Status` names the resolution, for
+example "the resolution of <repo>'s merge <M7> keeps both sides" or
+"<repo>'s merge <M7> drops <OTHER-KEY>'s <what>". The
 report's *What I reviewed* section lists each merge, its files, and per
 hunk what it kept from each side, so a reader sees what was approved without
 the diff.
 
 An approval recorded here is the review after the merge commit. The flow
 resumes from it: in the web app, a landing paused on the conflict carries on,
-and Merge comes back. CHANGES REQUESTED keeps the issue paused with the
+and Merge comes back. Changes requested keep the issue paused with the
 findings as its reason. The fix is an executor run, then this review again.

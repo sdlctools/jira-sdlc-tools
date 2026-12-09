@@ -35,8 +35,9 @@ forward through job outputs — carry it to a reviewed PR:
    assigns the issue to the executor.
 2. **executor** — rebuilds a linked worktree for that branch, implements the
    change, pushes, and opens a PR targeting `<DEFAULT_BASE_BRANCH>`.
-3. **reviewer** — rebuilds the worktree again, reviews the PR, and posts its
-   verdict to both GitHub and Jira.
+3. **reviewer** — rebuilds the worktree again, reviews the PR, records its
+   verdict as the `jsw/review` commit status on the PR's head, and posts its
+   report to both GitHub and Jira.
 
 Each job also comments its skill's report back on the triggering GitHub issue,
 so the whole run is visible where the work was requested.
@@ -73,7 +74,7 @@ into the other goes wrong:
 | trigger | `issue_comment` — `/make-hotfix` on an issue | `issue_comment` — `/make-feature` on an issue |
 | branch | `hotfix/<KEY>-<slug>` off `origin/<PRODUCTION_BRANCH>` | `feature/<KEY>-<slug>` off `<DEFAULT_BASE_BRANCH>` |
 | PR base / `parentbranch` | `<PRODUCTION_BRANCH>` | `<DEFAULT_BASE_BRANCH>` |
-| assigner prompt | the issue text **plus** an explicit hotfix directive, which engages assigner step 5C (forces single-step scope, cuts from production) | issue title + body only — no directive, so scope is the assigner's own judgement |
+| assigner prompt | the issue text **plus** an explicit hotfix directive, which engages assigner step 5C (forces a single issue, never a story, cut from production) | issue title + body only — no directive, so scope is the assigner's own judgement |
 
 Everything else — the guard on the trigger, the report comment and
 transcript-GIF artifact per job, the per-role model defaults, the runner
@@ -290,9 +291,10 @@ set it inline on the one command.
 
 **Self-review is by design.** Job 3's `gh` session is the same account that
 opened the PR in job 2, and GitHub blocks approving your own PR. The reviewer
-skill accounts for this: verdicts land as PR **comments** with a
-machine-detectable `APPROVED — …` / `CHANGES REQUESTED — …` prefix, and the
-Jira transition is the actual workflow gate.
+skill accounts for this: the verdict is the `jsw/review` commit status it
+posts on the PR's head (`repos.sh record review`, which needs the PAT's
+*Commit statuses: write*), the report a PR **comment**, and neither needs an
+approval GitHub would refuse.
 
 **Headless means no questions.** The skills run with `-p` and
 `--dangerously-skip-permissions` (acceptable on a throwaway non-root runner
@@ -300,13 +302,13 @@ VM, and nowhere else). A run where the assigner stops to ask a clarifying
 question creates no branch, and job 1's capture step fails loud rather than
 letting the chain continue on a guess. That check demands *exactly one* new
 `feature/*` branch, which also catches the other end: if the assigner judges
-the issue to be **multistep**, it creates a parent branch plus one per
-sub-task, and this two-successor chain (one executor, one reviewer) cannot
-carry that fan-out — so it stops instead of silently implementing one arbitrary
-piece. Keep demo issues single-step in scope. Likewise the reviewer's closing
-"move these to Done?" question goes unanswered, so a completed demo leaves the
-Jira issue in `<STATUS_IN_REVIEW>` — the merge automation (or a human) takes it
-to `<STATUS_DONE>` after the PR merges.
+the issue to be a **story**, it creates the story's branch and then a branch
+per feature as each becomes ready, and this two-successor chain (one executor,
+one reviewer) cannot carry that fan-out — so it stops instead of silently
+implementing one arbitrary piece. Keep demo issues to a single issue's scope.
+No skill moves an issue to Done, so a completed demo leaves the Jira issue in
+`<STATUS_IN_REVIEW>` — the merge automation (or a human) takes it to
+`<STATUS_DONE>` after the PR merges.
 
 **Deliberate duplication.** The bootstrap steps (env file, config resolve,
 base-branch switch, CLI install) are near-identical across the three jobs and
@@ -414,13 +416,14 @@ most likely to skip its own GIF; the log artifact is always there either way.
    same set.
 2. Open a GitHub issue whose title and body describe the work the way you'd
    describe it to `/jira-sdlc:jira-task-assigner` interactively. Keep it to
-   one coherent, single-step piece of work (see *Headless means no questions*).
+   one coherent piece of work, a single issue (see *Headless means no questions*).
 3. Comment `/make-feature` on it, as an OWNER — bare, or followed by
    a space or newline and any direction you want to give *this* run (see
    *Steering one run from the comment*).
 4. Follow the run through each job's report comment on the issue — the jobs
    don't pause between them.
-5. When job 3 finishes, read the review verdict on the PR. Merging it is yours.
+5. When job 3 finishes, read the review on the PR (the report comment, and the
+   `jsw/review` status on its head). Merging it is yours.
 
 Runs are serialized by a `concurrency` group — two at once would race on the
 same Jira project and the same worktrees dir — and the group is per-workflow

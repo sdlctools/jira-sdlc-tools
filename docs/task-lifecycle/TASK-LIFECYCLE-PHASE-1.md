@@ -22,9 +22,10 @@ logically different pieces. A story's pieces are its **features** (`Subtask`s),
 ordered by one kind of edge, "depends on" (Jira's `Blocks` link: B depends on
 A ⇔ A blocks B). Features with no edge between them run in parallel; a feature
 with an edge waits until what it depends on has merged into the story's
-branch. Stories replace the old "multistep" mode: a multistep plan is a story
-without edges. The full process is
-[`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md).
+branch. Features with no edges at all are simply a story whose features all
+run in parallel. Every state and next step of a story, and of a single issue,
+is the story machine's (`repos.sh next`, `repos.sh story`, `repos.sh advance`):
+[`_shared/stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
 
 This phase ends when the assigner reports back: issues exist, branches
 and worktrees are ready for whatever can start now, a
@@ -93,23 +94,21 @@ sequenceDiagram
     Note right of Assigner: every create below carries<br/>--assignee ASSIGNEE_EMAIL
 
     alt A story (features with "depends on" edges — planned work only)
-        Assigner->>JIRA: stories.md 1 — create <STORY-KEY> (Story)<br/>--desc-file (the request, acceptance criteria, the plan)
+        Assigner->>JIRA: stories-spec §19 1 — create <STORY-KEY> (Story)<br/>--desc-file (the request, acceptance criteria, the plan)
         JIRA-->>Assigner: <STORY-KEY>
-        Assigner->>GIT: stories.md 2 — repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]<br/>cuts + pushes feature/<STORY-KEY>-<slug> from development<br/>(and in each in-scope member) — no worktree yet, none is due
+        Assigner->>GIT: stories-spec §19 2 — repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]<br/>cuts + pushes feature/<STORY-KEY>-<slug> from development<br/>(and in each in-scope member) — no worktree yet, none is due
         GIT-->>Assigner: story branch
-        loop stories.md 3 — per feature
+        loop stories-spec §19 3 — per feature
             Assigner->>JIRA: create <FEATURE-KEY> (Subtask, --parent <STORY-KEY>)<br/>--desc-file (its own scope and acceptance criteria)
             JIRA-->>Assigner: feature key
         end
-        loop stories.md 4 — per edge
+        loop stories-spec §19 4 — per edge
             Assigner->>JIRA: issue link add <B> --blocked-by <A> (B depends on A)
         end
-        Assigner->>Assigner: repos.sh plan <STORY-KEY> --role assigner<br/>(every feature listed, in the order meant — a cycle is a mistake to fix now)
-        Assigner->>JIRA: stories.md 5 — "PR target branch: <story branch>. Worktree: ..." on every feature<br/>(blocked ones too) + "PR target branch: development. Story branch: ..." on the story
-        loop stories.md 6 — per feature plan calls ready
-            Assigner->>GIT: repos.sh cut <FEATURE-KEY> --role assigner<br/>(branch from origin/<story branch> + push, parentbranch = story branch,<br/>worktree, provisioned with the story's members)
-            GIT-->>Assigner: branch + worktree ready
-        end
+        Assigner->>Assigner: repos.sh story <STORY-KEY> --role assigner<br/>(every feature listed, in the order meant — a cycle is a mistake to fix now)
+        Assigner->>JIRA: stories-spec §19 5 — "PR target branch: <story branch>. Worktree: ..." on every feature<br/>(blocked ones too) + "PR target branch: development. Story branch: ..." on the story
+        Assigner->>GIT: stories-spec §19 6 — repos.sh advance <STORY-KEY> --role assigner<br/>cuts every feature the machine calls ready — branch from origin/<story branch> + push,<br/>parentbranch = story branch, worktree, provisioned with the story's members
+        GIT-->>Assigner: did=cut … per feature (branch + worktree ready)
         Note right of Assigner: a blocked feature gets no branch yet — it is cut later,<br/>from the story's branch as it is then, once what it depends on has merged
     else A single issue (one cohesive change, and every hotfix)
         Assigner->>JIRA: Step 6A.1 — create the Task / Bug<br/>--desc-file (step 3 findings + step 4 acceptance criteria)
@@ -124,7 +123,7 @@ sequenceDiagram
     Assigner->>JIRA: Step 7 — post report comment (on the issue, or the story)<br/>first line is the "Assignment report" marker the executor greps for
     deactivate Assigner
 
-    Assigner-->>User: Step 7 — report (keys + links, scope and base path with reasons,<br/>branches, worktrees — for a story, its edges, plan's output and which features wait —<br/>plus the back-merge reminder on the hotfix path)
+    Assigner-->>User: Step 7 — report (keys + links, scope and base path with reasons,<br/>branches, worktrees — for a story, its edges, repos.sh story's output and which features wait —<br/>plus the back-merge reminder on the hotfix path)
     Note over User,JIRA: Step 8 — no code, no commits, no PRs.<br/>Hand-off: cd into each worktree and run /jira-sdlc:jira-task-executor<br/>with no key argument (optionally with free-form notes) — phase 2 starts there
 ```
 
@@ -156,7 +155,7 @@ sequenceDiagram
   the durable `PR target branch` comment). Everything else (the healthcheck,
   reading the branch context off its rows, investigating the codebase,
   deciding scope, resolving `ASSIGNEE_EMAIL`, and reading a story's state with
-  `repos.sh plan`) stays inside the assigner.
+  `repos.sh story`) stays inside the assigner.
 - **The branch context is read once, by the healthcheck** — step 2 judges
   the `branch` row step 1 already produced rather than asking GIT again;
   `SKILL.md` says so explicitly ("the script already ran
@@ -253,24 +252,26 @@ sequenceDiagram
   `PR target branch: ... Worktree: ...` comment — the durable source of truth
   the executor and reviewer read later, and on the hotfix path a load-bearing
   one: the step confirms it posted.
-- **A story: the steps in `stories.md`, through `repos.sh`** — after the same
-  fetch and pull, step 6 follows `_shared/stories.md` § *Creating it* in place
-  of 6A–6C. `repos.sh cut` on the story cuts and pushes its branch,
-  `feature/<STORY-KEY>-<slug>`, from `development` — in the workspace and in
-  every in-scope member — and gives it no worktree: the story's worktree comes
-  only when every feature has merged, for its final QA and its one landing.
-  Each edge becomes a Jira `Blocks` link (`issue link add <B> --blocked-by <A>`),
-  and `repos.sh plan` must then list every feature in the order meant — the one
-  place readiness is computed, never re-derived by hand. Every feature, blocked
-  ones included, gets a `PR target branch: <story branch>.` comment, and the
-  story one naming `development` and its own branch. Then `repos.sh cut` runs
-  for each feature `plan` calls `ready`: a branch from the latest
+- **A story: the steps in `stories-spec.md` §19, through `repos.sh`** — after
+  the same fetch and pull, step 6 follows `_shared/stories-spec.md` §19
+  (*Planning a story*, *Creating it*) in place of 6A–6C. `repos.sh cut` on the
+  story cuts and pushes its branch, `feature/<STORY-KEY>-<slug>`, from
+  `development` — in the workspace and in every in-scope member — and gives it
+  no worktree: the story's worktree comes only when every feature has merged,
+  for its QA and its one landing. Each edge becomes a Jira `Blocks` link
+  (`issue link add <B> --blocked-by <A>`), and `repos.sh story` must then list
+  every feature in the order meant — the story machine is the one place
+  readiness is computed, never re-derived by hand. Every feature, blocked ones
+  included, gets a `PR target branch: <story branch>.` comment, and the story
+  one naming `development` and its own branch. Then `repos.sh advance` on the
+  story cuts each feature the machine calls `ready`: a branch from the latest
   `origin/<story branch>`, pushed, `parentbranch` = the story's branch, and a
   worktree provisioned with the story's members. A **blocked** feature gets
   nothing yet — its branch is cut later, from the story's branch as it is
-  then, when what it depends on has merged (the reviewer does it, or anyone
-  running `cut`), so it never starts on code that lacks its blockers and is
-  never stacked on another feature's branch.
+  then, when what it depends on has merged (`advance` again: the web app's
+  read, the reviewer once a feature merges, or by hand), so it never starts on
+  code that lacks its blockers and is never stacked on another feature's
+  branch.
 - **The final report is durable too** — before `deactivate Assigner`,
   the report goes to JIRA as a comment on the top-level issue (the single
   issue, or the story) in addition
@@ -284,7 +285,8 @@ sequenceDiagram
   `/jira-sdlc:jira-task-executor`, run from inside each worktree with **no
   key argument** — optionally with free-form prose notes for that run. Also
   out of scope here: a story's blocked features, its worktree and its landing,
-  which come later through `repos.sh cut` and the reviewer. That closing note
+  which come later through the story machine (`repos.sh advance`), the
+  reviewer and the user's **Land**. That closing note
   is where phase 2's diagram picks up.
 
 ## Related

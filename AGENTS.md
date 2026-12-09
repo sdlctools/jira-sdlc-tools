@@ -265,25 +265,27 @@ bash scripts/check-credentials.sh [--ports]
 # how every script finds the project root (_jst_root), from submodules and
 # worktrees; the single-repo regression (statuscheck's table must match the
 # base commit's for a project without members, plus exactly one INFO
-# repo_strategy row); repos.sh against golden output; and the repo_strategy /
-# member_repo rows, driven by a fake gh. Run it after touching _jst_root,
-# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
+# repo_strategy row); repos.sh against golden output (prs, land's refusals,
+# provision, sync, push, open-prs, remove-check, conflicts, resolutions, since,
+# and the story base); and the repo_strategy / member_repo rows, driven by a fake
+# gh, with the story_machine row statuscheck prints on Windows. Run it after
+# touching _jst_root, repos.sh or its strategies/, or statuscheck. --ports adds
+# the win/ ports: Get-JstRoot and statuscheck.ps1 (repos.sh has none, JSW-93).
 bash scripts/check-repos.sh [--ports]
 
 # repos.sh's verdict sweeps (JSW-104, JSW-105): each git call of a verb fails in turn,
-# and the answer must show it (unknown, error), never approved, safe=yes, another phase or
-# result: since, resolutions, gate, remove-check, plan (in a single repo and with members),
-# cut on a merged feature (it must refuse) and conflicts. A new git call without its exit
-# checked fails it. --sweep runs the sweeps alone, not the default run, building only the
-# named verbs' fixtures; SWEEP_SHARD=k/n runs every nth call. Measured locally (JSW-108):
-# plan 5 min 43 s, gate 3 min 47 s, cut 2 min 6 s, conflicts 1 min 23 s, the rest under a
-# minute each; every verb in one run (--sweep alone) 12 min 37 s. So not in the default run (1
-# min 43 s): CI's repos-sweep matrix runs one job per verb, in parallel (plan in two shards),
-# when a change touches the sweep's paths (validator.yml's changes job: its diff lists both
+# and the answer must show it (unknown, error), never approved, safe=yes or another
+# result: since, resolutions, remove-check and conflicts (gate's and plan's went with the
+# old plan and gate, JSW-93; cut's is check-machine.sh's cut sweep, below). A new git call without its exit checked fails it.
+# --sweep runs the sweeps alone, not the default run, building only the named verbs'
+# fixtures; SWEEP_SHARD=k/n runs every nth call. Measured locally (JSW-108): conflicts
+# 1 min 23 s, the rest under a minute each; every verb in one run (--sweep alone)
+# 2 min 34 s (JSW-93). So not in the default run (1 min 16 s): CI's repos-sweep matrix runs one job
+# per verb, in parallel, when a change touches the sweep's paths (validator.yml's changes job: its diff lists both
 # names of a renamed file; a push or an unreadable diff runs every sweep). Each verb's cases
 # are declared in one list, SWEEP_CASES at the top of the script (`<verb>: <label>`; the verbs
 # are its own): a declared case of a verb asked for (named, or every one) that the run didn't
-# reach fails it, naming the case, once per port (JSW-109 caught only a verb with no case run,
+# reach fails it, naming the case (JSW-109 caught only a verb with no case run,
 # JSW-112 each case), so a vsweep or csweep placed in a block `runs` doesn't take for its verb
 # can't pass unrun; a case reached but not declared, or reached twice, fails too. A new sweep
 # line is a new line in SWEEP_CASES, with a label of its own. A sweep whose healthy run
@@ -292,7 +294,7 @@ bash scripts/check-repos.sh [--ports]
 # exactly the declared verbs. The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
 # touched, `--sweep <verb>…`, and leave the full sweep to CI. Changed something every verb
 # reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
-bash scripts/check-repos.sh --sweep [<verb>…] [--ports]
+bash scripts/check-repos.sh --sweep [<verb>…]
 
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
 # assign is idempotent and atomic under concurrency, lookup and the writing
@@ -353,7 +355,7 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
 # story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
 # hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
-# user.sh's merge, relink and Land). Its cases are declared in one list, SWEEP_CASES at the top of
+# user.sh's merge, relink and Land; cut: repos.sh cut on the machine's answer, JSW-93). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
 # naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git
@@ -455,9 +457,9 @@ fonts could flag SVGs whose source never changed.
 ### Touched a `_shared/scripts/posix/*.sh`? Its `win/*.ps1` twin must stay in sync
 
 The seven skill-invoked scripts (`statuscheck`, `ensure_local_env`,
-`get_assignee_email`, `check_assignee`, `jira`, `gh`, `pr_base`), and `repos` with its
-`strategies/` (statuscheck calls it), and `ask_rule` (JSW-91: jst-install writes the
-user's commands' "always ask" rule with it, statuscheck's `user_ask` row checks it), ship **twice**: the
+`get_assignee_email`, `check_assignee`, `jira`, `gh`, `pr_base`), and `ask_rule` (JSW-91:
+jst-install writes the user's commands' "always ask" rule with it, statuscheck's `user_ask`
+row checks it), ship **twice**: the
 bash original in `_shared/scripts/posix/` (the POSIX path) and a PowerShell 5.1+ port in
 `_shared/scripts/win/` (the Windows path). They're a contract pair — same
 arguments, same markdown-table / stdout, same exit codes and stderr — so the
@@ -469,7 +471,8 @@ it. Edit one port and
 you must edit the other, or Windows silently drifts. They share one sourced
 helper, `posix/_jst_root.sh` / `win/_jst_root.ps1`, which finds the project
 root (the outermost repo in the submodule chain that has `.jst/`). It has no
-output of its own to diff: `check-repos.sh --ports` compares the two directly.
+output of its own to diff: `check-repos.sh --ports` compares the two directly, and
+statuscheck's repo rows in both ports with them.
 A second shared pair, `posix/_jst_config.sh` / `win/_jst_config.ps1`, is the one
 config reader (JSW-37): plain keys local over team, and the credential group from
 one source, the project's own `.jst/` or a credential profile. No script parses
@@ -480,17 +483,17 @@ diff each port against its bash twin with the OS forced:
 
 ```bash
 export STATUSCHECK_FORCE_OS=windows
-for s in statuscheck ensure_local_env get_assignee_email check_assignee jira gh pr_base repos; do
+for s in statuscheck ensure_local_env get_assignee_email check_assignee jira gh pr_base; do
   diff <(bash "plugins/jira-sdlc/skills/_shared/scripts/posix/$s.sh") \
        <(pwsh -NoProfile -File "plugins/jira-sdlc/skills/_shared/scripts/win/$s.ps1") \
     && echo "✓ $s identical"
 done   # add the args each one needs: --role <role> to statuscheck; --role <role>
        # plus an issue key to check_assignee; --role <role> and a subcommand
        # (e.g. whoami) to jira; --role <role> plus --parent-key <KEY> to
-       # pr_base; a verb (strategy or list) to repos; any gh arguments to gh
-       # (api user --jq .login, and a failing one such as api repos/x/nope).
+       # pr_base; any gh arguments to gh (api user --jq .login, and a
+       # failing one such as api repos/x/nope).
        # Those four REQUIRE --role — auth is role-scoped, with no default
-       # credential; repos and gh take none (gh has one shared PAT).
+       # credential; gh takes none (it has one shared PAT).
 ```
 
 `pr_base` is the one whose *result* depends on where you run it — it resolves
@@ -527,6 +530,11 @@ their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, w
 (`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
 statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
 Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
+Nor does `repos.sh` with its `strategies/` and `machine/` (JSW-93): its win/ twin was retired with the old plan and
+gate, the story machine being POSIX only (stories-spec.md §13; full Windows support is backlog item 160). statuscheck
+runs it for the `repo_strategy` and `member_repo` rows off Windows, in both ports; on Windows both print the
+`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `JST_MEMBERS` alone (`single`
+when empty, a WARN that the members aren't checked when set), so the parity diff still holds.
 Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
 §13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
 does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.

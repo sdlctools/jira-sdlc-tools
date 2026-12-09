@@ -483,6 +483,38 @@
    }
   },
   {
+   "name": "L1: in-progress → in-review — changes requested on every head, a fix pushed in one repo only: the set is due for review again (JSW-93)",
+   "base": "members",
+   "patch": "mbr | pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 7)",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model",
+    "code": "-",
+    "reason": "changes were requested on the set, and app#11 moved since (server#7 still carries the verdict): review the set again"
+   }
+  },
+  {
+   "name": "order layer1/l1/changes-moved|merged-changes: a member merged, changes requested on the others, a fix pushed in one: changes-moved first (a review, not the executor's turn)",
+   "base": "members",
+   "patch": "mbr | rootwork | pr(\"app\"; 11; \"MERGED\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 7) | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\")",
+   "expect": {
+    "state": "in-review",
+    "action": "review",
+    "who": "model",
+    "code": "-"
+   }
+  },
+  {
+   "name": "order layer1/l1/refresh-broke-gates|changes-moved: changes requested on one head, another moved since, a kept approval broken on the root: refresh-broke-gates first",
+   "base": "members",
+   "patch": "pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | pr(\"server\"; 12; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | reject(\"server\"; 12) | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | mbr | rootwork | (P(\".\"; 4) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1 · kept over a clean refresh of 0123456789ab\", creator: \"bot\", created: \"\"} | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: false, why: \"its first parent isn't 0123456789ab\"})",
+   "expect": {
+    "state": "stopped",
+    "code": "refresh-broke-gates"
+   }
+  },
+  {
    "name": "L1: approved → in-review — new commits, no status on them (invariant 4)",
    "base": "single",
    "patch": "pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | fbr(\".\"; \"XX-5\"; \"clean\") | approve(\".\"; 4) | set(\".\"; 4; \"review\"; null)",

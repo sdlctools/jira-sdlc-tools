@@ -1,5 +1,7 @@
 # Canonical review report — template + outcome catalogue
 
+<!-- contract: reviewer-report (contracts/reviewer-report.txt): the jira-sdlc web app parses it -->
+
 Reference for `jira-task-reviewer`. Read this once per run, before the
 first report-shaped output you emit (normally 3d; 6 when the run
 skips the review loop). Everything the skill emits in report shape is
@@ -24,8 +26,6 @@ axes — the section structure never changes:
 ## Template — fill every section
 
 ```text
-<VERDICT-HEADER>
-
 ## Review Status: <OUTCOME_TITLE>
 Issue: <RUN-KEY> (<BRANCH> → <BASE_BRANCH>)
 
@@ -43,18 +43,18 @@ Issue: <RUN-KEY> (<BRANCH> → <BASE_BRANCH>)
   |---|---|---|
   | 1 | <criterion> | ✅ / ❌ <note> |
 - On the reject path, the `file:line` findings for each failed dimension
-  (this is the detail the CHANGES REQUESTED verdict is made of — never drop it).
+  (this is the detail the changes-requested verdict is made of — never drop it).
 
 ### Verdict recorded
 - Record: <jsw/review success / failure on each head (record review's recorded= lines), or "— (step 4)" on a per-PR emission, or "—" when none was posted>
-- GitHub: <APPROVED / CHANGES REQUESTED comment on PR #<n>, or "—" if none posted this emission>
+- GitHub: <review comment on PR #<n> (approved / changes requested), or "—" if none posted this emission>
 - Jira: <note posted on <KEY>; whether status moved to <STATUS_IN_PROGRESS>>
 
-### Story            (only when the run read repos.sh plan — step 6, run-level)
-<repos.sh plan's lines, verbatim>
-<what this run cut: each feature now ready, with its worktree and the executor
-command for it; at qa, the story's worktree and "QA it there, then run the
-reviewer from it" — or each `cut` refusal's error= line>
+### Story            (only when the run read repos.sh story — step 6, run-level)
+<repos.sh story's state= line and its feature rows, verbatim>
+<what advance did (its did= lines: each feature cut, with its worktree and the
+executor command for it; at qa, the story's worktree and "QA it there, then run
+the reviewer from it") — or its error= line>
 
 ### Next step
 <the chosen outcome block's `Next step` wording, below; then `repos.sh next`'s state, action and who (step 4)>
@@ -69,26 +69,21 @@ reviewer from it" — or each `cut` refusal's error= line>
 the issue (more of the same bug class in older code included), never a reason
 to reject unless it breaks the issue's own acceptance (3c, dimension 3).
 
-### `<VERDICT-HEADER>` — the load-bearing first line
+### No verdict line
 
-Always the literal first line of the body, starting with `APPROVED — ` or
-`CHANGES REQUESTED — ` followed by a one-line summary:
-
-- On a **GitHub verdict comment** (3d) this prefix is what 3a's re-run check
-  matches. Keep it verbatim; never reword the two-word prefix or the `—`
-  separator. It reports the verdict; the record (step 4) is the verdict.
-- On the **end-of-run report** (6) the same line leads the body so every
-  destination opens identically: the run's overall verdict
-  (`CHANGES REQUESTED — …` whenever any PR in the set was rejected — e.g.
-  R-SOME-BLOCKED — otherwise `APPROVED — …`, including the already-merged
-  S-MERGED / R-COMPLETE outcomes). On a feature, `repos.sh plan` reads it as
-  the feature's last verdict.
+The report has no verdict line to match (the old first line that spelled the
+verdict was deleted in JSW-93): the verdict is the record, step 4's
+`jsw/review` status on each head, which 3a, the story machine and the web app
+read. `## Review Status` and `### Verdict recorded` say it for a person. The
+heading `## Review Status: <OUTCOME_TITLE>` is the report's own line
+(`contracts/reviewer-report.txt`): the web app tells the report from a later
+reply by it, so keep it verbatim, the run's last message included.
 
 ### One run-level render per run
 
 A run posts **one** run-level report (step 6), on `<RUN-KEY>` — for a
-feature, on the feature, never on its story. The per-PR verdicts live on
-GitHub, where 3a finds them.
+feature, on the feature, never on its story. The per-PR reports live on
+GitHub; the verdicts are the `jsw/review` records, where 3a finds them.
 
 Using this template changes shape only. The record (step 4), 3a's re-run
 check and the workflow steps (the reject transition to `<STATUS_IN_PROGRESS>`,

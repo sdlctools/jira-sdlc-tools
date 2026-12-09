@@ -61,8 +61,8 @@
 #  The head and base branches come from the PR itself (`gh pr view
 #  --json headRefName,baseRefName`), NOT from the assigner job output the
 #  hotfix-flow demo uses (this workflow has no upstream assigner job). Reading
-#  the PR's real base works for both a sub-task PR (base = the parent branch)
-#  and a single-step top-level PR (base = development), and sets
+#  the PR's real base works for both a story's feature PR (base = the story's
+#  branch) and a single issue's or a story's own PR (base = development), and sets
 #  `parentbranch` so the skill's PR-base resolver gets the right answer on its
 #  first source instead of falling back.
 #
@@ -82,8 +82,9 @@
 #     skill runs, never alongside it.
 #  2. **Self-review.** The executor opens PRs with the same gh account this
 #     reviewer logs in as, and GitHub blocks approving your own PR — the
-#     reviewer skill already posts its verdict as a PR *comment* (with an
-#     `APPROVED — …` / `CHANGES REQUESTED — …` prefix) for exactly this reason.
+#     reviewer skill's verdict is the `jsw/review` commit status on the PR's
+#     head (repos.sh record review: the PAT needs Commit statuses: write), and
+#     its report a PR *comment*, for exactly this reason.
 #  3. **The skills come from the marketplace, not from either checkout.** The
 #     job installs the plugin with `claude plugin marketplace add` +
 #     `claude plugin install`, which clones the plugin repo's *default* branch.
@@ -395,8 +396,8 @@ jobs:
           # parentbranch is machine-local git config, so it never survives into
           # CI. Re-set it to the PR's real base: first source the skill's §13
           # PR-base resolver reads, ahead of the assigner's durable "PR target
-          # branch:" Jira comment. Correct for sub-task PRs (base = parent
-          # branch) and single-step PRs (base = development) alike.
+          # branch:" Jira comment. Correct for a story's feature PRs (base = the
+          # story's branch) and a single issue's PRs (base = development) alike.
           git config "branch.$HEAD.parentbranch" "$BASE"
           echo "path=$WT" >> "$GITHUB_OUTPUT"
 

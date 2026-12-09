@@ -10,9 +10,9 @@ Phase 2 of the task lifecycle, run by the **`jira-task-executor`** skill.
 Triggered **once per leaf issue** — a single issue, or one feature of a story
 — from inside its own worktree. Multiple executors run in parallel against
 the worktrees that exist: the ones the assigner set up, and a story's
-features that `repos.sh cut` provisioned later, once what they depend on had
-merged into the story's branch
-([`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md)).
+features that the story machine (`repos.sh advance`) cut later, once what
+they depend on had merged into the story's branch
+([`_shared/stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md)).
 A feature is a leaf whose base is the story's branch: its PRs target that
 branch, in every repo it touches.
 
@@ -66,14 +66,14 @@ sequenceDiagram
         JIRA-->>Executor: issue (summary, AC, parent family, prior comments)
         Note right of Executor: subtasks non-empty → <KEY-A> is a STORY, not an implementation<br/>surface (its features are) → confirm with the user before continuing
         opt Step 1b — <KEY-A> has a parent: a feature of the story <PARENT_KEY>
-            Executor->>Executor: repos.sh plan <PARENT_KEY> --role executor<br/>(every feature's state, read from Jira links and GitHub)
-            Note right of Executor: this feature's line reads blocked → STOP, quoting the line<br/>(a feature it depends on hasn't merged into the story's branch yet) ·<br/>any other state → carry on
+            Executor->>Executor: repos.sh next <KEY-A> --role executor<br/>(the story machine: the feature's state, read from Jira links and GitHub)
+            Note right of Executor: exit 3, state=blocked → STOP, quoting its reason<br/>(a feature it depends on hasn't merged into the story's branch yet) ·<br/>any other state → carry on
         end
-        Executor->>GIT: Step 2 — bring worktree branch current<br/>(merge origin/<parent-branch> — a feature's is the story's branch —<br/>or the local ref when it was never pushed · repos.sh sync for members)
+        Executor->>GIT: Step 2 — repos.sh refresh --at R3 --role executor<br/>(a feature: its story's branch merged in, members first, pushed ·<br/>a single issue or a story: skipped, refreshed at gates)<br/>then git merge --ff-only origin/<branch> in the root and each member
         GIT-->>Executor: working branch ready
-        Note right of Executor: merge conflict → stop & ask · unset parentbranch → skip merge, flag possibly-stale
+        Note right of Executor: result=conflict → stop & ask (resolving is resolve mode's) ·<br/>held → another run holds the worktree, stop · unknown twice → stop
         Executor->>JIRA: Step 3 — transition → In Progress<br/>(skipped when the issue already reads it — the normal state<br/>on a re-run after a reject, and asking anyway exits 8)
-        Executor->>Executor: Step 4 — investigate<br/>reads the prior comments in authority order — a reviewer<br/>"CHANGES REQUESTED —" verdict first, then the Assignment report,<br/>then prior Task memory, then the last run report
+        Executor->>Executor: Step 4 — investigate<br/>reads the prior comments in authority order — the reviewer's<br/>report that requested changes first, then the Assignment report,<br/>then prior Task memory, then the last run report
         opt Step 5 — something material is still ambiguous
             Executor->>User: ask before writing code<br/>(an implementation choice that would change the result — never guessed at)
             User-->>Executor: answer
@@ -107,7 +107,7 @@ sequenceDiagram
         Executor->>JIRA: Step 11 — transition → In Review<br/>(likewise skipped when already there — by now the work is<br/>committed and pushed, so a hard stop here would be the worst place to take one)
         Executor->>JIRA: Step 12 — post the one run-report comment (PR URL, branch, status, QA line)
         Executor-->>User: Step 12 — report (PR URL, branch, status, "QA plan: path" or "QA: none, because …")
-        Note right of Executor: Done is never set here — a single issue waits for the merge into its base,<br/>a feature for its merge into the story's branch, after which the reviewer<br/>cuts the features it unblocks. A reject sends the issue back to In Progress<br/>and this whole flow re-runs
+        Note right of Executor: Done is never set here — a single issue waits for the merge into its base,<br/>a feature for its merge into the story's branch, after which the machine<br/>(repos.sh advance) cuts the features it unblocks. A reject sends the issue back to In Progress<br/>and this whole flow re-runs
         deactivate Executor
     and additional leaf (same flow, in parallel)
         User->>Executor: cd worktree-<KEY-B>, invoke /jira-task-executor (no key arg)
@@ -147,7 +147,7 @@ sequenceDiagram
   Progress* and *In Review* transitions, any `Task memory` comments posted
   along the way, and the final run-report comment). Everything else stays
   off both lanes: the pre-flight scripts, the bootstrap hook, `pr_base.sh`, a
-  feature's `repos.sh plan` (it reads Jira links and GitHub PRs, and writes
+  feature's `repos.sh next` (it reads Jira links and GitHub PRs, and writes
   neither), investigating, implementing and testing are the executor's own
   **self-calls**, while the two questions it asks — step 5's clarify and
   step 7a's install-a-runner — go to **User**.
@@ -176,7 +176,7 @@ sequenceDiagram
   The skill's other user-facing questions are drawn as **notes** rather than
   round-trips, because they gate the run instead of branching it: step 1b's
   confirmation when `<KEY>` turns out to be a story, and the stop-and-ask
-  guards at step 2 (merge conflict), step 7c (a test that still fails when
+  guards at step 2 (a refresh conflict), step 7c (a test that still fails when
   re-run individually) and step 10 (`source=unresolved`, or a prefix
   disagreeing with the resolved base).
 - **Finding the test commands is its own step (7a)** — which runner a
@@ -197,12 +197,13 @@ sequenceDiagram
   committed with the change, and the run report names it on a line of its own
   (`QA plan: <path>`, or `QA: none, because <reason>`). See [QA](QA.md).
 - **Uniform path** — the healthcheck confirms the worktree, then the
-  executor brings its branch current, commits, pushes, opens (or updates) its
+  executor brings its branch current (`repos.sh refresh --at R3`, the
+  machine's refresh, never a hand merge), commits, pushes, opens (or updates) its
   PRs (GIT), transitions to *In Review* (JIRA), and posts its run-report
   comment (JIRA). The PRs are the thing phase 3 reviews. A single issue and a
   story's feature walk the same steps; what differs is the base — a feature's
-  is the story's branch, which step 2 merges in and every one of its PRs
-  targets, in each repo.
+  is the story's branch, which step 2's refresh merges in and every one of
+  its PRs targets, in each repo.
 - **Step 10 reads every repo's PRs, then always runs `open-prs`** — a single
   repo has one PR; with member repos, each member the run committed in gets
   its own (the workspace's own commits, if any, ride the landing PR the
@@ -237,9 +238,10 @@ sequenceDiagram
   the reviewer's findings.
 - **Task memory is a first-class JIRA interaction, not a single comment
   invariant** — step 1b's fetch carries the issue's comments, and step 4
-  reads them in a fixed order of authority: a reviewer
-  `CHANGES REQUESTED —` verdict first (on a re-run it *is* the spec for that
-  pass), then phase 1's `Assignment report`, then prior
+  reads them in a fixed order of authority: the reviewer's latest report
+  when it requested changes first (the verdict itself is the `jsw/review`
+  commit status on the PR's head; on a re-run the report's findings *are* the
+  spec for that pass), then phase 1's `Assignment report`, then prior
   `Task memory (jira-task-executor)` notes, then the previous run report.
   The executor may then post its own memory notes as
   investigation/implementation turns up findings worth
@@ -274,13 +276,14 @@ sequenceDiagram
   **sub-tasks**, `<KEY>` is a story — its features are the implementation
   surface, and its own worktree exists for the final QA and the landing — so
   the executor asks the user to confirm rather than silently implementing on
-  it and bypassing the features' PRs and their order. And a **feature** runs
-  `repos.sh plan <PARENT_KEY>` first: if its own line reads `blocked`, its
-  branch was cut by hand ahead of what it depends on, and the run stops,
-  quoting the line — building on code that lacks its blockers is what the
-  order exists to prevent. Two more guards can stop the run
-  *before it commits anything*: a merge conflict while bringing the branch
-  current (GIT), and a test that still fails when re-run individually after
+  it and bypassing the features' PRs and their order. And a **feature** asks
+  the story machine first, `repos.sh next <KEY>`: exit 3 (`state=blocked`)
+  means its branch was cut by hand ahead of what it depends on, and the run
+  stops, quoting the reason — building on code that lacks its blockers is
+  what the order exists to prevent. Two more guards can stop the run
+  *before it commits anything*: a conflict while bringing the branch current
+  (step 2's refresh reads `conflict`, and resolving it is the resolve mode's,
+  only when a run asks for it), and a test that still fails when re-run individually after
   the suite run (both leave the run stopped, with no commit/push/PR). Step
   10 can stop it too — `source=unresolved`, or a prefix disagreeing with the
   resolved base — but by then the commit and the push have already landed,
@@ -288,13 +291,15 @@ sequenceDiagram
 - **Phase 2 never sets Done** — step 11 transitions to *In Review* and
   stops there. A single issue reaches `<STATUS_DONE>` after its PR is merged
   into the base branch, by hand or by the project's automation (the machine
-  only says it is ready for Done). A feature's PRs merge into the story's branch: the
-  reviewer, run again from the feature's worktree after that merge, lands it
-  (with member repos) and cuts the features it unblocks; the story itself is
-  Done only when its own landing merges. The other exit is a rejection, which sends the issue back to *In
-  Progress* and re-runs this whole flow: step 4 reads the reviewer's
-  `CHANGES REQUESTED —` findings as the specification for that pass, and
-  step 10's first arm updates the PR that already exists.
+  only says it is ready for Done). A feature's PRs merge into the story's
+  branch through the same one merge decision (the app's landing queue or
+  `jsw merge`; headless, the user's `user.sh merge <KEY>`): the lander lands
+  its pointers (with member repos), and the machine's `repos.sh advance` cuts
+  the features it unblocks; the story itself lands once, by the user's
+  **Land** (`user.sh land <STORY>` headless), and is Done only by the user's
+  click. The other exit is a rejection (`repos.sh record review changes-requested`), which sends the issue back to *In Progress* and re-runs
+  this whole flow: step 4 reads the reviewer's report as the specification
+  for that pass, and step 10's first arm updates the PR that already exists.
 
 ## Related
 
