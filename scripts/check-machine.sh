@@ -3134,6 +3134,19 @@ for p in XX-61 XX-62 "$FX"; do out=$(qrec 603 passed --plan "$p"); done
 is "13. round 2, every plan passed: jsw/qa success, round 2; the story past its gate" \
   "$(qa_desc "$H2"); $(nx XX-60)" "v1 passed · round 2 · run app:603; in-progress review model"
 
+# --- JSW-117 with a member: a feature landed into the story in app since its worktree was cut: root and app behind ------
+qa_world qm app
+ctl issue XX-63 Subtask "The third" XX-60
+push_change app feature/XX-63-the-third app63.txt "third" "$QSB" >/dev/null
+ctl pr acme/app 63 feature/XX-63-the-third "$QSB"; ctl merge acme/app 63 >/dev/null; land_merge XX-63
+R1=$(git -C "$QWT" rev-parse HEAD); A1=$(git -C "$QWT/app" rev-parse HEAD); RT=$(tip parent "$QSB"); AT=$(tip app "$QSB")
+is "13. with a member: a feature landed since the worktree was cut: qa, brought there by the script (qa-behind)" \
+  "$(nx XX-60) $([ "$R1" != "$RT" ] && [ "$A1" != "$AT" ] && echo behind)" "qa cut script behind"
+out=$(rp "$MAIN" advance XX-60 --role assigner)
+is "  …advance fast-forwards the root and the member checked out there on the story's branch, QA next" \
+  "$(printf '%s\n' "$out" | grep -c "^did=update XX-60 $QSB worktree=$QWT root ${R1:0:12}..${RT:0:12},app ${A1:0:12}..${AT:0:12}$") $(git -C "$QWT" rev-parse HEAD) $(git -C "$QWT/app" rev-parse HEAD) $(git -C "$QWT/app" symbolic-ref --short HEAD) $(nx XX-60)" \
+  "1 $RT $AT $QSB qa qa model"
+
 # --- the round limit, an incomplete round, the override -----------------------------------------------------------------
 qa_world qr; qsetenv JST_QA required; qsetenv JST_STORY_QA_ROUNDS 1; H=$(tip parent "$QSB")
 out=$(qrec 610 incomplete)
