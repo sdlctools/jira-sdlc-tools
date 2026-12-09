@@ -31,7 +31,8 @@
 # parsed. A feature taken out of the story (deleted, or converted to a standalone issue) is no longer listed; a
 # feature that depended on it names it in its reason and waiting= line.
 # The story's QA worktree not cut yet (or gone) reads state=qa action=cut who=script (qa-cut): the caller runs advance,
-# which cuts it; action=qa only once it exists (qa-round). Exit 0: a complete read, whatever the states. Exit 4:
+# which cuts it; so does one behind origin's story branch (qa-behind, JSW-117: a fixes feature merged since it was
+# cut), which advance fast-forwards; action=qa only once it exists at the branch's tip (qa-round). Exit 0: a complete read, whatever the states. Exit 4:
 # unknown (the read wasn't complete: state=unknown, no write on this story). Exit 1: refused, error=<reason> (the key
 # is not a Story with sub-tasks: `repos.sh next` reads it). Exit 2: usage, on stderr.
 

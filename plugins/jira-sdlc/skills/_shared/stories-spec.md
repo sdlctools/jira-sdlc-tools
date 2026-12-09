@@ -638,6 +638,10 @@ flowchart LR
   QA plan checks them (contracts/story-findings.txt). Its description records them (`Findings: <ids>`, or `none`) as
   the user confirmed them: a re-run takes those and nothing else. The user may split a round (`--part <n>`, each part
   its own fixes feature) while its first part is open, and leave findings out (they stay open).
+- **A round runs in the story's worktree at its branch's tip.** It is cut once, for the first round; a fixes feature
+  merged since leaves it behind, so before the next round the machine reads it behind (`qa-behind`: `cut` by script)
+  and `advance` fast-forwards it to origin's story branch, its members too (JSW-117). Never a reset: a worktree with
+  local changes, commits origin lacks, or a run's lease on it is refused, naming it.
 - **A round** is one QA run per feature plan (`docs/qa/<KEY>.md` on the story's branch) plus a `findings` run when
   findings were open as it began; each run records its plan's result (`repos.sh record qa … --plan`), and `jsw/qa` is
   posted on the story's heads once every plan has one (failed, else incomplete, else passed: contracts/record-qa.txt).
@@ -816,7 +820,10 @@ sequenceDiagram
 - **Every Jira create carries a key** (the plan's hash and ordinal; the QA round; a refresh feature's story and
   `development`'s tip), looked up before creating, so a re-run never makes a second story, feature, fixes feature or
   refresh feature; the refresh feature's create is also recorded by the machine itself (`refs/jsw/created`, §10), so
-  the look-up never depends on Jira's search being current.
+  the look-up never depends on Jira's search being current. **Every feature the machine creates** (a refresh feature,
+  a fixes feature) **is assigned to the executor's account in the same create** (`get_assignee_email.sh`, as the
+  assigner's are, JSW-117): its run starts at `check_assignee`, which stops on an unassigned issue. The account can't
+  be resolved: nothing is created; a create found already made unassigned is assigned then.
 - **Failures:** a rejected push means "read again"; an `unknown` read stops every write on that story; a partial read
   is `unknown`: a Jira search without a final `isLast: true` page (a short page is not the end), a comment list whose
   `total` exceeds what came back, a GraphQL answer with `errors` (HTTP 200 with partial data; the script parses
