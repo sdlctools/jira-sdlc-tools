@@ -6,8 +6,8 @@ sidebar_label: SDLC & branching
 
 > **Note on this document:** this is the branching and release policy the
 > `jira-sdlc` skills (in `../skills/`) were written against — it's what
-> "the default base branch," the `feature/`/`hotfix/` split, and the
-> squash-merge-into-parent-then-manual-release logic all assume. It's
+> "the default base branch," the `feature/`/`hotfix/` split, story branches
+> as long-lived integration branches, and the manual release logic all assume. It's
 > already generic (no project names, no company specifics — reviewed
 > before publishing this repo). If your process differs, adapt this
 > document to match yours, then update `<DEFAULT_BASE_BRANCH>` in
@@ -37,8 +37,28 @@ ______________________________________________________________________
 | `main` | ✅ Yes | `release/*`, `hotfix/*` | `development` | Represents the current production state. Strictly tagged with Semantic Versioning (e.g., `v1.2.3`). |
 | `development` | ✅ Yes | `main` | `release/*` | The default working branch. Represents Staging/Integration. Code here is continuously deployed to the staging environment. |
 | `feature/ISSUE-KEY-slug` | ❌ No | `development` | `development` | Used for new features and non-critical bug fixes. |
+| `feature/STORY-KEY-slug` | ❌ No | `development` | `development`, once | A **story's** branch: a long-lived integration branch for work too big for one issue (§2.1). |
+| `feature/FEATURE-KEY-slug` | ❌ No | its story's branch | its story's branch | One feature of a story, cut from the story's branch when it is ready (§2.1). |
 | `hotfix/ISSUE-KEY-slug` | ❌ No | `main` | `main` & `development` | Used **only** for critical production bugs that cannot wait for the next sprint release. |
 | `release/sprint-<X.Y.Z>` | ❌ No | `development` | `main` | Temporary branch created at the end of a sprint for QA hardening and final bug fixes before production release. Named after the intended release version (computed from latest `v*` tag + chosen bump level, default `minor` — see §5). |
+
+### 2.1 Story branches
+
+A **story** is one piece of work too big for one issue: a Jira Story whose features are its sub-tasks, ordered by
+"depends on" links. Its branch is a **long-lived integration branch**:
+
+- The story's branch is cut from `development`. Each feature's branch is cut **from the story's branch**, only when
+  the feature is ready (what it depends on has merged), never from another feature's branch.
+- A feature lands into the story's branch through its own PR, reviewed and merged like any issue's (with member
+  repos, the lander then moves the workspace's pointers on the story's branch).
+- `development` comes into the story's branch **only by a refresh**: before a feature is cut (R1), before the story's
+  QA (R4), before the story lands (R5), or by hand. A clean refresh is a merge commit pushed by the script; a conflict
+  becomes a small feature of its own. Never on every push to `development`.
+- Once every feature has merged, the story is tested as a whole (its QA gate), reviewed, approved, and lands into
+  `development` **once**, through its own PR.
+
+The design, with its states and every refresh point, is
+[`stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md) (§4, §7, §9).
 
 ______________________________________________________________________
 
@@ -49,7 +69,7 @@ Our development cycles run in 14-day sprints. The Git workflow strictly follows 
 ### Phase 1: Active Development (Days 1 to 11)
 
 - Developers branch off `development` to create `feature/*` branches.
-- Pull Requests (PRs) are opened against `development`.
+- Pull Requests (PRs) are opened against `development` (a story's features: against the story's branch, §2.1).
 - Once approved, PRs are merged immediately.
 - *Rule:* If a feature is incomplete, it MUST be wrapped in a Feature Flag before merging into `development`.
 
@@ -189,7 +209,9 @@ ______________________________________________________________________
 > adopts flags; adopting, wiring, or dropping them is a human/product
 > decision.
 
-To prevent merge conflicts and "branch rot", long-running feature branches are discouraged.
+To prevent merge conflicts and "branch rot", long-running feature branches are discouraged. A story's branch (§2.1)
+is the one long-lived branch by design: its features land into it continuously, and `development` is brought into it
+at fixed points, so it never drifts far.
 
 - All code should ideally be merged into `development` within 3-4 days.
 - If a feature spans multiple sprints, it MUST be protected by a feature flag.
@@ -201,7 +223,7 @@ ______________________________________________________________________
 
 *Instructions for AI coding assistants (Copilot, Cursor, Gemini, etc.) reading this document:*
 
-1. **Branch Naming:** Work branched off `development` is **always** named `feature/<ISSUE-KEY>-<kebab-case-description>` (e.g. `git checkout -b feature/PROJ-123-add-user-auth`) — `feature/` is the only branch type cut from `development`, and it covers all planned work, features and bug fixes alike. The one exception is an emergency `hotfix/` off `main` (see #2); never create a `hotfix/` branch from `development`.
-2. **Target Branches:** Always default PR creation scripts or git merge targets to `development`, unless explicitly told it is a production **hotfix** — those (and only those) branch from `main`, are named `hotfix/<ISSUE-KEY>-<kebab-case-description>`, and target `main`.
+1. **Branch Naming:** Work branched off `development` is **always** named `feature/<ISSUE-KEY>-<kebab-case-description>` (e.g. `git checkout -b feature/PROJ-123-add-user-auth`) — `feature/` is the only branch type cut from `development`, and it covers all planned work, features and bug fixes alike, a story's branch included. A story's feature is named the same way but cut from the story's branch (§2.1). The one exception is an emergency `hotfix/` off `main` (see #2); never create a `hotfix/` branch from `development`.
+2. **Target Branches:** Always default PR creation scripts or git merge targets to `development`, unless the work is a story's feature (its PR targets the story's branch, §2.1) or you are explicitly told it is a production **hotfix** — those (and only those) branch from `main`, are named `hotfix/<ISSUE-KEY>-<kebab-case-description>`, and target `main`.
 3. **Feature Flags:** Do **not** add feature-flag wrapping on your own initiative. Whether incomplete work ships behind a flag (§6) is a deliberate human/product decision — wrap an entry point in a flag only when the issue or the user explicitly asks for it, and then follow the codebase's existing flag pattern rather than inventing one.
 4. **Commit Messages & Versioning:** SemVer bumps are driven by the **branch name** (`release/sprint-<X.Y.Z>` carries the version; `hotfix/*` is always a patch), **not** by PR labels or commit-message parsing — so Conventional Commits are not required. Prefix each commit with its Jira issue key (`<ISSUE-KEY> <short imperative summary>`, e.g. `PROJ-123 add user auth`) so history stays traceable to the issue; `release.yml` resolves the version from the head ref on the merge (see §5).

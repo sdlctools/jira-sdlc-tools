@@ -119,9 +119,10 @@ usage: jsw.sh [--url URL] <command>
                                         command C on KEY, unused, made by the user's click (or policy
                                         under the away box) and run by its own job; sent with
                                         JSW_ENTRY_SECRET only, never a token
-  story KEY                             a story (JSW-73): its plan as last read (each feature's state,
-                                        the story's), its features, edges, steps, worktree, landing
-  story KEY read                        read its plan again (repos.sh plan, a step the app runs)
+  story KEY                             a story (JSW-73): the machine's answer as last read (each
+                                        feature's state, the story's), its features, edges, steps,
+                                        worktree, landing
+  story KEY read                        read it again (repos.sh story, a step the app runs)
   story KEY depends FEATURE ON [--remove]
                                         FEATURE depends on ON (Jira's Blocks link, written by the
                                         app; a cycle or a started FEATURE refused); --remove drops it.

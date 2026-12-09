@@ -45,7 +45,7 @@ Helper tools — which ones depends on your OS:
   [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
 - [ ] **Linux / macOS: `jq`** — the scripts are bash, which can't parse JSON on
   its own. `check_assignee` uses it as its fast path (falling back to
-  `grep`/`sed`), and the `list_subtasks` helper requires it outright.
+  `grep`/`sed`), and `jira.sh`, `repos.sh` and the story machine require it outright.
   [jqlang.github.io/jq](https://jqlang.github.io/jq/download/)
 - [ ] **Linux / macOS: `python3`** — recommended (required by the
   [lab channel](https://github.com/kantorv/jira-sdlc-tools/blob/main/README.md#lab-channel)).

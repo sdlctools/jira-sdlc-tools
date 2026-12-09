@@ -12,7 +12,7 @@ deliberate, and most were settled by a test; [How it was validated](#how-it-was-
 ## The shape: one flow over a set of repos
 
 The skills have no per-layout sections. They say "each repo in the set", and a single repo is a set of one. Everything
-layout-specific lives behind one front door, `repos.sh` (twin: `win/repos.ps1`), which picks a strategy and dispatches
+layout-specific lives behind one front door, `repos.sh` (Linux and macOS: its PowerShell twin was retired in JSW-93), which picks a strategy and dispatches
 each verb to it:
 
 ```text
@@ -33,8 +33,8 @@ _shared/scripts/posix/repos.sh  → strategies/single.sh      today's behaviour
 - **Scripts stop, the model recovers.** A verb never resolves a conflict, guesses a base or retries a failed push: it
   prints the row and exits non-zero.
 - **A command the model must run sits where it's used.** In testing, a reviewer twice took the PR from statuscheck's
-  `current_pr` row instead of running `gate`, two sections down; it only ran `gate` once the command was inside each
-  phase check.
+  `current_pr` row instead of running `gate` (the PR set's phase then; the story machine's `next` since JSW-93), two
+  sections down; it only ran `gate` once the command was inside each phase check.
 
 ## The model
 
@@ -120,9 +120,9 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 ## Limits and what's next
 
-- **Stories across members** (JSW-72) replaced multistep, which every skill used to refuse with members: the story's
-  branch exists in the workspace and in each member it touches, and the base rule in
-  [`repos.sh`](./repos-sh.md#plan-and-cut) makes a feature's member PRs target it, so a feature lands into the story's
+- **Stories across members** (JSW-72) replaced the old parent-and-sub-tasks track, which every skill used to refuse
+  with members: the story's branch exists in the workspace and in each member it touches, and the base rule in
+  [`repos.sh`](./repos-sh.md#the-story-machine-next-story-advance-cut) makes a feature's member PRs target it, so a feature lands into the story's
   branch exactly as an issue lands into `development`, and the story lands into `development` once.
 - **Hotfixes across members** need each member's production branch as the PR base, which isn't modelled (members
   have a base only).
@@ -164,5 +164,5 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 - a rejected issue fixed by the executor, then approved and landed
 - a plain task description taken through assigner → executor → reviewer → landing → Done with no hand steps but the
   merges
-- single-repo single-step and multistep runs, unchanged (multistep is now a story: `check-repos.sh` section 7 covers
-  stories with and without members)
+- single-repo runs of a single issue and of the old parent-and-sub-tasks track, unchanged (that track is now a story:
+  `check-repos.sh` section 7 covered stories with and without members, `check-machine.sh` covers the story machine)

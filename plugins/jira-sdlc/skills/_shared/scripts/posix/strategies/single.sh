@@ -1,7 +1,7 @@
 # strategies/single.sh — the project is one repo: today's behaviour.
 # Sourced by repos.sh, which provides ROOT, BASE_BRANCH, LIST_HEADER and the
 # helpers (submodules, repo_row). One function per verb: s_<verb>.
-# win/strategies/single.ps1 is the twin.
+# POSIX only, as repos.sh (JSW-93).
 
 s_strategy() {
   # Submodules the project has but doesn't list in JST_MEMBERS stay pinned —
@@ -19,7 +19,6 @@ s_list() {
 # The PR verbs work on the repo set, and a single repo is a set of one: the
 # shared implementations in repos.sh need nothing from this strategy.
 s_prs()  { v_prs; }
-s_gate() { v_gate; }
 s_conflicts() { v_conflicts; }
 s_resolutions() { v_resolutions; }
 s_since() { v_since; }
@@ -30,7 +29,6 @@ s_sync()      { v_sync; }
 s_push()      { v_push; }
 s_open_prs()  { v_open_prs; }
 s_remove_check() { v_remove_check; }
-s_plan() { v_plan; }
 s_cut()  { v_cut; }
 s_next()    { v_next; }
 s_story()   { v_story; }

@@ -1,7 +1,7 @@
 # strategies/submodules.sh — a parent repo holding its member repos as git
 # submodules. Sourced by repos.sh, which provides ROOT, BASE_BRANCH,
 # MEMBERS_CFG, LIST_HEADER and the helpers. One function per verb: s_<verb>.
-# win/strategies/submodules.ps1 is the twin.
+# POSIX only, as repos.sh (JSW-93).
 #
 # Members are the paths JST_MEMBERS lists, in that order; .gitmodules checks
 # them rather than defining them, so a vendored submodule can never become a
@@ -84,7 +84,6 @@ s_list() {
 
 s_prs() { v_prs; }
 
-s_gate() { v_gate; }
 
 s_conflicts() { v_conflicts; }
 s_resolutions() { v_resolutions; }
@@ -97,7 +96,6 @@ s_sync()      { v_sync; }
 s_push()      { v_push; }
 s_open_prs()  { v_open_prs; }
 s_remove_check() { v_remove_check; }
-s_plan() { v_plan; }
 s_cut()  { v_cut; }
 s_next()    { v_next; }
 s_story()   { v_story; }

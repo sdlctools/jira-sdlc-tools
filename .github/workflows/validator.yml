@@ -140,10 +140,10 @@ jobs:
 
   changes:
     # Whether this change can move each sweep's answer: one output per sweep job.
-    #   repos (JSW-108): repos.sh and win/repos.ps1, the strategies and machine/
-    #     scripts they source, the helpers they and check-repos.sh run (gh, jira,
-    #     _jst_root, _jst_config, ensure_local_env, both ports), check-repos.sh with
-    #     scripts/lib/, and this file.
+    #   repos (JSW-108): repos.sh, the strategies and machine/ scripts it sources,
+    #     the helpers it and check-repos.sh run (gh, jira, _jst_root, _jst_config,
+    #     ensure_local_env), check-repos.sh with scripts/lib/, and this file. POSIX
+    #     only: repos.sh has no win/ port since JSW-93, and the sweep runs none.
     #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
     #     and user.sh (JSW-91: the user's commands' sweeps) with machine/ (its scripts, the jq files and rules/) and strategies/, the
     #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
@@ -173,7 +173,7 @@ jobs:
         run: |
           sc='plugins/jira-sdlc/skills/_shared/scripts'
           helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
-          repos="^($sc/(posix/$helpers\.sh|posix/(strategies|machine)/|win/$helpers\.ps1|win/strategies/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
+          repos="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
           machine="^($sc/posix/($helpers\.sh|user\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
           # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
           # --no-renames: a rename is a deletion and an addition, both names listed.
@@ -196,21 +196,19 @@ jobs:
 
   repos-sweep:
     # repos.sh's verdict sweeps (JSW-105, JSW-104): each git call of since,
-    # resolutions, gate, remove-check, plan, cut and conflicts fails in turn, and the
-    # answer must be unknown (or error), never approved, safe=yes, another phase or
-    # another result. One job per verb, in parallel (check-repos.sh --sweep <verb>,
-    # JSW-108), the long ones split by SWEEP_SHARD (every nth call), as
-    # machine-sweep's. Only when the change touches the sweep's paths (changes,
-    # above). As one job it took 22 min 31 s in CI (425216e; 14 min 9 s locally).
-    # Measured locally on 1e705b8 + JSW-108, each verb's job beside the others (20
-    # cores): plan 5 min 43 s whole, so two shards (2 min 50 s, 2 min 59 s); gate
-    # 3 min 47 s; cut 2 min 6 s; conflicts 1 min 23 s; remove-check 54 s; since
-    # 52 s; resolutions 41 s. In CI (PR #345's run, 1a644db): plan 5 min 23 s and
-    # 3 min 28 s, gate 4 min 58 s, cut 2 min 48 s, conflicts 2 min 4 s, since 1 min
-    # 12 s, remove-check 58 s, resolutions 53 s: the longest well under 20.
+    # resolutions, remove-check and conflicts fails in turn, and the answer must be
+    # unknown (or error), never approved, safe=yes or another result (gate's and
+    # plan's sweeps went with the old plan and gate, JSW-93; cut's moved with cut onto
+    # the story machine: machine-sweep's cut, below). One job per verb, in parallel
+    # (check-repos.sh --sweep <verb>, JSW-108; none long enough to need SWEEP_SHARD's
+    # shards any more, which machine-sweep's use). Only when the change touches the
+    # sweep's paths (changes, above). Measured locally on 1e705b8 + JSW-108, each
+    # verb's job beside the others (20 cores): conflicts 1 min 23 s; remove-check
+    # 54 s; since 52 s; resolutions 41 s. In CI (PR #345's run, 1a644db): conflicts
+    # 2 min 4 s, since 1 min 12 s, remove-check 58 s, resolutions 53 s.
     needs: changes
     if: needs.changes.outputs.repos == 'true'
-    name: repos.sh verdict sweep (${{ matrix.verb }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
+    name: repos.sh verdict sweep (${{ matrix.verb }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -219,17 +217,11 @@ jobs:
         include:
           - {verb: since}
           - {verb: resolutions}
-          - {verb: gate}
           - {verb: remove-check}
-          - {verb: plan, shard: 0/2}
-          - {verb: plan, shard: 1/2}
-          - {verb: cut}
           - {verb: conflicts}
     steps:
       - uses: actions/checkout@v6
       - name: check-repos.sh --sweep ${{ matrix.verb }}
-        env:
-          SWEEP_SHARD: ${{ matrix.shard }}
         run: bash scripts/check-repos.sh --sweep "${{ matrix.verb }}"
 
   machine-sweep:
@@ -247,6 +239,7 @@ jobs:
     # its alone). CI ran the first case about 1.1 times as long as locally: about 11 min a shard.
     # JSW-91's four, in CI on PR #352 (d2caedc): advance-jira 2 min 42 s, hold-end 10 min 12 s, user-land 10 min 20 s;
     # user-merge (three cases, its members case with the pointer-hiding runs) past 24 min whole: in three shards.
+    # cut (JSW-93: repos.sh cut on the machine's answer, a refused and a made cut, with members): one entry.
     # Only when the change touches the machine's paths (changes, above: JSW-109,
     # backlog item 220): its 11 jobs took about 11 min on PR #345, which a docs- or
     # skill-text-only PR no longer waits for.
@@ -283,6 +276,7 @@ jobs:
           - {sweep: user-merge, shard: 1/3}
           - {sweep: user-merge, shard: 2/3}
           - {sweep: user-land}
+          - {sweep: cut}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh --sweep ${{ matrix.sweep }}

@@ -426,7 +426,7 @@ jira --role assigner|executor|reviewer <command>
   raw <METHOD> </PATH> [--data-file FILE]   escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 ```
 
-**Links — a story's "depends on" edges** (JSW-72, `stories.md`): "B depends on
+**Links — a story's "depends on" edges** (JSW-72, `stories-spec.md` §19): "B depends on
 A" is Jira's `Blocks` link, A blocks B, written
 `jira.sh --role assigner issue link add <B> --blocked-by <A>` (or
 `issue link add <A> --blocks <B>`). Jira's `POST /issueLink` names the blocker
@@ -520,7 +520,7 @@ of truth**; the skills cite them by name rather than re-listing them:
 | canonical list | `--fields` value | used by |
 | -- | -- | -- |
 | **fetch-with-comments** | `summary,description,issuetype,status,parent,subtasks,comment` | `jira-task-executor` step 1 — it scans `fields.comment.comments` for the assigner's assignment report + `Task memory` notes (step 4) |
-| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it keeps the fetch small (a story's verdicts are `repos.sh plan`'s to read) |
+| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it keeps the fetch small (an issue's state and its verdicts are the story machine's to read: `repos.sh next`, `story`) |
 
 `subtasks` comes back as an array of `{"key": …, "fields": {"summary": …}}`,
 so both `fields.subtasks[].key` and the nested `.fields.summary` are available.
@@ -528,13 +528,13 @@ so both `fields.subtasks[].key` and the nested `.fields.summary` are available.
 non-parent's `subtasks` is `[]`), so naming them is safe on any issue.
 
 **What a parent means (JSW-75) — the one rule.** An issue's `fields.parent` is
-its **story** (or a multistep parent) only when the issue is a sub-task:
+its **story** only when the issue is a sub-task:
 `fields.issuetype.subtask` is `true` (hierarchy level -1). A Story, Task or Bug
 with a parent has it as its **epic** (an Epic, level 1): the issue is top-level
 work for every step of the flow, never a feature, and the epic is never its PR
 base. A Story under an Epic is still a story when it has sub-tasks. Every reader
 follows this: the executor's `PARENT_KEY` (step 1b), the reviewer's routing,
-`repos.sh plan`/`cut` (its `STORY_OF_JQ`) and `pr_base.sh`, which checks it again
+the story machine (`repos.sh next`, `story`, `cut`; `STORY_OF_JQ`) and `pr_base.sh`, which checks it again
 before it searches for a parent's branch. Both canonical lists below carry
 `issuetype` for it.
 
@@ -651,11 +651,12 @@ git push -u origin feature/<ISSUE-KEY>-<slugified-summary>
 Slugify the title: lowercase, spaces → hyphens, strip punctuation.
 `"Fix null pointer on login!"` → `fix-null-pointer-on-login`.
 
-**A story's branches** (`stories.md`): the story's is
-`feature/<STORY-KEY>-<slug>`, from `<DEFAULT_BASE_BRANCH>`; each feature's is
-`feature/<FEATURE-KEY>-<slug>`, cut **from the story's branch** (never from
-another feature's) when `repos.sh plan` says it is ready, and its PRs target
-the story's branch. With member repos each has the same name in the workspace
+**A story's branches** (`stories-spec.md` §4, §19): the story's is
+`feature/<STORY-KEY>-<slug>`, a long-lived integration branch from
+`<DEFAULT_BASE_BRANCH>`; each feature's is `feature/<FEATURE-KEY>-<slug>`, cut
+**from the story's branch** (never from another feature's) when the story
+machine reads it `ready` (`repos.sh next`; `repos.sh advance` cuts it), and its
+PRs target the story's branch. With member repos each has the same name in the workspace
 and in every member it touches. `repos.sh cut <KEY>` makes them, slugging the
 summary by this rule, and sets `parentbranch` as the assigner does.
 

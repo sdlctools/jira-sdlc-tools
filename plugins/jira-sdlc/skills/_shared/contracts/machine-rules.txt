@@ -49,6 +49,7 @@ mem.all_merged	every member PR of the set merged
 root.open	the root's own PR is open
 root.merged	the root's own PR merged
 review.any_failure	a jsw/review failure on an open head
+review.any_unrecorded	an open head with no jsw/review of its own (new commits since the verdict, or a PR opened since)
 review.all_success	a jsw/review success covers every open head
 ci.red	CI red on an open head
 review.kept_broken	a jsw/review success kept over a clean refresh, on an open head, whose refresh doesn't verify (tree, parents) or has CI red on it

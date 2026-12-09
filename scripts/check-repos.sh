@@ -19,21 +19,25 @@
 #      the base predates them. A base from before
 #      JST-331 (statuscheck still logging gh in) also may differ on the three gh
 #      rows and the gh_auth remedy, which that change rewrote.
+#      On Windows (the win/ port, --ports) the story_machine row too, exactly
+#      once (JSW-93).
 #   3. repos.sh (strategy, list) against golden output, and the statuscheck
 #      rows built from it, on a parent with members, a pinned submodule, an
-#      uninitialized member and invalid JST_MEMBERS values.
-#   4–5. prs, gate and land; provision, sync, push, open-prs and remove-check,
-#      with a fake gh and real git.
+#      uninitialized member and invalid JST_MEMBERS values; on Windows
+#      (STATUSCHECK_FORCE_OS=windows: repos.sh has no win/ twin, JSW-93), the
+#      story_machine row and the members left unchecked.
+#   4–5. prs and land's refusals; provision, sync, push, open-prs and
+#      remove-check, with a fake gh and real git.
 #   6. conflicts (JSW-32): dry-run merges against the base and between two
-#      issue branches, the gate's phase=conflict and how a hand resolution
-#      lifts it, a git too old for merge-tree, and the gitlink case: a pointer
-#      both sides moved, a pause only when neither contains the other, and
-#      land's own fix (base_merged=).
-#   7. stories (JSW-72): plan (a fake curl answers as Jira does, with a fake gh)
-#      through every feature and story state, a cycle, and its errors; cut for a
-#      story's branch, a ready feature and the story's worktree, and its
-#      refusals; the story base: a feature's member PRs target the story's
-#      branch, and provision --add grows the story into a member.
+#      issue branches, a git too old for merge-tree, and the gitlink case: a
+#      pointer both sides moved, a conflict only when neither contains the
+#      other; resolutions and since (JSW-33).
+#   7. the story base (JSW-72): a story's feature, its branches set up as cut
+#      leaves them, reads the story's branch as every repo's base: provision
+#      cuts from it, open-prs targets it, sync merges it, and provision --add
+#      grows the story into a member. gate and plan went with repos.sh's win/
+#      twin (JSW-93); cut decides through the story machine, and
+#      scripts/check-machine.sh tests it.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -42,26 +46,29 @@
 #
 # Usage:  bash scripts/check-repos.sh [--ports] [--sweep [<verb>…]] [--base <ref>]
 #           --ports   also run the win/ ports (needs pwsh; skipped when absent):
-#                     Get-JstRoot must agree with jst_root, and statuscheck.ps1
-#                     gets the same old-vs-new regression
+#                     Get-JstRoot must agree with jst_root, statuscheck.ps1
+#                     gets the same old-vs-new regression, and its repo rows
+#                     match statuscheck.sh's (off Windows read from
+#                     posix/repos.sh, as both ports do; on Windows the
+#                     story_machine row). repos.sh itself is POSIX only: its
+#                     win/ twin was retired with gate and plan (JSW-93)
 #           --sweep   the verdict sweeps alone, instead of the default run (JSW-105,
 #                     JSW-108): each git call of a verb failing in turn (vsweep,
 #                     csweep). Name verbs to sweep only those: since, resolutions,
-#                     gate, remove-check, plan, cut, conflicts (none: every one).
+#                     remove-check, conflicts (none: every one).
 #                     It builds only the fixtures the named verbs' sweeps need; the
 #                     default run's checks on that path still run, as silent
 #                     guards (a sweep on a broken fixture proves nothing).
 #                     SWEEP_SHARD=k/n runs only the calls whose number is k
 #                     modulo n, as check-machine.sh's. Minutes per verb (measured
-#                     locally, JSW-108: plan 5 min 43 s, gate 3 min 47 s, cut 2 min
-#                     6 s, the rest under 1 min 30 s; every verb in one run 12 min
-#                     37 s), so not in the default run (1 min 43 s): CI's
+#                     locally, JSW-108: conflicts 1 min 23 s, the rest under a
+#                     minute), so not in the default run (1 min 16 s, JSW-93): CI's
 #                     repos-sweep matrix runs one job per verb (validator.yml). A
 #                     run that changed a verb sweeps only that verb (AGENTS.md).
 #                     Each verb's sweep cases are declared (SWEEP_CASES, the one
 #                     list; JSW-112): every case of a verb asked for (each named
-#                     one, or every one) not reached, once per port, fails the run
-#                     naming it (its line sat in no block the run went through;
+#                     one, or every one) not reached fails the run, naming
+#                     it (its line sat in no block the run went through;
 #                     JSW-109 caught only a verb with none), and so does a case
 #                     reached but not declared, or reached twice. A shard counts
 #                     as having run a case once it reaches its line. A sweep whose
@@ -89,19 +96,9 @@ since: approved: a clean base merge since
 since: resolution-review
 since: full: a plain commit since
 resolutions: an agent's merge, a hand merge and a clean one
-gate: merged (the pointers on the base)
-gate: review-landing, the pointers on the root PR's branch and on the base
-gate: review-landing (the pointers on the root PR's branch)
-gate: land (the root PR open, the pointers nowhere)
-gate: review (a member PR open beside the root's)
-gate: land: another landing moved a pointer the root PR moves too (gitlink)
 remove-check: everything pushed (safe)
 remove-check: a commit pushed nowhere (unpushed)
 remove-check: commits on no remote, the head of a merged PR (safe)
-plan: the story's PR open (landing)
-plan: with members, a merged feature (its member PR and its landing PR)
-plan: with members, the story's PRs open (landing)
-cut: with members, a merged feature (refused)
 conflicts: one migration number under two names, against the base and another branch
 conflicts: a migration the merge base has, edited (sensitive)
 conflicts: a pointer both sides moved, one containing the other (gitlink)
@@ -135,7 +132,7 @@ export XDG_CONFIG_HOME="$LAB/xdg-config"   # no machine default profile (JSW-37)
 cleanup() { rm -rf "$LAB"; }
 trap cleanup EXIT
 
-PASS=0; FAIL=0; REACHED=""   # REACHED: the sweep lines this run reached, `<port> <verb>: <label>` (one line per sweep)
+PASS=0; FAIL=0; REACHED=""   # REACHED: the sweep lines this run reached, `<verb>: <label>` (one line per sweep)
 # With --sweep, a check that isn't a sweep's own line is a guard on a sweep's fixture (the default run's check, on the
 # path that builds it): silent and uncounted when it passes, a failure when it doesn't.
 ok() { case "$VSWEEP:$1" in 1:sweep:*|:*) PASS=$((PASS+1)); printf '  ok    %s\n' "$1" ;; esac; }
@@ -152,8 +149,8 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi;
 . "$ROOT/scripts/lib/contracts.sh"
 dup=$(printf '%s\n' "$SWEEP_CASES" | sort | uniq -d | paste -sd';' -)
 [ -z "$dup" ] || no "sweep: SWEEP_CASES declares a case twice (a label names one case of its verb): $dup"
-# sw_reached <verb> <label> — this sweep line was reached (the port in $port), whatever SWEEP_SHARD left it to fail
-sw_reached() { REACHED="$REACHED${port:-sh} $1: $2
+# sw_reached <verb> <label> — this sweep line was reached, whatever SWEEP_SHARD left it to fail
+sw_reached() { REACHED="$REACHED$1: $2
 "; }
 # sw_count <counter file> — the healthy run's call count; none (no file, an empty one, 0) prints 0 and returns 1: a
 # fixture that broke before the verb ran, or a counter that didn't record, never a sweep of nothing that passes
@@ -302,8 +299,11 @@ else
     local qa_row='^\| story_qa \| INFO \| JST_QA=reported \(default\) '
     # JSW-91: the user's commands' ask rule row, user_ask, exactly once (WARN: these fixtures write no Claude settings).
     local ask_row='^\| user_ask \| WARN \| no Bash'
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | gh_filt | cred_filt > "$LAB/sc.new.base"
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | gh_filt | cred_filt > "$LAB/sc.old.base"
+    # JSW-93: on Windows (the win/ port), the story_machine row, exactly once: repos.sh has no win/ twin.
+    local win_row='^\| story_machine \| INFO \| not supported on Windows yet' win_want=0
+    [ "$3" = ps ] && win_want=1
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.new.base"
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.old.base"
     added=$(( $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out") - $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.old.out") ))
     if [ "$(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out")" = 1 ] && [ "$added" -ge 0 ] \
        && [ "$(grep -cE "$stack_none" "$LAB/sc.new.out")" = 2 ] \
@@ -311,6 +311,7 @@ else
        && [ "$(grep -cE "$ci_rows" "$LAB/sc.new.out")" = 2 ] \
        && [ "$(grep -cE "$qa_row" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$ask_row" "$LAB/sc.new.out")" = 1 ] \
+       && [ "$(grep -cE "$win_row" "$LAB/sc.new.out")" = "$win_want" ] \
        && cmp -s "$LAB/sc.old.base" "$LAB/sc.new.base" \
        && { [ "$3" = ps ] || cmp -s "$LAB/sc.old.err" "$LAB/sc.new.err"; }; then ok "$1 — $(grep '^| repo_strategy' "$LAB/sc.new.out" | cut -d'|' -f4 | sed 's/^ //; s/ $//')"
     else no "$1 (repo_strategy rows added: $added)"; diff "$LAB/sc.old.out" "$LAB/sc.new.out" | sed 's/^/        /'
@@ -328,15 +329,12 @@ fi   # sections 1 and 2
 
 # --- 3. repos.sh and the rows built from it ---------------------------------------
 REPOS_SH="$ROOT/$SCRIPTS/posix/repos.sh"
-REPOS_PS="$ROOT/$SCRIPTS/win/repos.ps1"
 # norm: the lab path → <LAB>, so the golden output is stable.
 norm() { sed "s#$LAB#<LAB>#g"; }
 repos_sh() { ( cd "$1" && bash "$REPOS_SH" "$2" 2>&1; echo "exit=$?" ) | norm; }
-repos_ps() { ( cd "$1" && pwsh -NoProfile -File "$REPOS_PS" "$2" 2>&1; echo "exit=$?" ) | norm; }
-golden() { # golden <label> <dir> <verb> <expected, \t for tabs>
+golden() { # golden <label> <dir> <verb> <expected, \t for tabs> — repos.sh (POSIX only, JSW-93)
   local want; want=$(printf '%b' "$4")
   is "$1" "$(repos_sh "$2" "$3")" "$want"
-  [ -n "$PORTS" ] && is "$1 (win)" "$(repos_ps "$2" "$3")" "$want"
 }
 setmembers() { # setmembers <project> <value> — rewrite JST_MEMBERS in the team env file
   sed -i '/^JST_MEMBERS/d' "$1/.jst/jira-sdlc-tools.env"
@@ -397,7 +395,7 @@ setmembers "$LAB/single" "app"
 golden "invalid: no .gitmodules" "$LAB/single" strategy \
   "strategy=submodules\nroot=<LAB>/single\nmembers=\npinned=\nerror=JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project\nexit=2"
 setmembers "$LAB/single" ""
-golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink\nexit=2"
+golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink\nexit=2"
 golden "usage: outside a repo" "$LAB/norepo" strategy "repos: not inside a git repository\nexit=2"
 setmembers "$M" "app server"
 
@@ -430,19 +428,21 @@ chmod +x "$LAB/bin/gh"
 sed -i 's/^GITHUB_PAT_TOKEN=.*/GITHUB_PAT_TOKEN=fake-token/' "$M/.jst/jira-sdlc-tools.local.env"
 printf '%b' "$FAKE_JIRA" >> "$M/.jst/jira-sdlc-tools.local.env"
 
-sc_rows() { # sc_rows <dir> <port> — the repo rows of statuscheck's table
+sc_rows() { # sc_rows <dir> <port> [<os>] — the repo rows of statuscheck's table (STATUSCHECK_FORCE_OS=<os>: windows
+  # adds story_machine). The win/ port off Windows reads posix/repos.sh as statuscheck.sh does (JSW-93: no win/ twin).
   if [ "$2" = sh ]; then
-    ( cd "$1" && PATH="$LAB/bin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$ROOT/$SCRIPTS/posix/statuscheck.sh" --role executor 2>/dev/null )
+    ( cd "$1" && PATH="$LAB/bin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" STATUSCHECK_FORCE_OS="${3:-}" \
+        bash "$ROOT/$SCRIPTS/posix/statuscheck.sh" --role executor 2>/dev/null )
   else
-    ( cd "$1" && PATH="$LAB/bin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" TEMP=/tmp STATUSCHECK_FORCE_OS=windows \
+    ( cd "$1" && PATH="$LAB/bin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" TEMP=/tmp STATUSCHECK_FORCE_OS="${3:-}" \
         pwsh -NoProfile -File "$ROOT/$SCRIPTS/win/statuscheck.ps1" --role executor 2>/dev/null )
-  fi | grep -E '^\| (gh_auth|repo_strategy|member_repo)' | norm
+  fi | grep -E '^\| (story_machine|gh_auth|repo_strategy|member_repo)' | norm
 }
-rows() { # rows <label> <expected rows, \n-separated>
+rows() { # rows <label> <expected rows, \n-separated> [<os>]
   local want port sfx; want=$(printf '%b' "$2")
   for port in sh ${PORTS:+ps}; do
     sfx=""; [ "$port" = ps ] && sfx=" (win)"
-    is "$1$sfx" "$(sc_rows "$M" "$port")" "$want"
+    is "$1$sfx" "$(sc_rows "$M" "$port" "${3:-}")" "$want"
   done
 }
 GHA="| gh_auth | OK | GITHUB_PAT_TOKEN authenticates as fake (GET /user, per request — gh's own login is never read or changed) |"
@@ -450,6 +450,14 @@ RSOK='| repo_strategy | OK | submodules — members: app server · pinned: vendo
 APPOK='| member_repo[app] | OK | acme/app · base development · on development |'
 rows "every member usable (server has no main: WARN)" \
   "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | WARN | acme/server · base development · on development — no 'main' branch there, so a hotfix can't touch this member |"
+# On Windows repos.sh doesn't run (JSW-93): story_machine says so, JST_MEMBERS names the members, none is checked.
+SMW="| story_machine | INFO | not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue |"
+rows "on Windows: story_machine, and the members named, unchecked" \
+  "$SMW\n$GHA\n| repo_strategy | WARN | submodules (JST_MEMBERS: app server) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine) |" windows
+for port in sh ${PORTS:+ps}; do
+  sfx=""; [ "$port" = ps ] && sfx=" (win)"
+  is "on Windows, a single repo: single, as anywhere$sfx" "$(sc_rows "$LAB/single" "$port" windows | grep '^| repo_strategy')" "| repo_strategy | INFO | single |"
+done
 if [ -n "$PORTS" ]; then   # the whole table, not just these rows: no filtering needed with the fake gh
   full() { ( cd "$M" && PATH="$LAB/bin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" TEMP=/tmp STATUSCHECK_FORCE_OS=windows "$@" --role executor 2>/dev/null; echo "exit=$?" ); }
   full bash "$ROOT/$SCRIPTS/posix/statuscheck.sh" > "$LAB/t.sh"
@@ -476,8 +484,8 @@ setmembers "$M" "app nope"
 rows "invalid JST_MEMBERS" "$GHA\n| repo_strategy | FAIL | JST_MEMBERS lists 'nope', which isn't a top-level submodule in .gitmodules |"
 fi   # section 3's checks
 
-# --- 4. prs and gate (and land's refusals) ---------------------------------------------
-echo "repos.sh — prs, gate and land's refusals (fake gh, real git)"
+# --- 4. prs, and land's refusals ---------------------------------------------------------
+echo "repos.sh — prs and land's refusals (fake gh, real git)"
 
 # Members with GitHub-shaped origins that really fetch from local bare repos:
 # url.*.insteadOf in a lab-only global config. The fake gh reads its answers
@@ -572,24 +580,20 @@ withtok() { # withtok <dir> — the fake PAT gh.sh needs, in the dir's project r
   mkdir -p "$r/.jst"; printf 'GITHUB_PAT_TOKEN=fake-token\n%b' "$FAKE_JIRA" >> "$f"
   printf '/.jst/jira-sdlc-tools.local.env\n' >> "$(git -C "$r" rev-parse --path-format=absolute --git-path info/exclude)"
 }
-rp() { # rp <port> <dir> <args…> — run repos with the fake gh; stdout, then exit=<rc>
-  local port="$1" dir="$2"; shift 2
+rp() { # rp <dir> <args…> — run repos.sh with the fake gh; stdout, then exit=<rc>
+  local dir="$1"; shift
   withtok "$dir"
-  if [ "$port" = sh ]; then ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$REPOS_SH" "$@" 2>/dev/null; echo "exit=$?" )
-  else ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" pwsh -NoProfile -File "$REPOS_PS" "$@" 2>/dev/null; echo "exit=$?" ); fi | norm
+  ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$REPOS_SH" "$@" 2>/dev/null; echo "exit=$?" ) | norm
 }
-both4() { # both4 <label> <dir> <expected> <args…> — the same expected output from both ports
-
-  local label="$1" dir="$2" want port; want=$(printf '%b' "$3"); shift 3
-  for port in sh ${PORTS:+ps}; do
-    is "$label$([ "$port" = ps ] && echo ' (win)')" "$(rp "$port" "$dir" "$@")" "$want"
-  done
+rpis() { # rpis <label> <dir> <expected, \t \n escapes> <args…> — repos.sh's output is the expected
+  local label="$1" dir="$2" want; want=$(printf '%b' "$3"); shift 3
+  is "$label" "$(rp "$dir" "$@")" "$want"
 }
 rpc() { # rpc <dir> <args…> — repos.sh (posix) with the fake gh, stderr kept: what contract_run compares
   local dir="$1"; shift; withtok "$dir"
   ( cd "$dir" && PATH="${RP_PRE:-}$LAB/bin4:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$REPOS_SH" "$@" )
 }
-cr() { [ -z "$VSWEEP" ] && [ "${port:-sh}" = sh ] && contract_run "$@"; return 0; }   # in a ports loop: the posix port's run only; not with --sweep
+cr() { [ -z "$VSWEEP" ] && contract_run "$@"; return 0; }   # not with --sweep
 PH='repo\tslug\tpr\tstate\tbase\turl'
 U='https://github.com/acme'
 
@@ -617,14 +621,14 @@ failing() { local rc; export FAIL_GIT="$1"; shift; RP_PRE="$LAB/failgit:"; "$@";
 vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vsweep" n i plain out call v bad="" hit=0; shift 5
   sw_on "$verb" || return 0   # --sweep only: minutes (JSW-105); the verbs it names (JSW-108)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
-  rp "$port" "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
-  plain=$(rp "$port" "$dir" "$verb" "$@")
+  rp "$dir" "$verb" "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
+  plain=$(rp "$dir" "$verb" "$@")
   n=$(sw_count "$d/n") || bad="the healthy run counted no git call: its fixture broke before $verb ran, or the counter didn't record
 "
   i=1
   while [ "$i" -le "$n" ]; do
     if shard_skip "$i"; then i=$((i + 1)); continue; fi
-    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" "$verb" "$@")
+    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$dir" "$verb" "$@")
     if [ -f "$d/failed" ]; then
       hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
       if [ "$out" = "$plain" ]; then
@@ -645,7 +649,7 @@ vsweep() { local verb="$1" judge="$2" label="$3" dir="$4" off="$5" d="$LAB/vswee
     i=$((i + 1))
   done
   RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; sw_reached "$verb" "$label"
-  is "sweep: $verb, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never an answer but unknown$sfx" "$bad" ""; }
+  is "sweep: $verb, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never an answer but unknown" "$bad" ""; }
 # shard_of <n> — the sweep line's shard, with SWEEP_SHARD: which share of the <n> calls this job failed
 shard_of() { [ -z "${SWEEP_SHARD:-}" ] || printf ' (shard %s of %s calls)' "$SWEEP_SHARD" "$1"; }
 # The judges: <plain> <out> → what's wrong with <out>, a failed read's answer, or nothing.
@@ -663,158 +667,38 @@ j_rows() {   # j_rows <plain> <out> <result column> — a table's rows (keyed by
 j_resolutions() {   # j_rows, or the run stopped as a whole (git's version unread: one root error row, exit 4)
   [ "$(printf '%s\n' "$2" | sed 1d)" = "$(printf '.\t-\terror\tgit version failed: fatal: injected\nexit=4')" ] && return
   j_rows "$1" "$2" 3; }
-j_plan() {   # plan: exit 4 with a line it changed unknown (its second word), or a refusal that says it couldn't read. The
-  # story's own line is derived over its features (a feature unknown: "m of n merged"), which exit 4 says not to trust.
-  case "$(xit "$2")" in 4) ;; 0|1) echo "exit=$(xit "$2"): $(diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep '^>' | head -1)"; return ;; *) return ;; esac
-  diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^> //p' | awk '/^error=/ || $2 == "unknown" { f = 1 } END { exit !f }' \
-    || echo "exit=4, but no line says unknown"; }
-j_cut() {   # cut, swept where it refuses: never cut= (it went on to cut), never exit 0
-  case "$2" in *cut=*) echo "cut=$(printf '%s\n' "$2" | sed -n 's/^cut=//p') exit=$(xit "$2")"; return ;; esac
-  [ "$(xit "$2")" != 0 ] || echo "exit=0: $(printf '%s\n' "$2" | head -1)"; }
-j_gate() {   # gate: phase=stop with an unknown= line (or no answer at all: another exit than 0)
-  [ "$(xit "$2")" = 0 ] || return 0
-  case "$2" in phase=stop*unknown=*) ;; *) echo "phase=$(printf '%s\n' "$2" | sed -n 's/^phase=//p') $(printf '%s\n' "$2" | sed -n 2p | cut -c1-80)" ;; esac; }
 j_remove() {   # remove-check: safe=no, exit 1, and every row it changes reads unknown (its result column, the second)
   case "$(xit "$2")" in 0) echo "safe=yes"; return ;; 1) ;; *) return ;; esac
   printf '%s\n' "$2" | awk -F'\t' 'NR == FNR { if (NF >= 3) p[$1] = $2 FS $3; next }
     NF >= 3 && (p[$1] != $2 FS $3) && $2 != "unknown" { print $1 " " $2 }' <(printf '%s\n' "$1") - | paste -sd';' -; }
 if runs; then   # prs: no sweep's fixture
 clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
-both4 "prs: a member's open PR, none elsewhere" "$W" \
+rpis "prs: a member's open PR, none elsewhere" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs
 touch "$FGH/prs/$(K app "$B").emptyonce"
-both4 "prs: an empty answer is asked again before it counts" "$W" \
+rpis "prs: an empty answer is asked again before it counts" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs
 echo "gh: HTTP 502" > "$FGH/prs/$(K server "$B").error"
-both4 "prs: a gh failure is unknown, not none (exit 4)" "$W" \
+rpis "prs: a gh failure is unknown, not none (exit 4)" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11\nserver\tacme/server\t-\terror\t-\t-\nexit=4" prs
 rm "$FGH/prs/$(K server "$B").error"
-both4 "prs --state open drops the rest" "$W" \
+rpis "prs --state open drops the rest" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t-\tnone\t-\t-\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs --state open --branch feature/XX-6-other
-fi
-
-# gate — the phases, on fake data (git state doesn't matter here)
-G() { printf 'phase=%s\nreason=%s\nroot=%s\nmembers=%s\n' "$1" "$2" "$3" "$4"; }
-T() { printf '%b' "$PH"; for r in "$@"; do printf '\n%b' "$r"; done; printf '\nexit=0'; }
-NP=".\tacme/parent\t-\tnone\t-\t-"; NA="app\tacme/app\t-\tnone\t-\t-"; NS="server\tacme/server\t-\tnone\t-\t-"
-OA="app\tacme/app\t11\tOPEN\tdevelopment\t$U/app/pull/11"; MA="app\tacme/app\t11\tMERGED\tdevelopment\t$U/app/pull/11"
-if runs gate; then   # the gate's phases on W: the gate sweeps' fixture
 clearfgh
-both4 "gate: none" "$W" "$(G none "no PR on $B in any repo" none none)\n$(T "$NP" "$NA" "$NS")" gate
-cr repos-gate none rpc "$W" gate
-setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
-both4 "gate: review (a member PR open)" "$W" "$(G review "member PRs open: app" none open)\n$(T "$NP" "$OA" "$NS")" gate
-cr repos-gate review rpc "$W" gate
-# With every member PR merged, the gate reads where the merge commits' pointers are (JSW-88): app#11 really merged.
-MRG="$LAB/mrg"; git clone -q git@github.com:acme/app.git "$MRG"; git -C "$MRG" merge -q --no-ff "origin/$B" -m "Merge pull request #11"
-git -C "$MRG" push -q origin development; MC11=$(git -C "$MRG" rev-parse HEAD); rm -rf "$MRG"
-ptr_on() { # ptr_on <root branch> <sha> — the root's <branch> on origin records app at <sha> (a scratch clone)
-  local d="$LAB/ptr"; rm -rf "$d"; git clone -q git@github.com:acme/parent.git "$d"; git -C "$d" checkout -q "$1"
-  git -C "$d" update-index --cacheinfo "160000,$2,app"; git -C "$d" commit -qm "XX-5: land app"; git -C "$d" push -q origin "$1"; rm -rf "$d"; }
-setpr app "$B" "11\tMERGED\tdevelopment\t$U/app/pull/11"; printf '%s\n' "$MC11" > "$FGH/merge/acme_app#11"
-both4 "gate: land (every member PR merged, its pointer nowhere yet: the lander's)" "$W" \
-  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" none merged)\n$(T "$NP" "$MA" "$NS")" gate
-cr repos-gate land rpc "$W" gate
-setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
-OP=".\tacme/parent\t99\tOPEN\tdevelopment\t$U/parent/pull/99"
-both4 "gate: land, the root's PR open, the pointers not on its branch yet" "$W" \
-  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" open merged)\n$(T "$OP" "$MA" "$NS")" gate
-ptr_on "$B" "$MC11"
-both4 "gate: review-landing (the lander put the pointers on the root PR's branch: merge it last)" "$W" \
-  "$(G review-landing "every member PR is merged (app) and its pointer is on the root PR #99's branch — merge it last" open merged)\n$(T "$OP" "$MA" "$NS")" gate
-cr repos-gate review-landing rpc "$W" gate
-setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on development "$MC11"
-both4 "gate: merged (the pointers on the base)" "$W" "$(G merged "every member PR is merged (app) and its pointer landed on development" merged merged)\n$(T ".\tacme/parent\t99\tMERGED\tdevelopment\t$U/parent/pull/99" "$MA" "$NS")" gate
-cr repos-gate merged rpc "$W" gate
-# JSW-105: the gate's own git reads on the landing path (gate_pointers, the landing PR's classify) failing in turn: a
-# stop that says unknown=, never another phase. Each member's base read (.gitmodules) is on the path too, and swept with
-# the rest (JSW-107: one that failed answered "its base is 'error'"): nothing is excused.
-gsweeps() { local port sfx
-  for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"; vsweep gate j_gate "$1" "$W" -; done; }
-gsweeps "merged (the pointers on the base)"
-setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
-gsweeps "review-landing, the pointers on the root PR's branch and on the base"
-git --git-dir "$LR/parent.git" update-ref refs/heads/development "$(git --git-dir "$LR/parent.git" rev-parse development^)"
-both4 "gate: review-landing again, the base without the pointer" "$W" \
-  "$(G review-landing "every member PR is merged (app) and its pointer is on the root PR #99's branch — merge it last" open merged)\n$(T "$OP" "$MA" "$NS")" gate
-gsweeps "review-landing (the pointers on the root PR's branch)"
-git --git-dir "$LR/parent.git" update-ref "refs/heads/$B" "$(git --git-dir "$LR/parent.git" rev-parse "$B^")"
-both4 "gate: land again, the root PR's branch without the pointer" "$W" \
-  "$(G land "every member PR is merged (app); the workspace's pointers to land: repos.sh land XX-5" open merged)\n$(T "$OP" "$MA" "$NS")" gate
-gsweeps "land (the root PR open, the pointers nowhere)"
-setpr parent "$B" "99\tMERGED\tdevelopment\t$U/parent/pull/99"; ptr_on development "$MC11"
-clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; setpr parent "$B" "99\tOPEN\tdevelopment\t$U/parent/pull/99"
-both4 "gate: review — the root's own PR open beside a member's merges last (item 168)" "$W" \
-  "$(G review "member PRs open: app; the root PR #99 merges last, after the lander" open open)\n$(T "$OP" "$OA" "$NS")" gate
-cr repos-gate review-root-open rpc "$W" gate
-# JSW-107: the review phase with members, a member PR open beside the root's: its base judges the PR, the conflict check
-# reads both repos, each git call failing in turn.
-gsweeps "review (a member PR open beside the root's)"
-fi   # the gate sweeps' fixture
-if runs; then   # the rest of section 4: no sweep's fixture
-clearfgh; setpr app "$B" "11\tCLOSED\tdevelopment\t$U/app/pull/11"
-both4 "gate: stop — closed without merging" "$W" \
-  "$(G stop "acme/app#11 was closed without merging — abandoned on purpose? Ask before reviewing or replacing it" none none)\n$(T "$NP" "app\tacme/app\t11\tCLOSED\tdevelopment\t$U/app/pull/11" "$NS")" gate
-cr repos-gate stop rpc "$W" gate
-setpr app "$B" "11\tOPEN\tmain\t$U/app/pull/11"
-both4 "gate: stop — an open PR off its base" "$W" \
-  "$(G stop "acme/app#11 targets 'main', but its base is 'development'" none none)\n$(T "$NP" "app\tacme/app\t11\tOPEN\tmain\t$U/app/pull/11" "$NS")" gate
-setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11\n12\tOPEN\tdevelopment\t$U/app/pull/12"
-both4 "gate: stop — several open PRs in one repo" "$W" \
-  "$(G stop "several OPEN PRs in app" none none)\n$(T "$NP" "$OA" "app\tacme/app\t12\tOPEN\tdevelopment\t$U/app/pull/12" "$NS")" gate
-clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"; touch "$FGH/branches/$(K server "$B")"; echo 2 > "$FGH/ahead/$(K server "$B")"
-both4 "gate: stop — pushed, no PR" "$W" \
-  "$(G stop "server has commits on $B ahead of development, but no PR — pushed, no PR" none open)\n$(T "$NP" "$OA" "$NS")" gate
-echo 0 > "$FGH/ahead/$(K server "$B")"
-both4 "gate: an empty member branch doesn't take part" "$W" "$(G review "member PRs open: app" none open)\n$(T "$NP" "$OA" "$NS")" gate
-clearfgh; echo "gh: HTTP 502" > "$FGH/prs/$(K app "$B").error"
-both4 "gate: stop — PRs unknown" "$W" \
-  "$(G stop "PRs unknown for: app — gh failed; unknown is not none" unknown unknown)\nunknown=prs\n$(T "$NP" "app\tacme/app\t-\terror\t-\t-" "$NS")" gate
-cr repos-gate stop-unknown-prs rpc "$W" gate
-# JSW-107: a member's base unreadable from .gitmodules (member_base's `error`: a read that failed, or `branch = .`) is
-# no base to judge its PRs, or its commits ahead, against: a stop that says unknown=, never "its base is 'error'".
-clearfgh; setpr app "$B" "11\tOPEN\tdevelopment\t$U/app/pull/11"
-for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  is "gate: a member's base unreadable, its PR open: stop, unknown=prs, never its base 'error'$sfx" \
-    "$(failing "* --get submodule.app.branch *" rp $port "$W" gate | sed -n 1,5p)" \
-    "$(G stop "app: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none" none none)
-unknown=prs"
-  is "gate: a member's base unreadable, no PR of its own: stop, unknown=prs, never review$sfx" \
-    "$(failing "* --get submodule.server.branch *" rp $port "$W" gate | sed -n 1,5p)" \
-    "$(G stop "server: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none" none open)
-unknown=prs"
-done
-# An ahead_by GitHub doesn't give as a number is no count: unknown, never "no commits ahead".
-touch "$FGH/branches/$(K server "$B")"; echo null > "$FGH/ahead/$(K server "$B")"
-both4 "gate: stop — no ahead count for a member's branch: unknown, never none" "$W" \
-  "$(G stop "could not tell whether server takes part: GitHub gave no ahead_by count ('null') — unknown is not none" none open)\nunknown=prs\n$(T "$NP" "$OA" "$NS")" gate
-clearfgh
-# gate on a single repo: today's single-step phase check
 SO="$LAB/solo"; git clone -q git@github.com:acme/solo.git "$SO"; mkdir -p "$SO/.jst"
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SO/.jst/jira-sdlc-tools.env"
-SB=feature/XX-7-solo; NSO=".\tacme/solo\t-\tnone\t-\t-"
-git -C "$SO" push -q origin "HEAD:refs/heads/$SB"   # the gate's conflict check reads the branch off origin
-clearfgh
-both4 "single: gate none" "$SO" "$(G none "no PR on $SB in any repo" none n/a)\n$(T "$NSO")" gate --branch "$SB"
-setpr solo "$SB" "5\tOPEN\tdevelopment\t$U/solo/pull/5"
-both4 "single: gate review" "$SO" "$(G review "PR #5 open" open n/a)\n$(T ".\tacme/solo\t5\tOPEN\tdevelopment\t$U/solo/pull/5")" gate --branch "$SB"
-both4 "single: gate stop when the PR is off --base" "$SO" \
-  "$(G stop "acme/solo#5 targets 'development', but its base is 'main'" none n/a)\n$(T ".\tacme/solo\t5\tOPEN\tdevelopment\t$U/solo/pull/5")" gate --branch "$SB" --base main
-setpr solo "$SB" "5\tMERGED\tdevelopment\t$U/solo/pull/5"
-both4 "single: gate merged" "$SO" "$(G merged "PR #5 merged" merged n/a)\n$(T ".\tacme/solo\t5\tMERGED\tdevelopment\t$U/solo/pull/5")" gate --branch "$SB"
 # land — the lander (JSW-88) is POSIX only, and a single repo has nothing to land; its scenarios are
 # scripts/check-machine.sh's (stateful fakes of GitHub and Jira).
-is "single: land has nothing to land" "$(rp sh "$SO" land XX-7 --role reviewer)" \
+is "single: land has nothing to land" "$(rp "$SO" land XX-7 --role reviewer)" \
   "$(printf 'result=nothing\nkey=XX-7\nbranch=-\ncommit=-\nmembers=-\npr=-\nreason=a single repo: its PR'"'"'s merge is the landing\nexit=0')"
 cr repos-land single rpc "$SO" land XX-7 --role reviewer
-[ -n "${PORTS:-}" ] && is "land (win): POSIX only, refused" "$( (cd "$W" && pwsh -NoProfile -File "$REPOS_PS" land XX-5 --role reviewer 2>&1; echo "exit=$?") | tail -1)" "exit=2"
 is "land: a key is required" "$( (cd "$W" && bash "$REPOS_SH" land --role reviewer 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land needs an issue key (got '') exit=2"
 is "land --check: a commit is required" "$( (cd "$W" && bash "$REPOS_SH" land --check 2>&1; echo "exit=$?") | paste -sd' ' -)" "repos: land --check needs --commit <sha>: the commit to check exit=2"
-fi   # the rest of section 4
+fi   # section 4
 # --- 5. the executor's verbs: provision, sync, push, open-prs ----------------------
 runs remove-check && echo "repos.sh — provision, sync, push, open-prs and remove-check (fake gh, real git)"
 
-# These verbs change state, so every port gets a workspace of its own: a parent
+# These verbs change state, so each case gets a workspace of its own: a parent
 # with members app and server, and bare remotes, under GitHub owner <ns>.
 E=feature/XX-8-exec
 mk5() { # mk5 <ns> [none] — build $LAB/<ns>/W, the issue worktree, with app on $E (none: no member on it yet)
@@ -836,183 +720,169 @@ mk5() { # mk5 <ns> [none] — build $LAB/<ns>/W, the issue worktree, with app on
   git -C "$LAB/$ns/main" worktree add -q "$LAB/$ns/W" "$E"
 }
 if runs; then   # provision, sync, push, open-prs: no sweep's fixture
-for port in sh ${PORTS:+ps}; do
-  ns="e-$port"; mk5 "$ns"; W5="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  is "provision: app onto the branch, server pinned$sfx" "$(rp $port "$W5" provision)" "$(printf 'provisioned=app\npinned=server\nexit=0')"
-  is "  …app is on $E$sfx" "$(git -C "$W5/app" branch --show-current)" "$E"
-  is "  …its parentbranch is set inside the worktree's member$sfx" "$(git -C "$W5/app" config "branch.$E.parentbranch")" development
-  is "  …the push-order guard is on$sfx" "$(git -C "$W5" config push.recurseSubmodules)" check
-  is "provision again: the same, nothing changed$sfx" "$(rp $port "$W5" provision)" "$(printf 'provisioned=app\npinned=server\nexit=0')"
-  is "provision --add a non-member$sfx" "$(rp $port "$W5" provision --add nope)" "$(printf 'error=--add nope: not a member (JST_MEMBERS lists the members)\nexit=1')"
-  is "provision --add server: scope growth$sfx" "$(rp $port "$W5" provision --add server)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
-  is "  …server's branch is on its origin$sfx" "$(git -C "$W5/server" ls-remote --heads origin "$E" | wc -l | tr -d ' ')" 1
-  is "sync: both current$sfx" "$(rp $port "$W5" sync)" "$(printf 'synced=app server\nexit=0')"
-  cr repos-sync synced rpc "$W5" sync
-  # A conflict: app's base and app's branch change the same line.
-  echo base > "$LAB/$ns/seed-tmp"; git clone -q "git@github.com:$ns/app.git" "$LAB/$ns/c"
-  echo "from base" > "$LAB/$ns/c/README.md"; git -C "$LAB/$ns/c" commit -qam base; git -C "$LAB/$ns/c" push -q origin development
-  echo "from the branch" > "$W5/app/README.md"; git -C "$W5/app" commit -qam branch
-  is "sync: a conflict stops the run and names it$sfx" "$(rp $port "$W5" sync)" "$(printf 'conflict=app\nfiles=README.md\nsynced=\nexit=1')"
-  cr repos-sync conflict rpc "$W5" sync
-  git -C "$W5/app" merge --abort
-  git -C "$W5/app" reset -q --hard "origin/$E"   # back to the pushed branch
-  echo work > "$W5/app/work.txt"; git -C "$W5/app" add work.txt; git -C "$W5/app" commit -qm "XX-8 work"
-  is "push: the member with work, not the root$sfx" "$(rp $port "$W5" push)" "$(printf 'pushed=app\nexit=0')"
-  is "  …it reached the member's origin$sfx" "$(git -C "$W5/app" rev-list --count "origin/$E..HEAD")" 0
-  is "push again: nothing to push$sfx" "$(rp $port "$W5" push)" "$(printf 'pushed=\nexit=0')"
-  cr repos-sync pushed-nothing rpc "$W5" push
-  # open-prs: app has commits ahead of its base; server's branch is empty, so it gets no PR.
-  clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited"; echo 7 > "$FGH/next"
-  printf 'XX-8: the work.\n' > "$LAB/$ns/body.md"
-  is "open-prs: one PR, for the member with commits$sfx" "$(rp $port "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md")" \
-    "$(printf 'repo\tslug\tpr\taction\turl\napp\t%s/app\t7\tcreated\thttps://github.com/%s/app/pull/7\nexit=0' "$ns" "$ns")"
-  is "  …it went to the member's base$sfx" "$(cat "$FGH/created")" "$ns/app development $E XX-8: work"
-  grep -q "^- $ns/app#7 — OPEN$" "$FGH/body/${ns}_app#7" && ok "  …its body carries the PR set$sfx" || no "  …PR-set section$sfx: $(cat "$FGH/body/${ns}_app#7")"
-  is "open-prs again: it exists, nothing created$sfx" "$(rp $port "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md")" \
-    "$(printf 'repo\tslug\tpr\taction\turl\napp\t%s/app\t7\texists\thttps://github.com/%s/app/pull/7\nexit=0' "$ns" "$ns")"
-  # Scope grew: server gets a commit, and its new PR joins the set in both bodies.
-  echo more > "$W5/server/more.txt"; git -C "$W5/server" add more.txt; git -C "$W5/server" commit -qm "XX-8 more"; rp $port "$W5" push >/dev/null
-  echo 8 > "$FGH/next"
-  rp $port "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md" >/dev/null
-  grep -q "^- $ns/server#8 — OPEN$" "$FGH/body/${ns}_app#7" && ok "  …a new PR is added to the set in the older PR$sfx" || no "  …app body: $(cat "$FGH/body/${ns}_app#7")"
-  is "  …and the section isn't duplicated$sfx" "$(grep -c '<!-- jst:pr-set -->' "$FGH/body/${ns}_app#7")" 1
-done
+ns="e"; mk5 "$ns"; W5="$LAB/$ns/W"
+is "provision: app onto the branch, server pinned" "$(rp "$W5" provision)" "$(printf 'provisioned=app\npinned=server\nexit=0')"
+is "  …app is on $E" "$(git -C "$W5/app" branch --show-current)" "$E"
+is "  …its parentbranch is set inside the worktree's member" "$(git -C "$W5/app" config "branch.$E.parentbranch")" development
+is "  …the push-order guard is on" "$(git -C "$W5" config push.recurseSubmodules)" check
+is "provision again: the same, nothing changed" "$(rp "$W5" provision)" "$(printf 'provisioned=app\npinned=server\nexit=0')"
+is "provision --add a non-member" "$(rp "$W5" provision --add nope)" "$(printf 'error=--add nope: not a member (JST_MEMBERS lists the members)\nexit=1')"
+is "provision --add server: scope growth" "$(rp "$W5" provision --add server)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
+is "  …server's branch is on its origin" "$(git -C "$W5/server" ls-remote --heads origin "$E" | wc -l | tr -d ' ')" 1
+is "sync: both current" "$(rp "$W5" sync)" "$(printf 'synced=app server\nexit=0')"
+cr repos-sync synced rpc "$W5" sync
+# A conflict: app's base and app's branch change the same line.
+echo base > "$LAB/$ns/seed-tmp"; git clone -q "git@github.com:$ns/app.git" "$LAB/$ns/c"
+echo "from base" > "$LAB/$ns/c/README.md"; git -C "$LAB/$ns/c" commit -qam base; git -C "$LAB/$ns/c" push -q origin development
+echo "from the branch" > "$W5/app/README.md"; git -C "$W5/app" commit -qam branch
+is "sync: a conflict stops the run and names it" "$(rp "$W5" sync)" "$(printf 'conflict=app\nfiles=README.md\nsynced=\nexit=1')"
+cr repos-sync conflict rpc "$W5" sync
+git -C "$W5/app" merge --abort
+git -C "$W5/app" reset -q --hard "origin/$E"   # back to the pushed branch
+echo work > "$W5/app/work.txt"; git -C "$W5/app" add work.txt; git -C "$W5/app" commit -qm "XX-8 work"
+is "push: the member with work, not the root" "$(rp "$W5" push)" "$(printf 'pushed=app\nexit=0')"
+is "  …it reached the member's origin" "$(git -C "$W5/app" rev-list --count "origin/$E..HEAD")" 0
+is "push again: nothing to push" "$(rp "$W5" push)" "$(printf 'pushed=\nexit=0')"
+cr repos-sync pushed-nothing rpc "$W5" push
+# open-prs: app has commits ahead of its base; server's branch is empty, so it gets no PR.
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited"; echo 7 > "$FGH/next"
+printf 'XX-8: the work.\n' > "$LAB/$ns/body.md"
+is "open-prs: one PR, for the member with commits" "$(rp "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md")" \
+  "$(printf 'repo\tslug\tpr\taction\turl\napp\t%s/app\t7\tcreated\thttps://github.com/%s/app/pull/7\nexit=0' "$ns" "$ns")"
+is "  …it went to the member's base" "$(cat "$FGH/created")" "$ns/app development $E XX-8: work"
+grep -q "^- $ns/app#7 — OPEN$" "$FGH/body/${ns}_app#7" && ok "  …its body carries the PR set" || no "  …PR-set section: $(cat "$FGH/body/${ns}_app#7")"
+is "open-prs again: it exists, nothing created" "$(rp "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md")" \
+  "$(printf 'repo\tslug\tpr\taction\turl\napp\t%s/app\t7\texists\thttps://github.com/%s/app/pull/7\nexit=0' "$ns" "$ns")"
+# Scope grew: server gets a commit, and its new PR joins the set in both bodies.
+echo more > "$W5/server/more.txt"; git -C "$W5/server" add more.txt; git -C "$W5/server" commit -qm "XX-8 more"; rp "$W5" push >/dev/null
+echo 8 > "$FGH/next"
+rp "$W5" open-prs --title "XX-8: work" --body-file "$LAB/$ns/body.md" >/dev/null
+grep -q "^- $ns/server#8 — OPEN$" "$FGH/body/${ns}_app#7" && ok "  …a new PR is added to the set in the older PR" || no "  …app body: $(cat "$FGH/body/${ns}_app#7")"
+is "  …and the section isn't duplicated" "$(grep -c '<!-- jst:pr-set -->' "$FGH/body/${ns}_app#7")" 1
 # The assigner's case: no member has the branch yet, and --add names the in-scope ones.
-for port in sh ${PORTS:+ps}; do
-  ns="a-$port"; mk5 "$ns" none; WA="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  is "provision --add with a non-member in the list stops first$sfx" "$(rp $port "$WA" provision --add "app,nope")" \
-    "$(printf 'error=--add nope: not a member (JST_MEMBERS lists the members)\nexit=1')"
-  is "  …and created nothing$sfx" "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" "$E" | wc -l | tr -d ' ')" 0   # the remote itself: the member isn't checked out yet
-  is "provision --add \"app server\": both branches cut and pushed$sfx" "$(rp $port "$WA" provision --add "app server")" \
-    "$(printf 'provisioned=app server\npinned=\nexit=0')"
-  is "  …both on their origins$sfx" "$(for m in app server; do git -C "$WA/$m" ls-remote --heads origin "$E"; done | wc -l | tr -d ' ')" 2
-  is "  …the main checkout's members didn't move$sfx" "$(git -C "$LAB/$ns/main/app" branch --show-current)" development
-  is "provision --add again: idempotent$sfx" "$(rp $port "$WA" provision --add "app server")" "$(printf 'provisioned=app server\npinned=\nexit=0')"
-done
+ns="a"; mk5 "$ns" none; WA="$LAB/$ns/W"
+is "provision --add with a non-member in the list stops first" "$(rp "$WA" provision --add "app,nope")" \
+  "$(printf 'error=--add nope: not a member (JST_MEMBERS lists the members)\nexit=1')"
+is "  …and created nothing" "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" "$E" | wc -l | tr -d ' ')" 0   # the remote itself: the member isn't checked out yet
+is "provision --add \"app server\": both branches cut and pushed" "$(rp "$WA" provision --add "app server")" \
+  "$(printf 'provisioned=app server\npinned=\nexit=0')"
+is "  …both on their origins" "$(for m in app server; do git -C "$WA/$m" ls-remote --heads origin "$E"; done | wc -l | tr -d ' ')" 2
+is "  …the main checkout's members didn't move" "$(git -C "$LAB/$ns/main/app" branch --show-current)" development
+is "provision --add again: idempotent" "$(rp "$WA" provision --add "app server")" "$(printf 'provisioned=app server\npinned=\nexit=0')"
 # The assigner's workspace-only case (JST-329): no member in scope, so plain provision.
 # `git worktree add` leaves member folders empty, and statuscheck FAILs any member
 # list reports uninitialized — provision must check them all out, pinned.
 inits() { ( cd "$1" && bash "$REPOS_SH" list ) | awk -F'\t' '$2 == "member" { printf "%s=%s ", $1, $3 }'; }
-for port in sh ${PORTS:+ps}; do
-  ns="wo-$port"; mk5 "$ns" none; WO="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  is "workspace-only: a fresh worktree's members aren't checked out$sfx" "$(inits "$WO")" "app=no server=no "
-  is "workspace-only: provision pins every member$sfx" "$(rp $port "$WO" provision)" "$(printf 'provisioned=\npinned=app server\nexit=0')"
-  is "  …all checked out now, so statuscheck passes them$sfx" "$(inits "$WO")" "app=yes server=yes "
-  is "  …each detached at its recorded gitlink$sfx" \
-    "$(for m in app server; do printf '%s:%s ' "$(git -C "$WO/$m" branch --show-current)" "$( [ "$(git -C "$WO/$m" rev-parse HEAD)" = "$(git -C "$WO" rev-parse "HEAD:$m")" ] && echo pinned )"; done)" ":pinned :pinned "
-  is "  …and no member branch was created$sfx" "$(for m in app server; do git ls-remote --heads "$LAB/$ns/remotes/$m.git" "$E"; done | wc -l | tr -d ' ')" 0
-  # The work is the root's alone: it gets the PR, straight into --base, with no landing step.
-  echo w > "$WO/w.txt"; git -C "$WO" add w.txt; git -C "$WO" commit -qm "XX-8 root work"
-  is "workspace-only: push pushes the root$sfx" "$(rp $port "$WO" push)" "$(printf 'pushed=.\nexit=0')"
-  clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 5 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
-  is "workspace-only: open-prs opens the root's PR into --base$sfx" \
-    "$(rp $port "$WO" open-prs --title "XX-8: root" --body-file "$LAB/$ns/body.md" --base development)" \
-    "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t5\tcreated\thttps://github.com/%s/parent/pull/5\nexit=0' "$ns" "$ns")"
-  is "  …the gate reviews it as single-step$sfx" "$(rp $port "$WO" gate --base development | sed -n '1,4p')" \
-    "$(printf 'phase=review\nreason=PR #5 open\nroot=open\nmembers=none')"
-  grep -q 'jst:pr-set' "$FGH/body/${ns}_parent#5" && no "  …a PR-set section on a set of one$sfx" || ok "  …no PR-set section on a set of one$sfx"
-  # A workspace-only sub-task: its own worktree, provisioned plain, its PR into the parent branch.
-  ES=feature/XX-9-sub; WS="$LAB/$ns/WS"
-  git -C "$LAB/$ns/main" worktree add -q -b "$ES" "$WS" "$E"
-  is "workspace-only sub-task: provision pins every member$sfx" "$(rp $port "$WS" provision)" "$(printf 'provisioned=\npinned=app server\nexit=0')"
-  echo s > "$WS/s.txt"; git -C "$WS" add s.txt; git -C "$WS" commit -qm "XX-9 sub work"; rp $port "$WS" push >/dev/null
-  echo 6 > "$FGH/next"
-  is "workspace-only sub-task: open-prs opens the root's PR into the parent branch$sfx" \
-    "$(rp $port "$WS" open-prs --title "XX-9: sub" --body-file "$LAB/$ns/body.md" --base "$E")" \
-    "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t6\tcreated\thttps://github.com/%s/parent/pull/6\nexit=0' "$ns" "$ns")"
-  is "  …based on the parent branch$sfx" "$(tail -1 "$FGH/created")" "$ns/parent $E $ES XX-9: sub"
-done
-# A member in scope "when unsure" (assigner 5D) that stayed empty doesn't take part either,
-# as gate counts it — so the root's work still gets its PR (JST-329 review).
-for port in sh ${PORTS:+ps}; do
-  ns="ie-$port"; mk5 "$ns" none; WI="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  rp $port "$WI" provision --add app >/dev/null
-  echo w > "$WI/w.txt"; git -C "$WI" add w.txt; git -C "$WI" commit -qm "XX-8 root only"; rp $port "$WI" push >/dev/null
-  clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 5 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
-  is "an empty in-scope member: open-prs still opens the root's PR$sfx" \
-    "$(rp $port "$WI" open-prs --title "XX-8: x" --body-file "$LAB/$ns/body.md" --base development)" \
-    "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t5\tcreated\thttps://github.com/%s/parent/pull/5\nexit=0' "$ns" "$ns")"
-  is "  …and gate agrees: one PR, under review$sfx" "$(rp $port "$WI" gate --base development | sed -n '1,4p')" \
-    "$(printf 'phase=review\nreason=PR #5 open\nroot=open\nmembers=none')"
-done
+ns="wo"; mk5 "$ns" none; WO="$LAB/$ns/W"
+is "workspace-only: a fresh worktree's members aren't checked out" "$(inits "$WO")" "app=no server=no "
+is "workspace-only: provision pins every member" "$(rp "$WO" provision)" "$(printf 'provisioned=\npinned=app server\nexit=0')"
+is "  …all checked out now, so statuscheck passes them" "$(inits "$WO")" "app=yes server=yes "
+is "  …each detached at its recorded gitlink" \
+  "$(for m in app server; do printf '%s:%s ' "$(git -C "$WO/$m" branch --show-current)" "$( [ "$(git -C "$WO/$m" rev-parse HEAD)" = "$(git -C "$WO" rev-parse "HEAD:$m")" ] && echo pinned )"; done)" ":pinned :pinned "
+is "  …and no member branch was created" "$(for m in app server; do git ls-remote --heads "$LAB/$ns/remotes/$m.git" "$E"; done | wc -l | tr -d ' ')" 0
+# The work is the root's alone: it gets the PR, straight into --base, with no landing step.
+echo w > "$WO/w.txt"; git -C "$WO" add w.txt; git -C "$WO" commit -qm "XX-8 root work"
+is "workspace-only: push pushes the root" "$(rp "$WO" push)" "$(printf 'pushed=.\nexit=0')"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 5 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
+is "workspace-only: open-prs opens the root's PR into --base" \
+  "$(rp "$WO" open-prs --title "XX-8: root" --body-file "$LAB/$ns/body.md" --base development)" \
+  "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t5\tcreated\thttps://github.com/%s/parent/pull/5\nexit=0' "$ns" "$ns")"
+is "  …prs reads it: the root's one PR, open" "$(rp "$WO" prs | grep '^\.')" \
+  "$(printf '.\t%s/parent\t5\tOPEN\tdevelopment\thttps://github.com/%s/parent/pull/5' "$ns" "$ns")"
+grep -q 'jst:pr-set' "$FGH/body/${ns}_parent#5" && no "  …a PR-set section on a set of one" || ok "  …no PR-set section on a set of one"
+# A workspace-only sub-task: its own worktree, provisioned plain, its PR into the parent branch.
+ES=feature/XX-9-sub; WS="$LAB/$ns/WS"
+git -C "$LAB/$ns/main" worktree add -q -b "$ES" "$WS" "$E"
+is "workspace-only sub-task: provision pins every member" "$(rp "$WS" provision)" "$(printf 'provisioned=\npinned=app server\nexit=0')"
+echo s > "$WS/s.txt"; git -C "$WS" add s.txt; git -C "$WS" commit -qm "XX-9 sub work"; rp "$WS" push >/dev/null
+echo 6 > "$FGH/next"
+is "workspace-only sub-task: open-prs opens the root's PR into the parent branch" \
+  "$(rp "$WS" open-prs --title "XX-9: sub" --body-file "$LAB/$ns/body.md" --base "$E")" \
+  "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t6\tcreated\thttps://github.com/%s/parent/pull/6\nexit=0' "$ns" "$ns")"
+is "  …based on the parent branch" "$(tail -1 "$FGH/created")" "$ns/parent $E $ES XX-9: sub"
+# A member in scope "when unsure" (assigner 5D) that stayed empty doesn't take part either:
+# the root's work still gets its PR (JST-329 review).
+ns="ie"; mk5 "$ns" none; WI="$LAB/$ns/W"
+rp "$WI" provision --add app >/dev/null
+echo w > "$WI/w.txt"; git -C "$WI" add w.txt; git -C "$WI" commit -qm "XX-8 root only"; rp "$WI" push >/dev/null
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 5 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
+is "an empty in-scope member: open-prs still opens the root's PR" \
+  "$(rp "$WI" open-prs --title "XX-8: x" --body-file "$LAB/$ns/body.md" --base development)" \
+  "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t5\tcreated\thttps://github.com/%s/parent/pull/5\nexit=0' "$ns" "$ns")"
+is "  …and prs lists that one PR, none in the members" "$(rp "$WI" prs)" \
+  "$(printf 'repo\tslug\tpr\tstate\tbase\turl\n.\t%s/parent\t5\tOPEN\tdevelopment\thttps://github.com/%s/parent/pull/5\napp\t%s/app\t-\tnone\t-\t-\nserver\t%s/server\t-\tnone\t-\t-\nexit=0' "$ns" "$ns" "$ns" "$ns")"
 # The other side: a member whose PR already merged (a merge commit, so nothing is ahead)
 # still takes part — and the root's own work gets its own PR (JSW-88), merged last, after the lander.
-for port in sh ${PORTS:+ps}; do
-  ns="mm-$port"; mk5 "$ns"; WM="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  rp $port "$WM" provision >/dev/null
-  echo a > "$WM/app/a.txt"; git -C "$WM/app" add a.txt; git -C "$WM/app" commit -qm "XX-8 app"; rp $port "$WM" push >/dev/null
-  git -C "$WM/app" push -q origin "HEAD:development"   # merged: the base now holds it
-  echo w > "$WM/w.txt"; git -C "$WM" add w.txt; git -C "$WM" commit -qm "XX-8 root"; git -C "$WM" push -q origin "$E"
-  clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 99 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
-  printf '11\tMERGED\tdevelopment\thttps://github.com/%s/app/pull/11\n' "$ns" > "$FGH/prs/${ns}_app@${E//\//%}"
-  is "a member's merged PR: the root's own commits still get their PR$sfx" \
-    "$(rp $port "$WM" open-prs --title "XX-8: x" --body-file "$LAB/$ns/body.md" --base development)" \
-    "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t99\tcreated\thttps://github.com/%s/parent/pull/99\nexit=0' "$ns" "$ns")"
-  is "  …into the root's base$sfx" "$(cat "$FGH/created" 2>/dev/null)" "$ns/parent development $E XX-8: x"
-done
+ns="mm"; mk5 "$ns"; WM="$LAB/$ns/W"
+rp "$WM" provision >/dev/null
+echo a > "$WM/app/a.txt"; git -C "$WM/app" add a.txt; git -C "$WM/app" commit -qm "XX-8 app"; rp "$WM" push >/dev/null
+git -C "$WM/app" push -q origin "HEAD:development"   # merged: the base now holds it
+echo w > "$WM/w.txt"; git -C "$WM" add w.txt; git -C "$WM" commit -qm "XX-8 root"; git -C "$WM" push -q origin "$E"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 99 > "$FGH/next"; printf 'XX-8.\n' > "$LAB/$ns/body.md"
+printf '11\tMERGED\tdevelopment\thttps://github.com/%s/app/pull/11\n' "$ns" > "$FGH/prs/${ns}_app@${E//\//%}"
+is "a member's merged PR: the root's own commits still get their PR" \
+  "$(rp "$WM" open-prs --title "XX-8: x" --body-file "$LAB/$ns/body.md" --base development)" \
+  "$(printf 'repo\tslug\tpr\taction\turl\n.\t%s/parent\t99\tcreated\thttps://github.com/%s/parent/pull/99\nexit=0' "$ns" "$ns")"
+is "  …into the root's base" "$(cat "$FGH/created" 2>/dev/null)" "$ns/parent development $E XX-8: x"
 fi   # provision, sync, push, open-prs
 # remove-check: is a worktree safe to delete? Squash merges leave commits on no remote.
 if runs remove-check; then   # the remove-check sweeps' fixture
-for port in sh ${PORTS:+ps}; do
-  ns="rc-$port"; mk5 "$ns"; WR="$LAB/$ns/W"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  rp $port "$WR" provision >/dev/null
-  echo w > "$WR/app/w.txt"; git -C "$WR/app" add w.txt; git -C "$WR/app" commit -qm w; rp $port "$WR" push >/dev/null
-  RCH='repo\tresult\tdetail'
-  is "remove-check: everything pushed → safe$sfx" "$(rp $port "$WR" remove-check)" \
-    "$(printf "$RCH"'\n.\tok\tclean, everything pushed\napp\tok\tclean, everything pushed\nserver\tok\tclean, everything pushed\nsafe=yes\nexit=0')"
-  cr repos-remove-check safe rpc "$WR" remove-check
-  # JSW-105: a git read remove-check makes failing in turn: unknown (safe=no), never safe=yes. Its own status and branch
-  # reads are the same calls as s_list's columns, which the sweep excuses unseen: each also fails on its own.
-  vsweep remove-check j_remove "everything pushed (safe)" "$WR" "* --get submodule.*.branch *"
-  is "remove-check: …git status failing: unknown, never clean$sfx" "$(failing "* status --porcelain*" rp $port "$WR" remove-check | grep -E '^\.|^app|^safe')" \
-    "$(printf '.\tunknown\tgit status failed: fatal: injected\napp\tunknown\tgit status failed: fatal: injected\nsafe=no')"
-  is "remove-check: …git branch failing: unknown, never every branch pushed$sfx" "$(failing "* branch --show-current *" rp $port "$WR" remove-check | grep -E '^\.|^app|^safe')" \
-    "$(printf '.\tunknown\tgit branch failed: fatal: injected\napp\tunknown\tgit branch failed: fatal: injected\nsafe=no')"
-  # The root's git dir is the main checkout's: another branch's unpushed commits outlive this worktree (JSW-14).
-  git -C "$LAB/$ns/main" switch -qc side; echo s > "$LAB/$ns/main/s.txt"; git -C "$LAB/$ns/main" add s.txt
-  git -C "$LAB/$ns/main" commit -qm side; git -C "$LAB/$ns/main" switch -q development
-  is "remove-check: another branch's unpushed commits in the shared root aren't this worktree's$sfx" \
-    "$(rp $port "$WR" remove-check | grep -E '^\.|^safe')" "$(printf '.\tok\tclean, everything pushed\nsafe=yes')"
-  echo r > "$WR/r.txt"; git -C "$WR" add r.txt; git -C "$WR" commit -qm r
-  is "  …but its own branch's are$sfx" "$(rp $port "$WR" remove-check | grep -E '^\.|^safe')" \
-    "$(printf ".\tunpushed\t$E has commits on no remote (1), and no merged PR covers them\nsafe=no")"
-  git -C "$WR" reset -q --hard HEAD~1
-  echo stray > "$WR/server/stray.txt"
-  is "remove-check: an untracked file in a member is work$sfx" "$(rp $port "$WR" remove-check | grep -E '^server|^safe|^exit')" \
-    "$(printf 'server\tdirty\t1 uncommitted or untracked path(s)\nsafe=no\nexit=1')"
-  cr repos-remove-check dirty rpc "$WR" remove-check
-  rm "$WR/server/stray.txt"
-  echo u > "$WR/app/u.txt"; git -C "$WR/app" add u.txt; git -C "$WR/app" commit -qm u
-  is "remove-check: a commit pushed nowhere$sfx" "$(rp $port "$WR" remove-check | grep -E '^app|^safe')" \
-    "$(printf "app\tunpushed\t$E has commits on no remote (1), and no merged PR covers them\nsafe=no")"
-  vsweep remove-check j_remove "a commit pushed nowhere (unpushed)" "$WR" "* --get submodule.*.branch *"
-  # The squash case: the PR merged as a new commit and its branch was deleted.
-  git -C "$WR/app" push -q origin "$E"; git -C "$WR/app" push -q origin --delete "$E"; git -C "$WR/app" fetch -q --prune
-  mkdir -p "$FGH/heads"; git -C "$WR/app" rev-parse HEAD > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
-  is "remove-check: commits on no remote, but the head of a merged PR → safe$sfx" "$(rp $port "$WR" remove-check | grep -E '^app|^safe')" \
-    "$(printf 'app\tok\tcommits on no remote are the head of a merged PR\nsafe=yes')"
-  vsweep remove-check j_remove "commits on no remote, the head of a merged PR (safe)" "$WR" "* --get submodule.*.branch *"
-  git -C "$WR/app" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
-  is "remove-check: a merged PR whose head is older doesn't cover newer commits$sfx" "$(rp $port "$WR" remove-check | grep -E '^safe')" "safe=no"
-done
+ns="rc"; mk5 "$ns"; WR="$LAB/$ns/W"
+rp "$WR" provision >/dev/null
+echo w > "$WR/app/w.txt"; git -C "$WR/app" add w.txt; git -C "$WR/app" commit -qm w; rp "$WR" push >/dev/null
+RCH='repo\tresult\tdetail'
+is "remove-check: everything pushed → safe" "$(rp "$WR" remove-check)" \
+  "$(printf "$RCH"'\n.\tok\tclean, everything pushed\napp\tok\tclean, everything pushed\nserver\tok\tclean, everything pushed\nsafe=yes\nexit=0')"
+cr repos-remove-check safe rpc "$WR" remove-check
+# JSW-105: a git read remove-check makes failing in turn: unknown (safe=no), never safe=yes. Its own status and branch
+# reads are the same calls as s_list's columns, which the sweep excuses unseen: each also fails on its own.
+vsweep remove-check j_remove "everything pushed (safe)" "$WR" "* --get submodule.*.branch *"
+is "remove-check: …git status failing: unknown, never clean" "$(failing "* status --porcelain*" rp "$WR" remove-check | grep -E '^\.|^app|^safe')" \
+  "$(printf '.\tunknown\tgit status failed: fatal: injected\napp\tunknown\tgit status failed: fatal: injected\nsafe=no')"
+is "remove-check: …git branch failing: unknown, never every branch pushed" "$(failing "* branch --show-current *" rp "$WR" remove-check | grep -E '^\.|^app|^safe')" \
+  "$(printf '.\tunknown\tgit branch failed: fatal: injected\napp\tunknown\tgit branch failed: fatal: injected\nsafe=no')"
+# The root's git dir is the main checkout's: another branch's unpushed commits outlive this worktree (JSW-14).
+git -C "$LAB/$ns/main" switch -qc side; echo s > "$LAB/$ns/main/s.txt"; git -C "$LAB/$ns/main" add s.txt
+git -C "$LAB/$ns/main" commit -qm side; git -C "$LAB/$ns/main" switch -q development
+is "remove-check: another branch's unpushed commits in the shared root aren't this worktree's" \
+  "$(rp "$WR" remove-check | grep -E '^\.|^safe')" "$(printf '.\tok\tclean, everything pushed\nsafe=yes')"
+echo r > "$WR/r.txt"; git -C "$WR" add r.txt; git -C "$WR" commit -qm r
+is "  …but its own branch's are" "$(rp "$WR" remove-check | grep -E '^\.|^safe')" \
+  "$(printf ".\tunpushed\t$E has commits on no remote (1), and no merged PR covers them\nsafe=no")"
+git -C "$WR" reset -q --hard HEAD~1
+echo stray > "$WR/server/stray.txt"
+is "remove-check: an untracked file in a member is work" "$(rp "$WR" remove-check | grep -E '^server|^safe|^exit')" \
+  "$(printf 'server\tdirty\t1 uncommitted or untracked path(s)\nsafe=no\nexit=1')"
+cr repos-remove-check dirty rpc "$WR" remove-check
+rm "$WR/server/stray.txt"
+echo u > "$WR/app/u.txt"; git -C "$WR/app" add u.txt; git -C "$WR/app" commit -qm u
+is "remove-check: a commit pushed nowhere" "$(rp "$WR" remove-check | grep -E '^app|^safe')" \
+  "$(printf "app\tunpushed\t$E has commits on no remote (1), and no merged PR covers them\nsafe=no")"
+vsweep remove-check j_remove "a commit pushed nowhere (unpushed)" "$WR" "* --get submodule.*.branch *"
+# The squash case: the PR merged as a new commit and its branch was deleted.
+git -C "$WR/app" push -q origin "$E"; git -C "$WR/app" push -q origin --delete "$E"; git -C "$WR/app" fetch -q --prune
+mkdir -p "$FGH/heads"; git -C "$WR/app" rev-parse HEAD > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
+is "remove-check: commits on no remote, but the head of a merged PR → safe" "$(rp "$WR" remove-check | grep -E '^app|^safe')" \
+  "$(printf 'app\tok\tcommits on no remote are the head of a merged PR\nsafe=yes')"
+vsweep remove-check j_remove "commits on no remote, the head of a merged PR (safe)" "$WR" "* --get submodule.*.branch *"
+git -C "$WR/app" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${E//\//%}")"
+is "remove-check: a merged PR whose head is older doesn't cover newer commits" "$(rp "$WR" remove-check | grep -E '^safe')" "safe=no"
 fi   # the remove-check sweeps' fixture
 # Single repo: push always pushes, open-prs opens the root's PR with no PR-set section.
 if runs; then
-for port in sh ${PORTS:+ps}; do
-  sfx=""; [ "$port" = ps ] && sfx=" (win)"; S5="$LAB/solo-$port"
-  git clone -q git@github.com:acme/solo.git "$S5"; mkdir -p "$S5/.jst"; printf 'DEFAULT_BASE_BRANCH=development\n' > "$S5/.jst/jira-sdlc-tools.env"
-  git -C "$S5" switch -qc "feature/XX-9-$port"; echo x > "$S5/x.txt"; git -C "$S5" add x.txt; git -C "$S5" commit -qm x
-  is "single: provision has nothing to do$sfx" "$(rp $port "$S5" provision)" "$(printf 'provisioned=\npinned=\nexit=0')"
-  is "single: push pushes the branch$sfx" "$(rp $port "$S5" push)" "$(printf 'pushed=.\nexit=0')"
-  clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 3 > "$FGH/next"; printf 'XX-9.\n' > "$LAB/b9.md"
-  is "single: open-prs opens the root's PR into --base$sfx" "$(rp $port "$S5" open-prs --title "XX-9: x" --body-file "$LAB/b9.md" --base development)" \
-    "$(printf 'repo\tslug\tpr\taction\turl\n.\tacme/solo\t3\tcreated\thttps://github.com/acme/solo/pull/3\nexit=0')"
-  grep -q 'jst:pr-set' "$FGH/body/acme_solo#3" && no "single: a PR-set section was added$sfx" || ok "  …no PR-set section on a single repo$sfx"
-done
+S5="$LAB/solo5"
+git clone -q git@github.com:acme/solo.git "$S5"; mkdir -p "$S5/.jst"; printf 'DEFAULT_BASE_BRANCH=development\n' > "$S5/.jst/jira-sdlc-tools.env"
+git -C "$S5" switch -qc "feature/XX-9-solo"; echo x > "$S5/x.txt"; git -C "$S5" add x.txt; git -C "$S5" commit -qm x
+is "single: provision has nothing to do" "$(rp "$S5" provision)" "$(printf 'provisioned=\npinned=\nexit=0')"
+is "single: push pushes the branch" "$(rp "$S5" push)" "$(printf 'pushed=.\nexit=0')"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 3 > "$FGH/next"; printf 'XX-9.\n' > "$LAB/b9.md"
+is "single: open-prs opens the root's PR into --base" "$(rp "$S5" open-prs --title "XX-9: x" --body-file "$LAB/b9.md" --base development)" \
+  "$(printf 'repo\tslug\tpr\taction\turl\n.\tacme/solo\t3\tcreated\thttps://github.com/acme/solo/pull/3\nexit=0')"
+grep -q 'jst:pr-set' "$FGH/body/acme_solo#3" && no "single: a PR-set section was added" || ok "  …no PR-set section on a single repo"
 fi
 
-# --- 6. conflicts, the gate's pause, the gitlink re-land (JSW-32, JSW-88) -------------
-runs resolutions since conflicts gate && echo "repos.sh — conflicts, gate's phase=conflict and the gitlink re-land (fake gh, real git)"
+# --- 6. conflicts, resolutions, since and the gitlink case (JSW-32, JSW-33, JSW-88) -----
+runs resolutions since conflicts && echo "repos.sh — conflicts, resolutions, since and the gitlink case (fake gh, real git)"
 
 mkdir -p "$LAB/oldgit"   # a git too old for merge-tree --write-tree: only `git version` lies
 printf '#!/usr/bin/env bash\n[ "$1" = version ] && { echo "git version 2.30.0"; exit 0; }\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/oldgit/git"
@@ -1020,8 +890,8 @@ chmod +x "$LAB/oldgit/git"
 mkdir -p "$LAB/nofetch"   # a git that can't reach any origin: ls-remote fails, the rest is real
 printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access origin" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$REAL_GIT" > "$LAB/nofetch/git"
 chmod +x "$LAB/nofetch/git"
-# csweep <label> <dir> <conflicts args…> — `conflicts` read plainly, then with each of its git calls failing in turn
-# (the port in $port): a failure shows (the output changes), and every row it changes reads `error`, never another
+# csweep <label> <dir> <conflicts args…> — `conflicts` read plainly, then with each of its git calls failing in turn:
+# a failure shows (the output changes), and every row it changes reads `error`, never another
 # result (clean, behind, gitlink, conflict); a row of the plain run that a failure drops counts as changed, unless its
 # repo reads error (a repo that can't be read at all is one error row, its other rows not printed). The calls whose output `conflicts` never reads (s_list's slug, branch,
 # dirty and ahead columns), and <off> (a glob, `-` for none: a read this case doesn't use), may fail unseen; a run that
@@ -1030,14 +900,14 @@ chmod +x "$LAB/nofetch/git"
 csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call bad="" hit=0; shift 3
   sw_on conflicts || return 0   # --sweep only (JSW-108: it ran in the default run, JSW-104)
   rm -rf "$d"; mkdir -p "$d"; export FAIL_GIT_DIR="$d" FAIL_GIT_NTH=0; RP_PRE="$LAB/failgit:"
-  rp "$port" "$dir" conflicts "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
-  plain=$(rp "$port" "$dir" conflicts "$@"); printf '%s\n' "$plain" > "$d/plain"
+  rp "$dir" conflicts "$@" >/dev/null; rm -f "$d/n"   # once to fetch, then counted
+  plain=$(rp "$dir" conflicts "$@"); printf '%s\n' "$plain" > "$d/plain"
   n=$(sw_count "$d/n") || bad="the healthy run counted no git call: its fixture broke before conflicts ran, or the counter didn't record
 "
   i=1
   while [ "$i" -le "$n" ]; do
     if shard_skip "$i"; then i=$((i + 1)); continue; fi
-    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$port" "$dir" conflicts "$@")
+    rm -f "$d/n" "$d/failed"; FAIL_GIT_NTH=$i; out=$(rp "$dir" conflicts "$@")
     if [ -f "$d/failed" ]; then
       hit=$((hit + 1)); call=$(cut -d' ' -f2- "$d/failed" | cut -c1-140)
       if [ "$out" = "$plain" ]; then   # unseen: allowed only for a read this run doesn't use
@@ -1060,122 +930,111 @@ csweep() { local label="$1" dir="$2" off="$3" d="$LAB/csweep" n i plain out call
     i=$((i + 1))
   done
   RP_PRE=""; unset FAIL_GIT_NTH FAIL_GIT_DIR; sw_reached conflicts "$label"
-  is "sweep: conflicts, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never a result but error$sfx" "$bad" ""; }
+  is "sweep: conflicts, $label$(shard_of "$n"): each of its $hit git calls failing in turn: seen, and never a result but error" "$bad" ""; }
 CFH='repo\tagainst\tresult\tfiles\tsensitive\trecipe'
 RSH='repo\tcommit\tby\tfiles'
 SNH=$(printf 'commit\tkind')
-setprn() { printf '%b\n' "$4" > "$FGH/prs/${1}_$2@${3//\//%}"; }   # setprn <ns> <repo> <branch> <rows>
 edit() { # edit <dir> <file> <text> <message> — commit one change and push it to the current branch
   printf '%s\n' "$3" > "$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -qm "$4"; git -C "$1" push -q origin HEAD
 }
-if runs resolutions since conflicts gate; then   # their sweeps' fixture: one issue's branch through merges, then pointers
-for port in sh ${PORTS:+ps}; do
-  ns="cf-$port"; mk5 "$ns" none; MN="$LAB/$ns/main"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  C1=feature/XX-11-one; C2=feature/XX-12-two
-  for b in "$C1" "$C2"; do git -C "$MN" branch "$b"; git -C "$MN" push -q origin "$b"; done
-  # Two issues editing the same line of app's README, each on its own branch.
-  git -C "$MN/app" switch -qc "$C1"; edit "$MN/app" README.md one "XX-11 one"
-  git -C "$MN/app" switch -q development; git -C "$MN/app" switch -qc "$C2"; edit "$MN/app" README.md two "XX-12 two"
-  git -C "$MN/app" switch -q development
-  W1="$LAB/$ns/W1"; git -C "$MN" worktree add -q "$W1" "$C1"; rp $port "$W1" provision >/dev/null
-  clearfgh
-  is "conflicts: against the base, clean; a member without the branch takes no part$sfx" "$(rp $port "$W1" conflicts)" \
-    "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=0')"
-  cr repos-conflicts clean rpc "$W1" conflicts
-  is "conflicts --against: two open branches conflict (P9), the base doesn't$sfx" "$(rp $port "$W1" conflicts --against "$C2")" \
-    "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\t%s\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\napp\t%s\tconflict\tREADME.md\t-\t-\nexit=0' "$C2" "$C2")"
-  cr repos-conflicts against-branch rpc "$W1" conflicts --against "$C2"
-  is "  …the dry run touched nothing$sfx" "$(git -C "$W1/app" status --porcelain; git -C "$W1/app" rev-parse --abbrev-ref HEAD)" "$C1"
-  setprn "$ns" app "$C1" "21\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/21"
-  is "gate: two open branches conflicting is no pause$sfx" "$(rp $port "$W1" gate | sed -n 1p)" "phase=review"
-  is "conflicts: an --against branch the root's origin lacks is an error (exit 4), the member no row$sfx" \
-    "$(rp $port "$W1" conflicts --against feature/XX-99-gone)" \
-    "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\tfeature/XX-99-gone\terror\torigin has no feature/XX-99-gone\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=4')"
-  cr repos-conflicts error rpc "$W1" conflicts --against feature/XX-99-gone
-  # The base moves: a clean change makes it behind, then a change to the same line conflicts.
-  SC="$LAB/$ns/scratch-app"; git clone -q "git@github.com:$ns/app.git" "$SC"
-  edit "$SC" other.txt x "base: another file"
-  is "conflicts: behind, when it merges clean but lacks the base$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tbehind\t-\t-\t-')"
-  cr repos-conflicts behind rpc "$W1" conflicts
-  edit "$SC" README.md base "base: the same line"
-  is "conflicts: the base changed the same line$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tconflict\tREADME.md\t-\t-')"
-  cr repos-conflicts conflict rpc "$W1" conflicts
-  is "gate: phase=conflict replaces review, naming the repo and files$sfx" "$(rp $port "$W1" gate | sed -n '1,4p')" \
-    "$(printf 'phase=conflict\nreason=conflicts with origin/development in app: README.md\nroot=none\nmembers=open')"
-  cr repos-gate conflict rpc "$W1" gate
-  is "  …and --base is read in the root only$sfx" "$(rp $port "$W1" gate --base development | sed -n 1p)" "phase=conflict"
-  RP_PRE="$LAB/oldgit:"
-  is "conflicts: a git older than 2.38 is an error per repo, never clean$sfx" "$(rp $port "$W1" conflicts)" \
-    "$(printf "$CFH"'\n.\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\napp\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\nserver\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\nexit=4')"
-  is "gate: on that git, the phase stands and says the check didn't run$sfx" "$(rp $port "$W1" gate | sed -n '1,2p')" \
-    "$(printf 'phase=review\nreason=member PRs open: app (conflicts not checked: git 2.30.0 has no merge-tree --write-tree, needs 2.38)')"
-  RP_PRE=""
-  # The hand resolution: merge the base, resolve, push. The pause lifts.
-  git -C "$W1/app" merge -q origin/development >/dev/null 2>&1; echo "one and base" > "$W1/app/README.md"
-  git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"; git -C "$W1/app" push -q origin "$C1"
-  is "gate: resolved and pushed, the pause lifts$sfx" "$(rp $port "$W1" gate | sed -n '1,2p')" "$(printf 'phase=review\nreason=member PRs open: app')"
-  is "  …conflicts reads it clean against the base$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tclean\t-\t-\t-')"
-  echo "unpushed" > "$W1/app/README.md"; git -C "$W1/app" commit -qam "XX-11 local only"
-  is "  …it reads origin's branch, not the local one$sfx" "$(rp $port "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tclean\t-\t-\t-')"
-  git -C "$W1/app" reset -q --hard "origin/$C1"
-  # JSW-33: the resolutions verb lists the merges that resolved a conflict, newest first.
-  is "resolutions: the hand merge, by=hand, with the file it resolved$sfx" "$(rp $port "$W1" resolutions)" \
-    "$(printf "$RSH"'\napp\t%s\thand\tREADME.md\nexit=0' "$(git -C "$W1/app" rev-parse "origin/$C1")")"
-  cr repos-resolutions resolutions-hand rpc "$W1" resolutions
-  HANDM=$(git -C "$W1/app" rev-parse "origin/$C1")
-  edit "$SC" README.md "base again" "base: the same line again"
-  git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q origin/development >/dev/null 2>&1; echo "one, base again" > "$W1/app/README.md"
-  git -C "$W1/app" add README.md
-  git -C "$W1/app" commit -qm "XX-11 merge development: resolve 1 conflicted file" -m "Conflict-Resolved: README.md"
-  git -C "$W1/app" push -q origin "$C1"
-  is "  …the resolve mode's merge (its trailer) is by=agent, listed first$sfx" "$(rp $port "$W1" resolutions)" \
-    "$(printf "$RSH"'\napp\t%s\tagent\tREADME.md\napp\t%s\thand\tREADME.md\nexit=0' "$(git -C "$W1/app" rev-parse HEAD)" "$HANDM")"
-  edit "$SC" other2.txt y "base: a clean change"
-  git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-edit origin/development >/dev/null 2>&1; git -C "$W1/app" push -q origin "$C1"
-  is "  …a merge that merged clean isn't one$sfx" "$(rp $port "$W1" resolutions | sed -n 2p | cut -f3)" "agent"
-  # JSW-105: each git read resolutions makes failing in turn is an error row (exit 4), never a shorter clean listing.
-  # server has no branch of this issue: it takes no part, and its base is never read.
-  vsweep resolutions j_resolutions "an agent's merge, a hand merge and a clean one" "$W1" "* --get submodule.server.branch *"
-  is "resolutions: …git rev-list failing: an error row, never no resolutions$sfx" \
-    "$(failing "* rev-list --merges *" rp $port "$W1" resolutions | grep -E '^app|^exit')" \
-    "$(printf 'app\t-\terror\tgit rev-list failed: fatal: injected\nexit=4')"
-  # JSW-33: since — does an approval still cover the branch? Only resolutions and clean base merges keep it.
-  AGENTM=$(git -C "$W1/app" rev-parse HEAD^1); BASEM=$(git -C "$W1/app" rev-parse HEAD)
-  is "since: the approved commit is the head, approved$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
-    "$(printf 'verdict=approved\nreason=origin/%s is the approved commit\n%s\nexit=0' "$C1" "$SNH")"
-  cr repos-resolutions since-approved rpc "$W1" since --repo app --commit "$BASEM"
-  is "  …only a clean merge of the base since, approved$sfx" "$(rp $port "$W1" since --repo app --commit "$AGENTM")" \
-    "$(printf 'verdict=approved\nreason=only clean merges of origin/development since the approval\n%s\n%s\tbase-merge\nexit=0' "$SNH" "$BASEM")"
-  is "  …a resolution and a clean base merge since, the resolution review$sfx" "$(rp $port "$W1" since --repo app --commit "$HANDM")" \
-    "$(printf 'verdict=resolution-review\nreason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development\n%s\n%s\tresolution\n%s\tbase-merge\nexit=0' "$SNH" "$AGENTM" "$BASEM")"
-  cr repos-resolutions since-resolution-review rpc "$W1" since --repo app --commit "$HANDM"
-  # JSW-105: each git read since makes failing in turn is verdict=error (exit 4): never approved, never another verdict.
-  vsweep since j_since "approved: the approved commit is the head" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
-  vsweep since j_since "approved: a clean base merge since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$AGENTM"
-  vsweep since j_since "resolution-review" "$W1" "* --get submodule.server.branch *" --repo app --commit "$HANDM"
-  is "since: …git rev-list failing: verdict=error, never no commits since (approved)$sfx" \
-    "$(failing "* rev-list --reverse *" rp $port "$W1" since --repo app --commit "$AGENTM" | sed -n '1,2p;$p')" \
-    "$(printf 'verdict=error\nreason=git rev-list failed: fatal: injected\nexit=4')"
-  is "since: …an approved commit this clone hasn't: full, as a force push that dropped it$sfx" \
-    "$(rp $port "$W1" since --repo app --commit 1234567890abcdef1234567890abcdef12345678 | sed -n '1p;$p')" "$(printf 'verdict=full\nexit=0')"
-  edit "$W1/app" extra.txt late "XX-11 a commit after the approval"; PLAIN=$(git -C "$W1/app" rev-parse HEAD)
-  is "  …a plain commit since is a full re-review$sfx" "$(rp $port "$W1" since --repo app --commit "$BASEM")" \
-    "$(printf 'verdict=full\nreason=1 commit(s) since the approval no review read (a commit, or a merge that isn'"'"'t a clean one of origin/development)\n%s\n%s\tcommit\nexit=0' "$SNH" "$PLAIN")"
-  cr repos-resolutions since-full rpc "$W1" since --repo app --commit "$BASEM"
-  vsweep since j_since "full: a plain commit since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
-  edit "$SC" other3.txt z "base: another clean change"
-  git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-commit origin/development >/dev/null 2>&1
-  echo "slipped in" > "$W1/app/README.md"; git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"
-  git -C "$W1/app" push -q origin "$C1"; EDITM=$(git -C "$W1/app" rev-parse HEAD)
-  is "  …a clean base merge carrying edits of its own is a merge, a full re-review$sfx" "$(rp $port "$W1" since --repo app --commit "$PLAIN" | sed -n '1p;4p')" \
-    "$(printf 'verdict=full\n%s\tmerge' "$EDITM")"
-  git -C "$W1/app" reset -q --hard "$AGENTM"; echo "rebased" > "$W1/app/extra.txt"; git -C "$W1/app" add extra.txt
-  git -C "$W1/app" commit -qm "XX-11 rewritten"; git -C "$W1/app" push -qf origin "$C1"
-  is "  …a force push that drops the approved commit is a full re-review$sfx" "$(rp $port "$W1" since --repo app --commit "$EDITM" | sed -n '1,2p')" \
-    "$(printf 'verdict=full\nreason=origin/%s doesn'"'"'t contain the approved %s (a rebase or a force push)' "$C1" "$EDITM")"
-  is "  …--repo names one of the project's repos$sfx" "$(rp $port "$W1" since --repo nope --commit "$EDITM")" "exit=2"
-  is "  …and --commit is a sha$sfx" "$(rp $port "$W1" since --repo app --commit HEAD)" "exit=2"
-  runs conflicts gate || continue   # the rest is the conflicts and gate sweeps' fixture (since's and resolutions' are done)
+if runs resolutions since conflicts; then   # their sweeps' fixture: one issue's branch through merges, then pointers
+ns="cf"; mk5 "$ns" none; MN="$LAB/$ns/main"
+C1=feature/XX-11-one; C2=feature/XX-12-two
+for b in "$C1" "$C2"; do git -C "$MN" branch "$b"; git -C "$MN" push -q origin "$b"; done
+# Two issues editing the same line of app's README, each on its own branch.
+git -C "$MN/app" switch -qc "$C1"; edit "$MN/app" README.md one "XX-11 one"
+git -C "$MN/app" switch -q development; git -C "$MN/app" switch -qc "$C2"; edit "$MN/app" README.md two "XX-12 two"
+git -C "$MN/app" switch -q development
+W1="$LAB/$ns/W1"; git -C "$MN" worktree add -q "$W1" "$C1"; rp "$W1" provision >/dev/null
+clearfgh
+is "conflicts: against the base, clean; a member without the branch takes no part" "$(rp "$W1" conflicts)" \
+  "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=0')"
+cr repos-conflicts clean rpc "$W1" conflicts
+is "conflicts --against: two open branches conflict (P9), the base doesn't" "$(rp "$W1" conflicts --against "$C2")" \
+  "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\t%s\tclean\t-\t-\t-\napp\torigin/development\tclean\t-\t-\t-\napp\t%s\tconflict\tREADME.md\t-\t-\nexit=0' "$C2" "$C2")"
+cr repos-conflicts against-branch rpc "$W1" conflicts --against "$C2"
+is "  …the dry run touched nothing" "$(git -C "$W1/app" status --porcelain; git -C "$W1/app" rev-parse --abbrev-ref HEAD)" "$C1"
+is "conflicts: an --against branch the root's origin lacks is an error (exit 4), the member no row" \
+  "$(rp "$W1" conflicts --against feature/XX-99-gone)" \
+  "$(printf "$CFH"'\n.\torigin/development\tclean\t-\t-\t-\n.\tfeature/XX-99-gone\terror\torigin has no feature/XX-99-gone\t-\t-\napp\torigin/development\tclean\t-\t-\t-\nexit=4')"
+cr repos-conflicts error rpc "$W1" conflicts --against feature/XX-99-gone
+# The base moves: a clean change makes it behind, then a change to the same line conflicts.
+SC="$LAB/$ns/scratch-app"; git clone -q "git@github.com:$ns/app.git" "$SC"
+edit "$SC" other.txt x "base: another file"
+is "conflicts: behind, when it merges clean but lacks the base" "$(rp "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tbehind\t-\t-\t-')"
+cr repos-conflicts behind rpc "$W1" conflicts
+edit "$SC" README.md base "base: the same line"
+is "conflicts: the base changed the same line" "$(rp "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tconflict\tREADME.md\t-\t-')"
+cr repos-conflicts conflict rpc "$W1" conflicts
+RP_PRE="$LAB/oldgit:"
+is "conflicts: a git older than 2.38 is an error per repo, never clean" "$(rp "$W1" conflicts)" \
+  "$(printf "$CFH"'\n.\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\napp\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\nserver\torigin/development\terror\tgit 2.30.0 has no merge-tree --write-tree (needs 2.38 or later)\t-\t-\nexit=4')"
+RP_PRE=""
+# The hand resolution: merge the base, resolve, push. The pause lifts.
+git -C "$W1/app" merge -q origin/development >/dev/null 2>&1; echo "one and base" > "$W1/app/README.md"
+git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"; git -C "$W1/app" push -q origin "$C1"
+is "conflicts: resolved and pushed, clean against the base again" "$(rp "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tclean\t-\t-\t-')"
+echo "unpushed" > "$W1/app/README.md"; git -C "$W1/app" commit -qam "XX-11 local only"
+is "  …it reads origin's branch, not the local one" "$(rp "$W1" conflicts | grep '^app')" "$(printf 'app\torigin/development\tclean\t-\t-\t-')"
+git -C "$W1/app" reset -q --hard "origin/$C1"
+# JSW-33: the resolutions verb lists the merges that resolved a conflict, newest first.
+is "resolutions: the hand merge, by=hand, with the file it resolved" "$(rp "$W1" resolutions)" \
+  "$(printf "$RSH"'\napp\t%s\thand\tREADME.md\nexit=0' "$(git -C "$W1/app" rev-parse "origin/$C1")")"
+cr repos-resolutions resolutions-hand rpc "$W1" resolutions
+HANDM=$(git -C "$W1/app" rev-parse "origin/$C1")
+edit "$SC" README.md "base again" "base: the same line again"
+git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q origin/development >/dev/null 2>&1; echo "one, base again" > "$W1/app/README.md"
+git -C "$W1/app" add README.md
+git -C "$W1/app" commit -qm "XX-11 merge development: resolve 1 conflicted file" -m "Conflict-Resolved: README.md"
+git -C "$W1/app" push -q origin "$C1"
+is "  …the resolve mode's merge (its trailer) is by=agent, listed first" "$(rp "$W1" resolutions)" \
+  "$(printf "$RSH"'\napp\t%s\tagent\tREADME.md\napp\t%s\thand\tREADME.md\nexit=0' "$(git -C "$W1/app" rev-parse HEAD)" "$HANDM")"
+edit "$SC" other2.txt y "base: a clean change"
+git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-edit origin/development >/dev/null 2>&1; git -C "$W1/app" push -q origin "$C1"
+is "  …a merge that merged clean isn't one" "$(rp "$W1" resolutions | sed -n 2p | cut -f3)" "agent"
+# JSW-105: each git read resolutions makes failing in turn is an error row (exit 4), never a shorter clean listing.
+# server has no branch of this issue: it takes no part, and its base is never read.
+vsweep resolutions j_resolutions "an agent's merge, a hand merge and a clean one" "$W1" "* --get submodule.server.branch *"
+is "resolutions: …git rev-list failing: an error row, never no resolutions" \
+  "$(failing "* rev-list --merges *" rp "$W1" resolutions | grep -E '^app|^exit')" \
+  "$(printf 'app\t-\terror\tgit rev-list failed: fatal: injected\nexit=4')"
+# JSW-33: since — does an approval still cover the branch? Only resolutions and clean base merges keep it.
+AGENTM=$(git -C "$W1/app" rev-parse HEAD^1); BASEM=$(git -C "$W1/app" rev-parse HEAD)
+is "since: the approved commit is the head, approved" "$(rp "$W1" since --repo app --commit "$BASEM")" \
+  "$(printf 'verdict=approved\nreason=origin/%s is the approved commit\n%s\nexit=0' "$C1" "$SNH")"
+cr repos-resolutions since-approved rpc "$W1" since --repo app --commit "$BASEM"
+is "  …only a clean merge of the base since, approved" "$(rp "$W1" since --repo app --commit "$AGENTM")" \
+  "$(printf 'verdict=approved\nreason=only clean merges of origin/development since the approval\n%s\n%s\tbase-merge\nexit=0' "$SNH" "$BASEM")"
+is "  …a resolution and a clean base merge since, the resolution review" "$(rp "$W1" since --repo app --commit "$HANDM")" \
+  "$(printf 'verdict=resolution-review\nreason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development\n%s\n%s\tresolution\n%s\tbase-merge\nexit=0' "$SNH" "$AGENTM" "$BASEM")"
+cr repos-resolutions since-resolution-review rpc "$W1" since --repo app --commit "$HANDM"
+# JSW-105: each git read since makes failing in turn is verdict=error (exit 4): never approved, never another verdict.
+vsweep since j_since "approved: the approved commit is the head" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
+vsweep since j_since "approved: a clean base merge since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$AGENTM"
+vsweep since j_since "resolution-review" "$W1" "* --get submodule.server.branch *" --repo app --commit "$HANDM"
+is "since: …git rev-list failing: verdict=error, never no commits since (approved)" \
+  "$(failing "* rev-list --reverse *" rp "$W1" since --repo app --commit "$AGENTM" | sed -n '1,2p;$p')" \
+  "$(printf 'verdict=error\nreason=git rev-list failed: fatal: injected\nexit=4')"
+is "since: …an approved commit this clone hasn't: full, as a force push that dropped it" \
+  "$(rp "$W1" since --repo app --commit 1234567890abcdef1234567890abcdef12345678 | sed -n '1p;$p')" "$(printf 'verdict=full\nexit=0')"
+edit "$W1/app" extra.txt late "XX-11 a commit after the approval"; PLAIN=$(git -C "$W1/app" rev-parse HEAD)
+is "  …a plain commit since is a full re-review" "$(rp "$W1" since --repo app --commit "$BASEM")" \
+  "$(printf 'verdict=full\nreason=1 commit(s) since the approval no review read (a commit, or a merge that isn'"'"'t a clean one of origin/development)\n%s\n%s\tcommit\nexit=0' "$SNH" "$PLAIN")"
+cr repos-resolutions since-full rpc "$W1" since --repo app --commit "$BASEM"
+vsweep since j_since "full: a plain commit since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
+edit "$SC" other3.txt z "base: another clean change"
+git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-commit origin/development >/dev/null 2>&1
+echo "slipped in" > "$W1/app/README.md"; git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"
+git -C "$W1/app" push -q origin "$C1"; EDITM=$(git -C "$W1/app" rev-parse HEAD)
+is "  …a clean base merge carrying edits of its own is a merge, a full re-review" "$(rp "$W1" since --repo app --commit "$PLAIN" | sed -n '1p;4p')" \
+  "$(printf 'verdict=full\n%s\tmerge' "$EDITM")"
+git -C "$W1/app" reset -q --hard "$AGENTM"; echo "rebased" > "$W1/app/extra.txt"; git -C "$W1/app" add extra.txt
+git -C "$W1/app" commit -qm "XX-11 rewritten"; git -C "$W1/app" push -qf origin "$C1"
+is "  …a force push that drops the approved commit is a full re-review" "$(rp "$W1" since --repo app --commit "$EDITM" | sed -n '1,2p')" \
+  "$(printf 'verdict=full\nreason=origin/%s doesn'"'"'t contain the approved %s (a rebase or a force push)' "$C1" "$EDITM")"
+is "  …--repo names one of the project's repos" "$(rp "$W1" since --repo nope --commit "$EDITM")" "exit=2"
+is "  …and --commit is a sha" "$(rp "$W1" since --repo app --commit HEAD)" "exit=2"
+if runs conflicts; then   # the rest is the conflicts sweeps' fixture (since's and resolutions' are done)
   # Sensitive files ask, recipes don't (JSW-33): a CI workflow and a numbered migration both sides added.
   C3=feature/XX-16-sens; git -C "$MN" branch "$C3"; git -C "$MN" push -q origin "$C3"
   git -C "$MN/app" fetch -q origin; git -C "$MN/app" switch -qc "$C3" origin/development
@@ -1187,24 +1046,15 @@ for port in sh ${PORTS:+ps}; do
   mkdir -p "$SC/.github/workflows" "$SC/core/migrations"
   printf 'theirs\n' > "$SC/.github/workflows/ci.yml"; printf 'theirs\n' > "$SC/core/migrations/0002_ours.py"
   git -C "$SC" add .github core; git -C "$SC" commit -qm "base: ci and a migration"; git -C "$SC" push -q origin HEAD
-  W3="$LAB/$ns/W3"; git -C "$MN" worktree add -q "$W3" "$C3"; rp $port "$W3" provision >/dev/null
-  setprn "$ns" app "$C3" "26\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/26"
-  is "conflicts: a CI workflow is sensitive, a migration both sides added is the migration-number recipe$sfx" \
-    "$(rp $port "$W3" conflicts | grep '^app')" \
+  W3="$LAB/$ns/W3"; git -C "$MN" worktree add -q "$W3" "$C3"; rp "$W3" provision >/dev/null
+  is "conflicts: a CI workflow is sensitive, a migration both sides added is the migration-number recipe" \
+    "$(rp "$W3" conflicts | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\t.github/workflows/ci.yml core/migrations/0002_ours.py\t.github/workflows/ci.yml\tmigration-number:core/migrations/0002_ours.py')"
   cr repos-conflicts sensitive-recipe rpc "$W3" conflicts
-  is "gate: phase=conflict says which files are sensitive$sfx" "$(rp $port "$W3" gate | sed -n '1p;5p')" \
-    "$(printf 'phase=conflict\nsensitive=app:.github/workflows/ci.yml')"
-  cr repos-gate conflict-sensitive rpc "$W3" gate
   # Origin unreachable (a git whose ls-remote fails, as a network outage does): the check can't be read.
   RP_PRE="$LAB/nofetch:"
-  is "gate: a check it can't read is stop, and says unknown=conflicts$sfx" "$(rp $port "$W3" gate | sed -n '1p;5p')" \
-    "$(printf 'phase=stop\nunknown=conflicts')"
-  cr repos-gate stop-unknown-conflicts rpc "$W3" gate
+  is "conflicts: an origin it can't reach is an error, never clean" "$(rp "$W3" conflicts | grep '^app' | cut -f3 | sort -u)" "error"
   RP_PRE=""
-  setprn "$ns" app "$C3" "26\tCLOSED\tdevelopment\thttps://github.com/$ns/app/pull/26"
-  is "  …and a stop that is a decision says nothing of the kind$sfx" "$(rp $port "$W3" gate | grep -c '^unknown=')" "0"
-  setprn "$ns" app "$C3" "26\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/26"
   # JSW-36: one migration number under two names, one per side. Git merges it clean; Django's migrate doesn't.
   mig() { # mig <branch> <file…> — a root branch, and app's branch off origin/development adding to each file, pushed
     local b="$1" f; shift; git -C "$MN" branch "$b"; git -C "$MN" push -q origin "$b"
@@ -1219,33 +1069,30 @@ for port in sh ${PORTS:+ps}; do
   }
   C4=feature/XX-17-mig-a; C5=feature/XX-18-mig-c
   mig "$C4" shop/migrations/0002_a.py; mig "$C5" shop/migrations/0002_c.py; onbase shop/migrations/0002_b.py
-  W4="$LAB/$ns/W4"; git -C "$MN" worktree add -q "$W4" "$C4"; rp $port "$W4" provision >/dev/null
-  setprn "$ns" app "$C4" "27\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/27"
-  is "conflicts: 0002_a and the base's 0002_b in one folder are the migration-number recipe, ours named$sfx" \
-    "$(rp $port "$W4" conflicts --against "$C5" | grep '^app')" \
+  W4="$LAB/$ns/W4"; git -C "$MN" worktree add -q "$W4" "$C4"; rp "$W4" provision >/dev/null
+  is "conflicts: 0002_a and the base's 0002_b in one folder are the migration-number recipe, ours named" \
+    "$(rp "$W4" conflicts --against "$C5" | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\tshop/migrations/0002_a.py shop/migrations/0002_b.py\t-\tmigration-number:shop/migrations/0002_a.py\napp\t%s\tconflict\tshop/migrations/0002_a.py shop/migrations/0002_c.py\t-\tmigration-number:shop/migrations/0002_a.py' "$C5")"
-  is "gate: …a pause, naming both files, none sensitive$sfx" "$(rp $port "$W4" gate | sed -n '1,2p;5p')" \
-    "$(printf 'phase=conflict\nreason=conflicts with origin/development in app: shop/migrations/0002_a.py shop/migrations/0002_b.py\nsensitive=')"
   C6=feature/XX-19-mig-apps; mig "$C6" blog/migrations/0003_x.py; onbase news/migrations/0003_z.py
-  is "conflicts: one number in two apps' folders is no conflict$sfx" "$(rp $port "$W4" conflicts --branch "$C6" | grep '^app')" \
+  is "conflicts: one number in two apps' folders is no conflict" "$(rp "$W4" conflicts --branch "$C6" | grep '^app')" \
     "$(printf 'app\torigin/development\tbehind\t-\t-\t-')"
   C7=feature/XX-20-mig-numbers; mig "$C7" shop/migrations/0005_y.py; onbase shop/migrations/0006_w.py
-  is "conflicts: two numbers in one folder are no conflict$sfx" "$(rp $port "$W4" conflicts --branch "$C7" | grep '^app')" \
+  is "conflicts: two numbers in one folder are no conflict" "$(rp "$W4" conflicts --branch "$C7" | grep '^app')" \
     "$(printf 'app\torigin/development\tbehind\t-\t-\t-')"
   C8=feature/XX-21-mig-edit; mig "$C8" core/migrations/0002_ours.py; onbase core/migrations/0002_ours.py core/migrations/0002_other.py
-  is "conflicts: a migration the merge base has, only edited, is sensitive, never the recipe$sfx" \
-    "$(rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
+  is "conflicts: a migration the merge base has, only edited, is sensitive, never the recipe" \
+    "$(rp "$W4" conflicts --branch "$C8" | grep '^app')" \
     "$(printf 'app\torigin/development\tconflict\tcore/migrations/0002_ours.py\tcore/migrations/0002_ours.py\t-')"
   # JSW-104 revision 1: a git read classify makes that fails is an error row, never read as an answer: the migrations a
   # side added (a clash missed: behind), whether the merge base has a migration (absent: the recipe, not sensitive),
   # whether the base is already in (behind).
-  is "conflicts: …git diff-tree failing: error, never the clash missed$sfx" "$(failing "* diff-tree *" rp $port "$W4" conflicts | grep '^app')" \
+  is "conflicts: …git diff-tree failing: error, never the clash missed" "$(failing "* diff-tree *" rp "$W4" conflicts | grep '^app')" \
     "$(printf 'app\torigin/development\terror\tgit diff-tree failed: fatal: injected\t-\t-')"
-  is "conflicts: …git failing to read the merge base's migration: error, never the recipe$sfx" \
-    "$(failing "*0002_ours.py*" rp $port "$W4" conflicts --branch "$C8" | grep '^app')" \
+  is "conflicts: …git failing to read the merge base's migration: error, never the recipe" \
+    "$(failing "*0002_ours.py*" rp "$W4" conflicts --branch "$C8" | grep '^app')" \
     "$(printf 'app\torigin/development\terror\tgit ls-tree failed: fatal: injected\t-\t-')"
-  is "conflicts: …git merge-base --is-ancestor failing: error, never behind$sfx" \
-    "$(failing "* merge-base --is-ancestor *" rp $port "$W4" conflicts --branch "$C6" | grep '^app')" \
+  is "conflicts: …git merge-base --is-ancestor failing: error, never behind" \
+    "$(failing "* merge-base --is-ancestor *" rp "$W4" conflicts --branch "$C6" | grep '^app')" \
     "$(printf 'app\torigin/development\terror\tgit merge-base failed: fatal: injected\t-\t-')"
   # server has no branch of these issues: it takes no part, and its base is never read.
   csweep "one migration number under two names, against the base and another branch" "$W4" "* --get submodule.server.branch *" --against "$C5"
@@ -1260,279 +1107,79 @@ for port in sh ${PORTS:+ps}; do
   git -C "$MN" add app; git -C "$MN" commit -qm "XX-10: land app"; git -C "$MN" push -q origin development
   git -C "$MN/app" merge -q --no-ff "$LB" -m "Merge pull request #31 (XX-13)"; git -C "$MN/app" push -q origin development
   MC=$(git -C "$MN/app" rev-parse HEAD)
-  WL="$LAB/$ns/WL"; git -C "$MN" worktree add -q "$WL" "$LB"; rp $port "$WL" provision >/dev/null
-  setprn "$ns" app "$LB" "31\tMERGED\tdevelopment\thttps://github.com/$ns/app/pull/31"
-  printf '%s\n' "$MC" > "$FGH/merge/${ns}_app#31"
+  WL="$LAB/$ns/WL"; git -C "$MN" worktree add -q "$WL" "$LB"; rp "$WL" provision >/dev/null
   # A branch whose pointer contains the base's: git fast-forwards it, GitHub calls it a conflict.
   ptr() { # ptr <branch> <sha> — a scratch root branch off $LB with app's pointer at <sha>, pushed
     git -C "$WL" switch -qc "$1" "$LB" 2>/dev/null; git -C "$WL" update-index --cacheinfo "160000,$2,app"
     git -C "$WL" commit -qm "pointer"; git -C "$WL" push -q origin "$1"; git -C "$WL" switch -q "$LB"
   }
   ptr feature/XX-14-ff "$MC"; ptr feature/XX-15-diverged "$FEAT"
-  setprn "$ns" parent feature/XX-14-ff "41\tOPEN\tdevelopment\thttps://github.com/$ns/parent/pull/41"
-  setprn "$ns" app feature/XX-14-ff "31\tMERGED\tdevelopment\thttps://github.com/$ns/app/pull/31"
-  setprn "$ns" parent feature/XX-15-diverged "42\tOPEN\tdevelopment\thttps://github.com/$ns/parent/pull/42"
-  setprn "$ns" app feature/XX-15-diverged "31\tMERGED\tdevelopment\thttps://github.com/$ns/app/pull/31"
-  is "conflicts: a pointer that contains the other side's is gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+  is "conflicts: a pointer that contains the other side's is gitlink" "$(rp "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
     "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
   cr repos-conflicts gitlink rpc "$WL" conflicts --branch feature/XX-14-ff
-  is "gate: gitlink is no pause: the lander re-lands it$sfx" "$(rp $port "$WL" gate --branch feature/XX-14-ff | sed -n 1p)" "phase=land"
-  # JSW-105: the landing PR's classify and gate_pointers failing in turn: a stop with unknown=, never review-landing.
-  vsweep gate j_gate "land: another landing moved a pointer the root PR moves too (gitlink)" "$WL" - --branch feature/XX-14-ff
   # JSW-104: git diff hides a pointer's move when told to (submodule.<name>.ignore, in the config or .gitmodules, or
   # diff.ignoreSubmodules): the pointer both sides moved is still read, and still a gitlink, never a real conflict.
   for how in config:submodule.app.ignore .gitmodules:submodule.app.ignore config:diff.ignoreSubmodules; do
     cf="$WL/.gitmodules"; [ "${how%%:*}" = config ] && cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
     git config -f "$cf" "${how#*:}" all
-    is "conflicts: …with ${how#*:}=all in the ${how%%:*}, still gitlink$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+    is "conflicts: …with ${how#*:}=all in the ${how%%:*}, still gitlink" "$(rp "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
       "$(printf '.\torigin/development\tgitlink\tapp\t-\tgitlink:app')"
     git config -f "$cf" --unset "${how#*:}"; git -C "$WL" checkout -q -- .gitmodules
   done
   # JSW-104 revision 1 (review run 487): a git diff that fails prints nothing, which read as "no pointer moved": behind.
   cf="$(git -C "$WL" rev-parse --path-format=absolute --git-common-dir)/config"
   git config -f "$cf" diff.orderFile no-such-orderfile
-  is "conflicts: …diff.orderFile naming a missing file (git diff exits 128): error, never behind$sfx" \
-    "$(rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+  is "conflicts: …diff.orderFile naming a missing file (git diff exits 128): error, never behind" \
+    "$(rp "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
     "$(printf '.\torigin/development\terror\tgit diff failed: fatal: failed to read orderfile '"'"'no-such-orderfile'"'"': No such file or directory\t-\t-')"
   git config -f "$cf" --unset diff.orderFile
   # JSW-104 revision 2: the containment check failing (git merge-base, both commits here) read as a conflict: now error.
-  is "conflicts: …whether one pointer contains the other, git merge-base failing: error, never conflict$sfx" \
-    "$(failing "* merge-base --is-ancestor *" rp $port "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
+  is "conflicts: …whether one pointer contains the other, git merge-base failing: error, never conflict" \
+    "$(failing "* merge-base --is-ancestor *" rp "$WL" conflicts --branch feature/XX-14-ff | grep '^\.')" \
     "$(printf '.\torigin/development\terror\tapp: git can'"'"'t tell whether one of its pointers contains the other\t-\t-')"
   # Neither member has a branch of these two issues: neither takes part, and their bases are never read.
   csweep "a pointer both sides moved, one containing the other (gitlink)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-14-ff
   csweep "pointers that diverged (conflict)" "$WL" "* --get submodule.*.branch *" --branch feature/XX-15-diverged
-  is "conflicts: pointers that diverged are a real conflict$sfx" "$(rp $port "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
+  is "conflicts: pointers that diverged are a real conflict" "$(rp "$WL" conflicts --branch feature/XX-15-diverged | grep '^\.')" \
     "$(printf '.\torigin/development\tconflict\tapp\t-\t-')"
-  is "gate: …on a root PR whose member merged, the lander's: it moves the pointer to the merge commit, which contains both$sfx" \
-    "$(rp $port "$WL" gate --branch feature/XX-15-diverged | sed -n '1,2p')" \
-    "$(printf 'phase=land\nreason=every member PR is merged (app); the workspace'"'"'s pointers to land: repos.sh land XX-15')"
-  if [ "$port" = sh ]; then OUT=$(cd "$WL" && bash "$REPOS_SH" gate --against x 2>&1; echo "exit=$?")
-  else OUT=$(cd "$WL" && pwsh -NoProfile -File "$REPOS_PS" gate --against x 2>&1; echo "exit=$?"); fi
-  is "usage: --against belongs to conflicts$sfx" "$OUT" \
+  is "usage: --against belongs to conflicts" "$(cd "$WL" && bash "$REPOS_SH" prs --against x 2>&1; echo "exit=$?")" \
     "$(printf 'repos: --against is for conflicts only\nexit=2')"
-done
+fi   # the conflicts sweeps' fixture
 fi   # section 6
 
-# --- 7. stories: plan, cut and the story base (JSW-72) ------------------------------
-if runs plan cut; then   # the plan and cut sweeps' fixture
-echo "repos.sh — stories: plan, cut and the story base (fake Jira, fake gh, real git)"
-
-# jira.sh with a fake curl: issue view <KEY> answers $FJ/<KEY>.json, any other key 404s.
-export XDG_CACHE_HOME="$LAB/cache"; mkdir -p "$XDG_CACHE_HOME/jira-sdlc"
-printf 'cloud-1' > "$XDG_CACHE_HOME/jira-sdlc/example.atlassian.net.cloudid"
-FJ="$LAB/fj"; mkdir -p "$FJ"; export FJ
-cat > "$LAB/bin4/curl" <<'CURL'
-#!/usr/bin/env bash
-out=/dev/null url=""
-while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -X|-u|-H|-w|--data|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
-k=${url#*/rest/api/3/issue/}; k=${k%%\?*}
-if [ -f "$FJ/$k.json" ]; then cat "$FJ/$k.json" > "$out"; printf 200
-else printf '{"errorMessages":["Issue does not exist or you do not have permission to see it."]}' > "$out"; printf 404; fi
-CURL
-chmod +x "$LAB/bin4/curl"
-# The win/ port reads Jira through jira.ps1, which speaks HTTPS to Atlassian's host: JST_JIRA_PS points it at this
-# fake instead, answering as jira.sh over the fake curl does (repos.sh ignores it).
-cat > "$LAB/fake-jira.ps1" <<'FJPS'
-$k = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq 'view') { $k = [string]$args[$i + 1] } }
-$f = Join-Path $env:FJ "$k.json"
-if (Test-Path -LiteralPath $f) { [Console]::Out.Write((Get-Content -LiteralPath $f -Raw)); exit 0 }
-[Console]::Error.WriteLine('jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): ["Issue does not exist or you do not have permission to see it."]')
-exit 4
-FJPS
-export JST_JIRA_PS="$LAB/fake-jira.ps1"
-jstory() { # jstory <key> <summary> <feature…> — a story as issue view answers it; EPIC=<key> files it under an epic
-  local k="$1" t="$2" f subs="" p=""; shift 2
-  for f; do subs="${subs:+$subs,}{\"key\":\"$f\"}"; done
-  [ -z "${EPIC:-}" ] || p=",\"parent\":{\"key\":\"$EPIC\",\"fields\":{\"issuetype\":{\"name\":\"Epic\",\"subtask\":false,\"hierarchyLevel\":1}}}"
-  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Story","subtask":false,"hierarchyLevel":0}%s,"subtasks":[%s]}}' "$k" "$t" "$p" "$subs" > "$FJ/$k.json"
-}
-jfeat() { # jfeat <key> <story> <summary> <last verdict: approved|changes|-> <blocker…>
-  local k="$1" st="$2" t="$3" v="$4" b links="" c=""; shift 4
-  for b; do links="${links:+$links,}{\"id\":\"1\",\"type\":{\"name\":\"Blocks\"},\"inwardIssue\":{\"key\":\"$b\"}}"; done
-  para() { printf '{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"%s"}]}]}}' "$1"; }
-  case "$v" in
-    approved) c="$(para 'CHANGES REQUESTED — an earlier run'),$(para 'APPROVED — every dimension passes')" ;;
-    changes)  c="$(para 'APPROVED — an earlier run'),$(para 'CHANGES REQUESTED — two findings')" ;;
-    *)        c="$(para 'Task memory (jira-task-executor)')" ;;
-  esac
-  printf '{"key":"%s","fields":{"summary":"%s","issuetype":{"name":"Subtask","subtask":true,"hierarchyLevel":-1},"parent":{"key":"%s"},"issuelinks":[%s],"comment":{"comments":[%s]}}}' \
-    "$k" "$t" "$st" "$links" "$c" > "$FJ/$k.json"
-}
-jstory XX-40 "The story!" XX-41 XX-42 XX-43 XX-44
-jfeat XX-41 XX-40 "First piece" -
-jfeat XX-42 XX-40 "Second, after the first" - XX-41
-jfeat XX-43 XX-40 "Third piece" approved
-jfeat XX-44 XX-40 "Last piece" - XX-42 XX-43
-jstory XX-50 "A loop" XX-51 XX-52
-jfeat XX-51 XX-50 "One" - XX-52
-jfeat XX-52 XX-50 "Two" changes XX-51
-jstory XX-60 "Members story" XX-61 XX-62
-# A story under an Epic (JSW-75): the epic is its Jira parent, never its story.
-EPIC=XX-69 jstory XX-70 "Under an epic" XX-71
-jfeat XX-71 XX-70 "Its piece" -
-jfeat XX-61 XX-60 "App piece" -
-jfeat XX-62 XX-60 "Server piece" - XX-61
-
-mk7() { # mk7 <ns> [members] — $LAB/<ns>/main: a project on GitHub owner <ns> (members: app and server), WORKTREES_DIR $LAB/<ns>/wt
-  local ns="$1" r="$LAB/$1/remotes" n
-  mkdir -p "$r" "$LAB/$ns/wt"
-  for n in parent app server; do git config --global "url.$r/$n.git.insteadOf" "git@github.com:$ns/$n.git"; done
-  mkrepo "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
-  git clone -q "git@github.com:$ns/parent.git" "$LAB/$ns/main"; mkdir -p "$LAB/$ns/main/.jst"
-  printf 'PROJECT-KEY=XX\nDEFAULT_BASE_BRANCH=development\nWORKTREES_DIR=%s\nJIRA_ACCOUNT_URL=example.atlassian.net\n' "$LAB/$ns/wt" > "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
-  printf 'jira-sdlc-tools.local.env\n' > "$LAB/$ns/main/.jst/.gitignore"
-  if [ -n "${2:-}" ]; then
-    printf 'JST_MEMBERS = app server\n' >> "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
-    mkremote "$r" app; mkremote "$r" server
-    git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/app.git" app
-    git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/server.git" server
-  fi
-  git -C "$LAB/$ns/main" add .jst; git -C "$LAB/$ns/main" commit -qm jst; git -C "$LAB/$ns/main" push -q origin development
-}
-for port in sh ${PORTS:+ps}; do
-  runs plan || break   # a single repo's story: the plan sweep's fixture (cut's is the one with members, below)
-  ns="st-$port"; mk7 "$ns"; SM="$LAB/$ns/main"; WT="$LAB/$ns/wt"; WTN="<LAB>/$ns/wt"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  SB=feature/XX-40-the-story; ST="https://github.com/$ns/story"
-  pr() { setprn "$ns" parent "$1" "$2"; }   # pr <branch> <rows> — the root's PRs from <branch>
-  is "plan: usage — --role is required$sfx" "$(rp $port "$SM" plan XX-40)" "exit=2"
-  is "plan: usage — a key is required$sfx" "$(rp $port "$SM" plan --role reviewer)" "exit=2"
-  both4p() { is "$1$sfx" "$(rp $port "$SM" "${@:3}")" "$(printf '%b' "$2")"; }
-  both4p "plan: no story branch yet — every root ready, the rest blocked" \
-    "story=XX-40\nbranch=-\nXX-41 ready no branch yet: repos.sh cut XX-41\nXX-42 blocked by XX-41\nXX-43 ready no branch yet: repos.sh cut XX-43\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting no branch on origin yet: repos.sh cut XX-40\nexit=0" \
-    plan XX-40 --role reviewer
-  cr repos-plan no-branch rpc "$SM" plan XX-40 --role reviewer
-  both4p "cut: a feature waits for its story's branch" \
-    "error=the story XX-40 has no branch on origin yet — repos.sh cut XX-40 cuts it\nexit=1" cut XX-41 --role assigner
-  both4p "cut: the story's branch, from origin/development" \
-    "cut=XX-40\nbranch=$SB\nbase=development\nworktree=\nmembers=\nexit=0" cut XX-40 --role assigner
-  is "  …pushed, its parentbranch set$sfx" "$(git -C "$SM" ls-remote --heads origin "$SB" | wc -l | tr -d ' ') $(git -C "$SM" config "branch.$SB.parentbranch")" "1 development"
-  both4p "cut: the story again — no worktree while it collects" \
-    "error=XX-40 is collecting (0 of 4 features merged) — its worktree comes once every feature has merged\nexit=1" cut XX-40 --role assigner
-  both4p "cut: a blocked feature is refused" "error=XX-42 is blocked by XX-41 — cut it once they merge\nexit=1" cut XX-42 --role assigner
-  both4p "cut: a ready feature — branch from the story's, worktree" \
-    "cut=XX-41\nbranch=feature/XX-41-first-piece\nbase=$SB\nworktree=$WTN/worktree-XX-41\nmembers=\nexit=0" cut XX-41 --role assigner
-  is "  …its worktree is on it, cut from the story's tip, parentbranch the story's$sfx" \
-    "$(git -C "$WT/worktree-XX-41" branch --show-current) $(git -C "$WT/worktree-XX-41" rev-parse HEAD) $(git -C "$SM" config branch.feature/XX-41-first-piece.parentbranch)" \
-    "feature/XX-41-first-piece $(git -C "$SM" rev-parse "origin/$SB") $SB"
-  both4p "cut: again — idempotent, the same worktree" \
-    "cut=XX-41\nbranch=feature/XX-41-first-piece\nbase=$SB\nworktree=$WTN/worktree-XX-41\nmembers=\nexit=0" cut XX-41 --role assigner
-  rp $port "$SM" cut XX-43 --role assigner >/dev/null
-  pr feature/XX-41-first-piece "1\tMERGED\t$SB\t$ST/pull/1"
-  pr feature/XX-43-third-piece "3\tOPEN\t$SB\t$ST/pull/3"
-  both4p "plan: merged, ready, approved (open, last verdict APPROVED), blocked; the story collects" \
-    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 ready no branch yet: repos.sh cut XX-42\nXX-43 approved $ns/parent#3 open; the last verdict APPROVED\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting 1 of 4 features merged\nexit=0" \
-    plan XX-40 --role reviewer
-  cr repos-plan collecting rpc "$SM" plan XX-40 --role reviewer
-  pr feature/XX-43-third-piece "3\tOPEN\tdevelopment\t$ST/pull/3"
-  is "plan: a feature PR off the story's branch is in-progress, saying so$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-43')" \
-    "XX-43 in-progress $ns/parent#3 targets 'development', but its base is '$SB'"
-  echo "gh: HTTP 502" > "$FGH/prs/${ns}_parent@feature%XX-43-third-piece.error"
-  both4p "plan: gh failing is unknown, exit 4" \
-    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 ready no branch yet: repos.sh cut XX-42\nXX-43 unknown $ns/parent: gh: HTTP 502\nXX-44 blocked by XX-42 XX-43\nXX-40 collecting 1 of 4 features merged\nexit=4" \
-    plan XX-40 --role reviewer
-  cr repos-plan unknown rpc "$SM" plan XX-40 --role reviewer
-  rm "$FGH/prs/${ns}_parent@feature%XX-43-third-piece.error"
-  rp $port "$SM" cut XX-42 --role assigner >/dev/null
-  pr feature/XX-42-second-after-the-first "2\tOPEN\t$SB\t$ST/pull/2"
-  is "plan: an open PR with no verdict is in-review$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-42')" "XX-42 in-review $ns/parent#2 open"
-  pr feature/XX-42-second-after-the-first "2\tMERGED\t$SB\t$ST/pull/2"; pr feature/XX-43-third-piece "3\tMERGED\t$SB\t$ST/pull/3"
-  is "plan: a branch with no PR is in-progress$sfx" "$(rp $port "$SM" cut XX-44 --role assigner >/dev/null; rp $port "$SM" plan XX-40 --role reviewer | grep '^XX-44')" \
-    "XX-44 in-progress feature/XX-44-last-piece, no PR yet"
-  pr feature/XX-44-last-piece "4\tMERGED\t$SB\t$ST/pull/4"
-  both4p "plan: every feature merged — the story's QA" \
-    "story=XX-40\nbranch=$SB\nXX-41 merged $ns/parent#1 merged into $SB\nXX-42 merged $ns/parent#2 merged into $SB\nXX-43 merged $ns/parent#3 merged into $SB\nXX-44 merged $ns/parent#4 merged into $SB\nXX-40 qa every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut XX-40)\nexit=0" \
-    plan XX-40 --role reviewer
-  cr repos-plan qa rpc "$SM" plan XX-40 --role reviewer
-  both4p "cut: a merged feature is refused" "error=XX-41 is merged into $SB — nothing to cut\nexit=1" cut XX-41 --role assigner
-  both4p "cut: the story's worktree, once every feature merged" \
-    "cut=XX-40\nbranch=$SB\nbase=development\nworktree=$WTN/worktree-XX-40\nmembers=\nexit=0" cut XX-40 --role assigner
-  pr "$SB" "9\tOPEN\tdevelopment\t$ST/pull/9"
-  is "plan: the story's PR open — landing$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 landing %s/parent#9 open\nexit=0' "$ns")"
-  cr repos-plan landing rpc "$SM" plan XX-40 --role reviewer
-  # JSW-105: plan's git reads (origin's branches, the story's parentbranch: its PRs' base) failing in turn: unknown.
-  vsweep plan j_plan "the story's PR open (landing)" "$SM" "-" XX-40 --role reviewer
-  pr "$SB" "9\tMERGED\tdevelopment\t$ST/pull/9"
-  is "plan: its PR merged — merged$sfx" "$(rp $port "$SM" plan XX-40 --role reviewer | tail -2)" "$(printf 'XX-40 merged %s/parent#9 merged into development\nexit=0' "$ns")"
-  cr repos-plan merged rpc "$SM" plan XX-40 --role reviewer
-  both4p "cut: a merged story is refused" "error=XX-40 is merged — nothing to cut\nexit=1" cut XX-40 --role assigner
-  both4p "plan: a cycle blocks both, and says so" \
-    "story=XX-50\nbranch=-\nXX-51 blocked by XX-52 — a cycle: remove one of its links\nXX-52 blocked by XX-51 — a cycle: remove one of its links\nXX-50 collecting no branch on origin yet: repos.sh cut XX-50\nexit=0" \
-    plan XX-50 --role reviewer
-  cr repos-plan cycle rpc "$SM" plan XX-50 --role reviewer
-  both4p "plan: a feature is not a story" "error=XX-41 is a feature of XX-40 — plan the story: repos.sh plan XX-40\nexit=1" plan XX-41 --role reviewer
-  cr repos-plan feature rpc "$SM" plan XX-41 --role reviewer
-  both4p "plan: Jira can't read the story — unknown, exit 4" \
-    "error=Jira can't read XX-404: jira: HTTP 404 — not found (or no permission — Jira masks 403 as 404): [\"Issue does not exist or you do not have permission to see it.\"]\nexit=4" \
-    plan XX-404 --role reviewer
-  cr repos-plan jira-error rpc "$SM" plan XX-404 --role reviewer
-  # JSW-75: an Epic parent is the story's epic, not a story of which it would be a feature.
-  both4p "plan: a story under an Epic is a story" \
-    "story=XX-70\nbranch=-\nXX-71 ready no branch yet: repos.sh cut XX-71\nXX-70 collecting no branch on origin yet: repos.sh cut XX-70\nexit=0" \
-    plan XX-70 --role reviewer
-  both4p "plan: its feature is still its feature, not the epic's" "error=XX-71 is a feature of XX-70 — plan the story: repos.sh plan XX-70\nexit=1" \
-    plan XX-71 --role reviewer
-  both4p "cut: a story under an Epic — its branch from development, not the epic's" \
-    "cut=XX-70\nbranch=feature/XX-70-under-an-epic\nbase=development\nworktree=\nmembers=\nexit=0" cut XX-70 --role assigner
-  both4p "cut: its feature — from the story's branch" \
-    "cut=XX-71\nbranch=feature/XX-71-its-piece\nbase=feature/XX-70-under-an-epic\nworktree=$WTN/worktree-XX-71\nmembers=\nexit=0" cut XX-71 --role assigner
-done
-
-# The story base with members: the story's branch in the root and in app, a feature cut with app, its
-# member PRs targeting the story's branch, and the story growing into server.
-for port in sh ${PORTS:+ps}; do
-  ns="sm-$port"; mk7 "$ns" members; SM="$LAB/$ns/main"; WT="$LAB/$ns/wt"; WTN="<LAB>/$ns/wt"; sfx=""; [ "$port" = ps ] && sfx=" (win)"
-  SB=feature/XX-60-members-story; F=feature/XX-61-app-piece
-  is "cut: a story with --add app — its branch in the root and in app$sfx" "$(rp $port "$SM" cut XX-60 --role assigner --add app)" \
-    "$(printf 'cut=XX-60\nbranch=%s\nbase=development\nworktree=\nmembers=app\nexit=0' "$SB")"
-  is "  …on app's origin, from app's base, and not on server's$sfx" \
-    "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" "$SB" | cut -f1) $(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" | wc -l | tr -d ' ')" \
-    "$(git ls-remote --heads "$LAB/$ns/remotes/app.git" development | cut -f1) 0"
-  is "  …the main checkout's members didn't move$sfx" "$(git -C "$SM/app" branch --show-current)" development
-  is "cut: a feature — provisioned with the story's members$sfx" "$(rp $port "$SM" cut XX-61 --role assigner)" \
-    "$(printf 'cut=XX-61\nbranch=%s\nbase=%s\nworktree=%s\nmembers=app\nexit=0' "$F" "$SB" "$WTN/worktree-XX-61")"
-  W61="$WT/worktree-XX-61"
-  is "  …app is on the feature's branch, cut from its story branch, parentbranch the story's$sfx" \
-    "$(git -C "$W61/app" branch --show-current) $(git -C "$W61/app" config "branch.$F.parentbranch")" "$F $SB"
-  setprn "$ns" app "$F" "5\tOPEN\t$SB\thttps://github.com/$ns/app/pull/5"
-  is "gate: the feature's member PR targets the story's branch — review, not off its base$sfx" "$(rp $port "$W61" gate | sed -n '1,2p')" \
-    "$(printf 'phase=review\nreason=member PRs open: app')"
-  is "  …and with --base naming the story's branch, the same$sfx" "$(rp $port "$W61" gate --base "$SB" | sed -n 1p)" "phase=review"
-  echo w > "$W61/app/w.txt"; git -C "$W61/app" add w.txt; git -C "$W61/app" commit -qm "XX-61 work"
-  is "sync: merges the story's branch, not development$sfx" "$(rp $port "$W61" sync)" "$(printf 'synced=app\nexit=0')"
-  is "provision --add server: the story grows into server first$sfx" "$(rp $port "$W61" provision --add server)" \
-    "$(printf 'provisioned=app server\npinned=\nexit=0')"
-  is "  …server's origin has the story's branch (from its base) and the feature's$sfx" \
-    "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
-  setprn "$ns" app "$F" "5\tMERGED\t$SB\thttps://github.com/$ns/app/pull/5"
-  is "plan: member PRs merged, the landing still ahead — approved$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer)" \
-    "$(printf 'story=XX-60\nbranch=%s\nXX-61 approved member PRs merged (%s/app#5); land them into %s (repos.sh land)\nXX-62 blocked by XX-61\nXX-60 collecting 0 of 2 features merged\nexit=0' "$SB" "$ns" "$SB")"
-  [ "$port" = sh ] && cr repos-plan members-land rpc "$SM" plan XX-60 --role reviewer
-  setprn "$ns" parent "$F" "7\tOPEN\t$SB\thttps://github.com/$ns/parent/pull/7"
-  is "plan: …the landing PR open — still approved$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | grep '^XX-61')" \
-    "XX-61 approved member PRs merged ($ns/app#5); the landing PR $ns/parent#7 into $SB is open"
-  setprn "$ns" parent "$F" "7\tMERGED\t$SB\thttps://github.com/$ns/parent/pull/7"
-  is "plan: …the landing PR merged — merged, and its dependent ready$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | sed -n '3,4p')" \
-    "$(printf 'XX-61 merged %s/app#5, %s/parent#7 merged into %s\nXX-62 ready no branch yet: repos.sh cut XX-62' "$ns" "$ns" "$SB")"
-  is "cut: --add is for a story's branch only$sfx" "$(rp $port "$SM" cut XX-62 --role assigner --add server)" "exit=2"
-  # JSW-105: with members, plan's repo set is read again for each feature's PRs and the story's (s_list: .gitmodules,
-  # each member's checkout, its base). Each of its git calls failing in turn is unknown, never another phase, and cut on
-  # a merged feature refuses whatever fails. A feature's PRs don't read the members' bases (the story's branch is it).
-  # cut on a feature reads only its own line, never the story's (its parentbranch, its repo set read again, its
-  # members' bases), so a failure there is unseen by design: every unseen call is excused (`*`; the plan sweeps see
-  # each one), and the judge asks only that it never cuts.
-  vsweep plan j_plan "with members, a merged feature (its member PR and its landing PR)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
-  vsweep cut j_cut "with members, a merged feature (refused)" "$SM" "*" XX-61 --role assigner
-  rp $port "$SM" cut XX-62 --role assigner >/dev/null
-  setprn "$ns" parent feature/XX-62-server-piece "8\tMERGED\t$SB\thttps://github.com/$ns/parent/pull/8"
-  setprn "$ns" parent "$SB" "9\tOPEN\tdevelopment\thttps://github.com/$ns/parent/pull/9"
-  setprn "$ns" app "$SB" "4\tOPEN\tdevelopment\thttps://github.com/$ns/app/pull/4"
-  is "plan: with members, the story's PRs open (the root's and app's) — landing$sfx" "$(rp $port "$SM" plan XX-60 --role reviewer | tail -2)" \
-    "$(printf 'XX-60 landing %s/parent#9 open; %s/app#4 open\nexit=0' "$ns" "$ns")"
-  # The story's own PRs are judged against each member's base: a base that can't be read is unknown too (the reads of it
-  # plan's first set and the features' make are unseen: excused; story_prs's changes the answer, so the judge sees it).
-  vsweep plan j_plan "with members, the story's PRs open (landing)" "$SM" "* --get submodule.*.branch *" XX-60 --role reviewer
-done
+# --- 7. the story base (JSW-72) ---------------------------------------------------------
+# A story's feature, with members: its branches set up as repos.sh cut leaves them (cut decides through the story
+# machine since JSW-93, and scripts/check-machine.sh tests it): the story's branch in the root and in app, the
+# feature's cut from it in the root, its parentbranch the story's. The rest of repos.sh reads the story's branch as
+# every repo's base: provision cuts a member's feature branch from it, open-prs targets it, sync merges it, and
+# provision --add grows the story into a member that hasn't its branch yet.
+if runs; then
+echo "repos.sh — the story base: provision, open-prs, sync (fake gh, real git)"
+ns="sb"; mk5 "$ns" none; SM="$LAB/$ns/main"; SB=$E; F=feature/XX-61-app-piece; W61="$LAB/$ns/W61"
+git -C "$SM" config "branch.$SB.parentbranch" development
+SCA="$LAB/$ns/scratch-app"; git clone -q "git@github.com:$ns/app.git" "$SCA"; git -C "$SCA" switch -qc "$SB"
+edit "$SCA" story.txt s "XX-8 the story's own commit in app"; STIP=$(git -C "$SCA" rev-parse HEAD)
+git -C "$SM" branch "$F" "$SB"; git -C "$SM" push -q -u origin "$F"; git -C "$SM" config "branch.$F.parentbranch" "$SB"
+git -C "$SM" worktree add -q "$W61" "$F"
+is "provision --add app: a story's feature — app's branch cut, server pinned" "$(rp "$W61" provision --add app)" \
+  "$(printf 'provisioned=app\npinned=server\nexit=0')"
+is "  …from the story's branch, not development, its parentbranch the story's" \
+  "$(git -C "$W61/app" branch --show-current) $(git -C "$W61/app" rev-parse HEAD) $(git -C "$W61/app" config "branch.$F.parentbranch")" \
+  "$F $STIP $SB"
+echo w > "$W61/app/w.txt"; git -C "$W61/app" add w.txt; git -C "$W61/app" commit -qm "XX-61 work"
+is "push: the member with work" "$(rp "$W61" push)" "$(printf 'pushed=app\nexit=0')"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 5 > "$FGH/next"; printf 'XX-61.\n' > "$LAB/$ns/body.md"
+is "open-prs: app's PR, into the story's branch" "$(rp "$W61" open-prs --title "XX-61: x" --body-file "$LAB/$ns/body.md")" \
+  "$(printf 'repo\tslug\tpr\taction\turl\napp\t%s/app\t5\tcreated\thttps://github.com/%s/app/pull/5\nexit=0' "$ns" "$ns")"
+is "  …based on the story's branch, not development" "$(cat "$FGH/created")" "$ns/app $SB $F XX-61: x"
+edit "$SCA" story2.txt s2 "XX-8 the story moves on"; STIP=$(git -C "$SCA" rev-parse HEAD)
+is "sync: merges the story's branch, not development" "$(rp "$W61" sync)" "$(printf 'synced=app\nexit=0')"
+git -C "$W61/app" merge-base --is-ancestor "$STIP" HEAD && ok "  …the story's new commit is in app's branch" \
+  || no "  …the story's new commit $STIP isn't in app's branch"
+is "provision --add server: the story grows into server first" "$(rp "$W61" provision --add server)" \
+  "$(printf 'provisioned=app server\npinned=\nexit=0')"
+is "  …server's origin has the story's branch (from its base) and the feature's, its parentbranch the story's" \
+  "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
 fi   # section 7
 
 unset GIT_CONFIG_GLOBAL
@@ -1544,18 +1191,16 @@ unset GIT_CONFIG_GLOBAL
 if [ -n "$VSWEEP" ]; then
   while IFS= read -r c; do
     sw_on "${c%%: *}" || continue
-    for port in sh ${PORTS:+ps}; do sfx=""; [ "$port" = ps ] && sfx=" (win)"
-      k=$(printf '%s' "$REACHED" | grep -cxF "$port $c")
-      case "$k" in
-        1) ;;
-        0) no "sweep: $c$sfx: declared, never reached (its line sits in no block runs takes for ${c%%: *}, or is gone)" ;;
-        *) no "sweep: $c$sfx: reached $k times (a label names one case: give each line its own)" ;;
-      esac
-    done
+    k=$(printf '%s' "$REACHED" | grep -cxF "$c")
+    case "$k" in
+      1) ;;
+      0) no "sweep: $c: declared, never reached (its line sits in no block runs takes for ${c%%: *}, or is gone)" ;;
+      *) no "sweep: $c: reached $k times (a label names one case: give each line its own)" ;;
+    esac
   done <<< "$SWEEP_CASES"
   while IFS= read -r r; do
-    [ -z "$r" ] || printf '%s\n' "$SWEEP_CASES" | grep -qxF "${r#* }" \
-      || no "sweep: ${r#* }$([ "${r%% *}" = ps ] && echo ' (win)'): reached, never declared (add it to SWEEP_CASES)"
+    [ -z "$r" ] || printf '%s\n' "$SWEEP_CASES" | grep -qxF "$r" \
+      || no "sweep: $r: reached, never declared (add it to SWEEP_CASES)"
   done <<< "$REACHED"
 else   # what CI sweeps (JSW-108: one repos-sweep job per verb) is every declared verb, and nothing else
   is "validator.yml: the repos-sweep matrix sweeps the declared verbs ($SWEEP_VERBS)" \

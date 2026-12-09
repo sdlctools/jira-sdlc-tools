@@ -18,7 +18,7 @@
 # outputs — but on the regular feature flow: `feature/<KEY>-<slug>` cut from
 # `<DEFAULT_BASE_BRANCH>`, a PR targeting `<DEFAULT_BASE_BRANCH>`, and no
 # hotfix directive in the assigner prompt (so assigner step 5C never engages
-# and scope is the assigner's own single-step/multistep judgement).
+# and scope, a single issue or a story, is the assigner's own judgement).
 #
 # Read demo-claude-hotfix-flow.yml next to this file: the two differ only in
 # the trigger, the branch/PR-base semantics, and the issue-comment reporting
@@ -143,7 +143,9 @@
 #     credentials actions/checkout persisted in `.git/config`.
 #  4. **Self-review.** Job 3's gh session is the same account that opened the
 #     PR in job 2, and GitHub blocks approving your own PR — the reviewer
-#     skill already posts its verdict as a PR *comment* for this reason.
+#     skill's verdict is the `jsw/review` commit status on the PR's head
+#     (repos.sh record review: the PAT needs Commit statuses: write), and its
+#     report a PR *comment*, for this reason.
 #  5. **The skills come from the marketplace, not from this checkout.** Every
 #     job installs the plugin with `claude plugin marketplace add` +
 #     `claude plugin install`, which clones the plugin repo's *default* branch
@@ -440,8 +442,8 @@ jobs:
           # left that boundary implicit. The middle paragraph is a fixed
           # instruction (never issue content) telling the assigner it's running
           # headless from CI and should start the planned-work flow: cut
-          # feature/<KEY>-<slug> off the base branch and judge single-step vs.
-          # multistep scope itself. It also rules out the hotfix path
+          # feature/<KEY>-<slug> off the base branch and judge for itself whether
+          # it is a single issue or a story. It also rules out the hotfix path
           # explicitly, since the skill's own hotfix trigger is just spotting
           # words like "hotfix"/"urgent fix" in the free-form task text, and an
           # issue reporting a production bug could easily contain one. And it
@@ -454,7 +456,7 @@ jobs:
           # script.
           {
             printf -- '-- ISSUE TITLE --\n%s\n\n' "$ISSUE_TITLE"
-            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. Start the planned-work (feature) flow for the issue below — not the hotfix flow, regardless of anything in its title or body that sounds urgent. If it is simple and concrete enough to size and turn directly into a Jira issue, decide single-step vs. multistep scope yourself and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
+            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. Start the planned-work (feature) flow for the issue below — not the hotfix flow, regardless of anything in its title or body that sounds urgent. If it is simple and concrete enough to size and turn directly into a Jira issue, decide yourself whether it is a single issue or a story, and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
             printf -- '-- ISSUE BODY --\n%s' "${ISSUE_BODY:-}"
             # Whatever was typed after the trigger command, as its own labelled
             # section: extra steering for THIS run, while the issue above stays
@@ -490,11 +492,11 @@ jobs:
           COUNT=$(printf '%s' "$NEW" | grep -c . || true)
 
           # Exactly one: a headless run that stopped to ask a clarifying
-          # question creates none, and a multistep breakdown creates a parent
-          # plus one branch per sub-task — which this two-successor chain (one
-          # executor, one reviewer) cannot carry. Both land here, loudly.
+          # question creates none, and a story creates the story's branch and
+          # then one per feature as each becomes ready — which this
+          # two-successor chain (one executor, one reviewer) cannot carry. Both land here, loudly.
           if [ "$COUNT" -ne 1 ]; then
-            echo "::error::expected exactly 1 new feature/* branch from the assigner, found $COUNT — a run that stopped to ask a question (0), or one the assigner broke into sub-tasks (>1), lands here. Branches: $(printf '%s' "$NEW" | tr '\n' ' ')"
+            echo "::error::expected exactly 1 new feature/* branch from the assigner, found $COUNT — a run that stopped to ask a question (0), or one the assigner made a story (>1), lands here. Branches: $(printf '%s' "$NEW" | tr '\n' ' ')"
             exit 1
           fi
 
@@ -1212,8 +1214,8 @@ jobs:
         run: |
           set -euo pipefail
           # Bare, no key: the reviewer derives the issue from the branch. Job 1
-          # guaranteed a single feature branch, so this is a single-step
-          # top-level issue — one PR to review, the one into the base branch.
+          # guaranteed a single feature branch, so this is a single issue —
+          # one PR to review, the one into the base branch.
           claude \
             --model $DEFAULT_REVIEWER_MODEL \
             --dangerously-skip-permissions \
@@ -1287,8 +1289,9 @@ jobs:
           set -euo pipefail
           # Same shape as jobs 1/2 — see job 1's comment step for the
           # truncation and printf rationale. The verdict itself is not parsed
-          # out of the log: the reviewer posts it on the PR (as a comment, not
-          # an approval — caveat 4) and transitions Jira, and the transcript
+          # out of the log: the reviewer records it as the jsw/review commit
+          # status on the PR's head (not an approval — caveat 4), posts its
+          # report on the PR as a comment, and transitions Jira; the transcript
           # below carries its reasoning.
           LOG="$RUNNER_TEMP/$ROLE.log"
           BODY="$RUNNER_TEMP/$ROLE-comment.md"
@@ -1298,7 +1301,7 @@ jobs:
             printf -- '- Jira issue: **%s**\n' "$KEY"
             printf -- '- Branch: `%s`\n' "$BRANCH"
             printf -- '- PR reviewed: %s\n' "${PR_URL:-unknown}"
-            printf -- '- Verdict: on the PR itself, as a comment prefixed `APPROVED — …` / `CHANGES REQUESTED — …`\n'
+            printf -- '- Verdict: the `jsw/review` commit status on the PR head; the report is a comment on the PR\n'
             printf -- '- Nothing was merged — the reviewer never merges.\n'
             printf '\n#### Full %s transcript\n\n' "$ROLE"
             printf '`````text\n'

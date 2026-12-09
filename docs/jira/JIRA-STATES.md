@@ -20,7 +20,7 @@ which they ask about, and which belong to you.
 | **You** | ✅ anytime — usually just the creation default | ✅ anytime | ✅ anytime | ✅ anytime — `jira.sh issue transition <KEY> --to …`, or drag the card |
 | **[`jira-task-assigner`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-assigner/SKILL.md)** | ❌ it creates the issue and lets your workflow's creation default stand | ❌ | ❌ | ❌ transitions nothing at all — issues, branches and worktrees only |
 | **[`jira-task-executor`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-executor/SKILL.md)** | ❌ | ✅ step 3, when it picks the issue up | ✅ step 11, right after it opens the PR | ❌ step 11 explicitly leaves Done to the merge, whoever does it |
-| **[`jira-task-reviewer`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)** | ❌ | ✅ step 3d, on a CHANGES REQUESTED verdict — sub-task or single-step only, never the multistep parent on a 5b reject | ❌ it only *reads* this status, to pick which sub-tasks to review | ⚠️ step 7 asks once at the end of a run, for approved issues only, and moves nothing you don't confirm |
+| **[`jira-task-reviewer`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)** | ❌ | ✅ step 3d, when it requests changes — on the issue it reviewed: a single issue, a story's feature, or the story itself | ❌ it reviews what the story machine reads as `in-review`, whatever this status says | ❌ never, and it doesn't ask: step 7 leaves Done to you |
 | **[GitHub Actions](../github/STATE-TRANSITIONS-WITH-GITHUB-ACTIONS.md)** [^ci] | ❌ none ships | ✅ `jira_issue_transition_on_branch.yml` — on `create` of a `feature/*`/`hotfix/*` branch, and only from `<STATUS_TODO>` | ✅ `jira_issue_transition_on_pr_open.yml` — on PR opened/reopened, skipped if already In Review or Done | ✅ `jira_issue_transition_on_merge.yml` — on PR closed-as-merged, skipped if already Done |
 | **[Jira Automation](JIRA-GITHUB-API.md)** (incl. GitHub for Jira) | ✅ possible (a rule on issue create), rarely needed | ✅ possible — e.g. the dev-panel *branch created* trigger | ✅ possible — e.g. the *pull request created* trigger | ✅ the common one — *pull request merged*, or *all sub-tasks Done → close the parent* |
 
@@ -40,24 +40,20 @@ there first wins and the other stands down.
 | -- | -- | -- | -- |
 | 1 | `jira-task-executor` | it picks the issue up (step 3) | → `<STATUS_IN_PROGRESS>` |
 | 2 | `jira-task-executor` | it has just opened the PR (step 11) | → `<STATUS_IN_REVIEW>` |
-| 3 | `jira-task-reviewer` | verdict is CHANGES REQUESTED on a sub-task or single-step PR (step 3d) | → `<STATUS_IN_PROGRESS>` |
+| 3 | `jira-task-reviewer` | it requests changes on the issue it reviewed (step 3d) | → `<STATUS_IN_PROGRESS>` |
 
-Transition 2 is load-bearing beyond reporting: on the multistep track
-`jira-task-reviewer` reviews only sub-tasks sitting in
-`<STATUS_IN_REVIEW>`. Suppress it without arranging another way to set that
-status and the work becomes invisible to review.
+Transition 2 is for your board, not for the skills: the story machine
+(`repos.sh next`) reads an issue's state from git and GitHub, so open PRs read
+`in-review` whatever the card says, and `repos.sh advance` puts the card right
+if a run stopped before moving it (below).
 
 Transition 3 is what makes a reject resumable: the fix is an executor
 re-run, and the executor picks work up from `<STATUS_IN_PROGRESS>`, so the
 reject hands the issue back to the skill that will act on it.
 
-**A rejected aggregate parent PR (reviewer step 5b) is deliberately not
-symmetric with it** — it gets its verdict comment and no transition.
-Nothing calls the executor on `<PARENT-BRANCH>`; integration findings are
-fixed there by hand, so moving the parent to `<STATUS_IN_PROGRESS>` would
-gate nothing and would only misreport who is holding the work. The parent
-stays where it is — normally `<STATUS_IN_REVIEW>` — until it reaches
-`<STATUS_DONE>`.
+A story's own PRs (reviewed from its worktree once every feature has merged)
+are no exception: changes requested moves the story back to
+`<STATUS_IN_PROGRESS>`, as any issue.
 
 ## Done is never a skill's
 

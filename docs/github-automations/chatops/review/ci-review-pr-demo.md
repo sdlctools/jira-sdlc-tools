@@ -69,7 +69,7 @@ flowchart TB
     J1 -->|no PR| X2([nothing to review — stop])
     J1 -->|PR found| G1{{"approve<br>reviewer run"}}
     G1 --> J2["job 2 · reviewer<br>rebuild linked worktree on PR head<br>run jira-task-reviewer"]
-    J2 --> V1([verdict comment on the PR])
+    J2 --> V1([jsw/review status + report comment on the PR])
     J2 --> V2([findings comment on the Jira issue])
     J2 --> A([artifacts — transcript log + GIF])
 ```
@@ -138,8 +138,9 @@ context):
 A bare `/review` produces the bare invocation shown earlier, byte for byte —
 the fallback isn't an empty argument, it's the same command line this demo has
 always run. The prose is direction, not an override: the skill still derives
-the issue from the worktree's branch, still reviews the whole diff, and still
-posts its verdict to GitHub and Jira.
+the issue from the worktree's branch, still reviews the whole diff, still records
+its verdict as the `jsw/review` commit status, and still posts its report to
+GitHub and Jira.
 
 Comment bodies are attacker-supplied text, so the body reaches the shell only
 as an env var and is assembled with `printf` — never interpolated into the
@@ -190,8 +191,8 @@ config, so it never survives into CI — and it is the *first* source the
 reviewer's PR-base resolver consults, ahead of the assigner's durable
 "PR target branch:" Jira comment. Re-setting it to the PR's real base gets the
 right answer on the first source instead of falling through to a default, and
-it is correct for both shapes: a sub-task PR (base = the parent branch) and a
-single-step PR (base = `<DEFAULT_BASE_BRANCH>`).
+it is correct for both shapes: a story's feature PR (base = the story's branch)
+and a single issue's PR (base = `<DEFAULT_BASE_BRANCH>`).
 
 Head and base come from the PR itself (`gh pr view --json headRefName,baseRefName`), not from the ref the run started on — this workflow
 has no upstream assigner job to hand them forward.
@@ -213,8 +214,9 @@ has no upstream assigner job to hand them forward.
    here.
 3. **Self-review.** The executor opens PRs with the same `gh` account this
    reviewer logs in as, and GitHub blocks approving your own PR — which is why
-   the skill records its verdict as a PR **comment** prefixed
-   `APPROVED — …` / `CHANGES REQUESTED — …` rather than a formal approval.
+   the skill's verdict is the `jsw/review` commit status on the PR's head
+   (`repos.sh record review`: the PAT needs *Commit statuses: write*), and its
+   report a PR **comment**, rather than a formal approval.
 
 ## The two implementations
 
@@ -258,11 +260,12 @@ answering before you go hunting in the skills.
 
 ## What comes out of a run
 
-- **A verdict comment on the PR**, prefixed `APPROVED — …` or
-  `CHANGES REQUESTED — …`.
-- **A findings comment on the Jira issue**, and on a rejection the skill
-  transitions the issue back to `<STATUS_IN_PROGRESS>` — the transition, not
-  the comment, is the actual workflow gate.
+- **The verdict**, the `jsw/review` commit status on the PR's head
+  (`approved` a success, `changes-requested` a failure): what the story
+  machine and the web app read.
+- **The report**, a comment on the PR and one on the Jira issue; on a
+  rejection the skill also transitions the issue back to
+  `<STATUS_IN_PROGRESS>`.
 - **Two artifacts**: `reviewer-log` (the full transcript) and
   `reviewer-transcript-gif` (the session replayed as an animated GIF via
   `agent-log-gif`, `continue-on-error` so it never reddens a green run).
@@ -299,7 +302,8 @@ closed or merged PR is a no-op rather than a failure.
 ## What this demo is not
 
 - **Not a required status check.** It runs on request, not on every push, and
-  its verdict is a comment — nothing blocks a merge.
+  its verdict is a commit status nothing here requires — nothing blocks a
+  merge unless your branch protection requires `jsw/review`.
 - **Not a merge step.** The reviewer never merges, and this workflow adds no
   merge of its own.
 - **Not a full-flow demo.** No issue is created and no code is written; it

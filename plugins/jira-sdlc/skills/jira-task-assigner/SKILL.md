@@ -2,7 +2,7 @@
 name: jira-task-assigner
 description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/create_parent_and_subtasks.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/list_subtasks.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
@@ -28,7 +28,7 @@ project. Given a task description from the user ($ARGUMENTS):
   single top-level issue, or each feature (a `Subtask`) of a story.
 - A **story** is a Jira `Story` whose features run in an order of "depends on"
   edges; everything about it — when to propose one, its edges, creating it — is
-  in `../_shared/stories.md`, read when step 5A meets one.
+  in `../_shared/stories-spec.md` §19, read when step 5A meets one.
 - **Branch prefix** — the prefix follows the **base branch, not the issue
   type** (5C decides it; `../_shared/jira-api-reference.md` §12). It is
   uniform within a run — a story's features take the story's — so branch naming
@@ -200,7 +200,7 @@ the base the new branches actually get cut from:
   "depends on" edges (B needs A's code to start); pieces without an edge run in
   parallel. Sequenced pieces can be split now: the edge carries the order.
 
-When the pieces are there, **read `../_shared/stories.md` § *Planning a story*
+When the pieces are there, **read `../_shared/stories-spec.md` § *19* → *Planning a story*
 and ask** — with the proposed features, edges and what runs in parallel in
 front of the user — whether it's a single issue or that story. It's the user's
 call, not yours: never create a story without that answer, and never split a
@@ -279,7 +279,7 @@ so, offering planned work if the task allows it.
 
 Because step 2 stopped you if you were already on an issue branch, you are
 always creating a brand-new top-level issue. **For a story, run the fetch and
-pull below, then follow `../_shared/stories.md` § *Creating it* in place of
+pull below, then follow `../_shared/stories-spec.md` § *19* → *Creating it* in place of
 6A–6C** (`ASSIGNEE_EMAIL` as 6A gets it); its PR-target comments are part of it.
 
 **Under an epic** — only when the request names one (a line such as
@@ -382,7 +382,7 @@ single issue.
 PR target branch: <BASE_BRANCH>. Worktree: <WORKTREES_DIR>/worktree-<PARENT-KEY>.
 ```
 
-(A story's features get theirs from `../_shared/stories.md`, with the story's
+(A story's features get theirs from `../_shared/stories-spec.md` §19, with the story's
 branch as the base.)
 
 On the hotfix path this comment is load-bearing rather than a convenience: the
@@ -442,7 +442,7 @@ verbatim. Then list:
   `jira_account_url` row and from nothing else —
   `../_shared/project-config.md` § *Issue browse links*)
 - the scope decision (a single issue or a story) and why; for a story, each
-  edge and `repos.sh plan`'s output (`../_shared/stories.md`)
+  edge and `repos.sh story`'s rows (`../_shared/stories-spec.md` §19)
 - the epic it is filed under, with its link, when the request named one
 - which base path 5C took and why
 - each branch created
@@ -474,8 +474,8 @@ worktree) at cd'ing into each created worktree and running
 `/jira-sdlc:jira-task-executor` there with **no key argument** —
 optionally with free-form prose notes for that run — since the issue key
 is derived from that worktree's own branch. A story's blocked features, its
-worktree and its landing come later, through `repos.sh cut` and the reviewer
-(`../_shared/stories.md`) — out of scope for this skill.
+worktree and its landing come later, through `repos.sh advance` and the reviewer
+(`../_shared/stories-spec.md` §19) — out of scope for this skill.
 
 Reference: anything the steps don't spell out is in
 `../_shared/jira-api-reference.md`.

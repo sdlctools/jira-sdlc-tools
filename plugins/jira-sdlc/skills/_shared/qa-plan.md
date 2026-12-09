@@ -110,7 +110,7 @@ hand passes none):
 | line | means | default |
 | -- | -- | -- |
 | `plan=<path from the worktree root>` | the plan | `docs/qa/<KEY>.md` at the root, then in each member |
-| `issue=<FEATURE-KEY>` | a story's final QA (`stories.md`): run in the story's worktree, the plan is this feature's, so its "Done when" criteria are this issue's, read in its place; the run records its result as this plan's (`repos.sh record qa … --plan <FEATURE-KEY>`, JSW-90) | `<KEY>`, the worktree's own issue |
+| `issue=<FEATURE-KEY>` | a story's final QA (`stories-spec.md` §19): run in the story's worktree, the plan is this feature's, so its "Done when" criteria are this issue's, read in its place; the run records its result as this plan's (`repos.sh record qa … --plan <FEATURE-KEY>`, JSW-90) | `<KEY>`, the worktree's own issue |
 | `findings=<comment ids>` | a story's QA round's `findings` plan (JSW-90): no issue, no plan file; each of the story's open findings is one step (reproduce it; expect it gone), recorded as `--plan findings` | none |
 | `evidence=<absolute dir>` | where the evidence and `report.md` go | `${TMPDIR:-/tmp}/jira-task-qa/<KEY>-<UTC stamp>/` |
 | `previous=<absolute dir>` | a rerun after a revision: the previous QA run's evidence folder (its `report.md`) | none: a full run |
