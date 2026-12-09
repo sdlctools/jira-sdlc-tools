@@ -535,8 +535,9 @@ cmd_runs() {
 # own landing.queued doesn't wake it, and a landing woken on is the answer's `landing` (its `run` null).
 #
 # --landing KEY|ID (JSW-116), instead: one landing (a KEY: the issue's latest, from GET issues/KEY/work/), read from
-# GET landings/<id>/. --until end (a landing never asks: no --until ask) answers at once when it has ended, else on its
-# landing.finished or .cancelled; --until change on any of its events (each landing.step).
+# GET landings/<id>/. A landing that has ended answers "end" at once, whatever --until says (the default change too:
+# it has no event left to wait for). Else --until end (a landing never asks: no --until ask) on its landing.finished
+# or .cancelled; --until change on any of its events (each landing.step).
 #
 # A wait that fails once its cursor is taken (the app gone, a failed read) still prints {"woke": "error", after, runs}
 # on stdout, with the failure's exit code and its reason on stderr: `after` is where the next wait starts, so nothing
@@ -658,7 +659,8 @@ _wait_landing() {
   [ -n "$after" ] || { after=$(_newest_id "types=$(_enc "landing.*")") || exit $?; }
   _request GET "/api/v1/landings/$id/" || _wfail $?
   status=$(jq -r .status "$RESP_FILE")
-  if [ "$until" = end ] && [ "$status" != queued ] && [ "$status" != running ]; then
+  # Ended: at once, whatever --until says (an ended landing has no event left to wait for).
+  if [ "$status" != queued ] && [ "$status" != running ]; then
     _woke_landing null "$after"; return
   fi
   deadline=$(( $(date +%s) + timeout ))

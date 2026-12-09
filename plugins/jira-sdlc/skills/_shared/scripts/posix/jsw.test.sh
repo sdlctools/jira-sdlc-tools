@@ -1031,10 +1031,15 @@ watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watc
 stub config '{"mine_fail": false, "mine": []}'
 
 # 14. landings (JSW-116) ------------------------------------------------------
-# wait --landing KEY|ID: at once when it has ended (--until end), else on its end; --until change on each step.
+# wait --landing KEY|ID: at once when it has ended (whatever --until says), else on its end; --until change on each step.
 run wait --landing 50 --until end --timeout 20; rc "wait --landing on an ended landing -> 0" 0 $?
 eq "it answers end at once, with its status and error" "end:failed:the gate read conflict" "$(jq -r '"\(.woke):\(.landing.status):\(.landing.error)"' "$OUT")"
 eq "it read GET landings/<id>/" "/api/v1/landings/50/" "$(last -r .path)"
+T0=$(date +%s); run wait --landing 50 --timeout 20; rc "wait --landing (the default --until change) on an ended landing -> 0" 0 $?
+eq "it answers end at once too, not at its timeout (review run 582)" "end:null:yes" \
+  "$(jq -r --argjson d "$(( $(date +%s) - T0 ))" '"\(.woke):\(.event):\(if $d < 10 then "yes" else "no" end)"' "$OUT")"
+run wait --landing 50 --until change --timeout 20; rc "wait --landing --until change on an ended landing -> 0" 0 $?
+eq "and so does an explicit --until change" "end:failed" "$(jq -r '"\(.woke):\(.landing.status)"' "$OUT")"
 run wait --landing JSW-1 --until end --timeout 20; rc "wait --landing KEY -> 0" 0 $?
 eq "a KEY is the issue's latest landing" "end:50" "$(jq -r '"\(.woke):\(.landing.id)"' "$OUT")"
 run wait --landing JSW-2 --timeout 1; rc "a KEY with no landing -> 4" 4 $?

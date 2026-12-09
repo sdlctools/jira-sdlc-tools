@@ -993,8 +993,9 @@ jsw [--url URL] <command>
 - **`wait --landing KEY|ID`** (JSW-116): a landing isn't a run, so `wait RUN…` can't take
   one. ID is `merge`'s answer's `id`; a KEY is the issue's newest landing (`GET issues/KEY/work/`'s `landings`, exit `4` with none). It reads `GET landings/ID/` (the
   landing as its tab shows it: `status`, `error`, `steps`, `merged`, `project`,
-  `agent_session`), and answers `"woke": "end"` at once with `--until end` (the default
-  is `change`) when the landing has ended (any status but queued or running), else on its
+  `agent_session`), and answers `"woke": "end"` at once when the landing has ended (any
+  status but queued or running), whatever `--until` says (the default, `change`, too: an
+  ended landing has no event left); else on its
   `landing.finished` or `landing.cancelled`; `--until change` also on its
   `landing.started` and each `landing.step`. `--until ask` is refused (`2`): a landing
   never asks. Its answer is `wait`'s, with the landing in `landing`.
