@@ -97,7 +97,7 @@ sequenceDiagram
         Reviewer-->>User: read again — never read as "no PR"
     else stopped · blocked · ready — a case for the user, a feature still waiting, or no branch yet
         Reviewer-->>User: relay code= and reason= — no review, never open a second PR
-    else in-progress — no PR yet, or changes requested on these heads
+    else in-progress — no PR yet, or changes requested and no head moved since
         Reviewer-->>User: "the executor's turn" — the reviewer runs once the executor has pushed and opened the PRs
     else conflict — a refresh found a real conflict with the base
         Reviewer-->>User: reason= (the repo and its files) as the finding — no review<br/>(resolving is the executor's or a human's, then a resolution review)
@@ -211,8 +211,8 @@ sequenceDiagram
   off-base one, commits with no PR, a half-merged set whose head moved, an
   invalid record, …: `code=` says which), `blocked` (a feature waiting on
   what it depends on) and `ready` (no branch yet) → relayed, no review;
-  `in-progress` → the executor's turn (no PR yet, or changes requested on
-  these heads); `conflict` → `reason=` is reported as the finding, with no
+  `in-progress` → the executor's turn (no PR yet, or changes requested and
+  no head moved since); `conflict` → `reason=` is reported as the finding, with no
   review, and resolving it is the executor's or a human's; a story before its
   QA gate (`collecting`, `refresh`, `qa`, `failed`) → its state and action,
   nothing to review; action `review` → the step-3 loop on the open PRs;
@@ -294,8 +294,10 @@ sequenceDiagram
   too, so a run that stopped between the two leaves nothing stale), and `next`
   reads `in-progress`, action `execute`, the model's. The executor re-runs
   from the same worktree, reads the findings in the reviewer's report, fixes
-  and pushes; the new heads carry no record, so `next` reads `in-review`
-  again, and the reviewer re-runs.
+  and pushes; a head that moved carries no record, so `next` reads
+  `in-review` again as soon as one head of the set moved (a fix rarely
+  touches every repo: the others keep the failure until the next review
+  records on every head), and the reviewer re-runs.
 - **A single issue is one-and-done** — approval posts the final report
   (S-APPROVED, step 6) and needs no reviewer re-run; merging and
   `<STATUS_DONE>` are the user's (step 7). Only a rejection

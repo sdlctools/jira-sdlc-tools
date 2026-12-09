@@ -191,7 +191,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <RUN-KEY
 
 | state | means | do |
 | -- | -- | -- |
-| `ready`, `in-progress` | no PR to review yet (a branch with no PR, or none) | report "`<RUN-KEY>` has no PR yet — the reviewer runs once the executor opens one" and exit |
+| `ready`, `in-progress` | the executor's turn: no PR yet (a branch with no PR, or none), or changes requested and no head moved since (a fix pushed in any repo of the set reads `in-review`), or CI red on an approval | report `reason=` as "the executor's turn — the reviewer runs once the executor has pushed" and exit |
 | `in-review`, `approved` | PRs open (`approved`: a `jsw/review` success covers them) | step 3 on the repo rows whose PR is `OPEN`; 3a says when one is already approved |
 | `merging`, `landing` | some of the set merged, the rest is the merge's or the lander's | step 5: merging and landing aren't this run's |
 | `conflict` | the branch conflicts with its base (`reason=` names the repo and files): the issue is paused | report `reason=` as the finding and exit: no review, no landing. Resolving is a human's or an executor run's, never this run's |

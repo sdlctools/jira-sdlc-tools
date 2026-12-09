@@ -110,10 +110,14 @@ act_cut_story() {
   act_did "cut $s $b"
 }
 
+# What the last cut made, for repos.sh cut to print as it is (JSW-93: never parsed back out of the did= line, which a
+# path with a space would cut short): ACT_CUT_BRANCH, ACT_CUT_WT, ACT_CUT_MEMBERS.
+ACT_CUT_BRANCH=""; ACT_CUT_WT=""; ACT_CUT_MEMBERS=""
 # act_cut_feature <FEATURE> <story-branch> — its branch from origin's story branch (pushed), its worktree,
-# the story's members provisioned in it.
+# the story's members provisioned in it. cut_worktree and cut_provision run in $(…), where their fail only ends the
+# subshell: their error= is raised again here, whole, so neither cut nor advance carries on past it.
 act_cut_feature() {
-  local f="$1" sb="$2" summary b wt members="" m
+  local f="$1" sb="$2" summary b wt members="" m=""
   summary=$(jq -r --arg k "$f" '.jira.issues[] | select(.key == $k) | .summary' "$MC_DIR/facts.json")
   b=$(jq -r --arg k "$f" '[.repos[] | select(.role == "root") | .branches[] | select(.key == $k and .tip != null) | .name] | first // ""' "$MC_DIR/facts.json")
   if [ -z "$b" ]; then
@@ -126,10 +130,11 @@ act_cut_feature() {
   fi
   git -C "$ROOT" config "branch.$b.parentbranch" "$sb"
   members=$(jq -r '[.repos[] | select(.role == "member" and .ok and .story_branch != null) | .repo] | join(" ")' "$MC_DIR/facts.json")
-  wt=$(cut_worktree "$b" "$f")
+  wt=$(cut_worktree "$b" "$f") || fail "${wt#error=}"
   if [ -n "$(jq -r '[.repos[] | select(.role == "member")] | length' "$MC_DIR/facts.json" | grep -v '^0$')" ]; then
-    m=$(cut_provision "$wt" "$members")
+    m=$(cut_provision "$wt" "$members") || fail "${m#error=}"
   fi
+  ACT_CUT_BRANCH=$b; ACT_CUT_WT=$wt; ACT_CUT_MEMBERS=$m
   act_did "cut $f $b worktree=$wt${m:+ members=$m}"
 }
 
@@ -138,8 +143,11 @@ act_story_worktree() {
   local s="$1" sb="$2" wt m=""
   act_local_branch "$sb"
   git -C "$ROOT" config "branch.$sb.parentbranch" "$BASE_BRANCH"
-  wt=$(cut_worktree "$sb" "$s")
-  if [ "$(jq -r '[.repos[] | select(.role == "member")] | length' "$MC_DIR/facts.json")" != 0 ]; then m=$(cut_provision "$wt" ""); fi
+  wt=$(cut_worktree "$sb" "$s") || fail "${wt#error=}"
+  if [ "$(jq -r '[.repos[] | select(.role == "member")] | length' "$MC_DIR/facts.json")" != 0 ]; then
+    m=$(cut_provision "$wt" "") || fail "${m#error=}"
+  fi
+  ACT_CUT_BRANCH=$sb; ACT_CUT_WT=$wt; ACT_CUT_MEMBERS=$m
   act_did "cut $s $sb worktree=$wt${m:+ members=$m}"
 }
 
@@ -303,8 +311,12 @@ $(printf '%s' "$d" | jq -r '
   def cls: if .state == "in-progress" then "progress"
            elif (.state == "in-review" or .state == "approved" or .state == "merging" or .state == "landing") then "review"
            elif .state == "conflict" then (if .from == "in-progress" then "progress" else "review" end)
-           # R5: its own PRs open and only behind its base, the Land refreshes it: still in review, unless changes requested
-           elif .state == "refresh" and .who == "user" then (if any(.rows[]?; .review == "failure") then "progress" else "review" end)
+           # R5: its own PRs open and only behind its base, the Land refreshes it: still in review, unless changes
+           # requested and no head moved since (layer 1: changes, changes-moved, JSW-93)
+           # (no jq variable here: this program is in an unquoted heredoc)
+           elif .state == "refresh" and .who == "user" then
+             ([.rows[]? | select(.state == "OPEN") | .review]
+              | if index("failure") != null and index("none") == null then "progress" else "review" end)
            elif (.state == "collecting" or .state == "refresh" or .state == "qa" or .state == "failed") then "progress"
            else "-" end;
   (if .story_read then [.story_read | {key: .story, state, from, who, rows}] + [.story_read.features[] | {key, state, from}]

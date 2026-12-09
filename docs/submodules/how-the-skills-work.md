@@ -74,7 +74,7 @@ Run from the issue's worktree, as always.
 
    | `state` | The reviewer |
    | -- | -- |
-   | `ready`, `in-progress` | Reports "no PR yet" and exits |
+   | `ready`, `in-progress` | Reports the executor's turn (no PR yet, changes requested and no head moved since, or CI red on an approval) and exits; a fix pushed in any one repo of the set reads `in-review` |
    | `in-review`, `approved` | Reviews each open PR (step 3), the workspace's own included |
    | `merging`, `landing` | Reports that merging is yours and landing the lander's, not the reviewer's, and exits (step 5) |
    | `conflict` | Reports the conflict (`reason=`) and exits: the issue is paused |

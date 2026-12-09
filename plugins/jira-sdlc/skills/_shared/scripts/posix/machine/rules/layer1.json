@@ -4,7 +4,7 @@
   "version": 1,
   "states": [
     {"id": "ready",       "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "nothing in its way, no branch yet"},
-    {"id": "in-progress", "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a branch, no PR; or changes requested; or CI red on an approval"},
+    {"id": "in-progress", "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a branch, no PR; or changes requested, no head moved since; or CI red on an approval"},
     {"id": "in-review",   "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "PRs open, no `jsw/review` success covering the current commits"},
     {"id": "approved",    "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a `jsw/review` success covers the current commits (or a verified clean refresh of them)"},
     {"id": "merging",     "parent": null, "entry": ["announce"], "exit": [], "exit_code": 0, "means": "some PRs of the set merged, the others approved: merge the rest, in order"},
@@ -45,6 +45,7 @@
       {"id": "merged-ready",      "target": "merged",      "when": {"all": ["set.all_merged", "set.landed", {"not": "issue.done"}]}, "reason": "merged", "notice": "ready-for-done"},
       {"id": "merged",            "target": "merged",      "when": {"all": ["set.all_merged", "set.landed"]}, "reason": "merged"},
       {"id": "refresh-broke-gates", "target": "stopped",   "when": "review.kept_broken", "action": "decide", "who": "user", "code": "refresh-broke-gates", "reason": "refresh_broke_gates"},
+      {"id": "changes-moved",     "target": "in-review",   "when": {"all": ["review.any_failure", "review.any_unrecorded"]}, "action": "review", "who": "model", "reason": "changes_moved"},
       {"id": "merged-changes",    "target": "in-progress", "when": {"all": ["set.any_merged", "review.any_failure"]}, "action": "execute", "who": "model", "reason": "merged_changes"},
       {"id": "merging-red",       "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success", "ci.red"]}, "action": "execute", "who": "model", "reason": "merging"},
       {"id": "merging",           "target": "merging",     "when": {"all": ["set.any_merged", "review.all_success"]}, "action": "merge", "who": "user", "reason": "merging"},

@@ -653,7 +653,7 @@ story's.
 changes requested.**
 The verdict is the `jsw/review` commit status on the PR's head, not a review
 state or a comment. A failure covers the commits it was posted on; once you
-push new commits, `repos.sh next` reads the issue `in-review` again, and
+push new commits (in any one repo of the set), `repos.sh next` reads the issue `in-review` again, and
 re-running the reviewer reviews the fresh code and records a new verdict. If
 all findings are addressed it records an approval, and the PR is ready for
 you to merge.

@@ -1419,12 +1419,8 @@ v_cut() {
     esac
     [ "$(cut_field kind)" = feature ] || fail "$OPT_KEY isn't a feature of $parent in Jira"
     case "$sb" in ""|-|"$BASE_BRANCH") fail "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it" ;; esac
-    ACT_DID=""
     act_cut_feature "$OPT_KEY" "$sb"
-    b=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut [^ ]* \([^ ]*\) .*/\1/p' | head -1)
-    wt=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* worktree=\([^ ]*\).*/\1/p' | head -1)
-    members=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* members=\(.*\)$/\1/p' | head -1)
-    printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$b" "$sb" "$wt" "$members"
+    printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$ACT_CUT_BRANCH" "$sb" "$ACT_CUT_WT" "$ACT_CUT_MEMBERS"
     exit 0
   fi
   # a story
@@ -1453,18 +1449,16 @@ v_cut() {
   cut_answer "$OPT_KEY"
   state=$(cut_field state); reason=$(cut_field reason)
   case "$state" in
-    planned|collecting|refresh) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
+    planned|collecting) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
+    refresh) fail "$OPT_KEY is $state ($reason) — its worktree comes once that refresh is done" ;;
     merged)  fail "$OPT_KEY is merged — nothing to cut" ;;
     unknown) fail "the machine can't read $OPT_KEY: $reason" ;;
     stopped) fail "$OPT_KEY is stopped: $reason" ;;
     "")      fail "repos.sh next gave no state for $OPT_KEY" ;;
   esac
-  ACT_DID=""
   act_story_worktree "$OPT_KEY" "$sb"
   fbase=$(git -C "$ROOT" config "branch.$sb.parentbranch" 2>/dev/null || true)
-  wt=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* worktree=\([^ ]*\).*/\1/p' | head -1)
-  members=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* members=\(.*\)$/\1/p' | head -1)
-  printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$wt" "$members"
+  printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$ACT_CUT_WT" "$ACT_CUT_MEMBERS"
   exit 0
 }
 

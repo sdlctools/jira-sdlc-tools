@@ -275,8 +275,8 @@ bash scripts/check-repos.sh [--ports]
 
 # repos.sh's verdict sweeps (JSW-104, JSW-105): each git call of a verb fails in turn,
 # and the answer must show it (unknown, error), never approved, safe=yes or another
-# result: since, resolutions, remove-check and conflicts (gate's, plan's and cut's went
-# with the old plan and gate, JSW-93). A new git call without its exit checked fails it.
+# result: since, resolutions, remove-check and conflicts (gate's and plan's went with the
+# old plan and gate, JSW-93; cut's is check-machine.sh's cut sweep, below). A new git call without its exit checked fails it.
 # --sweep runs the sweeps alone, not the default run, building only the named verbs'
 # fixtures; SWEEP_SHARD=k/n runs every nth call. Measured locally (JSW-108): conflicts
 # 1 min 23 s, the rest under a minute each; every verb in one run (--sweep alone)
@@ -355,7 +355,7 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
 # story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
 # hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
-# user.sh's merge, relink and Land). Its cases are declared in one list, SWEEP_CASES at the top of
+# user.sh's merge, relink and Land; cut: repos.sh cut on the machine's answer, JSW-93). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
 # naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git

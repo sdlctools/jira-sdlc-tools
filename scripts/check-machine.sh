@@ -35,7 +35,8 @@ FIXTURES="$ROOT/scripts/fixtures/machine"
 BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
 # feature-advance, story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes; JSW-91's
-# hold-end, advance-jira, user-merge, user-land: the hold ended by the next landing, advance's Jira reconcile, user.sh). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# hold-end, advance-jira, user-merge, user-land: the hold ended by the next landing, advance's Jira reconcile, user.sh;
+# cut: repos.sh cut on the machine's answer, JSW-93). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
 # runs every nth call only (the long sweeps are split across jobs). A name nobody declared exits 2, naming it (JSW-112).
 # Every declared case of a name asked for (each named one, or every one) not reached fails the run, naming it, and so
 # does a case reached but not declared, or reached twice; a shard counts as having run a case once it reaches its line.
@@ -75,6 +76,8 @@ findings: record finding (a comment on the story)
 findings: dismiss (the user's, on the story)
 fixes: fixes (a failed round's fixes feature, its findings taken)
 fixes: fixes --part 2 (a later part of a confirmed round, the findings part 1 left)
+cut: cut with members, a merged feature (refused)
+cut: cut with members, a ready feature (its branch, its worktree, the story's members)
 CASES
 SWEEP_NAMES=$(printf '%s\n' "$SWEEP_CASES" | sed 's/: .*//' | awk '!seen[$0]++' | paste -sd' ' -)
 SWEEP=""; SWEEP_ONLY=""
@@ -533,6 +536,8 @@ sw_known() {
       echo "a jsw/land GitHub refuses leaves a lander commit without it, by design (JSW-88: land --check proves the commit by the rule)" ;;
     user-land:*"push -q --force-with-lease=refs/jsw/lock/landing:"*" origin :refs/jsw/lock/landing"*)
       echo "the landed story's hold whose release push failed stays its landing's lock until JST_LOCK_TTL, by design (JSW-113); then the next landing finds the story merged and ends it (item 254)" ;;
+    cut:*"/app push -q -u origin feature/XX-62-the-second"*)
+      echo "provision --add whose member push failed leaves the member's local branch unpushed, and its re-run can't create it again (switch -c): found by this sweep (JSW-93, its report's Found outside), provision's to fix" ;;
     *) return 1 ;;
   esac
 }
@@ -754,6 +759,16 @@ sweep_all() {
     rp "$MAIN" advance XX-40 --role assigner >/dev/null; ctl jstatus XX-40 "To Do"; ctl jstatus XX-41 "To Do"   # the cuts, then Jira behind
     SW_NAME=advance-jira sweep "advance's Jira reconcile on a story (cut already, Jira still To Do: the story and its cut feature In Progress)" write state advance XX-40 --role assigner
   fi
+  if sw_on cut; then   # repos.sh cut with members (JSW-93: check-repos.sh's cut sweep, moved here with cut onto the machine)
+    mkworld swc app
+    ctl issue XX-60 Story "The story"; ctl issue XX-61 Subtask "The first" XX-60; ctl issue XX-62 Subtask "The second" XX-60
+    ctl links XX-62 XX-61
+    rp "$MAIN" cut XX-60 --role assigner --add app >/dev/null; rp "$MAIN" cut XX-61 --role assigner >/dev/null
+    push_change app feature/XX-61-the-first first.txt first >/dev/null; ctl pr acme/app 12 feature/XX-61-the-first feature/XX-60-the-story
+    sw_okd "$(tip app feature/XX-61-the-first)"; ctl merge acme/app 12 >/dev/null; land_merge XX-61
+    SW_NAME=cut sweep "cut with members, a merged feature (refused)" read cut cut XX-61 --role assigner
+    SW_NAME=cut sweep "cut with members, a ready feature (its branch, its worktree, the story's members)" write cut cut XX-62 --role assigner
+  fi
   if sw_on user-merge; then   # user.sh merge and relink (JSW-91, D7, D12)
     mkworld swum; ctl issue XX-5 Task "The fix"
     push_change parent feature/XX-5-the-fix fix.txt fix >/dev/null; ctl pr acme/parent 31 feature/XX-5-the-fix development
@@ -923,6 +938,45 @@ is "  …its worktree on it, cut from the story's tip, parentbranch the story's"
   "feature/XX-41-bee $SB at-tip"
 out=$(rp "$MAIN" cut XX-41 --role assigner)
 is "  …again: idempotent, the same worktree" "$(field "$out" worktree) $(field "$out" exit)" "$WT/worktree-XX-41 0"
+# The cases check-repos.sh's section 7 had (JSW-93 review, finding 4): a merged feature, the story's worktree once every
+# feature merged, a merged story, a story under an Epic, and the worktree's place (a path with a space, a missing one).
+cutmerge() {   # cutmerge <KEY> <branch> <n> — a commit on its branch, its PR into the story's branch approved and merged
+  push_change parent "$2" "$1.txt" "$1" >/dev/null; ctl pr acme/parent "$3" "$2" "$SB"; okd "$(tip parent "$2")"; ctl merge acme/parent "$3" >/dev/null; }
+cutmerge XX-41 feature/XX-41-bee 41
+out=$(rp "$MAIN" cut XX-41 --role assigner)
+is "14. cut: a merged feature is refused" "$(field "$out" error) $(field "$out" exit)" "XX-41 is merged into $SB — nothing to cut 1"
+out=$(rp "$MAIN" cut XX-42 --role assigner); cutmerge XX-42 feature/XX-42-sea 42
+is "  …its dependent, ready once it merged, cut and merged in turn" "$(field "$out" cut) $(field "$out" exit) $(nx XX-42 state)" "XX-42 0 merged"
+out=$(rp "$MAIN" cut XX-40 --role assigner)
+is "14. cut: the story's worktree, once every feature merged (on origin's story branch, parentbranch development)" \
+  "$(field "$out" cut) $(field "$out" branch) $(field "$out" base) $(field "$out" worktree) $(field "$out" exit) $(git -C "$WT/worktree-XX-40" branch --show-current) $([ "$(git -C "$WT/worktree-XX-40" rev-parse HEAD)" = "$(tip parent "$SB")" ] && echo at-tip)" \
+  "XX-40 $SB development $WT/worktree-XX-40 0 $SB at-tip"
+ctl pr acme/parent 40 "$SB" development; okd "$(tip parent "$SB")"; ctl merge acme/parent 40 >/dev/null
+out=$(rp "$MAIN" cut XX-40 --role assigner)
+is "14. cut: a merged story is refused" "$(field "$out" error) $(field "$out" exit)" "XX-40 is merged — nothing to cut 1"
+ctl issue XX-69 Epic "The epic"; ctl issue XX-70 Story "Under an epic" XX-69; ctl issue XX-71 Subtask "Its piece" XX-70
+out=$(rp "$MAIN" cut XX-70 --role assigner)
+is "14. cut: a story under an Epic: its branch from development, not the epic's" \
+  "$(field "$out" cut) $(field "$out" branch) $(field "$out" base) $(field "$out" exit)" "XX-70 feature/XX-70-under-an-epic development 0"
+out=$(rp "$MAIN" cut XX-71 --role assigner)
+is "  …its feature, from the story's branch" "$(field "$out" branch) $(field "$out" base) $(field "$out" exit)" \
+  "feature/XX-71-its-piece feature/XX-70-under-an-epic 0"
+# finding 3: the worktree's path printed whole (it was parsed back out of advance's did= line, cut at a space), and a
+# refusal's whole reason (it ran in $(…), where fail ended only the subshell: cut went on, exit 0, worktree=error=…)
+ctl issue XX-72 Subtask "Spaced" XX-70; ctl issue XX-73 Subtask "Nowhere" XX-70
+mkdir -p "$W/work trees"; setenv WORKTREES_DIR "$W/work trees"
+out=$(rp "$MAIN" cut XX-72 --role assigner)
+is "14. cut: WORKTREES_DIR with a space: the worktree's path whole, and the worktree there" \
+  "$(field "$out" worktree) $(field "$out" exit) $(git -C "$W/work trees/worktree-XX-72" branch --show-current)" \
+  "$W/work trees/worktree-XX-72 0 feature/XX-72-spaced"
+setenv WORKTREES_DIR "$W/nowhere"
+out=$(rp "$MAIN" cut XX-73 --role assigner)
+is "14. cut: WORKTREES_DIR missing: refused with the whole reason, no worktree= line, exit 1" \
+  "$(field "$out" error) [$(printf '%s\n' "$out" | grep -c '^worktree=')] $(field "$out" exit)" \
+  "WORKTREES_DIR ($W/nowhere) doesn't exist — create it, then cut again [0] 1"
+mkdir -p "$W/nowhere"; out=$(rp "$MAIN" cut XX-73 --role assigner)
+is "  …created, cut again: the branch it pushed is used, the worktree added" "$(field "$out" worktree) $(field "$out" exit)" "$W/nowhere/worktree-XX-73 0"
+setenv WORKTREES_DIR "$WT"
 
 # --- a story: the story and its cut features In Progress; D12: Done with nothing merged holds the story and its dependents --
 mkworld j2; ctl issue XX-40 Story "The story"; SB=feature/XX-40-the-story
@@ -1882,6 +1936,22 @@ printf 'A fixes feature.\n' > "$LAB/desc.txt"
 k1=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
 k2=$(J issue create --project XX --type Subtask --parent XX-60 --summary "Fixes: round 1" --desc-file "$LAB/desc.txt" --create-key qa-XX-60-r1)
 is "jira.sh issue create --create-key: a re-run finds the first one, never a second" "$k1 $k2 $(python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if 'jsw-key-qa-XX-60-r1' in i.get('labels', [])))")" "XX-64 XX-64 1"
+
+# A rejected set, then a fix in one repo only (JSW-93, stories-spec.md §6 "Changes requested, then a fix"): record
+# review put the failure on every head, the executor fixed app alone. The set is due for review again, never left as
+# the executor's turn with nothing left to change in server.
+mkworld rx app server
+ctl issue XX-9 Task "Rejected"
+git --git-dir "$R/parent.git" branch feature/XX-9-rejected development
+for m in app server; do push_change "$m" feature/XX-9-rejected "$m.txt" a >/dev/null; done
+ctl pr acme/app 61 feature/XX-9-rejected development; ctl pr acme/server 62 feature/XX-9-rejected development
+for m in app server; do ctl status "$(tip "$m" feature/XX-9-rejected)" jsw/review failure "v1 changes requested · reviewer · run app:9"; done
+is "a rejected set (changes requested on every head): the executor's turn" "$(nx XX-9)" "in-progress execute model"
+push_change app feature/XX-9-rejected fix.txt f >/dev/null
+is "  …a fix pushed in app alone: due for review again, server#62 still carrying the verdict" "$(nx XX-9 state action who reason)" \
+  "in-review review model changes were requested on the set, and app#61 moved since (server#62 still carries the verdict): review the set again"
+for m in app server; do ctl status "$(tip "$m" feature/XX-9-rejected)" jsw/review success "v1 approved · reviewer · run app:10"; done
+is "  …the review records on every head again: approved" "$(nx XX-9)" "approved merge user"
 fi   # section 4
 
 # --- 5. the lander (JSW-88, stories-spec.md §13, invariants 2 and 4) ----------------------------------------------

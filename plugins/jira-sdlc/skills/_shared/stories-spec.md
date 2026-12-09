@@ -247,6 +247,7 @@ stateDiagram-v2
   in_progress --> in_review: PRs opened (script)
   in_review --> approved: jsw/review success on these commits
   in_review --> in_progress: jsw/review failure (changes requested)
+  in_progress --> in_review: a head moved since the failure (new commits, no record)
   approved --> in_review: new commits (not a verified clean refresh)
   approved --> merging: merge (user, or grant)
   merging --> landing: every member PR merged (with members)
@@ -268,12 +269,18 @@ order: `stops` (each repo's PRs, the first repo with a stop), `l1` (the lifecycl
 both); a list's first rule whose condition holds wins, over the named facts `machine/facts.jq` computes
 (three-valued: a fact whose read was incomplete is unknown, and a rule it decides reads `unknown`).
 
+**Changes requested, then a fix** (JSW-93): `record review` posts its verdict on every head of the set at once, so a
+head with no record of its own beside one that carries a failure has moved since the verdict (or its PR opened since).
+A fix rarely touches every repo, so the set is due for review again as soon as one head moves (`changes-moved`:
+`in-review`, `review`), whether or not a PR of the set merged; it stays the executor's (`changes`, `merged-changes`) only
+while every open head still carries the verdict. The review then records on every head again.
+
 <!-- machine-table: layer1 states -->
 
 | State | Means | Next action, by whom | Exit |
 | -- | -- | -- | -- |
 | `ready` | nothing in its way, no branch yet | `cut` by script | 0 |
-| `in-progress` | a branch, no PR; or changes requested; or CI red on an approval | `execute` by model | 0 |
+| `in-progress` | a branch, no PR; or changes requested, no head moved since; or CI red on an approval | `execute` by model | 0 |
 | `in-review` | PRs open, no `jsw/review` success covering the current commits | `review` by model | 0 |
 | `approved` | a `jsw/review` success covers the current commits (or a verified clean refresh of them) | `merge` by user (or a grant) | 0 |
 | `merging` | some PRs of the set merged, the others approved: merge the rest, in order | `execute` by model, `merge` by user (or a grant) | 0 |
@@ -304,14 +311,15 @@ both); a list's first rule whose condition holds wins, over the named facts `mac
 |  | 6. `merged-ready` | `set.all_merged` and `set.landed` and not `issue.done` | → `merged`, notice `ready-for-done` |
 |  | 7. `merged` | `set.all_merged` and `set.landed` | → `merged` |
 |  | 8. `refresh-broke-gates` | `review.kept_broken` | → `stopped`, `decide` by user, code `refresh-broke-gates` |
-|  | 9. `merged-changes` | `set.any_merged` and `review.any_failure` | → `in-progress`, `execute` by model |
-|  | 10. `merging-red` | `set.any_merged` and `review.all_success` and `ci.red` | → `merging`, `execute` by model |
-|  | 11. `merging` | `set.any_merged` and `review.all_success` | → `merging`, `merge` by user |
-|  | 12. `half-merged-moved` | `set.any_merged` | → `stopped`, `decide` by user, code `half-merged` |
-|  | 13. `changes` | `review.any_failure` | → `in-progress`, `execute` by model |
-|  | 14. `approved-red` | `review.all_success` and `ci.red` | → `in-progress`, `execute` by model |
-|  | 15. `approved` | `review.all_success` | → `approved`, `merge` by user |
-|  | 16. `in-review` | always | → `in-review`, `review` by model |
+|  | 9. `changes-moved` | `review.any_failure` and `review.any_unrecorded` | → `in-review`, `review` by model |
+|  | 10. `merged-changes` | `set.any_merged` and `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 11. `merging-red` | `set.any_merged` and `review.all_success` and `ci.red` | → `merging`, `execute` by model |
+|  | 12. `merging` | `set.any_merged` and `review.all_success` | → `merging`, `merge` by user |
+|  | 13. `half-merged-moved` | `set.any_merged` | → `stopped`, `decide` by user, code `half-merged` |
+|  | 14. `changes` | `review.any_failure` | → `in-progress`, `execute` by model |
+|  | 15. `approved-red` | `review.all_success` and `ci.red` | → `in-progress`, `execute` by model |
+|  | 16. `approved` | `review.all_success` | → `approved`, `merge` by user |
+|  | 17. `in-review` | always | → `in-review`, `review` by model |
 | `top` | 1. `unknown` | not `read.complete` | → `unknown`, `retry` |
 |  | 2. `stop` | `stops` is `stopped` | as `stops`, `decide` by user |
 |  | 3. `l1-stopped` | `l1` is `stopped` | as `l1` |
@@ -1121,7 +1129,8 @@ What is the user's decision about a story or an issue is a command of its own, `
 ### Jira statuses: In Progress and In Review reconciled, Done never moved
 
 The skills move `<STATUS_IN_PROGRESS>` and `<STATUS_IN_REVIEW>` as they go, and `repos.sh advance` reconciles both with
-what the machine reads (`did=jira …`): a branch with no PR, or changes requested, is In Progress; PRs open, approved,
+what the machine reads (`did=jira …`): a branch with no PR, or changes requested and no head moved since, is In
+Progress; PRs open (a fix pushed since changes were requested too), approved,
 merging or landing are In Review; a story collecting, refreshing or in QA is In Progress, except one whose own PRs are
 open and only behind its base (R5, the Land's refresh): it stays In Review unless changes were requested. It moves
 only out of To Do, In Progress or In Review, and only on a complete read. **Nothing moves an issue to Done**: once an
