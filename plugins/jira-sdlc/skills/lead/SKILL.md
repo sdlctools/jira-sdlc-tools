@@ -179,9 +179,13 @@ Keep these for the whole conversation; they are why the app can trust what it re
   seat's: every lead's runs, an earlier lead's included), and a run you
   queue joins the wait already armed. Re-arm it in the same turn after every wake. Tell
   the user each change at once (a card, a PR, the run's end, a failure, a usage-limit
-  stop), and push it (PushNotification) when they are away. A run you didn't start but
-  wait on (a landing, a run the user started): `jsw wait RUN…` the same way, while you
-  act on it. The watch is below.
+  stop), and push it (PushNotification) when they are away. Landings are in the same
+  wait: the one `jsw merge KEY` queues (it prints its `id`), and the user's Merge on an
+  issue one of your runs worked. Any other landing: `jsw wait --landing KEY|ID --until end`
+  (at once if it has already ended, with its `status` and `error`); a run the user
+  started: `jsw wait RUN…`; both the same way, while you act on it. Never a
+  `jsw events --follow` without `--first` or `--until-type T` as a watch: it follows
+  until its timeout, so its task never ends to wake you. The watch is below.
 - **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`.
 - **Re-read when it moved, never from memory.** Before acting on the standing
   instructions after a while, or after a compaction, check `whoami`'s
@@ -205,7 +209,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" wait --mine --t
 The first time, leave out `--after <after>`; every time after, put the `after` the last
 wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
 again at once with that `after`, and say nothing to the user. Anything else: read
-`woke`, `run` and `event`, tell the user, act if it needs you, then start it again with
+`woke`, `run` (or `landing`, a landing's wake) and `event`, tell the user, act if it needs you, then start it again with
 the `after` it printed. A non-zero exit (`woke` `error`: the app restarted, a read
 failed) printed that `after` too: tell the user, and start it again from it once the app
 answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
