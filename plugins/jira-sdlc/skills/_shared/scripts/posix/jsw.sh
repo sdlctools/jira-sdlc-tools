@@ -82,9 +82,15 @@ usage: jsw.sh [--url URL] <command>
                                         ends; D as 90, 90s, 10m, 2h (default 10m). --mine: every
                                         run of this session's own (JSW-111; a lead's: every
                                         lead session's, the seat, JSW-115), read again as it
-                                        goes, so a run queued meanwhile joins; none, and none
+                                        goes, so a run queued meanwhile joins, and its landings
+                                        (JSW-116: the ones it asked for with merge, and the user's
+                                        on an issue one of its runs worked); none, and none
                                         about to be queued: "idle" at once. A failure still
                                         prints "woke": "error" with the after to start again from
+  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N]
+                                        a landing (JSW-116; KEY: the issue's latest): "end" on
+                                        landing.finished or .cancelled, at once if it has ended,
+                                        with its status and error; --until change: each step too
   ask answer ASK (--option LABEL… | --recommended) [--relayed]
                                         answer a question card: one --option per question;
                                         --relayed: the user's own answer, given in chat
@@ -100,9 +106,15 @@ usage: jsw.sh [--url URL] <command>
   backlog idea list|add|show|edit|status|promote …
   backlog idea question add|answer|withdraw|list …
   events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id]
-         [--include sync] [--limit N] [--follow [--timeout D]]
+         [--include sync] [--limit N] [--follow [--timeout D] [--first | --until-type T]]
+                                        --follow prints each event as it commits, until its
+                                        timeout; --first: exit 0 after the first event that
+                                        matches the filters; --until-type T: after the first of
+                                        type T (landing.finished, or landing.* for any). --limit
+                                        caps a page, never a follow
   merge KEY                             merge by policy, through the app's landing queue; a story
-                                        (JSW-73): its landing into its base, the land-story scope
+                                        (JSW-73): its landing into its base, the land-story scope.
+                                        Prints the landing it queued: its id is wait --landing's
   entry check ID --key KEY --command C  (repos.sh's user commands, JSW-92) the app confirms entry ID is
                                         command C on KEY, unused, made by the user's click (or policy
                                         under the away box) and run by its own job; sent with
@@ -518,22 +530,36 @@ cmd_runs() {
 # when a round brings an event of a run outside it, so a run queued during the wait joins it. The session's own
 # run.queued (by_agent_session itself) doesn't wake it; a run queued on its behalf (the user's resume of its run) does.
 # No run of its own and nothing pending (a story's Start, an executor's QA not queued yet): "idle", at once.
+# Its landings too (JSW-116; agent/runs/'s `landings`: the ones it asked for with merge, and the user's on an issue one
+# of its runs worked), by the same rules: a landing's end is landing.finished (done, failed, paused) or .cancelled, its
+# own landing.queued doesn't wake it, and a landing woken on is the answer's `landing` (its `run` null).
+#
+# --landing KEY|ID (JSW-116), instead: one landing (a KEY: the issue's latest, from GET issues/KEY/work/), read from
+# GET landings/<id>/. --until end (a landing never asks: no --until ask) answers at once when it has ended, else on its
+# landing.finished or .cancelled; --until change on any of its events (each landing.step).
 #
 # A wait that fails once its cursor is taken (the app gone, a failed read) still prints {"woke": "error", after, runs}
 # on stdout, with the failure's exit code and its reason on stderr: `after` is where the next wait starts, so nothing
 # that happened meanwhile is skipped.
+LANDING_END='^landing\.(finished|cancelled)$'
 cmd_wait() {
-  local until=change timeout=600 after="" runs=() mine=0 me=null r status deadline left w hit ids="[]" next
+  local until=change timeout=600 after="" runs=() mine=0 landing="" me=null r status deadline left w hit next types
   while [ $# -gt 0 ]; do
     case "$1" in
       --until)   until="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
       --timeout) timeout=$(_seconds "${2-}") || exit $?; [ $# -ge 2 ] || usage; shift 2 ;;
       --after)   after="${2-}"; _int --after "$after"; [ $# -ge 2 ] || usage; shift 2 ;;
       --mine)    mine=1; shift ;;
+      --landing) landing="${2-}"; [ $# -ge 2 ] && [ -n "$landing" ] || usage; shift 2 ;;
       -*) usage ;;
       *) _int RUN "$1"; runs+=("$1"); shift ;;
     esac
   done
+  if [ -n "$landing" ]; then
+    [ "$mine" = 0 ] && [ ${#runs[@]} -eq 0 ] \
+      || die "$EX_USAGE" "wait: --landing, --mine and RUN… are exclusive (--landing watches one landing)"
+    _wait_landing; return
+  fi
   if [ "$mine" = 1 ]; then
     [ ${#runs[@]} -eq 0 ] || die "$EX_USAGE" "wait: --mine and RUN… are exclusive (--mine watches every run of this session's own; RUN… the runs named)"
   else
@@ -541,11 +567,13 @@ cmd_wait() {
     ids=$(printf '%s\n' "${runs[@]}" | jq -sc 'map(tonumber)')
   fi
   case "$until" in ask|end|change) : ;; *) die "$EX_USAGE" "--until is ask, end or change" ;; esac
-  [ -n "$after" ] || { after=$(_newest_id "types=$(_enc "$WAIT_TYPES")") || exit $?; }
+  types=$WAIT_TYPES
+  [ "$mine" = 1 ] && types="$WAIT_TYPES,landing.*"
+  [ -n "$after" ] || { after=$(_newest_id "types=$(_enc "$types")") || exit $?; }
   # From here on, a failure says the cursor it had (_wfail).
   if [ "$mine" = 1 ]; then
     _mine "$after" || _wfail $?
-    ids=$MINE_IDS; me=$MINE_ME
+    ids=$MINE_IDS; lids=$MINE_LANDINGS; me=$MINE_ME
     _idle_now && { _idle "$after"; return; }
   else
     # The runs named: one that ended answers at once (--until end|ask). Not under --mine, where an ended run is in the
@@ -554,7 +582,8 @@ cmd_wait() {
       _request GET "/api/v1/runs/$r/" || _wfail $?
       status=$(jq -r .status "$RESP_FILE")
       if [ "$until" != change ] && [ "$status" != queued ] && [ "$status" != running ]; then
-        jq --argjson a "$after" --argjson ids "$ids" '{woke: "end", event: null, run: ., ask: null, after: $a, runs: $ids}' "$RESP_FILE"; return
+        jq --argjson a "$after" --argjson ids "$ids" '{woke: "end", event: null, run: ., ask: null, landing: null,
+          after: $a, runs: $ids, landings: []}' "$RESP_FILE"; return
       fi
     done
   fi
@@ -563,52 +592,111 @@ cmd_wait() {
   while :; do
     left=$(( deadline - $(date +%s) ))
     if [ "$left" -le 0 ]; then
-      jq -n --argjson a "$after" --argjson ids "$ids" '{woke: "timeout", event: null, run: null, ask: null, after: $a, runs: $ids}'
-      return
+      _woke timeout; return
     fi
     if [ "$mine" = 1 ] && [ "$first" = 0 ]; then
       _mine "$after" || _wfail $?
-      ids=$MINE_IDS
+      ids=$MINE_IDS; lids=$MINE_LANDINGS
       _idle_now && { _idle "$after"; return; }
     fi
     first=0
     w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
-    _request GET "/api/v1/events/?types=$(_enc "$WAIT_TYPES")&after=$after&limit=200&wait=$w" "" $(( w + 30 )) || _wfail $?
-    # An event of a run outside the set: read the set again from the same cursor, then judge the same page.
-    if [ "$mine" = 1 ] && jq -e --argjson ids "$ids" 'any(.results[]; (if .subject_type == "Run" then .subject_id
-         else .payload.run end) as $r | $r != null and (any($ids[]; . == $r) | not))' "$RESP_FILE" >/dev/null; then
+    _request GET "/api/v1/events/?types=$(_enc "$types")&after=$after&limit=200&wait=$w" "" $(( w + 30 )) || _wfail $?
+    # An event of a run or a landing outside the set: read the set again from the same cursor, then judge the same page.
+    if [ "$mine" = 1 ] && jq -e --argjson ids "$ids" --argjson lids "$lids" 'any(.results[];
+         if .subject_type == "Landing" then (.subject_id as $l | any($lids[]; . == $l) | not)
+         else (if .subject_type == "Run" then .subject_id else .payload.run end) as $r
+              | $r != null and (any($ids[]; . == $r) | not) end)' "$RESP_FILE" >/dev/null; then
       cp "$RESP_FILE" "$BODY_FILE"
       _mine "$after" || _wfail $?
-      ids=$MINE_IDS
+      ids=$MINE_IDS; lids=$MINE_LANDINGS
       cp "$BODY_FILE" "$RESP_FILE"
     fi
-    hit=$(jq -c --argjson ids "$ids" --argjson me "$me" --arg until "$until" '
+    hit=$(jq -c --argjson ids "$ids" --argjson lids "$lids" --argjson me "$me" --arg until "$until" --arg lend "$LANDING_END" '
       first(.results[] | select(
         ((.subject_type == "Run" and (.subject_id as $s | any($ids[]; . == $s)))
-          or ((.type | startswith("ask.")) and (.payload.run as $r | any($ids[]; . == $r))))
-        and ($me == null or ((.type | test("^(setup_)?run\\.queued$")) and .payload.by_agent_session == $me | not))
+          or ((.type | startswith("ask.")) and (.payload.run as $r | any($ids[]; . == $r)))
+          or (.subject_type == "Landing" and (.subject_id as $s | any($lids[]; . == $s))))
+        and ($me == null or ((.type | test("^((setup_)?run|landing)\\.queued$")) and .payload.by_agent_session == $me | not))
         and ($until == "change"
           or (.type | test("^(setup_)?run\\.(finished|cancelled)$"))
+          or (.type | test($lend))
           or ($until == "ask" and .type == "ask.created")))) // empty' "$RESP_FILE")
     if [ -n "$hit" ]; then
       next=$(jq -r .id <<<"$hit")
+      if [ "$(jq -r .subject_type <<<"$hit")" = Landing ]; then
+        _request GET "/api/v1/landings/$(jq -r .subject_id <<<"$hit")/" || _wfail $?   # failed: read again next time
+        _woke_landing "$hit" "$next"; return
+      fi
       r=$(jq -r 'if .subject_type == "Run" then .subject_id else .payload.run end' <<<"$hit")
       _request GET "/api/v1/runs/$r/" || _wfail $?   # failed: the cursor stays before the hit, so it is read again
-      jq --argjson e "$hit" --argjson a "$next" --argjson ids "$ids" --arg until "$until" '{
+      jq --argjson e "$hit" --argjson a "$next" --argjson ids "$ids" --argjson lids "$lids" --arg until "$until" '{
         woke: (if ($e.type | startswith("ask.created")) and $until != "end" then "ask"
                elif ($e.type | test("^(setup_)?run\\.(finished|cancelled)$")) then "end" else "change" end),
         event: $e, run: ., ask: (if $e.subject_type == "RunAsk" then first(.asks[] | select(.id == $e.subject_id)) // null else null end),
-        after: $a, runs: $ids}' "$RESP_FILE"
+        landing: null, after: $a, runs: $ids, landings: $lids}' "$RESP_FILE"
       return
     fi
     after=$(jq -r --argjson a "$after" '[.results[].id] | max // $a' "$RESP_FILE")
   done
 }
 
+# wait --landing: cmd_wait's until, timeout, after and landing (KEY or ID). One landing, its own events only.
+_wait_landing() {
+  local id status deadline left w hit next q
+  case "$until" in end|change) : ;; *) die "$EX_USAGE" "wait --landing: --until is end or change (a landing never asks)" ;; esac
+  if [[ "$landing" =~ ^[0-9]+$ ]]; then
+    id=$landing
+  else
+    _call GET "/api/v1/issues/$(_enc "$landing")/work/"
+    id=$(jq -r '.landings[0].id // empty' "$RESP_FILE")
+    [ -n "$id" ] || die "$EX_NOTFOUND" "$landing has no landing (jsw merge $landing queues one)"
+  fi
+  lids="[$id]"
+  q="types=$(_enc "landing.*")&subject=$(_enc "Landing:$id")"
+  # The cursor: the newest landing event of any landing, so it is past every event this landing had before the read.
+  [ -n "$after" ] || { after=$(_newest_id "types=$(_enc "landing.*")") || exit $?; }
+  _request GET "/api/v1/landings/$id/" || _wfail $?
+  status=$(jq -r .status "$RESP_FILE")
+  if [ "$until" = end ] && [ "$status" != queued ] && [ "$status" != running ]; then
+    _woke_landing null "$after"; return
+  fi
+  deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    left=$(( deadline - $(date +%s) ))
+    [ "$left" -gt 0 ] || { _woke timeout; return; }
+    w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
+    _request GET "/api/v1/events/?$q&after=$after&limit=200&wait=$w" "" $(( w + 30 )) || _wfail $?
+    hit=$(jq -c --arg until "$until" --arg lend "$LANDING_END" '
+      first(.results[] | select($until == "change" or (.type | test($lend)))) // empty' "$RESP_FILE")
+    if [ -n "$hit" ]; then
+      next=$(jq -r .id <<<"$hit")
+      _request GET "/api/v1/landings/$id/" || _wfail $?
+      _woke_landing "$hit" "$next"; return
+    fi
+    after=$(jq -r --argjson a "$after" '[.results[].id] | max // $a' "$RESP_FILE")
+  done
+}
+
+# _woke_landing EVENT AFTER — the landing in $RESP_FILE woke the wait (EVENT null: it had ended when the wait began).
+_woke_landing() {
+  jq --argjson e "$1" --argjson a "$2" --argjson ids "$ids" --argjson lids "$lids" --arg lend "$LANDING_END" '{
+    woke: (if $e == null or ($e.type | test($lend)) then "end" else "change" end),
+    event: $e, run: null, ask: null, landing: ., after: $a, runs: $ids, landings: $lids}' "$RESP_FILE"
+}
+
+# _woke REASON — a wake with nothing to show (timeout): the cursor and the sets.
+_woke() {
+  jq -n --arg w "$1" --argjson a "$after" --argjson ids "$ids" --argjson lids "$lids" \
+    '{woke: $w, event: null, run: null, ask: null, landing: null, after: $a, runs: $ids, landings: $lids}'
+}
+
 # _mine AFTER — the calling session's runs to watch (GET agent/runs/, JSW-111): MINE_IDS (a JSON list), MINE_ME (its
-# session's id), MINE_PENDING (how many runs it caused are about to be queued). Its exit code on a failure, the reason
-# on stderr; an app from before it answers 404: said as such, never as "no such run".
-MINE_IDS="[]"; MINE_ME=null; MINE_PENDING=0
+# session's id), MINE_PENDING (how many runs it caused are about to be queued), MINE_LANDINGS (its landings' ids,
+# JSW-116; [] from an app before them). Its exit code on a failure, the reason on stderr; an app from before it answers
+# 404: said as such, never as "no such run".
+MINE_IDS="[]"; MINE_ME=null; MINE_PENDING=0; MINE_LANDINGS="[]"
+ids="[]"; lids="[]"   # cmd_wait's sets: the runs and the landings it watches
 _mine() {
   local rc
   _QUIET=1; _request GET "/api/v1/agent/runs/?live=1&after=$1"; rc=$?; _QUIET=""
@@ -620,13 +708,15 @@ _mine() {
   esac
   MINE_IDS=$(jq -c '[.runs[].id]' "$RESP_FILE"); MINE_ME=$(jq -c '.session.id // null' "$RESP_FILE")
   MINE_PENDING=$(jq -r '.pending // [] | length' "$RESP_FILE")
+  MINE_LANDINGS=$(jq -c '[(.landings // [])[].id]' "$RESP_FILE")
 }
 
-_idle_now() { [ "$ids" = "[]" ] && [ "$MINE_PENDING" = 0 ]; }   # cmd_wait's set, as _mine last read it
-_idle() { jq -n --argjson a "$1" '{woke: "idle", event: null, run: null, ask: null, after: $a, runs: []}'; }
-# A wait that failed: the cursor it had (cmd_wait's after and ids), so the next one misses nothing; then its exit code.
+_idle_now() { [ "$ids" = "[]" ] && [ "$lids" = "[]" ] && [ "$MINE_PENDING" = 0 ]; }   # cmd_wait's sets, as _mine last read them
+_idle() { jq -n --argjson a "$1" '{woke: "idle", event: null, run: null, ask: null, landing: null, after: $a, runs: [], landings: []}'; }
+# A wait that failed: the cursor it had (cmd_wait's after and sets), so the next one misses nothing; then its exit code.
 _wfail() {
-  jq -n --argjson a "$after" --argjson ids "$ids" '{woke: "error", event: null, run: null, ask: null, after: $a, runs: $ids}'
+  jq -n --argjson a "$after" --argjson ids "$ids" --argjson lids "$lids" \
+    '{woke: "error", event: null, run: null, ask: null, landing: null, after: $a, runs: $ids, landings: $lids}'
   exit "$1"
 }
 
@@ -958,19 +1048,30 @@ _idea_questions() {   # PROJECT [--status S] — GET ideas/questions/, every pro
 
 # ─── events ─────────────────────────────────────────────────────────────────
 
+# --follow runs until its timeout (none: until stopped). A background watch that must end on one event says so (JSW-116:
+# a lead's watch with --limit 1 printed landing.finished and kept following, so its task never ended and the lead was
+# never woken): --first exits 0 after the first event the filters match, --until-type T after the first of type T (T a
+# type, or a family as landing.*), each event before it printed as it comes. A timeout first: exit 0, and a line on
+# stderr says the event never came.
 cmd_events() {
-  local after="" follow=0 limit=50 timeout="" q="" k
+  local after="" follow=0 limit=50 timeout="" q="" k first=0 until_type=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --after)   after="${2-}"; _int --after "$after"; [ $# -ge 2 ] || usage; shift 2 ;;
       --limit)   limit="${2-}"; _int --limit "$limit"; [ $# -ge 2 ] || usage; shift 2 ;;
       --follow)  follow=1; shift ;;
+      --first)   first=1; shift ;;
+      --until-type) until_type="${2-}"; [ $# -ge 2 ] && [ -n "$until_type" ] || usage; shift 2 ;;
       --timeout) timeout=$(_seconds "${2-}") || exit $?; [ $# -ge 2 ] || usage; shift 2 ;;
       --types|--project|--issue|--subject|--include) k="${1#--}"; q="$q&$k=$(_enc "${2-}")"; [ $# -ge 2 ] || usage; shift 2 ;;
       *) usage ;;
     esac
   done
   q="${q#&}"
+  if [ "$follow" = 0 ] && { [ "$first" = 1 ] || [ -n "$until_type" ]; }; then
+    die "$EX_USAGE" "events: --first and --until-type stop a --follow (without it, events reads one page)"
+  fi
+  [ "$first" = 1 ] && [ -n "$until_type" ] && die "$EX_USAGE" "events: --first or --until-type, not both"
   if [ "$follow" = 0 ]; then
     if [ -n "$after" ]; then
       _call GET "/api/v1/events/?after=$after&limit=$limit&$q"
@@ -984,15 +1085,28 @@ cmd_events() {
   fi
   # --follow: one event per line, as they commit, on the long-poll.
   [ -n "$after" ] || { after=$(_newest_id "$q") || exit $?; }
-  local deadline="" left w
+  local deadline="" left w stop
   [ -n "$timeout" ] && deadline=$(( $(date +%s) + timeout ))
   while :; do
     w=$LONGPOLL_S
     if [ -n "$deadline" ]; then
-      left=$(( deadline - $(date +%s) )); [ "$left" -gt 0 ] || return 0
+      left=$(( deadline - $(date +%s) ))
+      if [ "$left" -le 0 ]; then
+        [ "$first" = 1 ] && printf 'jsw: events --follow --first: no event before the timeout (after %s)\n' "$after" >&2
+        [ -n "$until_type" ] && printf 'jsw: events --follow --until-type %s: none before the timeout (after %s)\n' "$until_type" "$after" >&2
+        return 0
+      fi
       [ "$left" -lt "$w" ] && w=$left
     fi
     _call GET "/api/v1/events/?after=$after&limit=200&wait=$w&$q" "" $(( w + 30 ))
+    # The stop: the first event's index on this page (--first), or the first of the type (--until-type); -1 for none.
+    stop=$(jq -r --argjson f "$first" --arg t "$until_type" '[.results | to_entries[] | select($f == 1
+      or ($t != "" and (.value.type == $t or (($t | endswith(".*")) and (.value.type | startswith($t[:-1]))))))
+      | .key] | first // -1' "$RESP_FILE") || exit "$EX_ERR"
+    if [ "$stop" -ge 0 ]; then
+      jq -c --argjson n "$stop" '.results[:($n + 1)][]' "$RESP_FILE" || exit "$EX_ERR"
+      return 0
+    fi
     jq -c '.results[]' "$RESP_FILE" || exit "$EX_ERR"
     after=$(jq -r --argjson a "$after" '[.results[].id] | max // $a' "$RESP_FILE")
   done

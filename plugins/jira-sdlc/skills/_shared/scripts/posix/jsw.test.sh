@@ -60,6 +60,9 @@ RUNS = {
 for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done"), (35, "queued")):
     RUNS[_i] = {"id": _i, "kind": "executor", "status": _s, "issue_key": "JSW-1", "outcome": "", "asks": []}
 EVENTS = []
+# JSW-116: landings (GET landings/<id>/); 50 has ended, 51 is running. CONFIG["mine_landings"]: manager-1's.
+LANDINGS = {50: {"id": 50, "issue_key": "JSW-1", "status": "failed", "error": "the gate read conflict", "project": "p"},
+            51: {"id": 51, "issue_key": "JSW-3", "status": "running", "error": "", "project": "p"}}
 
 def event(type_, subject_type, subject_id, payload, slug="p"):
     with LOCK:
@@ -114,6 +117,9 @@ class H(BaseHTTPRequestHandler):
             if p == "/stub/config":
                 CONFIG.update(body)
                 return self.send(200, CONFIG)
+            if p == "/stub/landing":  # a landing's status moves (JSW-116)
+                LANDINGS[body["id"]].update(body)
+                return self.send(200, LANDINGS[body["id"]])
             if p == "/stub/run":  # a run's status moves (JSW-111)
                 RUNS[body["id"]]["status"] = body["status"]
                 return self.send(200, RUNS[body["id"]])
@@ -180,15 +186,27 @@ class H(BaseHTTPRequestHandler):
                 since = {e["subject_id"] for e in EVENTS if e["subject_type"] == "Run" and e["id"] > after}
             rows = [{"id": i, "status": RUNS[i]["status"]} for i in CONFIG.get("mine", [])
                     if RUNS[i]["status"] in ("queued", "running") or i in since]
-            return self.send(200, {"session": {"id": 1, "label": "manager-1"}, "runs": rows,
-                                   "pending": CONFIG.get("pending", [])})
+            with LOCK:
+                lsince = {e["subject_id"] for e in EVENTS if e["subject_type"] == "Landing" and e["id"] > after}
+            lrows = [{"id": i, "status": LANDINGS[i]["status"]} for i in CONFIG.get("mine_landings", [])
+                     if LANDINGS[i]["status"] in ("queued", "running") or i in lsince]
+            answer = {"session": {"id": 1, "label": "manager-1"}, "runs": rows, "pending": CONFIG.get("pending", [])}
+            if not CONFIG.get("no_landings"):  # an app from before JSW-116 has no landings key
+                answer["landings"] = lrows
+            return self.send(200, answer)
+        if re.fullmatch(r"/api/v1/landings/\d+/", p):  # JSW-116
+            lid = int(p.split("/")[4])
+            if lid not in LANDINGS:
+                return self.send(404, {"error": f"no landing {lid}"})
+            return self.send(200, LANDINGS[lid])
         if p == "/api/v1/active/":
             return self.send(200, {"live": True, "rows": [
                 {"key": "JSW-1", "project": {"slug": "p"}, "live": "waiting"},
                 {"key": "OTH-1", "project": {"slug": "o"}, "live": ""}]})
         if p == "/api/v1/issues/JSW-1/work/":
             return self.send(200, {"key": "JSW-1", "project": {"slug": "p"}, "shown": 5,
-                                   "runs": {"executor": [RUNS[10]], "reviewer": [RUNS[11]], "assigner": []}})
+                                   "runs": {"executor": [RUNS[10]], "reviewer": [RUNS[11]], "assigner": []},
+                                   "landings": [LANDINGS[50]]})
         if p == "/api/v1/issues/JSW-2/work/":   # never run: no previous run, no choice to make
             return self.send(200, {"key": "JSW-2", "project": {"slug": "p"}, "shown": 6,
                                    "runs": {"executor": [], "reviewer": [], "assigner": []}})
@@ -265,6 +283,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/v1/projects/p/backlog/") or p.startswith("/api/v1/projects/p/ideas/"):
             return self.send(201 if m == "POST" else 200, {"ok": True, "method": m, "path": p, "body": body})
         if re.fullmatch(r"/api/v1/issues/[^/]+/merge/", p):
+            if CONFIG.get("merge"):  # JSW-116: the app's answer is the landing it queued
+                return self.send(201, {"id": 51, "issue_key": p.split("/")[4], "status": "queued", "after": []})
             return self.send(404, "<h1>Not Found</h1>", "text/html")
         if p.startswith("/api/v1/stories/JSW-9/"):  # JSW-73: a story and its steps
             if p.endswith("/edges/") and (body or {}).get("depends_on") == "JSW-10":
@@ -679,10 +699,40 @@ eq "no cursor: the newest" 2 "$(jq '.events | length' "$OUT")"
 J events --follow --types 'instance.*' --timeout 3 >"$OUT" 2>"$ERR"; rc "events --follow --timeout -> 0" 0 $?
 wait "$EMIT"
 eq "it prints each new event on a line" "instance.state" "$(jq -r .type "$OUT")"
+# JSW-116: a follow that stops. --first: the first event the filters match, then exit 0 (long before the timeout).
+( sleep 1; stub emit '{"type": "instance.state", "subject_type": "Instance", "subject_id": 5, "payload": {"n": 1}}'
+  sleep 1; stub emit '{"type": "instance.state", "subject_type": "Instance", "subject_id": 5, "payload": {"n": 2}}' ) & EMIT=$!
+SECONDS=0
+J events --follow --first --types 'instance.*' --timeout 20 >"$OUT" 2>"$ERR"; rc "events --follow --first -> 0" 0 $?
+[ "$SECONDS" -lt 10 ] && _c ok "--first exits on its event, not at the timeout" || _c no "--first exits on its event ($SECONDS s)"
+eq "it printed that event alone" "1:1" "$(wc -l <"$OUT" | tr -d ' '):$(jq -r .payload.n "$OUT")"
+wait "$EMIT"
+# --until-type T: every event as it comes, then the first of type T, then exit 0.
+( sleep 1; stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "merge"}}'
+  stub emit '{"type": "landing.finished", "subject_type": "Landing", "subject_id": 51, "payload": {"status": "done"}}'
+  stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 52, "payload": {"step": "merge"}}' ) & EMIT=$!
+SECONDS=0
+J events --follow --types 'landing.*' --until-type landing.finished --timeout 20 >"$OUT" 2>"$ERR"
+rc "events --follow --until-type -> 0" 0 $?
+wait "$EMIT"
+[ "$SECONDS" -lt 10 ] && _c ok "--until-type exits on its type, not at the timeout" || _c no "--until-type exits on its type ($SECONDS s)"
+eq "it printed each event up to the first of the type" "landing.step,landing.finished" "$(jq -rs 'map(.type) | join(",")' "$OUT")"
+J events --follow --types 'landing.*' --until-type landing.cancelled --timeout 2 >"$OUT" 2>"$ERR"
+rc "--until-type that never comes: the timeout -> 0" 0 $?
+has "and stderr says it never came" "none before the timeout" "$(cat "$ERR")"
+J events --follow --types 'landing.*' --until-type 'landing.*' --after "$(jq -r .after <<<"$(J events --types 'landing.*' --limit 3)")" --timeout 2 >"$OUT" 2>"$ERR"
+eq "nothing new: no line" "0" "$(wc -l <"$OUT" | tr -d ' ')"
+run events --first; rc "--first without --follow -> 2" 2 $?
+run events --follow --first --until-type x; rc "--first and --until-type -> 2" 2 $?
+run events --follow --until-type; rc "--until-type without a type -> 2" 2 $?
 
 # 10. merge (JSW-44) ----------------------------------------------------------
 run merge JSW-1; rc "merge before JSW-44 -> 5" 5 $?
 has "it says merge by policy isn't here yet" "JSW-44" "$(cat "$ERR")"
+stub config '{"merge": true}'
+JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge -> 0" 0 $?
+eq "it prints the landing it queued: its id is wait --landing's (JSW-116)" "51:queued" "$(jq -r '"\(.id):\(.status)"' "$OUT")"
+stub config '{"merge": false}'
 
 # 10b. a story (JSW-73) ---------------------------------------------------------
 run story JSW-9; rc "story KEY -> 0" 0 $?
@@ -979,6 +1029,79 @@ has "and says its exit and after" "exit=0 after=" "$(cat "$OUT")"
 stub config '{"mine": [30], "mine_fail": true}'
 watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watch ends with the after to re-arm from" || _c no "a failed wait: the watch ends with the after to re-arm from ($(tail -1 "$OUT"))"
 stub config '{"mine_fail": false, "mine": []}'
+
+# 14. landings (JSW-116) ------------------------------------------------------
+# wait --landing KEY|ID: at once when it has ended (--until end), else on its end; --until change on each step.
+run wait --landing 50 --until end --timeout 20; rc "wait --landing on an ended landing -> 0" 0 $?
+eq "it answers end at once, with its status and error" "end:failed:the gate read conflict" "$(jq -r '"\(.woke):\(.landing.status):\(.landing.error)"' "$OUT")"
+eq "it read GET landings/<id>/" "/api/v1/landings/50/" "$(last -r .path)"
+run wait --landing JSW-1 --until end --timeout 20; rc "wait --landing KEY -> 0" 0 $?
+eq "a KEY is the issue's latest landing" "end:50" "$(jq -r '"\(.woke):\(.landing.id)"' "$OUT")"
+run wait --landing JSW-2 --timeout 1; rc "a KEY with no landing -> 4" 4 $?
+has "it says how to queue one" "jsw merge JSW-2" "$(cat "$ERR")"
+run wait --landing 404 --timeout 1; rc "no such landing -> 4" 4 $?
+eq "and still says its after" "error" "$(jq -r .woke "$OUT")"
+run wait --landing 51 --until ask; rc "a landing never asks: --until ask -> 2" 2 $?
+run wait --landing 51 11; rc "--landing and RUN -> 2" 2 $?
+run wait --landing 51 --mine; rc "--landing and --mine -> 2" 2 $?
+( sleep 1; stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 52, "payload": {"step": "merge"}}'
+  stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "merge", "ok": true}}' ) & EMIT=$!
+run wait --landing 51 --until change --timeout 20; rc "wait --landing --until change -> 0" 0 $?
+wait "$EMIT"
+eq "its step wakes it, another landing's doesn't" "change:landing.step:51" "$(jq -r '"\(.woke):\(.event.type):\(.event.subject_id)"' "$OUT")"
+L_AFTER=$(jq -r .after "$OUT")
+( sleep 1; stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "gate"}}'
+  stub landing '{"id": 51, "status": "done"}'
+  stub emit '{"type": "landing.finished", "subject_type": "Landing", "subject_id": 51, "payload": {"status": "done", "error": ""}}' ) & EMIT=$!
+run wait --landing 51 --until end --after "$L_AFTER" --timeout 20; rc "wait --landing --until end -> 0" 0 $?
+wait "$EMIT"
+eq "a step doesn't wake an end wait; landing.finished does, with its status" "end:landing.finished:done" "$(jq -r '"\(.woke):\(.event.type):\(.landing.status)"' "$OUT")"
+eq "its after is the end's" "$(jq -r .event.id "$OUT")" "$(jq -r .after "$OUT")"
+run wait --landing 51 --until end --timeout 20
+eq "a second wait on it answers end at once" "end:null" "$(jq -r '"\(.woke):\(.event)"' "$OUT")"
+stub landing '{"id": 51, "status": "running"}'
+run wait --landing 51 --until end --timeout 1
+eq "a landing that doesn't end: timeout" "timeout:[51]" "$(jq -c -r '"\(.woke):\(.landings | tojson)"' "$OUT")"
+
+# wait --mine: its landings (the ones it asked for, the user's on its issues) are in the set, its runs' rules.
+export JSW_TOKEN=tok-1
+stub config '{"mine": [], "pending": [], "mine_landings": [51]}'
+run wait --mine --timeout 2
+eq "a live landing of its own: not idle" "timeout:[51]" "$(jq -r '"\(.woke):\(.landings | tojson)"' "$OUT")"
+M_AFTER=$(jq -r .after "$OUT")
+( sleep 1; stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "merge"}}'
+  stub landing '{"id": 51, "status": "done"}'
+  stub emit '{"type": "landing.finished", "subject_type": "Landing", "subject_id": 51, "payload": {"status": "done"}}' ) & EMIT=$!
+run wait --mine --after "$M_AFTER" --until end --timeout 20; rc "wait --mine on a landing -> 0" 0 $?
+wait "$EMIT"
+eq "its landing's end wakes it: the landing, no run" "end:landing.finished:51:done:null" "$(jq -r '"\(.woke):\(.event.type):\(.landing.id):\(.landing.status):\(.run)"' "$OUT")"
+M_AFTER=$(jq -r .after "$OUT")
+run wait --mine --after "$M_AFTER" --timeout 2
+eq "answered once: ended, and nothing after it, the set is empty again" "idle" "$(jq -r .woke "$OUT")"
+# The user's Merge on an issue it watches joins during the wait; its own landing.queued never wakes it.
+stub landing '{"id": 51, "status": "queued"}'
+( sleep 1; stub config '{"mine": [30], "mine_landings": [51]}'
+  stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 51, "payload": {"by": "manager-1 for admin", "by_agent_session": 1}}'
+  sleep 1; stub emit '{"type": "landing.started", "subject_type": "Landing", "subject_id": 51, "payload": {}}' ) & EMIT=$!
+stub config '{"mine": [30], "mine_landings": []}'
+run wait --mine --timeout 20
+wait "$EMIT"
+eq "its own landing.queued doesn't wake it; the landing joins and its start does" "change:landing.started:51" "$(jq -r '"\(.woke):\(.event.type):\(.landing.id)"' "$OUT")"
+( sleep 1; stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 50, "payload": {"by": "admin", "by_agent_session": null}}' ) & EMIT=$!
+stub config '{"mine": [30], "mine_landings": [51, 50]}'
+run wait --mine --after "$(jq -r .after "$OUT")" --timeout 20
+wait "$EMIT"
+eq "the user's landing on its issue wakes it" "change:landing.queued:50" "$(jq -r '"\(.woke):\(.event.type):\(.landing.id)"' "$OUT")"
+( sleep 1; stub emit '{"type": "landing.finished", "subject_type": "Landing", "subject_id": 52, "payload": {"status": "done"}}' ) & EMIT=$!
+run wait --mine --after "$(jq -r .after "$OUT")" --until end --timeout 3
+wait "$EMIT"
+eq "another landing never wakes it" "timeout" "$(jq -r .woke "$OUT")"
+stub config '{"mine": [], "mine_landings": [], "no_landings": true}'
+run wait --mine --timeout 2
+eq "an app from before JSW-116 (no landings key): idle as before" "idle" "$(jq -r .woke "$OUT")"
+stub config '{"no_landings": false}'
+stub landing '{"id": 51, "status": "running"}'
+unset JSW_TOKEN
 
 # JSW-92: entry check sends the entry's secret, never a token (even with JSW_TOKEN set), and says the answer.
 JSW_TOKEN=tok-lead JSW_ENTRY_SECRET=s7 CLAUDE_CODE_SESSION_ID= J entry check 7 --key JSW-5 --command dismiss >"$OUT" 2>"$ERR"
