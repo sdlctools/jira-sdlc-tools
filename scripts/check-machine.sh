@@ -510,7 +510,7 @@ for k in sorted(newest):
     print("status", k[0], k[1], *newest[k])
 jira = json.load(open(os.path.join(sys.argv[1], "jira.json")))
 for k, i in sorted(jira["issues"].items()):
-    print("issue", k, i["summary"], i.get("parent"), i.get("status"), ",".join(i.get("blocked_by", [])))
+    print("issue", k, i["summary"], i.get("parent"), i.get("status"), ",".join(i.get("blocked_by", [])), i.get("assignee"))
 for k, cs in sorted(jira.get("comments", {}).items()):   # the story's findings, dismissals and the rest (JSW-90)
     for c in cs:
         print("comment", k, c["text"].split("\n")[0])
@@ -1544,6 +1544,9 @@ PY
 lab() { rp "$MAIN" land "$1" --role reviewer; }
 failing() { local g="$1" rc; shift; FAKE_GIT_FAIL="$g"; export FAKE_GIT_FAIL; "$@"; rc=$?; unset FAKE_GIT_FAIL; return "$rc"; }   # failing <glob> <cmd…>
 rf() { rp "$MAIN" refresh "$@" --role executor; }
+# assignee_of <KEY> — the account the fake Jira has it assigned to (none when nobody); the executor's is acct:e@example.invalid
+assignee_of() { python3 -c "import json; print(json.load(open('$FAKE_STATE/jira.json'))['issues'].get('$1', {}).get('assignee') or 'none')"; }
+nrefresh() { python3 -c "import json; print(sum(1 for i in json.load(open('$FAKE_STATE/jira.json'))['issues'].values() if i['summary'].startswith('Refresh: ')))"; }
 did() { printf '%s\n' "$1" | awk '/^did=/ && !/^did=jira / { print $1, $2, $3 ($3 == "refresh-feature" ? " " $4 : "") }'; }
 review_desc() { record_of "$1" | sed -n 's/^description=//p'; }
 story_at_landing() { # the story past its QA gate, approved, its member PR merged (M20)
@@ -2543,6 +2546,7 @@ is "R4: every feature merged, development conflicts with the story: refresh, the
 S80=$(tip parent "$SB80"); out=$(rp "$MAIN" advance XX-80 --role assigner)
 is "  …advance creates its refresh feature and ends its step there; nothing pushed onto the story" \
   "$(did "$out"); $(tip parent "$SB80")" "did=refresh XX-80 refresh-feature XX-82; $S80"
+is "  …assigned to the executor in the same create (JSW-117: its run starts at check_assignee)" "$(assignee_of XX-82)" "acct:e@example.invalid"
 is "  …the machine's own record of it (refs/jsw/created/XX-80), read by the next search" \
   "$(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/created/XX-80 | grep -c '^created=refresh-XX-80-[0-9a-f]* XX-82 [0-9]')" 1
 out=$(rp "$MAIN" advance XX-80 --role assigner)
@@ -2976,6 +2980,25 @@ EOF
 done
 out=$(rf XX-80)
 is "  …while the same refresh, nothing failing, creates its refresh feature" "$(field "$out" result) $(field "$out" feature)" "refresh-feature XX-82"
+# JSW-117: every feature the machine creates is the executor's. The account can't be resolved: refused, nothing created
+# (never an unassigned one); a create an earlier run made unassigned, found by its key: assigned then, never a second.
+mkworld z3; setenv JST_CREATE_SETTLE 0
+ctl issue XX-80 Story "Solo"; ctl issue XX-81 Subtask "Only piece" XX-80
+rp "$MAIN" advance XX-80 --role assigner >/dev/null
+push_change parent feature/XX-81-only-piece core/models.py story >/dev/null
+ctl pr acme/parent 81 feature/XX-81-only-piece feature/XX-80-solo; ctl merge acme/parent 81 >/dev/null
+push_change parent development core/models.py "dev again" >/dev/null
+ctl jset no_accounts true; out=$(rf XX-80); ctl jset no_accounts false
+is "12. refresh's create, the executor's Jira account not found: refused, exit 1, nothing created" \
+  "$(field "$out" result) $(field "$out" exit) $(nrefresh)" "refused 1 0"
+DT=$(tip parent development)
+printf 'An earlier create.\n' > "$LAB/desc.txt"
+KX=$( (cd "$MAIN" && bash "$P/jira.sh" --role assigner issue create --project XX --type Subtask --summary "Refresh: development into the story" \
+        --desc-file "$LAB/desc.txt" --create-key "refresh-XX-80-${DT:0:12}") )
+is "  …an earlier create of the same key, made unassigned (outside the story's search)" "$KX $(assignee_of "$KX")" "XX-82 none"
+out=$(rf XX-80)
+is "  …the next refresh finds it by its key: that one, assigned to the executor, never a second" \
+  "$(field "$out" result) $(field "$out" feature) $(assignee_of XX-82) $(nrefresh)" "refresh-feature XX-82 acct:e@example.invalid 1"
 # The same rule on refresh's pushes: every round's push refused answers refused, never clean (the plan).
 mkworld z2
 ctl issue XX-70 Task "Behind"; B70=feature/XX-70-behind
@@ -3085,16 +3108,28 @@ is "13. fixes (confirm-fixes' script): the round's fixes feature, an ordinary fe
 is "  …its findings taken: none open; the story collecting, the fixes feature ready, the script's to cut" \
   "$(sq findings) $(nx XX-60 state); $(story_row "$FX")" "0 collecting; fixes ready cut script"
 out=$(rq "$MAIN" fixes XX-60 --role assigner)
+is "  …assigned to the executor in the same create (JSW-117)" "$(assignee_of "$FX")" "acct:e@example.invalid"
 is "  …again: the same fixes feature, no second issue, no second comment" "$(field "$out" fixes) $(nfixes) $(ncomments XX-60)" "$FX exists 1 4"
 rp "$MAIN" advance XX-60 --role assigner >/dev/null
 FB=$(git --git-dir "$R/parent.git" for-each-ref --format='%(refname:short)' "refs/heads/feature/$FX-*")
 push_change parent "$FB" "docs/qa/$FX.md" "plan fixes" >/dev/null
 ctl pr acme/parent 63 "$FB" "$QSB"; ctl merge acme/parent 63 >/dev/null
-rp "$MAIN" advance XX-60 --role assigner >/dev/null
-is "13. the fixes feature merged: QA again, round 1 behind it" "$(nx XX-60) $(sq round)" "qa qa model 1"
+# JSW-117: the story's worktree was cut for round 1, and nothing but the machine moves it: behind its branch now
+H1=$(git -C "$QWT" rev-parse HEAD); H2=$(tip parent "$QSB")
+is "13. the fixes feature merged: the story's worktree behind its branch: qa, brought there by the script (qa-behind)" \
+  "$(nx XX-60)" "qa cut script"
 QR0=$(qa_plans_rec); out=$(qrec 603 passed --plan XX-61)
 is "  …a run whose worktree is behind the story's branch: refused (QA what is pushed), nothing kept" "$(field "$out" exit) $(qa_plans_rec)" "1 $QR0"
-git -C "$QWT" pull -q --ff-only origin "$QSB" 2>/dev/null; H2=$(tip parent "$QSB")
+printf 'a local edit\n' >> "$QWT/docs/qa/XX-62.md"
+out=$(rp "$MAIN" advance XX-60 --role assigner)
+is "  …advance, the worktree with local changes: refused, naming it, never reset" \
+  "$(field "$out" exit) $(git -C "$QWT" rev-parse HEAD) $(git -C "$QWT" status --porcelain --untracked-files=no | cut -c4-); $(field "$out" error | grep -o 'has local changes in its root (docs/qa/XX-62.md)')" \
+  "1 $H1 docs/qa/XX-62.md; has local changes in its root (docs/qa/XX-62.md)"
+git -C "$QWT" checkout -q -- docs/qa/XX-62.md
+out=$(rp "$MAIN" advance XX-60 --role assigner)
+is "  …advance, the worktree clean: fast-forwarded to the story's tip (did=update), QA again, round 1 behind it" \
+  "$(printf '%s\n' "$out" | grep -c "^did=update XX-60 $QSB worktree=$QWT root ${H1:0:12}..${H2:0:12}$") $(git -C "$QWT" rev-parse HEAD) $(nx XX-60) $(sq round)" \
+  "1 $H2 qa qa model 1"
 for p in XX-61 XX-62 "$FX"; do out=$(qrec 603 passed --plan "$p"); done
 is "13. round 2, every plan passed: jsw/qa success, round 2; the story past its gate" \
   "$(qa_desc "$H2"); $(nx XX-60)" "v1 passed · round 2 · run app:603; in-progress review model"

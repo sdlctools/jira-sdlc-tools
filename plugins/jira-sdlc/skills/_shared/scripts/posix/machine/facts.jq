@@ -392,6 +392,10 @@ def story_named($F; $C; $S; $si; $features; $own):
   | (if ($qa | any(. == "success" or . == "failure" or . == "error")) then $qround elif $rr != null then $rr.round else $round + 1 end) as $next
   | ([$qrepos[] | qa_stale($F; .) | select(. != null)] | first) as $qstale
   | ([$qrepos[] | select(qa_of($F; .) == "unknown") | "the jsw/qa on \(rlabel(.))'s \($SB) was kept over a refresh that can't be checked (\(.story_qa_kept.why)): read again"] | first) as $qunk
+  # The story's QA worktree against origin's story branch (JSW-117): a feature merged since it was cut (a fixes feature,
+  # the next round's code) leaves it behind, and a QA round run there would test the old code.
+  | (($F.worktree_heads // {})[$SB // ""] // null) as $wthead
+  | ([$F.repos[] | select(.role == "root") | .story_tip] | first // null) as $sbtip
   | ($READ and $qstale == null and $qunk == null) as $QREAD
   # A lander commit is no foreign commit (invariant 2): collect read its shape (only member pointers moved forward,
   # a key in its subject), and each pointer is the merge commit of that key's PR (lander_moves_ok).
@@ -413,6 +417,7 @@ def story_named($F; $C; $S; $si; $features; $own):
         "story.foreign":        known($QREAD; ($foreign | length) > 0),
         "story.behind":         known($QREAD; $vsdev),
         "story.worktree":       ($SB != null and $F.worktrees[$SB] != null),
+        "story.worktree_behind": known($QREAD; $SB != null and $F.worktrees[$SB] != null and $wthead != null and $sbtip != null and $wthead != $sbtip),
         "issue.done":           known($F.jira.ok; $si.done),
         "own.none_merged":      (($own.merged_labels | length) == 0),
         "own.none_open":        ([$own.rows[] | select(.state == "OPEN")] | length == 0),
@@ -453,6 +458,7 @@ def story_named($F; $C; $S; $si; $features; $own):
                 elif ($left | length) == 0 then "every plan's result is in: repos.sh record qa posts the round"
                 else "plans \($left | andjoin) to run (repos.sh record qa <result> --plan <KEY>)" end)),
         qa_cut: "every feature merged and the story is current: cut its worktree for QA",
+        qa_behind: "its QA worktree (\($F.worktrees[$SB // ""] // "-")) is at \(($wthead // "-")[0:12]), behind origin's \($SB // "-") (\(($sbtip // "-")[0:12])): advance brings it there before QA round \($next) (never a reset: one with local changes is refused)",
         review_whole: "past its QA gate: open the story's PRs into \($F.config.base) and review the whole",
         approved_story: "QA passed and a jsw/review success covers the story's heads: land it into \($F.config.base) (user.sh land)"
       },

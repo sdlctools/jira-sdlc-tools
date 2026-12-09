@@ -138,9 +138,14 @@ act_cut_feature() {
   act_did "cut $f $b worktree=$wt${m:+ members=$m}"
 }
 
-# act_story_worktree <STORY> <story-branch> — the story's worktree for QA, on origin's story branch.
+# act_story_worktree <STORY> <story-branch> — the story's worktree for QA, on origin's story branch: cut when there is
+# none, brought to origin's tip when there is one (act_story_ff).
 act_story_worktree() {
   local s="$1" sb="$2" wt m=""
+  wt=$(jq -r --arg b "$sb" '.worktrees[$b] // ""' "$MC_DIR/facts.json")
+  if [ -n "$wt" ] && [ "$(jq -r --arg b "$sb" '.worktree_heads[$b] // ""' "$MC_DIR/facts.json")" != "$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}")" ]; then
+    act_story_ff "$s" "$sb" "$wt"; return 0
+  fi
   act_local_branch "$sb"
   git -C "$ROOT" config "branch.$sb.parentbranch" "$BASE_BRANCH"
   wt=$(cut_worktree "$sb" "$s") || fail "${wt#error=}"
@@ -149,6 +154,63 @@ act_story_worktree() {
   fi
   ACT_CUT_BRANCH=$sb; ACT_CUT_WT=$wt; ACT_CUT_MEMBERS=$m
   act_did "cut $s $sb worktree=$wt${m:+ members=$m}"
+}
+
+# act_wt_clean <worktree> <dir> <label> — refused unless <dir> has no change to a tracked file (untracked ones stay)
+act_wt_clean() {
+  local st
+  st=$(git -C "$2" status --porcelain --untracked-files=no --ignore-submodules=all 2>"$ERRF") \
+    || fail "the story's worktree $1: $3 can't be read: $(mc_err)"
+  [ -z "$st" ] || fail "the story's worktree $1 has local changes in $3 ($(printf '%s\n' "$st" | cut -c4- | head -3 | paste -sd' ' -)): commit or drop them there, then advance again (it is never reset)"
+}
+# act_wt_ff_ok <worktree> <dir> <label> <from> <to> <branch> — refused unless <to> contains <from>
+act_wt_ff_ok() {
+  git -C "$2" merge-base --is-ancestor "$4" "$5" 2>"$ERRF" \
+    || fail "the story's worktree $1: $3 has commits origin/$6 lacks, or can't say ($(mc_err)): push or drop them there, then advance again (it is never reset)"
+}
+# act_story_ff <STORY> <story-branch> <worktree> — the story's QA worktree brought to origin's story branch before a QA
+# round (JSW-117, R4's "the story worktree moved to it"): a feature merged since it was cut (a fixes feature) left it
+# behind, and nothing else moves it; jira-task-qa runs where it is. Its root fast-forwarded to origin's tip; each member
+# checked out there on the story's branch fast-forwarded to its origin's, each other one (pinned) checked out at the
+# commit the root now records. Every repo is checked before any moves, and none is ever reset: local changes, commits
+# origin lacks, or a run's lease on the worktree refuse, naming it.
+act_story_ff() {
+  local s="$1" sb="$2" wt="$3" held o h m mb mo mh todo="" pinned="" onb="" moved="" x
+  held=$(jq -r --arg p "$wt" 'if .here == $p then "" else (.leases[$p] // "") end' "$MC_DIR/facts.json")
+  [ -z "$held" ] || fail "the story's worktree $wt is behind origin/$sb, and $held holds it: advance again once that run ends"
+  o=$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}") || fail "origin has no $sb"
+  h=$(git -C "$wt" rev-parse -q --verify "HEAD^{commit}") || fail "the story's worktree $wt can't be read"
+  if [ "$h" != "$o" ]; then act_wt_clean "$wt" "$wt" "its root"; act_wt_ff_ok "$wt" "$wt" "its root" "$h" "$o" "$sb"; fi
+  for m in $(jq -r '.repos[] | select(.role == "member") | .repo' "$MC_DIR/facts.json"); do
+    [ -e "$wt/$m/.git" ] || continue   # not checked out there
+    mb=$(git -C "$wt/$m" symbolic-ref -q --short HEAD 2>"$ERRF"); case $? in 0|1) ;; *) fail "the story's worktree $wt: $m can't be read: $(mc_err)" ;; esac
+    if [ "$mb" = "$sb" ]; then
+      onb="${onb:+$onb }$m"
+      $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
+        || fail "the story's worktree $wt: $m can't fetch origin/$sb: $(mc_err)"
+      mo=$(git -C "$wt/$m" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}") || fail "$m: origin has no $sb"
+      mh=$(git -C "$wt/$m" rev-parse -q --verify "HEAD^{commit}") || fail "the story's worktree $wt: $m can't be read"
+      [ "$mh" != "$mo" ] || continue
+      act_wt_clean "$wt" "$wt/$m" "$m"; act_wt_ff_ok "$wt" "$wt/$m" "$m" "$mh" "$mo" "$sb"
+      todo="$todo $m:$mh:$mo"
+    else
+      act_wt_clean "$wt" "$wt/$m" "$m"; pinned="$pinned $m"
+    fi
+  done
+  if [ "$h" != "$o" ]; then
+    git -C "$wt" merge -q --ff-only "$o" 2>"$ERRF" || fail "the story's worktree $wt can't fast-forward to origin/$sb: $(mc_err)"
+    moved="root ${h:0:12}..${o:0:12}"
+  fi
+  for x in $todo; do
+    m=${x%%:*}; mh=${x#*:}; mh=${mh%%:*}; mo=${x##*:}
+    git -C "$wt/$m" merge -q --ff-only "$mo" 2>"$ERRF" || fail "the story's worktree $wt: $m can't fast-forward to origin/$sb: $(mc_err)"
+    moved="${moved:+$moved,}$m ${mh:0:12}..${mo:0:12}"
+  done
+  for m in $pinned; do
+    git -C "$wt" submodule update -q --init -- "$m" 2>"$ERRF" || fail "the story's worktree $wt: $m can't be checked out at the commit its root records: $(mc_err)"
+  done
+  ACT_CUT_BRANCH=$sb; ACT_CUT_WT=$wt; ACT_CUT_MEMBERS=$onb
+  act_did "update $s $sb worktree=$wt ${moved:-current}"
 }
 
 # act_land <KEY> <unit> — the lander (machine/land.sh) for one issue or feature in state landing, under the

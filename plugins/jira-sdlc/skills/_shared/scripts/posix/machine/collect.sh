@@ -698,10 +698,15 @@ EOF
     | {results: [$l[] | select(.[0] | startswith("result=")) | {heads: (.[0] | ltrimstr("result=")), plan: .[1], result: .[2], run: .[3]}],
        rounds: [$l[] | select(.[0] | startswith("round=")) | {heads: (.[0] | ltrimstr("round=")), round: (.[1] | tonumber? // 0),
                 findings: (if (.[2] // "-") == "-" then [] else (.[2] | split(",")) end)}]}' > "$MC_DIR/qarecord.json"
-  if wt=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null); then
-    wt=$(printf '%s\n' "$wt" | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
+  # Each worktree by its branch, and the commit it has checked out (wth: the story's QA worktree, behind its branch once
+  # a feature merges, is brought to origin's tip before the next round, JSW-117), from the same one listing.
+  local wtl wth
+  if wtl=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null); then
+    wt=$(printf '%s\n' "$wtl" | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
          | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
-  else lerr="${lerr:-the worktrees cannot be listed}"; wt="{}"; fi
+    wth=$(printf '%s\n' "$wtl" | awk '/^worktree / { h = "" } /^HEAD / { h = $2 } /^branch refs\/heads\// { print substr($0, 19) "\t" h }' \
+         | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
+  else lerr="${lerr:-the worktrees cannot be listed}"; wt="{}"; wth="{}"; fi
   # The runs' leases (machine/lock.sh): each worktree a run holds now (a stale lease holds nothing), by its path; and the
   # checkout this command runs in (a run's own refresh, R3, runs inside the worktree it holds).
   local leases="{}" lp lh
@@ -714,14 +719,14 @@ $(printf '%s' "$wt" | jq -r '.[]' | sort -u)
 EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
     --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
-    --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
+    --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson wheads "$wth" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
     --arg at "${MC_AT:--}" --arg lerr "$lerr" --arg lhold "$lhold" --arg lstart "$lstart" --argjson lexp "$lexp" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \
     --slurpfile repos "$MC_DIR/repos.jsonl" --slurpfile posted "$MC_DIR/posted.json" --slurpfile qarec "$MC_DIR/qarecord.json" '
     {key: $key, kind: $kind, story: (if $story == "" then null else $story end),
      config: {base: $base, production: $prod, qa: $qa, rounds: $rounds, qa_on_refresh: $qor}, qa_record: $qarec[0],
      jira: {ok: ($ju == ""), reason: $ju, issues: $issues[0]}, comments: $comments[0],
-     repos: $repos, posted: $posted[0], worktrees: $worktrees, leases: $leases, here: $here, at: $at,
+     repos: $repos, posted: $posted[0], worktrees: $worktrees, worktree_heads: $wheads, leases: $leases, here: $here, at: $at,
      landing_hold: {story: (if $lhold == "" then null else $lhold end),
                     since: (if $lstart == "" then null else ($lstart | tonumber) end), expired: $lexp},
      local: {ok: ($lerr == ""), reason: $lerr}}' > "$MC_DIR/facts.json"

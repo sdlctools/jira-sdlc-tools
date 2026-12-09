@@ -7,7 +7,7 @@
     {"id": "planned",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "the Story and its features exist in Jira, no story branch"},
     {"id": "collecting", "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "features still open (including refresh and fixes features)"},
     {"id": "refresh",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "every feature merged, `development` not yet in"},
-    {"id": "qa",         "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings"},
+    {"id": "qa",         "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "current, QA due (`JST_QA` = reported or required): cut the story worktree (or bring it to the story's tip), then one QA run per feature plan, plus the open findings"},
     {"id": "failed",     "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 0, "means": "a QA round failed"},
     {"id": "stopped",    "parent": "story",   "entry": ["announce"], "exit": [], "exit_code": 5, "means": "the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing"},
     {"id": "unknown",    "parent": "story",   "entry": [],           "exit": [], "exit_code": 4, "means": "Jira or GitHub couldn't answer completely, for the story or a feature"}
@@ -62,6 +62,7 @@
       {"id": "qa-rounds",        "target": "stopped",    "when": {"all": ["qa.any_failed", "qa.rounds_spent"]}, "action": "decide", "who": "user", "code": "qa-rounds", "reason": "qa_rounds"},
       {"id": "qa-failed",        "target": "failed",     "when": "qa.any_failed", "action": "confirm-fixes", "who": "user", "reason": "failed"},
       {"id": "own-prs-open",     "use": "own",           "when": {"all": ["own.has_prs", {"not": "qa.required"}]}},
+      {"id": "qa-behind",        "target": "qa",         "when": "story.worktree_behind", "action": "cut", "who": "script", "reason": "qa_behind"},
       {"id": "qa",               "target": "qa",         "when": "story.worktree", "action": "qa", "who": "model", "reason": "qa"},
       {"id": "qa-cut",           "target": "qa",         "when": true, "action": "cut", "who": "script", "reason": "qa_cut"}
     ]},

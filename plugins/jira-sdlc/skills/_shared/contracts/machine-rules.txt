@@ -72,6 +72,7 @@ story.branch	the story's branch exists (also each feature's)
 story.foreign	a commit on the story's branch is no feature's merge, lander commit or verified refresh
 story.behind	the story's branch lacks development's commits (what development's workspace records, for a member), in a repo whose story PR hasn't merged (also each feature's: R1)
 story.worktree	the story's QA worktree exists
+story.worktree_behind	the story's QA worktree exists and its checkout isn't origin's story branch tip (a feature merged since it was cut)
 own.none_merged	none of the story's own PRs merged
 own.none_open	none of the story's own PRs open
 own.has_prs	a story PR open or merged (the gate passed the old way, before the QA record)

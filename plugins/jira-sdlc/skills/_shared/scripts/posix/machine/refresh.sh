@@ -278,10 +278,16 @@ rc_settle() { local t; t=$(cfg JST_CREATE_SETTLE || true); case "$t" in ''|*[!0-
 # own) that Jira shows is this one. 0 created or found (MK_KEY; MK_FOUND set when found), 1 refused (MK_REASON), 4 can't
 # tell (a read failed), 6 pending: a create recorded whose issue Jira's search doesn't show yet holds every create of
 # the story while it may still settle (the caller carries on with what doesn't depend on it).
+# Every create is assigned to the executor's account (get_assignee_email.sh, as the assigner's are, JSW-117): its run
+# starts at check_assignee, which stops on an unassigned issue. The account resolved first, or nothing is recorded or
+# created; a create found already made (an earlier run's, or one made before this rule) that is unassigned is assigned
+# then (mk_assigned).
 MK_KEY="" MK_REASON="" MK_FOUND=""
 mc_keyed_create() {
-  local sk="$1" ckey="$2" summary="$3" desc="$4" fam="$5" lines found="" id k key age seen ref since
+  local sk="$1" ckey="$2" summary="$3" desc="$4" fam="$5" lines found="" id k key age seen ref since email
   MK_KEY="" MK_REASON="" MK_FOUND=""
+  email=$(bash "$SC_DIR/get_assignee_email.sh" 2>"$ERRF") && [ -n "$email" ] \
+    || { MK_REASON="the executor's account to assign $summary to can't be resolved ($(mc_err)): nothing created"; return 1; }
   ref="refs/jsw/created/$sk"
   $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
     || { git -C "$ROOT" ls-remote --exit-code origin "$ref" >/dev/null 2>&1; [ $? -eq 2 ] || { MK_REASON="the record of its creates can't be read: $(mc_err)"; return 4; }; }
@@ -291,7 +297,7 @@ mc_keyed_create() {
   # it holds while it may still settle.
   while read -r k key id since; do
     [ -n "$k" ] || continue
-    case " $seen " in *" $key "*) [ "$k" = "$ckey" ] && { MK_KEY=$key; MK_FOUND=1; return 0; }; continue ;; esac
+    case " $seen " in *" $key "*) [ "$k" = "$ckey" ] && { MK_KEY=$key; MK_FOUND=1; mk_assigned "$key" "$email"; return; }; continue ;; esac
     case "$since" in ''|*[!0-9]*) since=0 ;; esac
     age=$(( $(mlock_now) - since ))
     if [ "$age" -lt "$(rc_settle)" ]; then
@@ -332,7 +338,7 @@ EOF
       *) MK_REASON="the intent to create $ckey couldn't be recorded ($(mc_err)): nothing created"; return 1 ;;
     esac
     found=$(bash "$JIRA_SH" --role assigner issue create --project "$(cfg PROJECT_KEY)" --type Subtask --parent "$sk" \
-              --summary "$summary" --desc-file "$desc" --create-key "$ckey" 2>"$ERRF") \
+              --summary "$summary" --desc-file "$desc" --create-key "$ckey" --assignee "$email" 2>"$ERRF") \
       || { MK_REASON="$summary couldn't be created: $(mc_err)"; return 1; }
     # a create that answered no key: whether it created one is unknown (its intent recorded: the next read looks it up)
     [ -n "$found" ] || { MK_REASON="Jira's create answered no key for $ckey"; return 4; }
@@ -341,6 +347,22 @@ EOF
   rc_add "$sk" "created=$ckey $found ${id:--} $(mlock_now)" \
     || printf 'repos: created %s, but the record of it could not be kept (%s): the next read waits for Jira'"'"'s search\n' "$found" "$(mc_err)" >&2
   MK_KEY=$found
+  # jira.sh's keyed create prints the issue an earlier create made, as it is: assigned only when that one was
+  mk_assigned "$found" "$email"
+}
+
+# mk_assigned <KEY> <email> — KEY assigned to someone: left as it is when it is, else assigned to <email>. 0 assigned,
+# 4 Jira couldn't say or the assign failed (MK_REASON; MK_KEY stays set: the issue exists, the next read assigns it).
+mk_assigned() {
+  local a
+  a=$(bash "$JIRA_SH" --role "$OPT_ROLE" issue view "$1" --fields assignee 2>"$ERRF") \
+    || { MK_REASON="$1 exists, and Jira can't say whether it is assigned: $(mc_err)"; return 4; }
+  a=$(printf '%s' "$a" | jq -er '.fields.assignee.accountId // ""' 2>/dev/null) \
+    || { MK_REASON="$1 exists, and Jira's answer on its assignee can't be read"; return 4; }
+  [ -z "$a" ] || return 0
+  bash "$JIRA_SH" --role assigner issue assign "$1" --to "$2" >/dev/null 2>"$ERRF" \
+    || { MK_REASON="$1 exists unassigned, and assigning it to the executor failed: $(mc_err)"; return 4; }
+  printf 'repos: %s was unassigned: assigned to the executor\n' "$1" >&2
   return 0
 }
 

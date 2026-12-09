@@ -1372,15 +1372,38 @@
    "at": "story"
   },
   {
-   "name": "L2: qa — its worktree there: the QA runs",
+   "name": "L2: qa — its worktree there, at the story's tip: the QA runs",
    "base": "story",
-   "patch": "all_merged | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "patch": "all_merged | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"} | .worktree_heads = {\"feature/XX-40-the-story\": \"s1\"} | (R(\".\") | .story_tip) = \"s1\"",
    "expect": {
     "state": "qa",
     "action": "qa",
     "who": "model"
    },
    "at": "story"
+  },
+  {
+   "name": "L2: qa — its worktree behind origin's story branch (a fixes feature merged since it was cut): advance brings it there first (JSW-117)",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"} | .worktree_heads = {\"feature/XX-40-the-story\": \"s0\"} | (R(\".\") | .story_tip) = \"s1\"",
+   "expect": {
+    "state": "qa",
+    "action": "cut",
+    "who": "script",
+    "reason": "its QA worktree (/wt/worktree-XX-40) is at s0, behind origin's feature/XX-40-the-story (s1): advance brings it there before QA round 1 (never a reset: one with local changes is refused)"
+   }
+  },
+  {
+   "name": "order layer2/l2/qa-behind|qa: its worktree there and behind: brought to the tip before the QA runs",
+   "base": "story",
+   "at": "story",
+   "patch": "all_merged | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"} | .worktree_heads = {\"feature/XX-40-the-story\": \"s0\"} | (R(\".\") | .story_tip) = \"s1\"",
+   "expect": {
+    "state": "qa",
+    "action": "cut",
+    "who": "script"
+   }
   },
   {
    "name": "L2: refresh → branch — current, QA off: the story's own layer 1",
@@ -1722,10 +1745,10 @@
    }
   },
   {
-   "name": "order layer2/l2/own-prs-open|qa: JST_QA=reported, the story's own PRs open (no QA record), its worktree there: the open PRs pass the gate",
+   "name": "order layer2/l2/own-prs-open|qa-behind: JST_QA=reported, the story's own PRs open (no QA record), its worktree there and behind: the open PRs pass the gate",
    "base": "story",
    "at": "story",
-   "patch": "all_merged | .config.qa = \"reported\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"}",
+   "patch": "all_merged | .config.qa = \"reported\" | storypr(20; \"OPEN\") | .worktrees = {\"feature/XX-40-the-story\": \"/wt/worktree-XX-40\"} | .worktree_heads = {\"feature/XX-40-the-story\": \"s0\"} | (R(\".\") | .story_tip) = \"s1\"",
    "expect": {
     "state": "in-review",
     "action": "review",
