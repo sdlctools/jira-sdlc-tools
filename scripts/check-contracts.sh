@@ -315,8 +315,22 @@ mine_reads() {
   grep -qF "'.session.id // null'" "$f" && grep -qF "'[.runs[].id]'" "$f" && grep -qF "'.pending // [] | length'" "$f" \
     && echo 'reads .session.id .runs[].id .pending'
   grep -qF '.payload.by_agent_session' "$f" && echo 'event run.queued .payload.by_agent_session'
+  # JSW-116: its landings, and the landing.queued that tells one it asked for (no wake) from the user's (a wake).
+  grep -qF "'[(.landings // [])[].id]'" "$f" && echo 'reads .landings[].id'
+  grep -qF '"^((setup_)?run|landing)\\.queued$"' "$f" && echo 'event landing.queued .payload.by_agent_session'
 }
 contract_run jsw-api mine mine_reads
+# JSW-116: what wait --landing reads (a landing by its id; an issue's newest landing) and merge's answer's id.
+landing_reads() {
+  local f="$P/jsw.sh"
+  grep -qF '"/api/v1/landings/$id/"' "$f" && echo 'GET /api/v1/landings/<id>/'
+  grep -qF "jq -r .status \"\$RESP_FILE\")" "$f" && grep -qF 'landing: ., after' "$f" && echo 'reads .id .status .error'
+  grep -qF '"/api/v1/issues/$(_enc "$landing")/work/"' "$f" && echo 'GET /api/v1/issues/<KEY>/work/'
+  grep -qF "'.landings[0].id // empty'" "$f" && echo 'reads .landings[0].id'
+  grep -qF '_request POST "/api/v1/issues/$(_enc "$1")/merge/"' "$f" && echo 'POST /api/v1/issues/<KEY>/merge/'
+  grep -qF "its id is wait --landing's" "$f" && echo 'reads .id'
+}
+contract_run jsw-api landing landing_reads
 # JSW-92: what entry check calls and sends (jsw.sh), and what repos.sh's guard reads of the answer (user_entry).
 entry_reads() {
   local f="$P/jsw.sh" r="$P/repos.sh"
