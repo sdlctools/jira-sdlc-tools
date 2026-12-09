@@ -2,6 +2,7 @@
   "name": "jira-sdlc-tools-website",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Docusaurus site for the jira-sdlc-tools documentation (built from ../docs).",
   "scripts": {
     "docusaurus": "docusaurus",

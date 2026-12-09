@@ -1,6 +1,6 @@
 # jira-sdlc-tools
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 A Claude Code plugin with three skills — **`jira-task-assigner`**,
 **`jira-task-executor`**, and **`jira-task-reviewer`** — that turn a
@@ -399,7 +399,8 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │   ├── JIRA-STATES.md     # who moves a card to which state, and when (skill-side detail)
         │   ├── STATE-TRANSITIONS-WITH-GITHUB-ACTIONS.md  # driving Jira status from CI
         │   └── SDLC.md            # the branching/release policy these skills assume
-        ├── LICENSE
+        ├── LICENSE                # Apache-2.0
+        ├── NOTICE
         └── README.md
 ```
 
@@ -714,7 +715,9 @@ concrete before/after scenario in the PR description goes a long way.
 
 ## License
 
-[MIT](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/LICENSE).
+[Apache License 2.0](LICENSE) (SPDX `Apache-2.0`); see also [NOTICE](NOTICE).
+
+Copyright 2026 The sdlctools authors
 
 ## Acknowledgments
 

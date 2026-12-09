@@ -1,6 +1,6 @@
 # jira-sdlc-tools
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/kantorv/jira-sdlc-tools/blob/main/LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 An SDLC layer for AI coding assistants — the Jira API, the Gitflow model, and
 git worktrees as isolated per-issue workspaces.
@@ -348,14 +348,16 @@ jira-sdlc-tools/
 │       │   └── plugin.json
 │       ├── skills/
 │       ├── docs/
-│       ├── LICENSE
+│       ├── LICENSE             # Apache-2.0, as the repo's
+│       ├── NOTICE
 │       └── README.md           # full plugin documentation
 ├── .jst/                       # settings folder — the only location the skills read
 │   ├── jira-sdlc-tools.env     # template — team-shared settings (committed)
 │   └── jira-sdlc-tools.local.env.example  # template — machine-specific (gitignored)
 ├── AGENTS.md                   # repo-wide instructions for AI coding agents
 ├── CLAUDE.md                   # imports AGENTS.md + Claude Code–specific notes
-├── LICENSE
+├── LICENSE                     # Apache-2.0
+├── NOTICE
 └── README.md                   # this file
 ```
 
@@ -411,7 +413,7 @@ own skills — you'll need a separate application repo, with its own
 For anyone who wants to customize the skills and run their own version
 rather than track this one.
 
-This repo is [MIT-licensed](https://github.com/kantorv/jira-sdlc-tools/blob/main/LICENSE) and is already a ready-to-use Claude
+This repo is [licensed under Apache-2.0](LICENSE) and is already a ready-to-use Claude
 Code marketplace — it's only a few clicks from being cloned or forked into
 your own copy, then registered as a marketplace in your local Claude Code.
 Fork or clone it, edit the skills to taste, and install from your local
@@ -442,7 +444,10 @@ change with no test suite to run).
 
 ## License
 
-[MIT](https://github.com/kantorv/jira-sdlc-tools/blob/main/LICENSE), covering the whole repo, including the plugin.
+[Apache License 2.0](LICENSE) (SPDX `Apache-2.0`), covering the whole repo, including the plugin;
+see also [NOTICE](NOTICE).
+
+Copyright 2026 The sdlctools authors
 
 ## Lab channel
 
