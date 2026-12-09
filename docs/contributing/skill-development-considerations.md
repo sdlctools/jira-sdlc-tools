@@ -106,7 +106,7 @@ should show higher variance.
 ## Hypothesis 3 — pseudo-code over prose for branching logic
 
 **Suggestion:** when a decision has an enumerable set of branches
-(status transitions, track selection, single-step vs. multistep),
+(status transitions, track selection, a single issue or a story),
 express it as a decision table or numbered if/else rather than
 paragraphs.
 

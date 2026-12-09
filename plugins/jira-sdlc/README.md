@@ -178,11 +178,13 @@ these features in this order. Then:
   from it when the feature is ready — at once for a feature with no edge, after
   the features it depends on have merged for the rest. The story gets a worktree
   only when every feature has merged: its final QA runs there, and the story
-  lands into the base branch once. `repos.sh plan` computes each feature's state
-  and `repos.sh cut` cuts what's due
-  ([stories](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md)).
-  This replaces the old "multistep": one without edges is a story whose
-  features all run in parallel. Works with member repos.
+  lands into the base branch once. The story machine computes every issue's
+  state and next action (`repos.sh next`, `repos.sh story` for a story and its
+  features) and `repos.sh advance` does what's due: cuts ready features,
+  refreshes, the story's worktree, the lander
+  ([the stories spec](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md), §19).
+  A story without edges is one whose features all run in parallel. Works with
+  member repos (Linux and macOS).
 
 **Emergency hotfixes.** Branches are `feature/` off the base branch by
 default. When you *explicitly* ask for an emergency production fix, the
@@ -378,7 +380,8 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │       ├── jira-api-reference.md    # direct REST API — verified curl examples
         │       ├── project-config.md        # ← reference: describes each .env variable
         │       ├── qa-plan.md               # the QA plan, the QA report and its markers (executor, QA, reviewer)
-        │       ├── stories.md               # stories: features, their depends-on order, plan and cut (assigner, executor, reviewer)
+        │       ├── stories-spec.md          # the story machine: states, refresh, QA, landing, and each skill's part (§19)
+        │       ├── stories.md               # a pointer to stories-spec.md
         │       ├── stack/                   # the stack contract, writing guide, patterns, example, survey method
         │       ├── templates/
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue
@@ -488,7 +491,7 @@ it creates:
 - `PROJ-403` (frontend button), depends on `PROJ-402` → no branch yet
 - `PROJ-404` (feature-flag config) → branch + worktree
 
-It reports the keys, the edge, `repos.sh plan`'s output, branches and
+It reports the keys, the edge, `repos.sh story`'s output, branches and
 worktree paths in chat, and posts the same as a Jira comment on `PROJ-401`.
 
 **2. Implement what's ready — in parallel:**
@@ -511,33 +514,36 @@ implements, tests, commits, pushes, and opens a PR into
 /jira-sdlc:jira-task-reviewer
 ```
 
-The reviewer checks whether it has already reviewed the PR (skipping if
-yes), reads the full diff, and evaluates it against its criteria. Both
-verdicts are posted as review comments via
-`gh pr review --comment --body-file` with a body prefix (`APPROVED — …`
-/ `CHANGES REQUESTED — …`) — the executor and reviewer share one `gh`
-account, and GitHub blocks self-approve and self-request-changes, so
+The reviewer reads the issue's state (`repos.sh next`), skips a PR whose
+current commits it already approved, reads the full diff, and evaluates it
+against its criteria. The verdict is recorded as the `jsw/review` commit
+status on each PR head (`repos.sh record review approved|changes-requested`);
+the report itself is narrative, posted as a review comment
+(`gh pr review --comment --body-file`) — the executor and reviewer share one
+`gh` account, and GitHub blocks self-approve and self-request-changes, so
 state-based reviews can't be used. On approve, the PR is left for you to
-merge manually on GitHub. On reject, the reviewer moves the issue back to
-`<STATUS_IN_PROGRESS>` (the actual gate), posts findings, and continues
-the loop so the full state is known.
+merge. On changes requested, the reviewer moves the issue back to
+`<STATUS_IN_PROGRESS>` and posts its findings.
 
-You merge `PROJ-402`'s approved PR into the story's branch; re-run the
-reviewer in its worktree, and it reports the story's state (`repos.sh plan`)
-and cuts `PROJ-403` — its branch from the story's branch as it is now, with
-`PROJ-402` in it — and its worktree, for the next executor.
+You merge `PROJ-402`'s approved PR into the story's branch (on GitHub, the web
+app's Merge, or `user.sh merge PROJ-402`); re-run the reviewer in its
+worktree, and it runs `repos.sh advance`, which cuts `PROJ-403` — its branch
+from the story's branch as it is now, with `PROJ-402` in it — and its
+worktree, for the next executor, then reports the story (`repos.sh story`).
 
 **4. Land the story:**
 
-Once every feature has merged, the reviewer cuts the story's worktree
-(`worktree-PROJ-401`): QA the whole there, then run the reviewer from it. It
-opens the story's PR into `development`, reviews the whole, and leaves the
-merge to you — always a human step. GitHub-for-Jira auto-transitions the
-related issues to Done on merge.
+Once every feature has merged, `advance` refreshes the story with
+`development` and cuts the story's worktree (`worktree-PROJ-401`): QA the
+whole there, then run the reviewer from it. It opens the story's PR into
+`development`, reviews the whole, records its verdict, and leaves the Land to
+you — always your decision: the web app's Land, or `user.sh land PROJ-401`.
+The story lands into `development` once. Done stays yours too: the machine
+only says an issue is ready for Done.
 
 **A single issue** skips the story: the reviewer reviews its PR directly,
-posts its final report, and no re-run is needed. GitHub-for-Jira handles
-Done on merge.
+records its verdict and posts its report; you merge it (GitHub, the web app's
+Merge, or `user.sh merge <KEY>`), and move it to Done.
 
 ## Re-run behavior
 
@@ -550,9 +556,9 @@ mid-flight is safe by design:
   existing story, so checkout the base branch first.
 - **Executor**, run again on an issue with an existing branch → resumes
   it rather than creating a second branch for the same issue.
-- **Reviewer** — reads the PR set's phase (`repos.sh gate`) first, and for a
-  story's feature or the story itself, the story's state (`repos.sh plan`):
-  a merged PR is reported and the run exits; a story that is still collecting
+- **Reviewer** — reads the issue's state and next action first
+  (`repos.sh next`), and for a story's feature or the story itself, the
+  story's (`repos.sh story`): a merged PR is reported and the run exits; a story that is still collecting
   is reported from its worktree with no review; features already cut aren't
   cut again. Re-reviewing a PR it already approved is skipped unless you ask
   for it in the run's free-form notes.
@@ -638,25 +644,24 @@ real task, not discovering mid-failure:
 
 ## Troubleshooting / FAQ
 
-**A sub-task with an open PR is not being reviewed by `jira-task-reviewer`.**
-The reviewer only processes sub-tasks whose Jira status is `<STATUS_IN_REVIEW>`
-(e.g., "In Review"). A sub-task still in `<STATUS_IN_PROGRESS>` (or any other
-status) is silently skipped. Ask the executor to transition it (or move it
-manually) and re-run the reviewer.
+**A story's feature with an open PR is not being reviewed.**
+The reviewer reviews the issue of the worktree it runs in: run it from that
+feature's worktree (`<WORKTREES_DIR>/worktree-<FEATURE-KEY>`), not from the
+story's.
 
-**I fixed a sub-task that the reviewer rejected, but re-running still shows
+**I fixed an issue the reviewer rejected, but its state still reads
 changes requested.**
-The reviewer detects prior verdicts by its own GitHub login + body prefix
-(`APPROVED —` / `CHANGES REQUESTED —`), not by review state. If the
-original verdict was `CHANGES REQUESTED —` (and no later `APPROVED —`
-overrides it), re-running causes a *re-review* of the fresh code, and a
-fresh verdict comment with new findings. If the PR still fails criteria,
-the rejection remains. If all findings are addressed, the new verdict will
-be `APPROVED —` and the PR is ready for you to merge manually.
+The verdict is the `jsw/review` commit status on the PR's head, not a review
+state or a comment. A failure covers the commits it was posted on; once you
+push new commits, `repos.sh next` reads the issue `in-review` again, and
+re-running the reviewer reviews the fresh code and records a new verdict. If
+all findings are addressed it records an approval, and the PR is ready for
+you to merge.
 
-**The parent PR was closed instead of merged.**
-The reviewer stops and asks what you want to do rather than reopening it
-or creating a replacement PR on its own.
+**A PR was closed instead of merged.**
+`repos.sh next` reads `stopped code=closed-pr`, and the reviewer stops and
+asks what you want to do rather than reopening it or creating a replacement
+PR on its own.
 
 **`gh` isn't installed, or isn't authenticated.**
 The relevant skill reports the problem and gives you the PR/compare URLs

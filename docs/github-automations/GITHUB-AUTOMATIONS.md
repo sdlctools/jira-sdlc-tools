@@ -60,7 +60,7 @@ ______________________________________________________________________
 ### 2a. Classic — interactive, on your own machine
 
 You run the skills manually, one at a time, from a terminal alongside your
-coding assistant. Taking the simplest case — a **single-step** task, where the
+coding assistant. Taking the simplest case — a **single issue**, where the
 assigner decides the work is cohesive enough to stay one issue:
 
 **1. Plan it** — creates the Jira issue, its branch, and its worktree:
@@ -87,14 +87,18 @@ opens a PR into `<DEFAULT_BASE_BRANCH>`.
 > /jira-sdlc:jira-task-reviewer
 ```
 
-Also no key argument. On a single-step issue there are no sub-tasks to
-iterate, so the reviewer reviews that one PR into the base branch directly and
-posts its verdict to GitHub and Jira. It never merges — that stays a human act.
+Also no key argument. The reviewer reviews that PR against its base, records
+its verdict as the `jsw/review` commit status on the PR's head, and posts its
+report to GitHub and Jira. It never merges — that stays a human act.
 
-A **multistep** task is the same three skills, just fanned out: the assigner
-creates a parent issue plus a sub-task per parallelizable piece, each with its
-own branch and worktree, you run one executor per sub-task worktree, and the
-reviewer then runs from the *parent* worktree to sweep the whole set. See the
+A **story** is the same three skills, fanned out: the assigner creates a Jira
+Story whose features are its sub-tasks, ordered by "depends on" links, and cuts
+the story's branch from `<DEFAULT_BASE_BRANCH>`. Each feature gets its own
+branch and worktree, cut from the story's branch once the features it depends
+on have merged; you run one executor and one reviewer per feature, and its PRs
+land into the story's branch. Once every feature has merged, the story's own
+PRs are reviewed from its worktree, and the story lands into
+`<DEFAULT_BASE_BRANCH>` once. See the
 [README's usage walkthrough](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/README.md) for that version worked through
 end to end.
 
@@ -146,10 +150,11 @@ a copy of in its own `.github/workflows/` ([CI.md](../process/CI.md)).
 - **Headless, no questions** — skills run with `-p --dangerously-skip-permissions`. A run where the assigner would normally
   ask a clarifying question produces no branch and fails loud (the guard
   checks for exactly one new branch).
-- **Self-review** — the reviewer posts its verdict as a PR **comment**
-  (`APPROVED — …` / `CHANGES REQUESTED — …`, never `gh pr review --approve`)
-  because the same `gh` identity opened the PR and GitHub blocks
-  self-approval.
+- **Self-review** — the reviewer's verdict is the `jsw/review` commit status
+  on the PR's head (`repos.sh record review`), and its report a PR
+  **comment**, never `gh pr review --approve`, because the same `gh` identity
+  opened the PR and GitHub blocks self-approval. Posting the status needs the
+  PAT's *Commit statuses: write* permission.
 - **Reporting back to the issue** — each job comments its transcript on the
   triggering issue (collapsed `<details>`, tail capped to stay under
   GitHub's comment size limit).
@@ -165,8 +170,8 @@ want, then the implementation whose backend you have credentials for.
 | Scenario | What the flow does | Trigger | Implementations |
 | -- | -- | -- | -- |
 | [**Feature flow**](autopilot/ci-feature-flow-demo.md) | Full three-skill chain: assigner → executor → reviewer. GitHub issue becomes a Jira issue + `feature/<KEY>-<slug>` branch off `<DEFAULT_BASE_BRANCH>`, gets implemented, and ends as an open reviewed PR into `<DEFAULT_BASE_BRANCH>`. Nothing is merged. | **comment** — bare or with prose | • [`demo-claude-feature-flow.yml`](example-workflows/demo-claude-feature-flow.yml) — Claude Code CLI · `/make-feature`<br>• [`demo-fcc-nvidia-nim-feature-flow.yml`](example-workflows/demo-fcc-nvidia-nim-feature-flow.yml) — Free Claude Code + NVIDIA NIM · `/fcc-make-feature` |
-| [**Hotfix flow**](autopilot/ci-hotfix-flow-demo.md) | The same three-skill chain on the emergency path: `hotfix/<KEY>-<slug>` cut off `origin/<PRODUCTION_BRANCH>`, PR targets `<PRODUCTION_BRANCH>`, and the assigner is forced single-step (no sub-tasks). | **comment** — bare or with prose | • [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) — Claude Code CLI · `/make-hotfix` |
-| [**Review a PR**](chatops/review/ci-review-pr-demo.md) | Reviewer skill alone, against an already-open PR. Rebuilds a linked worktree for the PR branch, reviews the diff, and posts the verdict to GitHub (as a comment) and Jira. Merges nothing. | **comment** — bare or with prose, **or** manual `workflow_dispatch` | • [`demo-claude-reviewer.yml`](example-workflows/demo-claude-reviewer.yml) — Claude Code CLI · `/review`<br>• [`demo-fcc-nvidia-nim-reviewer.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer.yml) — Free Claude Code + NVIDIA NIM · `/fcc-review`<br>• [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) — Free Claude Code + NVIDIA NIM · `workflow_dispatch` (model-pickable, no comment) |
+| [**Hotfix flow**](autopilot/ci-hotfix-flow-demo.md) | The same three-skill chain on the emergency path: `hotfix/<KEY>-<slug>` cut off `origin/<PRODUCTION_BRANCH>`, PR targets `<PRODUCTION_BRANCH>`, and the assigner is forced to a single issue (never a story). | **comment** — bare or with prose | • [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) — Claude Code CLI · `/make-hotfix` |
+| [**Review a PR**](chatops/review/ci-review-pr-demo.md) | Reviewer skill alone, against an already-open PR. Rebuilds a linked worktree for the PR branch, reviews the diff, records the verdict as the `jsw/review` commit status, and posts the report to GitHub (as a comment) and Jira. Merges nothing. | **comment** — bare or with prose, **or** manual `workflow_dispatch` | • [`demo-claude-reviewer.yml`](example-workflows/demo-claude-reviewer.yml) — Claude Code CLI · `/review`<br>• [`demo-fcc-nvidia-nim-reviewer.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer.yml) — Free Claude Code + NVIDIA NIM · `/fcc-review`<br>• [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) — Free Claude Code + NVIDIA NIM · `workflow_dispatch` (model-pickable, no comment) |
 | [**Issue to task / bug**](chatops/issue-to-task/ci-issue-to-task-demo.md) | Assigner alone. A commented GitHub issue becomes a Jira Task (`/make-task`) or Bug (`/make-bug`) with its branch and worktree, and the run stops there — no implementation, no PR. | **comment** — bare or with prose | • [`demo-claude-issue-to-task.yml`](example-workflows/demo-claude-issue-to-task.yml) — Claude Code CLI · `/make-task`<br>• [`demo-claude-issue-to-bug.yml`](example-workflows/demo-claude-issue-to-bug.yml) — Claude Code CLI · `/make-bug` |
 
 Three things the matrix makes visible:
@@ -187,7 +192,7 @@ Three things the matrix makes visible:
   space or a newline and free-form text:
 
   ```
-  /make-feature split this into sub-tasks per service, and skip the docs
+  /make-feature keep the change to the API service, and skip the docs
   ```
 
   The workflow strips the command token and hands the remainder to the skill —

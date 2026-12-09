@@ -21,37 +21,53 @@ sidebar_label: Troubleshooting
 
 ## When a run stops
 
-These are `gate`'s `stop` reasons, and what each one asks of you:
+The story machine (`repos.sh next`) reads `state=stopped` (exit 5) for a case no rule covers, with `code=` saying
+which and `reason=` the details; a skill relays them and asks. What each asks of you:
 
-| `reason=` says | It means | Do |
+| `code=` | It means | Do |
 | -- | -- | -- |
-| `<repo> has commits on <b> … but no PR — pushed, no PR` | A member's branch has work the reviewer can't see | Re-run the executor (it opens the PR), or open it by hand |
-| `<slug>#<n> was closed without merging` | Someone abandoned that PR | Decide: reopen it, or say the change was dropped |
-| `<slug>#<n> targets '<x>', but its base is '<y>'` | A PR points at the wrong base | Retarget it on GitHub |
-| `several OPEN PRs in <repo>` | Duplicate PRs | Close the extra one |
-| `PRs unknown for: <repos> — gh failed` | A `gh` call failed (network, auth) | Re-run; check `gh_auth` |
-| `cut`: `<KEY> is blocked by <keys> — cut it once they merge` | A story's feature depends on features not yet merged into the story's branch | Wait; `repos.sh advance <STORY>` cuts it when they land (`repos.sh story <STORY>` shows the order) |
-| `cut`: `the story <KEY> has no branch on origin yet` | The story was never cut, or its branch was deleted | `repos.sh cut <STORY> --role <r> [--add <members>]` from the main checkout |
-| `cut`: `<STORY> is collecting (…) — its worktree comes once every feature has merged` | The story's own worktree was asked for early | Run the features; `plan` says what's open |
-| `plan`: `… blocked by <keys> — a cycle: remove one of its links` | Two features depend on each other, directly or through others | `jira.sh issue link remove <B> --blocked-by <A>` for the edge that's wrong |
+| `commits-no-pr` | A repo's branch has work but no PR, so no review can see it | Re-run the executor (it opens the PR), or open it by hand |
+| `closed-pr` | A PR of the set was closed without merging | Decide: reopen it, or take the change out (a story's feature: take it out of the story in Jira) |
+| `off-base` | A PR points at the wrong base | Retarget it on GitHub |
+| `several-open` | Duplicate open PRs in one repo | Close the extra one |
+| `half-merged` | Part of the set merged and a head moved since, or the root's PR merged before its members | Decide what the merged part means; nothing reaches the base without a landing PR |
+| `merged-not-in-base` | A PR merged, but its merge commit isn't on the base's tip (the base was deleted or force-pushed) | Restore the base, or decide the change is gone |
+| `record-invalid` | A `jsw/review` or `jsw/land` status that doesn't hold (a look-alike, a lander commit whose pointers aren't its PRs') | Review again, or land again |
+| `refresh-broke-gates` | A kept approval no longer verifies over its refresh | Review again |
+| `reopened-after-merge` | A PR reopened after its set merged | Close it; follow-up work is a new issue |
+| `done-not-merged` | Done in Jira, nothing of the set merged, nothing open | Move it back, or take the feature out of its story |
 
-| `conflicts unknown for <repo>: <why> — unknown is not none` | The conflict check couldn't read a repo: a fetch failed, or a member isn't checked out | Re-run; `repos.sh provision` for a member that isn't checked out |
+`state=unknown` (exit 4) is a read that couldn't complete (a `gh` or Jira failure, a fetch, a member not checked
+out): never read as "no PR" or "no conflict". Re-run; `repos.sh provision` for a member that isn't checked out, and
+check `gh_auth`.
 
-### When an issue is paused: `phase=conflict`
+A story's cuts refuse with `error=`:
 
-`reason=` names the repo and files: `conflicts with origin/development in app: README.md`. Nothing after it runs (no
-review, no landing, no Merge) until the branch merges clean. To resolve it by hand: in the issue's worktree, merge the
-base in the repo it names (`git -C app merge origin/development`, after a fetch), resolve, commit, and push. The gate
-reads the branch off origin, so the pause lifts at its next read once the push is there.
+| `error=` says | It means | Do |
+| -- | -- | -- |
+| `<KEY> is blocked by <keys> — cut it once they merge` | A story's feature depends on features not yet merged into the story's branch | Wait; `repos.sh advance <STORY>` cuts it when they land (`repos.sh story <STORY>` shows the order) |
+| `the story <KEY> has no branch on origin yet` | The story was never cut, or its branch was deleted | `repos.sh cut <STORY> --role <r> [--add <members>]` from the main checkout |
+| `<STORY> is collecting (…) — its worktree comes once every feature has merged` | The story's own worktree was asked for early | Run the features; `repos.sh story <STORY>` says what's open |
+
+A feature whose `reason=` (in `repos.sh story`) names a cycle depends on itself through other features: remove the
+edge that's wrong, `jira.sh issue link remove <B> --blocked-by <A>`.
+
+### When an issue is paused: `state=conflict`
+
+`reason=` names the repo and files: `conflicts with origin/development in app: README.md`; `from=` the state it came
+from. Nothing after it runs (no review, no landing, no Merge) until the branch merges clean. To resolve it by hand: in
+the issue's worktree, merge the base in the repo it names (`git -C app merge origin/development`, after a fetch),
+resolve, commit, and push. The machine reads the branch off origin, so the pause lifts at its next read once the push
+is there.
 
 **Member pointers aren't a pause.** When the only conflicted paths are member pointers that one side fast-forwards
 (two landing PRs both moved `app`, P16), GitHub shows the later landing PR as CONFLICTING, but `conflicts` reads
-`gitlink` and the gate reads `land`: the lander re-lands it (`repos.sh land <KEY>` merges the base in, each pointer the
-commit that contains both). A pointer whose two commits diverged (neither contains the other) is a real `conflict`, in
-the root.
+`gitlink` and the machine reads `landing`: the lander re-lands it (`repos.sh land <KEY>` merges the base in, each
+pointer the commit that contains both). A pointer whose two commits diverged (neither contains the other) is a real
+`conflict`, in the root.
 
 **The root's own PR open beside the member PRs** is normal since JSW-88: it is part of the set and merges last, after
-the lander has put the pointers on it. Before, the gate stopped on it (`the root PR #<n> is open while member PRs are still open`), and closing it then stopped the gate again (`closed without merging`): don't close it.
+the lander has put the pointers on it. Don't close it: a closed root PR reads `closed-pr`.
 
 Other stops: the lander answers `result=refused` (exit 1) with its `reason=` (the landing lock held by another
 landing, a push or a PR that failed), `result=unknown` (exit 4) on a read that wasn't complete; nothing is written

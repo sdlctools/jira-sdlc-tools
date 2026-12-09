@@ -900,6 +900,30 @@ ctl pr acme/parent 32 feature/XX-8-done-early development; ctl jstatus XX-8 Done
 out=$(adv XX-8)
 is "  …an issue Done in Jira with its PR open: never moved out of Done" "$(jst XX-8) $(nmoves) $(dids "$out")" "Done 4 "
 
+# --- repos.sh cut by the machine's answer (JSW-93: plan deleted, its readiness was cut's) -------------------------------
+mkworld jc; ctl issue XX-40 Story "The story"; SB=feature/XX-40-the-story
+ctl issue XX-41 Subtask "Bee" XX-40; ctl issue XX-42 Subtask "Sea" XX-40; ctl links XX-42 XX-41
+out=$(rp "$MAIN" cut XX-41 --role assigner)
+is "14. cut: a feature waits for its story's branch" "$(field "$out" error) $(field "$out" exit)" \
+  "the story XX-40 has no branch on origin yet — repos.sh cut XX-40 cuts it 1"
+out=$(rp "$MAIN" cut XX-40 --role assigner)
+is "14. cut: the story's branch, from origin/development, no worktree" \
+  "$(field "$out" cut) $(field "$out" branch) $(field "$out" base) [$(field "$out" worktree)] $(field "$out" exit)" "XX-40 $SB development [] 0"
+out=$(rp "$MAIN" cut XX-40 --role assigner)
+is "  …again: the story collecting, no worktree before every feature has merged" "$(field "$out" exit) $(field "$out" error | cut -c1-20)" "1 XX-40 is collecting "
+out=$(rp "$MAIN" cut XX-42 --role assigner)
+is "14. cut: a blocked feature is refused, naming its blocker (next reads blocked)" "$(field "$out" error) $(field "$out" exit)" \
+  "XX-42 is blocked by XX-41 — cut it once they merge 1"
+out=$(rp "$MAIN" cut XX-41 --role assigner)
+is "14. cut: a ready feature: its branch from the story's, its worktree" \
+  "$(field "$out" cut) $(field "$out" branch) $(field "$out" base) $(field "$out" worktree) $(field "$out" exit)" \
+  "XX-41 feature/XX-41-bee $SB $WT/worktree-XX-41 0"
+is "  …its worktree on it, cut from the story's tip, parentbranch the story's" \
+  "$(git -C "$WT/worktree-XX-41" branch --show-current) $(git -C "$MAIN" config branch.feature/XX-41-bee.parentbranch) $([ "$(git -C "$WT/worktree-XX-41" rev-parse HEAD)" = "$(tip parent "$SB")" ] && echo at-tip)" \
+  "feature/XX-41-bee $SB at-tip"
+out=$(rp "$MAIN" cut XX-41 --role assigner)
+is "  …again: idempotent, the same worktree" "$(field "$out" worktree) $(field "$out" exit)" "$WT/worktree-XX-41 0"
+
 # --- a story: the story and its cut features In Progress; D12: Done with nothing merged holds the story and its dependents --
 mkworld j2; ctl issue XX-40 Story "The story"; SB=feature/XX-40-the-story
 ctl issue XX-41 Subtask "Bee" XX-40; ctl issue XX-42 Subtask "Sea" XX-40; ctl links XX-42 XX-41; ctl issue XX-43 Subtask "Ay" XX-40
@@ -1409,11 +1433,11 @@ is "  …a skill offering Windows without the powershell rule or the form named:
 # for pwsh and for powershell alike; jira-task-qa's win/* pre-approved gh.ps1, which its POSIX rules don't.
 WX="${UX%/posix}/win"
 rm -rf "$LAB/allow-win2"; mkdir -p "$LAB/allow-win2/w"
-printf -- '---\nname: w\nallowed-tools: Bash(bash "%s/jira.sh" *), Bash(bash "%s/repos.sh" *), Bash(bash "%s/instance.sh" *), Bash(pwsh -NoProfile -File "%s/jira.ps1" *), Bash(pwsh -NoProfile -File "%s/gh.ps1" *), Bash(powershell -NoProfile -File "%s/jira.ps1" *)\n---\nWindows (`…/win/X.ps1`): `pwsh -NoProfile -File "%s/<X>.ps1" …`.\n' \
+printf -- '---\nname: w\nallowed-tools: Bash(bash "%s/jira.sh" *), Bash(bash "%s/pr_base.sh" *), Bash(bash "%s/instance.sh" *), Bash(pwsh -NoProfile -File "%s/jira.ps1" *), Bash(pwsh -NoProfile -File "%s/gh.ps1" *), Bash(powershell -NoProfile -File "%s/jira.ps1" *)\n---\nWindows (`…/win/X.ps1`): `pwsh -NoProfile -File "%s/<X>.ps1" …`.\n' \
   "$UX" "$UX" "$UX" "$WX" "$WX" "$WX" "$WX" > "$LAB/allow-win2/w/SKILL.md"
-is "  …Windows rules that aren't the POSIX ones' twins: gh.ps1 extra, repos.ps1 missing, per shell (instance.sh has no twin)" \
+is "  …Windows rules that aren't the POSIX ones' twins: gh.ps1 extra, pr_base.ps1 missing, per shell (instance.sh has no twin)" \
   "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-win2" | sed -n 's/^w: Windows rules aren.t the POSIX rules. twins //p' | paste -sd'|' -)" \
-  "(pwsh): extra gh; missing repos|(powershell): missing repos"
+  "(pwsh): extra gh; missing pr_base|(powershell): missing pr_base"
 is "14. jira-task-qa's Windows rules name its scripts, never win/* (JSW-115: it pre-approved gh.ps1)" \
   "$(grep '^allowed-tools:' "$SK/jira-task-qa/SKILL.md" | grep -c 'scripts/win/\*')" 0
 # JSW-115: the legacy prefix spelling, Bash(X:*), is read as Claude Code reads it, X *: Bash(bash:*) passed the check.
@@ -1427,7 +1451,7 @@ is "  …Bash(bash:*), the legacy prefix spelling of bash *, is caught pre-appro
 # last non-blank line above its fence (canonical markdown puts a blank line between) are skipped.
 rm -rf "$LAB/allow-shared"; mkdir -p "$LAB/allow-shared/d" "$LAB/allow-shared/_shared"
 printf -- '---\nname: d\nallowed-tools: Bash(bash "%s/repos.sh" *)\n---\nFollow `../_shared/doc.md`, then `../_shared/ref.md`.\n' "$UX" > "$LAB/allow-shared/d/SKILL.md"
-{ printf '# doc\n\n```bash\nS="%s"\nbash "$S/repos.sh" plan XX-1\n```\n\n' "$UX"
+{ printf '# doc\n\n```bash\nS="%s"\nbash "$S/repos.sh" next XX-1\n```\n\n' "$UX"
   printf 'Then `bash "$S/repos.sh" sync`, or `bash "%s/repos.sh" push`.\n\n' "$UX"
   printf '<!-- skill-allow-check: not run (an example) -->\n\n```bash\nbash "$S/repos.sh" cut XX-1\n```\n'; } > "$LAB/allow-shared/_shared/doc.md"
 printf '<!-- skill-allow-check: reference (examples) -->\n\n```bash\nbash "$S/repos.sh" next XX-1\n```\n' > "$LAB/allow-shared/_shared/ref.md"

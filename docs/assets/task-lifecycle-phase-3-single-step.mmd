@@ -11,29 +11,28 @@ sequenceDiagram
     Reviewer->>JIRA: fetch issue from branch key
     JIRA-->>Reviewer: issue (no parent, no subtasks → a single issue)
     Reviewer->>Reviewer: resolve the base (pr_base.sh)
-    Reviewer->>GIT: phase check — repos.sh gate --branch --base
-    GIT-->>Reviewer: phase= (none · review · merged · conflict · stop)
-    Note over Reviewer: conflict → report it as the finding · stop (a CLOSED PR, a gh error…) → ask
+    Reviewer->>Reviewer: phase check — repos.sh next <RUN-KEY><br/>(state · action · who · reason + the PR, its head, the jsw/review status on it)
+    Note over Reviewer: unknown → read again · stopped → relay code= and ask ·<br/>in-progress → the executor's turn · conflict → report it as the finding
 
-    alt none — no PR yet
-        Reviewer-->>User: "no PR yet — re-run once the executor opens one"
-    else review — PR open
-        Reviewer->>GIT: 3a idempotency check
-        GIT-->>Reviewer: prior verdict (none | APPROVED — | CHANGES REQUESTED —)
+    alt in-review — PR open, no jsw/review success on its head
         Reviewer->>GIT: fetch PR diff
         GIT-->>Reviewer: diff
         Reviewer->>Reviewer: review 6 dimensions (correctness, patterns, scope, regressions, tests, hygiene)
         alt APPROVE
-            Reviewer->>GIT: gh pr review --comment --body-file
+            Reviewer->>GIT: gh pr review --comment --body-file (the report)
+            Reviewer->>GIT: repos.sh record review approved (jsw/review success on the head)
             Reviewer->>JIRA: canonical report on the issue (S-APPROVED)
-            Reviewer-->>User: "approved — merge manually, no re-run needed"
+            Reviewer-->>User: "approved — merge it (or say you merge), no re-run needed"
         else REQUEST_CHANGES
-            Reviewer->>GIT: gh pr review --comment --body-file
+            Reviewer->>GIT: gh pr review --comment --body-file (the report and its findings)
             Reviewer->>JIRA: transition the issue → <STATUS_IN_PROGRESS>
+            Reviewer->>GIT: repos.sh record review changes-requested (jsw/review failure on the head)
             Reviewer->>JIRA: canonical report on the issue (S-CHANGES-REQUESTED)
-            Reviewer-->>User: "changes requested — fix, push & re-run"
+            Reviewer-->>User: "changes requested — the executor fixes from the same worktree, then re-run"
         end
+    else approved — a jsw/review success covers the head
+        Reviewer-->>User: "already approved — the merge is yours"
     else merged
         Reviewer->>JIRA: final report on the issue (S-MERGED)
-        Reviewer-->>User: "merged — complete (no re-run needed)"
+        Reviewer-->>User: "merged — ready for Done (yours to move)"
     end

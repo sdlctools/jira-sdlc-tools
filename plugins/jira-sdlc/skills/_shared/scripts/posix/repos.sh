@@ -238,8 +238,8 @@
 #          or since couldn't read the branch (verdict=error): unknown, never
 #          none.
 #
-# win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance, lease, record and land are
-# POSIX only, stories-spec.md §13: it refuses them, exit 2).
+# POSIX only (stories-spec.md §13): its win/ twin was retired with the old plan and gate (JSW-93); statuscheck on
+# Windows says the story machine isn't supported there yet (backlog item 160).
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next, read_next: kept per issue, JSW-92).
@@ -1410,7 +1410,8 @@ v_cut() {
     cut_answer "$OPT_KEY"
     state=$(cut_field state); reason=$(cut_field reason); sb=$(cut_field base)
     case "$state" in
-      blocked) fail "$OPT_KEY is blocked by $(cut_field blocked_by | tr ',' ' ') — cut it once they merge" ;;
+      blocked) [ "$(cut_field blocked_by)" != "$parent" ] || fail "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it"
+               fail "$OPT_KEY is blocked by $(cut_field blocked_by | tr ',' ' ') — cut it once they merge" ;;
       merged)  fail "$OPT_KEY is merged into $sb — nothing to cut" ;;
       unknown) fail "the machine can't read $OPT_KEY: $reason" ;;
       stopped) fail "$OPT_KEY is stopped: $reason" ;;

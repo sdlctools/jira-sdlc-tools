@@ -164,7 +164,7 @@ plugin namespace is unchanged because the runtime *is* Claude Code:
 
 - `/jira-sdlc:jira-task-assigner` — break down a task into Jira issues with branches
 - `/jira-sdlc:jira-task-executor` — implement an issue from its worktree
-- `/jira-sdlc:jira-task-reviewer` — review sub-task PRs from the parent worktree
+- `/jira-sdlc:jira-task-reviewer` — review the PRs of the issue a worktree is on (a single issue, a story's feature, or the story)
 
 ## Platform-Specific Caveats and Known Gaps
 

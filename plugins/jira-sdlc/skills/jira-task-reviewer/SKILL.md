@@ -170,8 +170,7 @@ repo rows name each PR — and `prs` for any other branch:
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<other-branch>" [--state open]   # POSIX only (the story machine)
 ```
 
-`next` prints its fields, then a row per repo (`repo slug pr state base head
-review ci`); `prs` prints PR rows alone. Every row carries `slug`: pass it as
+`next` prints its fields, then a row per repo (`repo slug pr state base head review ci`); `prs` prints PR rows alone. Every row carries `slug`: pass it as
 `-R <slug>` to **every** `gh.sh pr` command below.
 **Statuscheck's `current_pr` row is not a substitute**: it sees the root repo
 only, so on a project with member repos it misses every member PR. Don't
@@ -264,6 +263,7 @@ it. The verdict is the record (`jsw/review`), never a comment's text:
   that record names an app run — its description (`gh.sh api repos/<slug>/commits/<head>/status --jq '.statuses[] | select(.context == "jsw/review") | .description'`)
   contains `run app:`; a `session:` record is no verdict the app counts (it
   reads it as `record_invalid`), so review (3b) and record again.
+
 - **Otherwise**, find the commit this identity (`<SELF>`, resolved once before
   the loop above) last reviewed, and its record there:
 
@@ -280,7 +280,8 @@ it. The verdict is the record (`jsw/review`), never a comment's text:
     Anything else (`approved`: clean merges only, but no record on the head —
     only a record counts as an approval; `full` or `error`: a plain commit, a
     rebase or force push, a clean merge carrying edits of its own) → 3b, a full
-    re-review: calling those approved lets code no review read merge.
+    re-review, `mode=resolution-review` or not: calling those approved lets
+    code no review read merge.
   - `failure`, none, or no review of this identity → 3b (a fix-and-re-run, or
     a first review).
 

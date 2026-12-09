@@ -88,7 +88,7 @@ ______________________________________________________________________
 | **The model reads prose** | the root merge, the advance-after-merge loop, routing on the story's state, story creation, collecting QA plans, Jira status moves |  |
 | **Decided twice** | what a story is, who approved, a feature's base (three ways), cycle checks, starting ready features |  |
 | **Never exercised** | parallel features, any conflict inside a story, two landings racing, story QA, the app landing a story, a headless story |  |
-| **Ancestry** | the old multistep design: the base kept in machine-local git config and a model-written comment, "the reviewer lands", single-issue branches cut by hand |  |
+| **Ancestry** | the old design of one parent with steps as sub-tasks: the base kept in machine-local git config and a model-written comment, "the reviewer lands", single-issue branches cut by hand |  |
 
 The design review confirmed every claim above against the code.
 
@@ -449,7 +449,7 @@ ______________________________________________________________________
 | Where | Detected by | Resolved |
 | -- | -- | -- |
 | a feature vs the story branch | refresh (R2, R3) | on the feature's own branch: resolve mode, or the merge screen, then the resolution review |
-| a single issue vs `development` | refresh (R6) or the gate | on its own branch, the same way |
+| a single issue vs `development` | refresh (R6), or `next` reading `conflict` | on its own branch, the same way |
 | **the story vs `development`** | refresh (R1, R4, R5) | **a refresh feature**: a sub-task "Refresh: development into the story" created by the script, cut from the story branch; its run (resolve mode) merges `development` and resolves; reviewed and merged like any feature. Nothing unreviewed reaches the story branch |
 | a member pointer only, one side contains the other | refresh's dry run | the script, always |
 | two landing PRs moving one pointer | the lander | the lander re-lands (script) |
@@ -888,7 +888,7 @@ root commits that ride a landing PR.
 13\. Assigner: story creation through the script; the plan reaches each feature's executor.
 14\. QA: story QA per the listed plans and findings; records through `record qa`; the story worktree gets an instance.
 15\. No "move to Done?" question anywhere.
-16\. The ancestry removed: `SDLC.md` (story branches are long-lived integration branches), "multistep" wording, unused
+16\. The ancestry removed: `SDLC.md` (story branches are long-lived integration branches), the old track's name in the wording, unused
 scripts.
 
 **Web app**
@@ -1131,8 +1131,7 @@ is the user's, by hand or by the project's automation.
 ### A feature that won't be built, an abandoned story
 
 There is no "dropped" feature (D12). A feature Done in Jira with nothing merged reads `stopped code=done-not-merged`
-(`closed-pr` when its PR was closed), its story stays `collecting` and names it (`waiting=B Done in Jira, nothing
-merged`), and a feature that depends on it stays `blocked`. To go on without it, the user takes it out of the story in
+(`closed-pr` when its PR was closed), its story stays `collecting` and names it (`waiting=B Done in Jira, nothing merged`), and a feature that depends on it stays `blocked`. To go on without it, the user takes it out of the story in
 Jira (deletes the sub-task, or converts it to a standalone issue); a dependency on an issue outside the story stays
 `blocked` until the user removes the link: in Jira, or `user.sh relink C --drop B`.
 

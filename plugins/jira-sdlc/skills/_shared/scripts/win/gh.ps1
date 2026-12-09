@@ -18,7 +18,7 @@
 # Two ways in:
 #   run it      — the skills, and anything that wants a child process
 #   dot-source  — `. (Join-Path $PSScriptRoot 'gh.ps1')` defines Invoke-JstGh,
-#                 which statuscheck.ps1 and repos.ps1 call in place of `& gh`.
+#                 which statuscheck.ps1 calls in place of `& gh`.
 #                 It runs gh in-process (no extra pwsh start-up per call, and no
 #                 second decode/re-encode of gh's output), so the caller's own
 #                 `2> $file` / `2>$null` redirections apply to gh as usual.

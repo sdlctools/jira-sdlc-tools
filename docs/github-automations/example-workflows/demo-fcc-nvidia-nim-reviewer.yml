@@ -344,8 +344,8 @@ jobs:
           # parentbranch is machine-local git config, so it never survives into
           # CI. Re-set it to the PR's real base: first source the skill's §13
           # PR-base resolver reads, ahead of the assigner's durable "PR target
-          # branch:" Jira comment. Correct for sub-task PRs (base = parent
-          # branch) and single-step PRs (base = development) alike.
+          # branch:" Jira comment. Correct for a story's feature PRs (base = the
+          # story's branch) and a single issue's PRs (base = development) alike.
           git config "branch.$HEAD.parentbranch" "$BASE"
           echo "path=$WT" >> "$GITHUB_OUTPUT"
 

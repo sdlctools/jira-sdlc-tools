@@ -88,7 +88,7 @@ of its own, all on stderr prefixed `jst-gh:`:
 
 The skills call it for every `gh` command they make, and `repos.sh` (which opens
 and reads the PRs) calls it for every network request. On Windows,
-`statuscheck.ps1` and `repos.ps1` dot-source `gh.ps1` and call its
+`statuscheck.ps1` dot-sources `gh.ps1` and calls its
 `Invoke-JstGh` function, which does the same in-process.
 
 Since the token never goes through a pipe, the Windows PowerShell 5.1 BOM

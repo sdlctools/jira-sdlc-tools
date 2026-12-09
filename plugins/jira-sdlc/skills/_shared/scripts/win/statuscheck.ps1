@@ -234,6 +234,7 @@ if ($OS -eq 'windows') {
 if ($OS -eq 'windows') {
     Add-Row git_version INFO 'not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)'
     Add-Row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
+    Add-Row story_machine INFO "not supported on Windows yet: repos.sh has no Windows port, so the story machine (next, story, advance, refresh, record, land, merge, cut) and the member repos' provision, push and open-prs are POSIX only (stories-spec.md §13; backlog item 160) — run a story, or a project with members, under WSL"
 } else {
     $gitV = ''
     try { $gitV = ((& git version 2>$null) -split ' ')[2] } catch { }
@@ -242,7 +243,7 @@ if ($OS -eq 'windows') {
     if ($gitOk) { Add-Row git_version OK "git $gitV (2.38 or later: merge-tree --write-tree, for conflicts and the story machine)" }
     else {
         $gv = if ($gitV) { $gitV } else { 'unknown' }
-        Add-Row git_version WARN "git $gv is older than 2.38: repos.sh conflicts, gate's conflict check and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
+        Add-Row git_version WARN "git $gv is older than 2.38: repos.sh conflicts and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
     }
     if (Get-Command jq -ErrorAction SilentlyContinue) {
         Add-Row jq OK "$((& jq --version 2>$null)) (jira.sh, repos.sh and the story machine parse JSON with it)"
@@ -467,13 +468,23 @@ if (-not $WtRoot) {
     }
 }
 
-# --- repo strategy and member repos (repos.ps1) -------------------------------
+# --- repo strategy and member repos (repos.sh) --------------------------------
 # Twin of statuscheck.sh's block: the strategy row, then one row per submodules
-# member. repos.ps1 owns the rules; these rows only judge its output. It writes
-# with Write-Output, so `&` captures it in-process.
-if ($WtRoot) {
-    $reposPs = Join-Path $PSScriptRoot 'repos.ps1'
-    $rsOut = @(& $reposPs strategy 2>$null)
+# member. repos.sh owns the rules; these rows only judge its output. It has no
+# win/ twin (JSW-93, backlog item 160: see story_machine), so on Windows
+# JST_MEMBERS alone says which strategy the project declares (empty: single;
+# set: a WARN that nothing is checked); elsewhere (pwsh on Linux or macOS) bash
+# is there, and the rows come from posix/repos.sh, as instance's do.
+if ($WtRoot -and $OS -eq 'windows') {
+    $rsMembers = (@(([string](Get-Cfg 'JST_MEMBERS')) -split '\s+' | Where-Object { $_ }) -join ' ')
+    if (-not $rsMembers) {
+        Add-Row repo_strategy INFO 'single'
+    } else {
+        Add-Row repo_strategy WARN "submodules (JST_MEMBERS: $rsMembers) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
+    }
+} elseif ($WtRoot) {
+    $reposSh = Join-Path $PSScriptRoot '../posix/repos.sh'
+    $rsOut = @(& bash $reposSh strategy 2>$null)
     $rsRc = $LASTEXITCODE
     function Get-RsValue { param([string]$Key)
         $rsL = @($rsOut | Where-Object { ([string]$_).StartsWith("$Key=") }) | Select-Object -First 1
@@ -494,7 +505,7 @@ if ($WtRoot) {
     } else {
         $rsPinNote = if ($rsPinned) { " · pinned: $rsPinned" } else { '' }
         Add-Row repo_strategy OK "submodules — members: $rsMembers$rsPinNote"
-        $rsLines = @(& $reposPs list 2>$null | Select-Object -Skip 1)
+        $rsLines = @(& bash $reposSh list 2>$null | Select-Object -Skip 1)
         foreach ($rsLine in $rsLines) {
             $rsF = ([string]$rsLine) -split "`t"
             if ($rsF.Count -lt 8 -or $rsF[1] -ne 'member') { continue }
