@@ -16,8 +16,10 @@ Three entry points, one state directory ($FAKE_STATE):
                                           anything else is an error, so an unexpected call shows.
   machine_fakes.py curl <curl arguments…> what Jira's REST API answers through jira.sh's curl: /search/jql (paged
                                           by nextPageToken to isLast), /issue/<K>/comment (paged by startAt),
-                                          POST /issue (a create, its labels and description kept: issue view shows
-                                          the description, JSW-90), POST /issue/<K>/comment (its
+                                          POST /issue (a create, its labels, description and assignee kept: issue
+                                          view shows the description, JSW-90, and the assignee, JSW-117), GET
+                                          /user/search (an account per email, none under the `no_accounts`
+                                          switch), PUT /issue/<K>/assignee, POST /issue/<K>/comment (its
                                           text kept, one line per paragraph, under an id of its own).
   machine_fakes.py ctl <command> …        the harness's hands: open, merge and close PRs (a merge is a real git
                                           merge in the bare repo), post commit statuses, CI runs, issues,
@@ -317,7 +319,9 @@ def issue_json(st, key):
               "status": {"name": i.get("status", "To Do"), "statusCategory": {"key": category(i.get("status", "To Do"))}},
               "issuelinks": [{"id": link_id(i, b), "type": {"name": "Blocks"}, "inwardIssue": {"key": b}}
                              for b in i.get("blocked_by", [])],
-              "labels": i.get("labels", [])}
+              "labels": i.get("labels", []),
+              # the account it is assigned to (JSW-117: every feature the machine creates is the executor's), else null
+              "assignee": {"accountId": i["assignee"]} if i.get("assignee") else None}
     if i.get("parent"):
         p = st["issues"].get(i["parent"], {"type": "Epic"})
         fields["parent"] = {"key": i["parent"], "fields": {"issuetype": {"name": p["type"]}}}
@@ -501,6 +505,17 @@ def curl_main(args):
                     save("jira.json", st)
                     return say(204, None)
         return say(404, {"errorMessages": ["No issue link with id " + m.group(1)]})
+    if method == "GET" and path == "/user/search":   # jira.sh's account lookup by email (--assignee, issue assign)
+        if st.get("no_accounts"):
+            return say(200, [])
+        return say(200, [{"accountId": "acct:" + query.get("query", [""])[0]}])
+    m = re.fullmatch(r"/issue/([A-Z]+-\d+)/assignee", path)
+    if method == "PUT" and m:                  # issue assign (JSW-117: a keyed create found unassigned)
+        if m.group(1) not in st["issues"]:
+            return say(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+        st["issues"][m.group(1)]["assignee"] = json.loads(body)["accountId"]
+        save("jira.json", st)
+        return say(204, None)
     if method == "POST" and path == "/issue":
         f = json.loads(body)["fields"]
         project = f["project"]["key"]
@@ -510,6 +525,7 @@ def curl_main(args):
         doc = f.get("description") or {}
         st["issues"][key] = {"id": st["next_id"], "summary": f["summary"], "type": f["issuetype"]["name"],
                              "parent": (f.get("parent") or {}).get("key"), "labels": f.get("labels", []), "status": "To Do",
+                             "assignee": (f.get("assignee") or {}).get("accountId"),
                              # its description as plain text, one line per paragraph (JSW-90: a fixes feature's list)
                              "description": "\n".join("".join(t.get("text", "") for t in p.get("content", [])) for p in doc.get("content", []))}
         save("jira.json", st)
@@ -592,6 +608,8 @@ def ctl(args):
                               "blocked_by": old.get("blocked_by", []), "labels": old.get("labels", [])}
     elif cmd == "links":                       # links <key> <blocker…>: its "Blocks" links, replaced
         st["issues"][a[0]]["blocked_by"] = a[1:]
+    elif cmd == "unassign":                    # unassign <key>: nobody's (JSW-117: an issue created before the rule)
+        st["issues"][a[0]]["assignee"] = None
     elif cmd == "jstatus":                     # jstatus <key> <status>
         st["issues"][a[0]]["status"] = a[1]
     elif cmd == "drop":                        # drop <key>: deleted from Jira

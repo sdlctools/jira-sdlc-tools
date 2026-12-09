@@ -524,7 +524,7 @@ from the features, QA record and findings), review the whole, approved, Land, la
 | `planned` | the Story and its features exist in Jira, no story branch | `cut` by script | 0 |
 | `collecting` | features still open (including refresh and fixes features) |  | 0 |
 | `refresh` | every feature merged, `development` not yet in | `refresh` by user, `refresh` by script | 0 |
-| `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree, then one QA run per feature plan, plus the open findings | `qa` by model, `cut` by script | 0 |
+| `qa` | current, QA due (`JST_QA` = reported or required): cut the story worktree (or bring it to the story's tip), then one QA run per feature plan, plus the open findings | `cut` by script, `qa` by model | 0 |
 | `failed` | a QA round failed | `confirm-fixes` by user (or an away box) | 0 |
 | `stopped` | the round limit reached; QA couldn't run; a foreign commit; an invalid QA record; closed without landing | `decide` by user | 5 |
 | `unknown` | Jira or GitHub couldn't answer completely, for the story or a feature | `retry` | 4 |
@@ -568,8 +568,9 @@ from the features, QA record and findings), review the whole, approved, Land, la
 |  | 17. `qa-rounds` | `qa.any_failed` and `qa.rounds_spent` | → `stopped`, `decide` by user, code `qa-rounds` |
 |  | 18. `qa-failed` | `qa.any_failed` | → `failed`, `confirm-fixes` by user |
 |  | 19. `own-prs-open` | `own.has_prs` and not `qa.required` | as `own` |
-|  | 20. `qa` | `story.worktree` | → `qa`, `qa` by model |
-|  | 21. `qa-cut` | always | → `qa`, `cut` by script |
+|  | 20. `qa-behind` | `story.worktree_behind` | → `qa`, `cut` by script |
+|  | 21. `qa` | `story.worktree` | → `qa`, `qa` by model |
+|  | 22. `qa-cut` | always | → `qa`, `cut` by script |
 | `story` | 1. `review-whole` | `l2` passed to `own` and `own` is `in-progress` and `own` acts `execute` and `own.none_merged` and `own.none_open` | as `l2`, `review` by model |
 |  | 2. `approved` | `l2` passed to `own` and `own` is `approved` | as `l2` |
 |  | 3. `as-l2` | always | as `l2` |
@@ -637,6 +638,10 @@ flowchart LR
   QA plan checks them (contracts/story-findings.txt). Its description records them (`Findings: <ids>`, or `none`) as
   the user confirmed them: a re-run takes those and nothing else. The user may split a round (`--part <n>`, each part
   its own fixes feature) while its first part is open, and leave findings out (they stay open).
+- **A round runs in the story's worktree at its branch's tip.** It is cut once, for the first round; a fixes feature
+  merged since leaves it behind, so before the next round the machine reads it behind (`qa-behind`: `cut` by script)
+  and `advance` fast-forwards it to origin's story branch, its members too (JSW-117). Never a reset: a worktree with
+  local changes, commits origin lacks, or a run's lease on it is refused, naming it.
 - **A round** is one QA run per feature plan (`docs/qa/<KEY>.md` on the story's branch) plus a `findings` run when
   findings were open as it began; each run records its plan's result (`repos.sh record qa … --plan`), and `jsw/qa` is
   posted on the story's heads once every plan has one (failed, else incomplete, else passed: contracts/record-qa.txt).
@@ -815,7 +820,10 @@ sequenceDiagram
 - **Every Jira create carries a key** (the plan's hash and ordinal; the QA round; a refresh feature's story and
   `development`'s tip), looked up before creating, so a re-run never makes a second story, feature, fixes feature or
   refresh feature; the refresh feature's create is also recorded by the machine itself (`refs/jsw/created`, §10), so
-  the look-up never depends on Jira's search being current.
+  the look-up never depends on Jira's search being current. **Every feature the machine creates** (a refresh feature,
+  a fixes feature) **is assigned to the executor's account in the same create** (`get_assignee_email.sh`, as the
+  assigner's are, JSW-117): its run starts at `check_assignee`, which stops on an unassigned issue. The account can't
+  be resolved: nothing is created; a create found already made unassigned is assigned then.
 - **Failures:** a rejected push means "read again"; an `unknown` read stops every write on that story; a partial read
   is `unknown`: a Jira search without a final `isLast: true` page (a short page is not the end), a comment list whose
   `total` exceeds what came back, a GraphQL answer with `errors` (HTTP 200 with partial data; the script parses

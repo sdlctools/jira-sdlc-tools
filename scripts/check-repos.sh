@@ -300,10 +300,12 @@ else
     # JSW-91: the user's commands' ask rule row, user_ask, exactly once (WARN: these fixtures write no Claude settings).
     local ask_row='^\| user_ask \| WARN \| no Bash'
     # JSW-93: on Windows (the win/ port), the story_machine row, exactly once: repos.sh has no win/ twin.
+    # JSW-117: the PAT's permissions named, gh_permissions, exactly once (INFO: never probed).
+    local perm_row='^\| gh_permissions \| INFO \| '
     local win_row='^\| story_machine \| INFO \| not supported on Windows yet' win_want=0
     [ "$3" = ps ] && win_want=1
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.new.base"
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.old.base"
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.new.base"
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.old.base"
     added=$(( $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out") - $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.old.out") ))
     if [ "$(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out")" = 1 ] && [ "$added" -ge 0 ] \
        && [ "$(grep -cE "$stack_none" "$LAB/sc.new.out")" = 2 ] \
@@ -311,6 +313,7 @@ else
        && [ "$(grep -cE "$ci_rows" "$LAB/sc.new.out")" = 2 ] \
        && [ "$(grep -cE "$qa_row" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$ask_row" "$LAB/sc.new.out")" = 1 ] \
+       && [ "$(grep -cE "$perm_row" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$win_row" "$LAB/sc.new.out")" = "$win_want" ] \
        && cmp -s "$LAB/sc.old.base" "$LAB/sc.new.base" \
        && { [ "$3" = ps ] || cmp -s "$LAB/sc.old.err" "$LAB/sc.new.err"; }; then ok "$1 — $(grep '^| repo_strategy' "$LAB/sc.new.out" | cut -d'|' -f4 | sed 's/^ //; s/ $//')"

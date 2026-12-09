@@ -335,7 +335,7 @@ v_fixes() {
     case $? in
       0) fx=$MK_KEY; status=created ;;
       6) printf 'error=%s\n' "$MK_REASON"; exit 4 ;;
-      4) printf 'error=%s: read again (nothing created)\n' "$MK_REASON"; exit 4 ;;
+      4) printf 'error=%s: read again%s\n' "$MK_REASON" "$([ -n "$MK_KEY" ] || printf ' (nothing created)')"; exit 4 ;;
       *) fail "$MK_REASON" ;;
     esac
     # found, not created (an earlier run created it, then stopped): it takes what that run confirmed it with
