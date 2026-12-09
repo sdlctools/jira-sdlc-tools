@@ -523,13 +523,17 @@ else
   case "$GH_API_ERR" in
     *404*|*"Not Found"*|*"Could not resolve"*)
       row gh_repo_access FAIL "the PAT authenticates but 404s on $GH_SLUG — usually the fine-grained token's 'only selected repositories' list doesn't include this one (GitHub answers 404, not 403, for a repo a token can't see); a renamed or deleted repository looks identical from here" \
-        "add $GH_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write and Pull requests: read/write) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $RERUN." ;;
+        "add $GH_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write, Pull requests: read/write, Commit statuses: read/write and Actions: read) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $RERUN." ;;
     *)
       ERR=$(printf '%s' "$GH_API_ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
       row gh_repo_access FAIL "GET /repos/$GH_SLUG failed: ${ERR:-(no error output from gh)}" \
         "resolve the error above (permissions, SSO authorization, or a transient network/API problem), then $RERUN." ;;
   esac
 fi
+# The PAT's permissions (JSW-117): GitHub has no read of a fine-grained token's grants, and the only probe of a write
+# grant is a write, which statuscheck never makes (read-only, JST-331). So it names them: a missing Commit statuses
+# write fails first at the reviewer's record review, the lander or record qa (executor run 585, JSW-93).
+row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login"
 
 # --- repo strategy and member repos (repos.sh) --------------------------------
 # Which strategy applies: single, or a parent holding member repos as git
@@ -581,7 +585,7 @@ elif [ -n "$WT_ROOT" ]; then
         case "$M_ERR" in
           *404*|*"Not Found"*|*"Could not resolve"*)
             row "$M_ROW" FAIL "the PAT authenticates but 404s on $M_SLUG — the fine-grained token's 'only selected repositories' list probably doesn't include this member" \
-              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write), or remove $M_PATH from JST_MEMBERS if it isn't a member — then $RERUN." ;;
+              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $M_PATH from JST_MEMBERS if it isn't a member — then $RERUN." ;;
           *)
             M_ERR=$(printf '%s' "$M_ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
             row "$M_ROW" FAIL "GET /repos/$M_SLUG failed: ${M_ERR:-(no error output from gh)}" \

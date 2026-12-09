@@ -21,7 +21,9 @@
 # landing then posts `gh.sh pr comment <N> -R <slug> --body …`: who asked and what was checked.
 # A reviewer run's verdict (JSW-87): `gh.sh api graphql -f query=…`, the viewer (the PAT's account: a record's creator
 # must be it) and one commit's `status { context(name: "jsw/review") }` (record-review.txt), per head the run ended on;
-# never statusCheckRollup, which mixes in the check runs a fine-grained PAT can't read. Needs Commit statuses: read.
+# never statusCheckRollup, which mixes in the check runs a fine-grained PAT can't read. Needs Commit statuses: read and
+# write: the records (jsw/review, jsw/land, jsw/qa) are posted through gh.sh too (`api -X POST repos/<slug>/statuses/<sha>`:
+# repos.sh record review, the lander, record qa; JSW-117).
 # The api answers below are GitHub's shapes, cut down to the fields the app reads.
 
 === actions-runs

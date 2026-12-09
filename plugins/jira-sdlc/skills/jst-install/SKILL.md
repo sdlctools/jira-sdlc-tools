@@ -216,8 +216,10 @@ the site is the project's, not a credential. Then tell the user to open
   skill runs from, so the gate FAILs on one. On Windows, don't paste what Git
   Bash's `pwd` prints (`/c/Users/…`) — Windows git and the `win/` PowerShell
   ports can't resolve that form, and the gate WARNs on it
-- `GITHUB_PAT_TOKEN` — a fine-grained PAT with **Contents: read/write** and
-  **Pull requests: read/write** on this repo. Where to click:
+- `GITHUB_PAT_TOKEN` — a fine-grained PAT with **Contents: read/write**,
+  **Pull requests: read/write**, **Commit statuses: read/write** (the skills'
+  `jsw/review`, `jsw/land` and `jsw/qa` records) and **Actions: read** (CI) on
+  this repo. Where to click:
   https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
 - the six per-role Jira variables —
   `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN}`, tokens created at

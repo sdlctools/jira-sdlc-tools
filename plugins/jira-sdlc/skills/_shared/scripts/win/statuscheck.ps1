@@ -458,7 +458,7 @@ if (-not $WtRoot) {
             Add-Row gh_repo_access OK "$ghSlug reachable with this PAT (GET /repos/$ghSlug)"
         } elseif ($ghApiErr -match '404|Not Found|Could not resolve') {
             Add-Row gh_repo_access FAIL "the PAT authenticates but 404s on $ghSlug — usually the fine-grained token's 'only selected repositories' list doesn't include this one (GitHub answers 404, not 403, for a repo a token can't see); a renamed or deleted repository looks identical from here" `
-                "add $ghSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write and Pull requests: read/write) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $Rerun."
+                "add $ghSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write, Pull requests: read/write, Commit statuses: read/write and Actions: read) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $Rerun."
         } else {
             $err = (($ghApiErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
             $err = if ($err) { $err.Trim() } else { '(no error output from gh)' }
@@ -467,6 +467,9 @@ if (-not $WtRoot) {
         }
     }
 }
+# Twin of statuscheck.sh's gh_permissions row (JSW-117): the PAT's permissions named, never probed (a write grant's
+# only probe is a write).
+Add-Row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login"
 
 # --- repo strategy and member repos (repos.sh) --------------------------------
 # Twin of statuscheck.sh's block: the strategy row, then one row per submodules
@@ -525,7 +528,7 @@ if ($WtRoot -and $OS -eq 'windows') {
                 if ($LASTEXITCODE -ne 0) {
                     if ($mErr -match '404|Not Found|Could not resolve') {
                         Add-Row $mRow FAIL "the PAT authenticates but 404s on $mSlug — the fine-grained token's 'only selected repositories' list probably doesn't include this member" `
-                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write), or remove $mPath from JST_MEMBERS if it isn't a member — then $Rerun."
+                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $mPath from JST_MEMBERS if it isn't a member — then $Rerun."
                     } else {
                         $mE = (($mErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
                         $mE = if ($mE) { $mE.Trim() } else { '(no error output from gh)' }

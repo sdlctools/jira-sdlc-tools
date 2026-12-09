@@ -57,12 +57,29 @@ Then, on the token creation form:
 - **Permissions** → **Repository permissions**:
   - **Contents** → **Read and write**
   - **Pull requests** → **Read and write**
+  - **Commit statuses** → **Read and write**
+  - **Actions** → **Read-only**
   - **Metadata** → **Read-only** — GitHub adds this automatically (it's marked
     *Required*); leave it as-is.
 
-Those two write scopes are what let `gh pr create` push the branch and open the
-PR. Copy the generated token and paste it as `GITHUB_PAT_TOKEN` in your local,
-untracked `jira-sdlc-tools.local.env`.
+Why each one:
+
+- **Contents** and **Pull requests** (write) let the executor push its branch
+  and open the PR, and the merge go through.
+- **Commit statuses** (write) is how the skills record their verdicts on a
+  commit: the reviewer's `jsw/review` (`repos.sh record review`), the lander's
+  `jsw/land` and story QA's `jsw/qa` (`repos.sh record qa`) are commit statuses,
+  posted through `gh.sh`. Read alone lets the story machine see them but not
+  post them: the first record review fails.
+- **Actions** (read) is the CI gate: the machine and the web app read a PR
+  head's CI from the Actions API (`actions/runs?head_sha=…`), because a
+  fine-grained token can't have the Checks permission that `gh pr checks`
+  needs.
+
+Copy the generated token and paste it as `GITHUB_PAT_TOKEN` in your local,
+untracked `jira-sdlc-tools.local.env`. The healthcheck can't read a
+fine-grained token's grants back (the only probe of a write grant is a write),
+so its `gh_permissions` row names them rather than checking them.
 
 ![Fine-grained PAT creation view with Only-select-repositories and the Contents + Pull requests read/write permissions selected](../assets/github.com_settings_personal-access-tokens_new.png)
 
@@ -129,7 +146,8 @@ So the healthcheck also probes the repository itself, in a separate
 legible error). A 404 there `FAIL`s with the real remedy: add the repo to the
 token's repository access at
 [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens),
-keeping **Contents: read/write** and **Pull requests: read/write** — and expect
+keeping **Contents: read/write**, **Pull requests: read/write**, **Commit
+statuses: read/write** and **Actions: read** — and expect
 an org-owned repository to need an org admin to approve the token as well. In a
 project with member repos, each `member_repo[…]` row runs the same probe on its
 member.
