@@ -84,7 +84,6 @@ s_list() {
 
 s_prs() { v_prs; }
 
-s_gate() { v_gate; }
 
 s_conflicts() { v_conflicts; }
 s_resolutions() { v_resolutions; }
@@ -97,7 +96,6 @@ s_sync()      { v_sync; }
 s_push()      { v_push; }
 s_open_prs()  { v_open_prs; }
 s_remove_check() { v_remove_check; }
-s_plan() { v_plan; }
 s_cut()  { v_cut; }
 s_next()    { v_next; }
 s_story()   { v_story; }

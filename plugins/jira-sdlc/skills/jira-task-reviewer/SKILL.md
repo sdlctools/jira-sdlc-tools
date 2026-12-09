@@ -5,7 +5,7 @@ disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-reviewer" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
-<!-- contract: reviewer-verdict (contracts/reviewer-verdict.txt): the jira-sdlc web app parses it -->
+<!-- contract: reviewer-note (contracts/reviewer-note.txt): the jira-sdlc web app parses it -->
 
 You are acting as the code reviewer for the **`<PROJECT-KEY>`** project. Run
 this from the issue's own worktree — no issue-key argument; the issue is
@@ -15,7 +15,7 @@ derived from the current branch (see Discovery below).
 > issue's PR set and nothing else. A **feature** of a story is reviewed like a
 > single issue whose base is the story's branch; the **story**'s own worktree
 > exists only once every feature has merged, for its final QA and its one
-> landing (`../_shared/stories.md`).
+> landing (`../_shared/stories-spec.md` §19).
 
 **Script dispatch — settle this before running any script below.** Every
 script this skill invokes ships twice: the POSIX `…/scripts/X.sh` and its
@@ -149,30 +149,30 @@ don't exist yet.
   `unresolved` (exit 1) → ask the user. Then apply §13's prefix/base sanity
   check to a top-level issue: a `hotfix/` `<BRANCH>` sitting on
   `<DEFAULT_BASE_BRANCH>` means the env default fired on a production fix, so
-  the phase check below would hunt for the PR on the wrong base. Stop and ask
+  the state check below would read the PR against the wrong base. Stop and ask
   which base is right.
 
 - **What kind of issue it is** — the run's walk:
 
   | `<RUN-KEY>` | means | walk |
   | -- | -- | -- |
-  | no `<PARENT_KEY>` (an epic's or none), no `subtasks` | a single issue | phase check → 3 → 4 *(or 5)* → 6 → 7 |
-  | a `<PARENT_KEY>` | a **feature** of the story `<PARENT_KEY>`; `<BASE_BRANCH>` is the story's branch | read `../_shared/stories.md` § *Reviewing*; then as a single issue, plus that section's steps once the phase is `merged` |
-  | has `subtasks` | the **story** itself | read `../_shared/stories.md` § *Reviewing* and run `repos.sh plan <RUN-KEY> --role reviewer` first: `collecting` → report and stop as it says; `qa` → open the story's PRs as it says, then as a single issue; `landing` / `merged` → as a single issue |
+  | no `<PARENT_KEY>` (an epic's or none), no `subtasks` | a single issue | state check → 3 → 4 *(or 5)* → 6 → 7 |
+  | a `<PARENT_KEY>` | a **feature** of the story `<PARENT_KEY>`; `<BASE_BRANCH>` is the story's branch | read `../_shared/stories-spec.md` § *19. The skills' part* → *Reviewing*; then as a single issue, plus that section's steps once the state is `merged` |
+  | has `subtasks` | the **story** itself | read `../_shared/stories-spec.md` § *19. The skills' part* → *Reviewing*: the state check reads the story's layer 2 (`planned`, `collecting`, `refresh`, `qa`, `failed`) until its QA gate is passed, and that section says what each means here; past it, as a single issue |
 
 ### Reading PRs — `repos.sh`, never a hand-typed `gh pr list`
 
 PRs come from two verbs, each covering every repo of the set (a single repo is
-a set of one): `gate` for this issue's own branch — the phase check below runs
-it — and `prs` for any other:
+a set of one): `next` for this issue — the state check below runs it, and its
+repo rows name each PR — and `prs` for any other branch:
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<other-branch>" [--state open]   # win/repos.ps1 on Windows
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<other-branch>" [--state open]   # POSIX only (the story machine)
 ```
 
-`gate` prints `phase=`, `reason=`, `root=` (the PR from `<BRANCH>` in the
-root repo) and `members=`, then the PR rows; `prs` prints the rows alone. Every
-row carries `slug`: pass it as `-R <slug>` to **every** `gh.sh pr` command below.
+`next` prints its fields, then a row per repo (`repo slug pr state base head
+review ci`); `prs` prints PR rows alone. Every row carries `slug`: pass it as
+`-R <slug>` to **every** `gh.sh pr` command below.
 **Statuscheck's `current_pr` row is not a substitute**: it sees the root repo
 only, so on a project with member repos it misses every member PR. Don't
 re-query by hand either — `gh` answers a filter that misses with `[]`, not an
@@ -180,23 +180,26 @@ error, so a narrowed query reads an open PR as none (JST-310); the script asks
 the one exact query twice before it says `none`. A row in state `error` is
 unknown, never none: stop and name the repo.
 
-### The phase check
+### The state check
 
-Run `gate` and act on its `phase=` — never on `current_pr`, which can't see
-member repos:
+Read the issue's state from the story machine and act on its `state=` — never on
+`current_pr`, which can't see member repos, and never on your own reading of the
+PRs (`../_shared/contracts/repos-next.txt` is the format):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" gate --branch "<BRANCH>" --base "<BASE_BRANCH>"   # win/repos.ps1 on Windows
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <RUN-KEY> --role reviewer   # POSIX only (the story machine)
 ```
 
-| phase | means | do |
+| state | means | do |
 | -- | -- | -- |
-| `none` | no PR in any repo yet | report "`<RUN-KEY>` has no PR yet — the reviewer runs once the executor opens one" and exit |
-| `review` | the issue's PR is open — or, with member repos, member PRs are | step 3 on the OPEN rows |
-| `land` / `review-landing` | every member PR merged; the workspace's pointers are the lander's to move (`land`), or on the root's landing PR, which merges last (`review-landing`) | step 5: landing isn't this run's |
+| `ready`, `in-progress` | no PR to review yet (a branch with no PR, or none) | report "`<RUN-KEY>` has no PR yet — the reviewer runs once the executor opens one" and exit |
+| `in-review`, `approved` | PRs open (`approved`: a `jsw/review` success covers them) | step 3 on the repo rows whose PR is `OPEN`; 3a says when one is already approved |
+| `merging`, `landing` | some of the set merged, the rest is the merge's or the lander's | step 5: merging and landing aren't this run's |
 | `conflict` | the branch conflicts with its base (`reason=` names the repo and files): the issue is paused | report `reason=` as the finding and exit: no review, no landing. Resolving is a human's or an executor run's, never this run's |
-| `merged` | the issue's PR (or, with members, the pointers on the base: the landing PR merged) | the step-6 report with S-MERGED (R-COMPLETE with members), then exit |
-| `stop` | anything else — a CLOSED PR, an off-base one, a branch pushed with no PR, a `gh` error | relay `reason=` and ask; never read it as "no PR", never open a second one |
+| `merged` | the set merged (with members, the landing PR too) | the step-6 report with S-MERGED (R-COMPLETE with members), then exit |
+| `blocked` | a feature whose blockers haven't merged (`blocked_by=`) | report it and exit: nothing of it is due |
+| `stopped` | `code=` says why (a closed PR, an off-base one, commits with no PR, …) | relay `code=` and `reason=` and ask; never read it as "no PR", never open a second one |
+| `unknown` (exit 4) | a read failed | read once more; still unknown → relay `reason=` and stop |
 
 ## The canonical review report
 
@@ -209,9 +212,8 @@ review loop), then fill it rather than composing a shape of your own.
 
 Two things from it are load-bearing enough to state here as well:
 
-- The body's literal first line is `APPROVED — <summary>` or `CHANGES REQUESTED — <summary>`. On GitHub comments that prefix is what 3a's re-run
-  check matches, so rewording the two-word prefix or the `—` separator silently
-  breaks it. It is the report's line, not the verdict: step 4's record is.
+- The report has no verdict line: the verdict is step 4's record (`jsw/review`
+  on each head), which 3a reads back.
 - The already-merged outcomes (S-MERGED, R-COMPLETE) end their run at
   the step-6 report: no wrap-up comment, and no further action on the issue
   from this skill — it is ready for Done, and `<STATUS_DONE>` is the user's.
@@ -236,7 +238,7 @@ run and why (dimension 5), and record the verdict (step 4) on what you could
 check, or, when the approval rests on that check, none, saying so: a run cut off
 mid-check records nothing at all.
 
-Iterate through **the PR set** — the OPEN rows the phase check read. Treat each PR individually — do not hold results for
+Iterate through **the PR set** — the OPEN rows the state check read. Treat each PR individually — do not hold results for
 a batch. The loop body below is the same for every PR in the set.
 
 Resolve this skill's GitHub identity **once, before the loop**, and
@@ -252,47 +254,35 @@ If this errors, gh isn't installed or the PAT is missing or rejected: see *Edge 
 
 ### 3a. Check idempotency — already reviewed by me?
 
-Before reviewing a PR, check whether **this skill's GitHub identity**
-(`<SELF>`, resolved once before the loop above) has already left a verdict
-comment on it:
+Before reviewing a PR, read whether a verdict of this skill's already covers
+it. The verdict is the record (`jsw/review`), never a comment's text:
 
-```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr view <prNumber> -R <slug> --json reviews --jq '.reviews[] | select(.author.login == "<SELF>") | [.commit.oid, .body] | @tsv'
-```
+- **The state check's row for this PR reads `review` `success`** (a record
+  covers its head) → report "already approved — waiting for manual merge" and
+  move on — **unless `$ARGUMENTS` asks for a re-review**, the manual override;
+  then 3b. **In a run the web app started** (`JSW_RUN` is set), skip only when
+  that record names an app run — its description (`gh.sh api repos/<slug>/commits/<head>/status --jq '.statuses[] | select(.context == "jsw/review") | .description'`)
+  contains `run app:`; a `session:` record is no verdict the app counts (it
+  reads it as `record_invalid`), so review (3b) and record again.
+- **Otherwise**, find the commit this identity (`<SELF>`, resolved once before
+  the loop above) last reviewed, and its record there:
 
-Take the **most recent** self-review body (they come back in chronological
-order) — a later verdict supersedes an earlier one, which is what makes an
-approve→regression→reject sequence readable:
+  ```bash
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr view <prNumber> -R <slug> --json reviews --jq '[.reviews[] | select(.author.login == "<SELF>") | .commit.oid] | last'
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" api repos/<slug>/commits/<that oid>/status --jq '.statuses[] | select(.context == "jsw/review") | .state'
+  ```
 
-- **Most recent starts `APPROVED —`** → does it still cover the PR's head?
-  `repos.sh since --branch <BRANCH> --repo <this PR's repo, . for the root> --commit <its .commit.oid>`
-  reads every commit pushed since, and its `verdict=` decides:
-  - `approved` (nothing since, or only clean merges of the base) → when
-    `repos.sh next <RUN-KEY> --role reviewer`'s row for this PR reads
-    `review` `success` (its record covers the head), report "already
-    approved — waiting for manual merge" and move on — **unless `$ARGUMENTS`
-    asks for a re-review**, the manual override; then 3b. No record on the
-    head (an approval from before the record, or one over a merge since) →
-    3b: only a record counts as an approval. **In a run the web app started**
-    (`JSW_RUN` is set), skip only when that record names an app run — its
-    description (`gh.sh api repos/<slug>/commits/<head>/status --jq '.statuses[] | select(.context == "jsw/review") | .description'`)
-    contains `run app:`; a `session:` record is no verdict the app counts
-    (it reads it as `record_invalid`), so review (3b) and record again.
-  - `resolution-review` (conflict-resolving merges, the rest clean base
+  - `success` there (approved, and commits pushed since) → `repos.sh since --branch <BRANCH> --repo <this PR's repo, . for the root> --commit <that oid>`
+    reads every commit pushed since, and its `verdict=` decides:
+    `resolution-review` (conflict-resolving merges, the rest clean base
     merges) → the **resolution review**, for this PR: read
     `../_shared/resolution-review.md` and follow it in place of 3b–3d.
-  - `full` or `error` → 3b, a full re-review, `mode=resolution-review` or not:
-    a plain commit, a rebase or force push (the head lacks the approval's
-    commit), a clean merge carrying edits of its own. Calling those approved
-    lets code no review read merge.
-- **Most recent starts `CHANGES REQUESTED —`** → re-review: this is a
-  fix-and-re-run scenario, and fresh code may have been pushed since.
-  Continue to 3b.
-- **No prior review body from `<SELF>`** → continue to 3b.
-
-Match on author **and body prefix**, never review `state`: both verdicts land
-as comments (3d), so this identity leaves no `APPROVED`/`CHANGES_REQUESTED`
-review state to key on.
+    Anything else (`approved`: clean merges only, but no record on the head —
+    only a record counts as an approval; `full` or `error`: a plain commit, a
+    rebase or force push, a clean merge carrying edits of its own) → 3b, a full
+    re-review: calling those approved lets code no review read merge.
+  - `failure`, none, or no review of this identity → 3b (a fix-and-re-run, or
+    a first review).
 
 ### 3b. Fetch the diff
 
@@ -347,7 +337,8 @@ deployment the executor and reviewer share one `gh` account, and GitHub's
 self-review restriction blocks an author from approving *or* requesting
 changes on their own PR, so neither verdict can use a state-based review. The
 verdict that counts is the set's record, step 4's `jsw/review` status: the
-comment is the readable report (and 3a's history), never parsed.
+comment is the readable report (3a reads only the commit it was posted on),
+never parsed.
 
 The GitHub verdict comment carries the **full canonical review report** (see
 *The canonical review report* above), scoped to this one PR — not a terse
@@ -356,8 +347,8 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
 
 - **If APPROVE (all dimensions pass):** fill the canonical template with the
   per-PR approve outcome **for this kind of PR** — **S-APPROVED** for the
-  issue's own PR, **R-MEMBER-APPROVED** for a member repo's PR. Set `### Verdict recorded` → GitHub: APPROVED comment on PR #<n>; Jira: — (step 6),
-  status not moved. Verdict-header line `APPROVED — <one-line summary>`. Write the report (that line, then the full canonical report, scoped to this PR) to `/tmp/<KEY>-report.md` with the Write tool, then post it:
+  issue's own PR, **R-MEMBER-APPROVED** for a member repo's PR. Set `### Verdict recorded` → GitHub: review comment on PR #<n> (approved); Jira: — (step 6),
+  status not moved. Write the report (the full canonical report, scoped to this PR) to `/tmp/<KEY>-report.md` with the Write tool, then post it:
 
   ```bash
   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
@@ -369,7 +360,7 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
 - **If REQUEST_CHANGES (one or more dimensions fail):** fill the same
   canonical template with the per-PR reject outcome **for this kind of PR** —
   **S-CHANGES-REQUESTED** for the issue's own PR, **R-MEMBER-CHANGES-REQUESTED**
-  for a member repo's PR — and verdict-header line `CHANGES REQUESTED — <one-line summary>`; the `file:line` findings for each failed dimension go in the
+  for a member repo's PR; the `file:line` findings for each failed dimension go in the
   report's `### What I reviewed` section (never dropped). Write it to `/tmp/<KEY>-report.md` with the Write tool, post it, then
   transition the issue back to `<STATUS_IN_PROGRESS>`:
 
@@ -413,8 +404,9 @@ story's branch; for the story, into its base.
 
 ## 5. Landing is not this run's
 
-*(On `gate`'s `land` or `review-landing`.)* The member PRs are merged; the
-workspace's member pointers still name the old commits. Moving them is the
+*(On `next`'s `merging` or `landing`.)* Some of the set is merged; with
+members, the workspace's member pointers still name the old commits. Merging
+the rest is the user's (step 7), and moving the pointers is the
 lander's (`repos.sh next` reads `landing`, action `land`, who `script`: the
 app's landing queue runs `repos.sh land`, headless `repos.sh advance <RUN-KEY>`
 does), never a reviewer run's: don't run `repos.sh land`. Its commit on the
@@ -427,20 +419,19 @@ rest. Report **R-MEMBERS-MERGED** with `next`'s lines, and exit.
 Post the review summary to the user in chat **and** as a single Jira comment
 on `<RUN-KEY>` via the §11 `--body-file` convention (`jira.sh --role reviewer issue comment add <RUN-KEY> --body-file <file>`). This is the
 **run-level** render of *The canonical review report* (defined above): the
-*whole run's* PR set in its `### Pull Request Summary`, and a verdict header
-carrying the run's overall verdict (`CHANGES REQUESTED — …` if any PR was
-rejected, else `APPROVED — …`). Fill the template; don't re-spell its shape.
-For a feature this comment is what `repos.sh plan` reads as its last verdict,
-so it lands on the feature, never on the story.
+*whole run's* PR set in its `### Pull Request Summary`, and its
+`### Review Status` saying the run's overall verdict (changes requested if any
+PR was rejected, else approved). Fill the template; don't re-spell its shape.
+For a feature it lands on the feature, never on the story.
 
 Pick **exactly one** run-level outcome from the catalogue in
-`../_shared/templates/review-report.md` — chosen by the phase (decided in step
-4, or detected by the phase check): the `S-*` blocks, or the `R-*`
+`../_shared/templates/review-report.md` — chosen by the state (decided in step
+4, or detected by the state check): the `S-*` blocks, or the `R-*`
 ones when the set spans member repos. Add the template's `### Story` section
-whenever this run read `repos.sh plan` — every run from the story's worktree,
-and a feature's run once its phase is `merged`: `plan`'s lines, and what this
-run cut (`../_shared/stories.md` § *Reviewing*). A feature still in review has
-none.
+whenever this run read `repos.sh story` — every run from the story's worktree,
+and a feature's run once its state is `merged`: `story`'s lines, and what this
+run's `advance` did (`../_shared/stories-spec.md` § *19* → *Reviewing*). A
+feature still in review has none.
 
 ## 7. Merging and Done are the user's
 
@@ -464,18 +455,19 @@ their project's automation (stories-spec.md §11).
 
 ## Edge cases
 
-- **A story's feature without a branch or a PR** → report it with its `plan`
-  line; the user re-runs later. Never write code or open a feature's PRs —
-  that's the executor's job (the reviewer's are `repos.sh cut` and the story's
-  PRs at `qa`).
+- **A story's feature without a branch or a PR** → report it with `next`'s
+  state and reason; the user re-runs later. Never write code or open a
+  feature's PRs — that's the executor's job (the reviewer's are
+  `repos.sh advance` after a feature merges, and the story's own PRs).
 - **A review (or approval) from someone else**: the skill always does its
   own review — an existing review by another account doesn't skip the
-  code-review step. The 3a idempotency check only looks at *this skill's
-  own* prior comments, keyed on `<SELF>`'s login + body prefix.
+  code-review step. The 3a idempotency check reads the `jsw/review` record,
+  and the commit *this skill's own* last review comment (by `<SELF>`'s login)
+  was posted on.
 - **`gh` missing, or its PAT missing or rejected** → step 3's identity resolution fails:
   report the error and hand the user the PR URLs.
 
 Reference: `../_shared/jira-api-reference.md` is the operational + REST
 reference — the `jira.sh` command surface, confirmed issue types, and
 git/branch conventions this skill depends on; `../_shared/project-config.md`
-describes every `<TOKEN>` used above; `../_shared/stories.md` covers stories.
+describes every `<TOKEN>` used above; `../_shared/stories-spec.md` covers stories (§19: the skills' part).

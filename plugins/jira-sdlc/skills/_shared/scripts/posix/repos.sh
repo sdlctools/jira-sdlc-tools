@@ -11,7 +11,7 @@
 # Usage: bash repos.sh <verb> [--branch <b>] [--state all|open] [--base <b>]
 #                              [--check] [--add <path>] [--title <t>]
 #                              [--body-file <f>]
-#        bash repos.sh plan|cut <KEY> --role <role> [--add <paths>] [--base <b>]
+#        bash repos.sh cut <KEY> --role <role> [--add <paths>] [--base <b>]
 #        bash repos.sh next|story|advance <KEY> --role <role>
 #        bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6] [--qa keep|again]
 #        bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
@@ -53,34 +53,6 @@
 #             --base — `gh` answers a filter that misses with `[]`, not an
 #             error, so a narrowed query reads an open PR as none — and an
 #             empty answer is asked twice before it counts as none.
-#   gate      the phase of --branch's PR set — key=value lines (phase, reason,
-#             root, members), then the prs table. phase is one of: none,
-#             review, land, review-landing, conflict, merged, stop (reason
-#             says why). With members (JSW-88): review while a member PR is
-#             open (the root's own PR, open beside them, merges last); land
-#             once every member PR merged and their pointers are neither on
-#             the root's base nor on its branch (the lander's turn, also when
-#             another landing moved a pointer the root PR moves too); review-
-#             landing once they are on the root's branch and its PR is open
-#             (merge it last); merged once they are on the base and no root PR
-#             is open. --base is the root PR's expected base (default
-#             DEFAULT_BASE_BRANCH); a member's is its own base (the story's
-#             branch for a feature: the rule above).
-#             conflict replaces review, land and review-landing (each would
-#             start a review or a merge) when --branch conflicts with its base
-#             in the root or in a member whose PR is open — the conflicts
-#             verb's `conflict` against the base; reason names the repo and
-#             files. A `gitlink` result isn't a pause (land fixes it), and the
-#             gate takes no --against: two open branches conflicting is a
-#             warning, read with conflicts. merged and stop keep theirs; an
-#             unreadable conflict check is stop (unknown is not none), except a
-#             git older than 2.38, which leaves the phase as it is and says so.
-#             With conflict, a sensitive= line follows members= (the base
-#             rows' sensitive files as <repo>:<path>, space-separated); with a
-#             stop that couldn't read the state, unknown=prs (gh failed, or a
-#             member's base can't be read from .gitmodules) or
-#             unknown=conflicts (a fetch or merge-tree failed): unknown, so an
-#             app that last read conflict keeps it.
 #   resolutions  the conflict-resolving merges on origin/--branch its base
 #             lacks, per repo, newest first — tab-separated, with a header:
 #             repo commit by files. A merge whose parents, merged again,
@@ -150,29 +122,12 @@
 #             --title and
 #             --body-file are the model's; with members, a PR-set section is
 #             appended and kept current in every open PR of the set.
-#   plan      a story's features and what each can do now (JSW-72): the one
-#             place readiness is computed — the skills and the web app read it,
-#             nobody recomputes the graph. <KEY> is the story; --role is the
-#             Jira credential to read it with. key=value lines story= and
-#             branch= (the story's branch on the root's origin, - when none),
-#             then one line per feature in dependency order, then the story's:
-#             `<KEY> <state> <reason>`. A feature is blocked (reason: by the
-#             unmerged features it depends on), ready (no branch yet, nothing
-#             in its way), in-progress (a branch, no PR), in-review (a PR open),
-#             approved (the reviewer's last verdict on it APPROVED, or its member
-#             PRs merged with the workspace pointer still to land), merged (into
-#             the story's branch: its root PR, or with members its landing PR) or
-#             unknown (Jira or gh couldn't say). The story is collecting
-#             (features still open), qa (every feature merged, no PR into its
-#             base yet: QA it in its worktree), landing (its PRs into its base
-#             exist) or merged (its root PR merged), or unknown. Only "Blocks"
-#             links between the story's own features are edges.
-#   cut       bring a story node to what plan says is due (JSW-72), from any
+#   cut       bring a story node to what the machine says is due (JSW-72; next's answer, JSW-93), from any
 #             checkout of the project. <KEY> a feature (a sub-task; a Story, Task or Bug under an Epic is no feature, JSW-75): cut its branch from
 #             origin/<story branch> (pushed), set its parentbranch, add its
 #             worktree (<WORKTREES_DIR>/worktree-<KEY>) and provision it with
-#             the members the story's branch is on; refused while plan says
-#             blocked, and once merged. <KEY> a story without a branch: cut and
+#             the members the story's branch is on; refused while next reads it
+#             blocked, stopped, unknown or merged. <KEY> a story without a branch: cut and
 #             push it from origin/<--base, default DEFAULT_BASE_BRANCH> in the
 #             root, and in each --add member from that member's own base (no
 #             checkout needed). <KEY> a story whose features have all merged
@@ -272,25 +227,21 @@
 # submodule paths that take part in issues. Unset or empty → single, whether or
 # not the project has submodules (unlisted ones stay pinned); set → submodules.
 #
-# Exit 0 — ok (for gate, every phase, `stop` included: it's a decision).
+# Exit 0 — ok.
 # Exit 1 — land refused (result=refused), or land --check found no lander commit.
 # Exit 2 — usage error (message on stderr, nothing on stdout), or JST_MEMBERS
 #          is invalid: stdout then ends with an `error=<reason>` line, which
 #          statuscheck's repo_strategy row relays.
-# Exit 1 — also: cut refused (error=), or plan was given a feature, not its
-#          story (error=).
+# Exit 1 — also: cut refused (error=).
 # Exit 4 — prs couldn't look up at least one repo, conflicts or
 #          resolutions couldn't read at least one row (an `error` row),
-#          since couldn't read the branch (verdict=error), or plan couldn't
-#          read a feature or the story (an `unknown` line; error= when Jira
-#          couldn't read the story at all): unknown, never none.
+#          or since couldn't read the branch (verdict=error): unknown, never
+#          none.
 #
 # win/repos.ps1 is the twin: same arguments, output and exit codes (next, story, advance, lease, record and land are
 # POSIX only, stories-spec.md §13: it refuses them, exit 2).
 #
 # contract: repos-conflicts (contracts/repos-conflicts.txt): conflicts: read by jira-sdlc-web core/conflicts.py (parse_conflicts, read_conflicts, check_project, refresh).
-# contract: repos-gate (contracts/repos-gate.txt): gate: read by jira-sdlc-web core/landing.py (parse_gate, read_gate, remember_gate), core/resolutions.py (gate_moved).
-# contract: repos-plan (contracts/repos-plan.txt): plan: no longer read by jira-sdlc-web (JSW-92: repos.sh story and next).
 # contract: repos-next (contracts/repos-next.txt): next: read by jira-sdlc-web core/machine.py (parse_next, read_next: kept per issue, JSW-92).
 # contract: repos-story (contracts/repos-story.txt): story: read by jira-sdlc-web core/machine.py (parse_story, read_story: the story page and its steps, JSW-92).
 # contract: record-review (contracts/record-review.txt): record review posts it; read back by the machine (machine/facts.jq review_of) and by jira-sdlc-web core/records.py (core/machine.py parse_record).
@@ -311,10 +262,10 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, gate, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, plan, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink"
+VERBS="strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|gate|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|plan|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink) shift ;;
+  strategy|list|prs|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
@@ -360,7 +311,7 @@ while [ $# -gt 0 ]; do
                  shift 2 ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         plan|cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold|merge|relink) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold|merge|relink) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ] && [ "$OPT_RECORD" != finding ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -369,7 +320,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$VERB" in
-  plan|cut|next|story|advance|merge|relink)
+  cut|next|story|advance|merge|relink)
     printf '%s' "$OPT_KEY" | grep -Eqx '[A-Za-z][A-Za-z0-9]*-[0-9]+' || die_usage "$VERB needs an issue key (got '$OPT_KEY')"
     if [ "$VERB" = relink ]; then
       { [ -n "$OPT_DROP" ] && [ -z "$OPT_ADD" ]; } || { [ -z "$OPT_DROP" ] && [ -n "$OPT_ADD" ]; } || die_usage "relink needs one of --drop <A> or --add <A>"
@@ -419,7 +370,7 @@ case "$VERB" in
         printf '%s' "$x" | grep -Eqx '[0-9]+' || die_usage "--findings and --leave-out list comment ids (got '$x')"
       done
     fi ;;
-  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for plan, cut, next, story, advance, record, refresh, dismiss, fixes, release-hold, merge, relink and land only" ;;
+  *) [ -z "$OPT_ROLE" ] || die_usage "--role is for cut, next, story, advance, record, refresh, dismiss, fixes, release-hold, merge, relink and land only" ;;
 esac
 [ -z "$OPT_AT" ] || [ "$VERB" = refresh ] || die_usage "--at is for refresh only"
 case "$OPT_QA" in '') ;; keep|again) [ "$VERB" = refresh ] || die_usage "--qa is for refresh only" ;; *) die_usage "--qa takes keep or again (got '$OPT_QA')" ;; esac
@@ -556,7 +507,7 @@ MEMBERS_CFG=$(cfg JST_MEMBERS || true)
 if [ -n "$MEMBERS_CFG" ]; then STRATEGY=submodules; else STRATEGY=single; fi
 . "$SC_DIR/strategies/$STRATEGY.sh"
 
-# --- the PR verbs (prs, gate, land) -------------------------------------------
+# --- the PR verbs (prs, land) -------------------------------------------
 # They work on the repo set — the root, plus members when the strategy has
 # them — so a single repo is just a set without members, not another branch of
 # code. Network calls go through gh.sh: gh with the project's GITHUB_PAT_TOKEN
@@ -594,12 +545,8 @@ need_branch() {
 
 # repo_set — "repo\tslug\tbase\trole" per repo, root first (from s_list). An
 # invalid JST_MEMBERS ends the run here with s_list's error= line, exit 2.
-# REPO_SET_READ: a verb that judges by the set (gate) reads it once and keeps it here, so the prs and conflicts it
-# runs read the same set, and a base read that failed is the one it judges (JSW-107), never a later read's.
-REPO_SET_READ=""
 repo_set() {
   local out
-  [ -z "$REPO_SET_READ" ] || { printf '%s\n' "$REPO_SET_READ"; return 0; }
   out=$(s_list) || { printf '%s\n' "$out"; exit 2; }
   printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
     '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }'
@@ -670,23 +617,7 @@ effective() {
   echo "stop $(printf '%s' "$rows" | head -1 | cut -f2)#$n was closed without merging — abandoned on purpose? Ask before reviewing or replacing it"
 }
 
-# takes_part <slug> <base> — for a member with no PR: "no" (the issue branch isn't
-# on its origin, or has no commits ahead of base), "pushed" (commits, no PR), or
-# "error <message>".
-takes_part() {
-  local ahead
-  if ! $TMOUT_CMD bash "$GH_SH" api "repos/$1/branches/$(urlenc "$OPT_BRANCH")" >/dev/null 2>"$ERRF"; then
-    grep -qE '404|Not Found' "$ERRF" && { echo no; return; }
-    echo "error $(awk 'NF{print; exit}' "$ERRF")"; return
-  fi
-  ahead=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/compare/$(urlenc "$2")...$(urlenc "$OPT_BRANCH")" --jq .ahead_by 2>"$ERRF") \
-    || { echo "error $(awk 'NF{print; exit}' "$ERRF")"; return; }
-  # a count GitHub didn't give is no count: unknown, never "nothing ahead" (JSW-107)
-  case "$ahead" in ''|*[!0-9]*) echo "error GitHub gave no ahead_by count ('$ahead')"; return ;; esac
-  if [ "$ahead" -gt 0 ]; then echo pushed; else echo no; fi
-}
-
-# --- conflicts (and the gate's pause) ---------------------------------------------
+# --- conflicts -------------------------------------------------------------------
 # Dry-run merges with git merge-tree --write-tree (git ≥ 2.38): nothing in a
 # worktree or an index moves. Only git runs here, no GitHub API.
 
@@ -694,7 +625,7 @@ CONFLICTS_HEADER=$(printf 'repo\tagainst\tresult\tfiles\tsensitive\trecipe')
 ZERO_SHA=0000000000000000000000000000000000000000
 
 # merge_tree_ok — 0 when git has merge-tree --write-tree (2.38); 1 an older git (GIT_V its version); 2 when `git version`
-# fails (ERRF): unknown, never an old git, which a gate answers without its conflict check (JSW-105).
+# fails (ERRF): unknown, never an old git (JSW-105).
 GIT_V=""
 git_version() { git version 2>/dev/null | awk '{ print $3 }'; }
 merge_tree_ok() {
@@ -1101,169 +1032,6 @@ EOF
   since_out approved "only clean merges of origin/$base since the approval"
 }
 
-# gate_go <phase> <reason> <root> <members> <repos to check> — the gate's answer for a phase that
-# would start a review or a merge: phase=conflict instead when a repo conflicts with its base.
-gate_go() {
-  local crc said
-  conflict_rows "$5" ""; crc=$?
-  if [ -n "$CF_OLD_GIT" ]; then
-    gate_out "$1" "$2 (conflicts not checked: git $CF_OLD_GIT has no merge-tree --write-tree, needs 2.38)" "$3" "$4"
-  fi
-  if [ "$crc" -ne 0 ]; then
-    said=$(printf '%s' "$CROWS" | awk -F'\t' '$3 == "error" { print $1 ": " $4; exit }')
-    GATE_EXTRA="unknown=conflicts"
-    gate_out stop "conflicts unknown for $said — unknown is not none" "$3" "$4"
-  fi
-  said=$(printf '%s' "$CROWS" | awk -F'\t' '$3 == "conflict" {
-           printf "%sconflicts with %s in %s: %s", sep, $2, ($1 == "." ? "the root" : $1), $4; sep = "; " }')
-  if [ -n "$said" ]; then
-    GATE_EXTRA="sensitive=$(printf '%s' "$CROWS" | awk -F'\t' '$3 == "conflict" && $5 != "-" {
-                  n = split($5, f, " "); for (i = 1; i <= n; i++) { printf "%s%s:%s", sep, $1, f[i]; sep = " " } }')"
-    gate_out conflict "$said" "$3" "$4"
-  fi
-  gate_out "$1" "$2" "$3" "$4"
-}
-
-v_gate() {
-  local prsout rc set repo slug base role eff word root="none" root_n="" stop="" open_m="" merged_m="" n_part=0 tp
-  need_branch
-  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  REPO_SET_READ=$set   # one read of the set for the whole gate: prs, the conflict check
-  prsout=$(v_prs); rc=$?
-  [ "$rc" -eq 2 ] && { printf '%s\n' "$prsout"; exit 2; }
-  # GATE_EXTRA: one more key=value line — sensitive= with conflict, unknown= with a stop that
-  # couldn't read the state (prs: gh failed; conflicts: a fetch or merge-tree failed).
-  gate_out() { printf 'phase=%s\nreason=%s\nroot=%s\nmembers=%s\n%s%s\n' "$1" "$2" "$3" "$4" "${GATE_EXTRA:+$GATE_EXTRA
-}" "$prsout"; exit 0; }
-  GATE_EXTRA=""
-  if [ "$rc" -ne 0 ]; then
-    GATE_EXTRA="unknown=prs"
-    gate_out stop "PRs unknown for: $(printf '%s\n' "$prsout" | awk -F'\t' '$4 == "error" { print $1 }' | paste -sd' ' -) — gh failed; unknown is not none" unknown unknown
-  fi
-  while IFS=$'\t' read -r repo slug base role; do
-    [ -n "$repo" ] || continue
-    # A member's base unreadable from .gitmodules (member_base's `error`: a read that failed, or `branch = .`) is no
-    # base to judge its PRs or its commits ahead against: unknown, never a stop that names `error` as its base (JSW-107).
-    if [ "$base" = error ]; then
-      [ -n "$stop" ] || { stop="$repo: its base can't be read from .gitmodules, so its PRs and commits can't be judged against it — unknown is not none"; GATE_EXTRA="unknown=prs"; }
-      continue
-    fi
-    eff=$(effective "$(printf '%s\n' "$prsout" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
-    word=${eff%% *}
-    if [ "$word" = stop ]; then stop="${stop:-${eff#stop }}"; continue; fi
-    if [ "$role" = root ]; then
-      root=$(printf '%s' "$word" | tr '[:upper:]' '[:lower:]'); root_n=${eff#* }
-      continue
-    fi
-    case "$word" in
-      OPEN)   open_m="${open_m:+$open_m }$repo"; n_part=$((n_part + 1)) ;;
-      MERGED) merged_m="${merged_m:+$merged_m }$repo"; n_part=$((n_part + 1)) ;;
-      none)
-        tp=$(takes_part "$slug" "$base")
-        case "$tp" in
-          pushed) stop="${stop:-$repo has commits on $OPT_BRANCH ahead of $base, but no PR — pushed, no PR}" ;;
-          error*) [ -n "$stop" ] || { stop="could not tell whether $repo takes part: ${tp#error } — unknown is not none"; GATE_EXTRA="unknown=prs"; } ;;
-        esac ;;
-    esac
-  done <<EOF
-$set
-EOF
-  local members=n/a
-  if printf '%s\n' "$set" | awk -F'\t' '$4 == "member"' | grep -q .; then
-    if   [ -n "$open_m" ] && [ -n "$merged_m" ]; then members=mixed
-    elif [ -n "$open_m" ];   then members=open
-    elif [ -n "$merged_m" ]; then members=merged
-    else members=none; fi
-  fi
-  [ -n "$stop" ] && gate_out stop "$stop" "$root" "$members"
-  if [ "$n_part" -eq 0 ]; then   # the root is the only repo with work: today's single-step check
-    case "$root" in
-      none)   gate_out none "no PR on $OPT_BRANCH in any repo" "$root" "$members" ;;
-      open)   gate_go review "PR #$root_n open" "$root" "$members" . ;;
-      merged) gate_out merged "PR #$root_n merged" "$root" "$members" ;;
-    esac
-  fi
-  # The pause checks the repos whose merge is still ahead: the root, and each member whose PR is
-  # open (a merged member's branch is in its base already, squashed or not). The root's own PR, open
-  # beside them, is part of the set: it merges last, after the lander (JSW-88, item 168).
-  if [ -n "$open_m" ]; then
-    case "$root" in
-      none|open) gate_go review "member PRs open: $open_m${merged_m:+ (merged: $merged_m)}$([ "$root" = open ] && echo "; the root PR #$root_n merges last, after the lander")" "$root" "$members" ". $open_m" ;;
-      *)    gate_out stop "the root PR #$root_n is $root while member PRs are still open ($open_m) — it lands only after they merge" "$root" "$members" ;;
-    esac
-  fi
-  # Every member PR merged: where are their pointers? On the root's base (landed), on the root's
-  # branch (staged: the lander's commit, the landing PR's head), or not yet (the lander's turn).
-  gate_pointers "$set" "$prsout"
-  case "$GP" in
-    unknown*) GATE_EXTRA="unknown=prs"; gate_out stop "the members' pointers unknown: ${GP#unknown } — unknown is not none" "$root" "$members" ;;
-  esac
-  local key; key=$(mc_branch_key "$OPT_BRANCH")
-  if [ "$root" = open ] && [ "$GP" != none ]; then
-    local res; res=$(classify "$ROOT" "refs/remotes/origin/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" base)
-    case "${res%%	*}" in
-      gitlink) gate_out land "every member PR is merged ($merged_m); another landing moved a pointer the root PR #$root_n moves too — the lander re-lands it: repos.sh land $key" "$root" "$members" ;;
-      error)   # never review-landing on a read that failed (JSW-105)
-        GATE_EXTRA="unknown=conflicts"
-        gate_out stop "conflicts unknown for .: $(printf '%s' "$res" | cut -f2) — unknown is not none" "$root" "$members" ;;
-    esac
-    gate_go review-landing "every member PR is merged ($merged_m) and its pointer is on the root PR #$root_n's branch — merge it last" "$root" "$members" .
-  fi
-  if [ "$GP" = landed ]; then gate_out merged "every member PR is merged ($merged_m) and its pointer landed on $ROOT_BASE" "$root" "$members"; fi
-  gate_out land "every member PR is merged ($merged_m); the workspace's pointers to land: repos.sh land $key" "$root" "$members"
-}
-
-# gate_pointers <set> <prs> — GP: where the merged member PRs' merge commits are recorded: `landed` (the pointer on
-# origin/<base> contains each), `staged` (the pointer on origin/<branch> does: the landing PR's head), `none`, or
-# `unknown <why>`. One `gh pr view` per merged member (its merge commit), and the root's refs as fetched.
-# Every git read's exit status is checked: one that fails is unknown, never "not there" (JSW-105). Whether a pointer
-# contains a merge commit is land_shape_contains' answer (machine/land.sh): a commit still missing after a fetch that
-# worked is not there; a fetch or a read that failed is unknown.
-GP=""
-gate_pointers() {
-  local repo slug base role eff mc p landed=1 staged=1 rc ref which lsr has="" b
-  # The root's base and branch as origin has them now: a ref origin hasn't records no pointer (never a stale one).
-  lsr=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") \
-    || { GP="unknown can't read the root's branches on origin: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-  for b in "$ROOT_BASE" "$OPT_BRANCH"; do
-    printf '%s\n' "$lsr" | awk -F'\t' -v r="refs/heads/$b" '$2 == r { f = 1 } END { exit !f }' || continue
-    has="$has $b "
-    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>"$ERRF" \
-      || { GP="unknown the root's fetch of $b failed: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-  done
-  while IFS=$'\t' read -r repo slug base role; do
-    [ "$role" = member ] || continue
-    eff=$(effective "$(printf '%s\n' "$2" | awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r && $4 != "none"')" "$base")
-    case "$eff" in MERGED*) ;; *) continue ;; esac
-    [ "$slug" != - ] || { GP="unknown $repo: its origin's GitHub repo can't be read, so its PR's merge commit can't be"; return; }
-    mc=$($TMOUT_CMD bash "$GH_SH" pr view "${eff#MERGED }" -R "$slug" --json mergeCommit --jq .mergeCommit.oid 2>"$ERRF") \
-      || { GP="unknown $slug#${eff#MERGED }: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-    [ -n "$mc" ] && [ "$mc" != null ] || { GP="unknown $slug#${eff#MERGED }: GitHub gave no merge commit"; return; }
-    [ -e "$ROOT/$repo/.git" ] || { GP="unknown $repo isn't checked out here"; return; }
-    p=$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>"$ERRF") \
-      || { GP="unknown $repo: git can't read its checkout: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-    [ "$p" = "$ROOT/$repo" ] || { GP="unknown $repo isn't checked out here"; return; }
-    for which in base branch; do
-      b=$ROOT_BASE; [ "$which" = base ] || b=$OPT_BRANCH
-      ref="refs/remotes/origin/$b"; p=""
-      case "$has" in
-        *" $b "*) p=$(git -C "$ROOT" ls-tree "$ref" -- "$repo" 2>"$ERRF") \
-                    || { GP="unknown git ls-tree can't read $repo's pointer on origin/$b: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-                  p=$(printf '%s\n' "$p" | awk '$1 == "160000" { print $3 }') ;;
-      esac
-      rc=1   # no pointer: nothing there. Else the lander's proof (machine/land.sh): fetched once when a commit is missing
-      if [ -n "$p" ]; then
-        land_shape_contains "$repo" "$mc" "$p"; rc=$?
-        [ "$rc" -le 1 ] || { GP="unknown $LS_ERR"; return; }
-      fi
-      [ "$rc" -eq 0 ] || { if [ "$which" = base ]; then landed=""; else staged=""; fi; }
-    done
-  done <<EOF
-$1
-EOF
-  if [ -n "$landed" ]; then GP=landed; elif [ -n "$staged" ]; then GP=staged; else GP=none; fi
-}
-
 # --- the executor's verbs (provision, sync, push, open-prs) --------------------
 
 fail() { printf 'error=%s\n' "$1"; exit 1; }
@@ -1410,7 +1178,7 @@ v_open_prs() {
   else
     while IFS=$'\t' read -r repo slug base role; do
       [ -n "$repo" ] || continue
-      # A member takes part as gate counts it: commits ahead of its base (it
+      # A member takes part when it has commits ahead of its base (it
       # gets a PR), or any PR already on the branch (merged ones land later).
       [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] || continue
       git -C "$ROOT/$repo" fetch -q origin "$base" 2>/dev/null
@@ -1572,7 +1340,7 @@ EOF
   [ "$safe" = yes ]; exit $?
 }
 
-# --- stories: plan and cut (JSW-72) --------------------------------------------------
+# --- stories: cut (JSW-72) --------------------------------------------------
 # A story is a Jira Story; its features are its Sub-tasks; "B depends on A" is a "Blocks" link,
 # A blocks B. Jira is read through jira.sh with --role (it has no default credential); PRs with the
 # one rule for reading them (pr_rows: --head, every state, an empty answer asked twice).
@@ -1580,9 +1348,6 @@ EOF
 # §10): a Story, Task or Bug under an Epic has the epic as its parent, its epic, never its story (JSW-75).
 
 JIRA_SH="$SC_DIR/jira.sh"
-VERDICT_JQ='[.fields.comment.comments[]? | [.body.content[0].content[]?.text // empty] | join("")
-             | sub("^[#*_ ]+"; "") | select(startswith("APPROVED — ") or startswith("CHANGES REQUESTED — "))]
-            | last // "" | if startswith("APPROVED") then "approved" elif . == "" then "-" else "changes" end'
 STORY_OF_JQ='if .fields.issuetype.subtask == true then .fields.parent.key // empty else empty end'
 
 jira_read() {   # jira_read <args…> — jira.sh as --role; its stderr's first line in $ERRF on failure
@@ -1600,200 +1365,6 @@ origin_branch() {
   m=$(printf '%s\n' "$1" | awk -F'\t' -v k="$2" '{ b = $2; sub("^refs/heads/", "", b) }
        b ~ ("^(feature|hotfix)/" k "-") || b == "feature/" k || b == "hotfix/" k { print b }')
   case "$(printf '%s' "$m" | grep -c .)" in 0) ;; 1) printf '%s' "$m" ;; *) printf 'several' ;; esac
-}
-
-# repo_effective <repo> <slug> <branch> <base> — effective()'s word for one repo's PRs from <branch>,
-# with the repo and slug columns prs prints; "unknown <reason>" when gh failed.
-repo_effective() {
-  local rows
-  rows=$(pr_rows "$2" "$3") || { echo "unknown $2: $(awk 'NF{print; exit}' "$ERRF")"; return; }
-  effective "$(printf '%s\n' "$rows" | awk -F'\t' -v r="$1" -v s="$2" 'NF { print r "\t" s "\t" $0 }')" "$4"
-}
-
-# set_unknown <repo_set's output> — the unknown line when the repo set can't be read again (s_list's git reads: .gitmodules,
-# a member's checkout), returned 1: whatever it printed, its caller's answer is unknown, never "no PRs" (JSW-105).
-set_unknown() { printf 'unknown\tthe repos can'"'"'t be read: %s\n' "$(printf '%s\n' "$1" | sed -n 's/^error=//p' | head -1)"; return 1; }
-
-# feature_prs <branch> <story-branch> <verdict> — "<state>\t<reason>" for a feature with a branch, from
-# its PRs into the story's branch in every repo of the set. 1 (an unknown line) when the set can't be read.
-feature_prs() {
-  local set repo slug base role eff root=none rn="" rs="" open="" merged="" what
-  set=$(repo_set) || { set_unknown "$set"; return 1; }
-  while IFS=$'\t' read -r repo slug base role; do
-    [ -n "$repo" ] || continue
-    [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
-    eff=$(repo_effective "$repo" "$slug" "$1" "$2")
-    case "$eff" in
-      unknown*) printf 'unknown\t%s\n' "${eff#unknown }"; return ;;
-      stop*)    printf 'in-progress\t%s\n' "${eff#stop }"; return ;;
-    esac
-    if [ "$role" = root ]; then root=${eff%% *}; rn=${eff#* }; rs=$slug; continue; fi
-    case "$eff" in
-      OPEN*)   open="${open:+$open, }$slug#${eff#OPEN }" ;;
-      MERGED*) merged="${merged:+$merged, }$slug#${eff#MERGED }" ;;
-    esac
-  done <<EOF
-$set
-EOF
-  if [ "$root" = MERGED ]; then
-    printf 'merged\t%s merged into %s\n' "${merged:+$merged, }$rs#$rn" "$2"; return
-  fi
-  if [ -z "$open" ] && [ -n "$merged" ]; then
-    if [ "$root" = OPEN ]; then printf 'approved\tmember PRs merged (%s); the landing PR %s#%s into %s is open\n' "$merged" "$rs" "$rn" "$2"
-    else printf 'approved\tmember PRs merged (%s); land them into %s (repos.sh land)\n' "$merged" "$2"; fi
-    return
-  fi
-  if [ -n "$open" ]; then what="$open open"
-  elif [ "$root" = OPEN ]; then what="$rs#$rn open"
-  else printf 'in-progress\t%s, no PR yet\n' "$1"; return; fi
-  case "$3" in
-    approved) printf 'approved\t%s; the last verdict APPROVED\n' "$what" ;;
-    changes)  printf 'in-review\t%s; the last verdict CHANGES REQUESTED\n' "$what" ;;
-    *)        printf 'in-review\t%s\n' "$what" ;;
-  esac
-}
-
-# story_prs <story-branch> — "<word>\t<reason>" for the story's own PRs into its base: none, open
-# (some PR, none merged in the root), merged (the root's), unknown; 1 (an unknown line) when the set can't be read.
-story_prs() {
-  local set repo slug base role eff seen="" rbase
-  rbase=$(git -C "$ROOT" config "branch.$1.parentbranch" 2>"$ERRF")   # git's 1: unset, the default base; else unknown (JSW-105)
-  case $? in 0|1) ;; *) printf 'unknown	git can'"'"'t read branch.%s.parentbranch: %s\n' "$1" "$(awk 'NF{print; exit}' "$ERRF")"; return ;; esac
-  rbase=${rbase:-$BASE_BRANCH}
-  set=$(repo_set) || { set_unknown "$set"; return 1; }
-  while IFS=$'\t' read -r repo slug base role; do
-    [ -n "$repo" ] || continue
-    [ "$role" = root ] && base=$rbase
-    # a member's base (.gitmodules) that can't be read, or `branch = .`: its PRs can't be judged against it
-    [ "$base" != error ] || { printf 'unknown\t%s: its base can'"'"'t be read from .gitmodules\n' "$repo"; return; }
-    [ "$slug" != - ] || { printf 'unknown\t%s: origin is not a github.com remote\n' "$repo"; return; }
-    eff=$(repo_effective "$repo" "$slug" "$1" "$base")
-    case "$eff" in
-      unknown*) printf 'unknown\t%s\n' "${eff#unknown }"; return ;;
-      none) ;;
-      stop*) seen="${seen:+$seen; }${eff#stop }" ;;
-      MERGED*) [ "$role" = root ] && { printf 'merged\t%s#%s merged into %s\n' "$slug" "${eff#MERGED }" "$base"; return; }
-               seen="${seen:+$seen; }$slug#${eff#MERGED } merged" ;;
-      OPEN*) seen="${seen:+$seen; }$slug#${eff#OPEN } open" ;;
-    esac
-  done <<EOF
-$set
-EOF
-  if [ -n "$seen" ]; then printf 'open\t%s\n' "$seen"; else printf 'none\t-\n'; fi
-}
-
-# topo <keys> <edges> — the keys in dependency order (Kahn), ties by issue number; a cycle's keys
-# last, each line "<key>\t<in a cycle: yes|no>". <edges>: "blocker blocked" lines.
-topo() {
-  awk -v keys="$1" '
-    function num(k) { sub(/^.*-/, "", k); return k + 0 }
-    BEGIN { n = split(keys, K, " "); for (i = 1; i <= n; i++) { indeg[K[i]] = 0; left[K[i]] = 1 } }
-    NF == 2 && ($1 in indeg) && ($2 in indeg) && !(($1 SUBSEP $2) in e) { e[$1, $2] = 1; indeg[$2]++ }
-    END {
-      while (1) {
-        best = ""; for (k in left) if (indeg[k] == 0 && (best == "" || num(k) < num(best))) best = k
-        if (best == "") break
-        print best "\tno"; delete left[best]
-        for (k in left) if ((best SUBSEP k) in e) indeg[k]--
-      }
-      m = 0; for (k in left) R[++m] = k
-      for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (num(R[j]) < num(R[i])) { t = R[i]; R[i] = R[j]; R[j] = t }
-      for (i = 1; i <= m; i++) print R[i] "\tyes"
-    }' <<EOF
-$2
-EOF
-}
-
-# plan_compute — STORY's plan into PLAN_OUT (the lines plan prints) and PLAN_RC (0, or 4 when a line is
-# unknown); a refusal sets PLAN_ERR and PLAN_RC 1 (not a story) or 4 (Jira can't read it).
-PLAN_OUT="" PLAN_RC=0 PLAN_ERR="" PLAN_SB=""
-plan_compute() {
-  local story="$1" js parent feats f fj blockers verdict edges="" keys="" heads sb order line k cyc
-  local state reason unmerged n=0 m=0 sp
-  declare -A FBL FVD FST FRS
-  js=$(jira_read issue view "$story" --fields summary,issuetype,parent,subtasks) \
-    || { PLAN_ERR="Jira can't read $story: $(awk 'NF{print; exit}' "$ERRF")"; PLAN_RC=4; return; }
-  parent=$(printf '%s' "$js" | jq -r "$STORY_OF_JQ")
-  [ -z "$parent" ] || { PLAN_ERR="$story is a feature of $parent — plan the story: repos.sh plan $parent"; PLAN_RC=1; return; }
-  feats=$(printf '%s' "$js" | jq -r '.fields.subtasks[]?.key')
-  for f in $feats; do
-    keys="${keys:+$keys }$f"
-    if ! fj=$(jira_read issue view "$f" --fields status,issuelinks,comment); then
-      FST[$f]=unknown; FRS[$f]="Jira can't read it: $(awk 'NF{print; exit}' "$ERRF")"; continue
-    fi
-    blockers=$(printf '%s' "$fj" | jq -r '[.fields.issuelinks[]? | select(.type.name == "Blocks") | .inwardIssue.key // empty] | join(" ")')
-    FBL[$f]=$blockers; FVD[$f]=$(printf '%s' "$fj" | jq -r "$VERDICT_JQ")
-    for k in $blockers; do edges="$edges$k $f
-"; done
-  done
-  heads=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") \
-    || { PLAN_ERR="can't read the branches on origin: $(awk 'NF{print; exit}' "$ERRF")"; PLAN_RC=4; return; }
-  sb=$(origin_branch "$heads" "$story")
-  [ "$sb" != several ] || { PLAN_ERR="$story has several branches on origin — keep one"; PLAN_RC=1; return; }
-  PLAN_SB=$sb
-  order=$(topo "$keys" "$edges")
-  # States from PRs first: a blocker's state decides its dependents'.
-  while IFS=$'\t' read -r f cyc; do
-    [ -n "$f" ] && [ -z "${FST[$f]:-}" ] || continue
-    k=$(origin_branch "$heads" "$f")
-    if [ "$k" = several ]; then FST[$f]=unknown; FRS[$f]="several branches on origin"; continue; fi
-    [ -n "$k" ] || continue
-    if [ -z "$sb" ]; then FST[$f]=in-progress; FRS[$f]="$k, but the story has no branch on origin"; continue; fi
-    line=$(feature_prs "$k" "$sb" "${FVD[$f]:--}") || line="unknown	${line#unknown	}"   # failed: unknown, whatever it said
-    FST[$f]=${line%%	*}; FRS[$f]=${line#*	}
-  done <<EOF
-$order
-EOF
-  PLAN_OUT="story=$story
-branch=${sb:--}
-"
-  while IFS=$'\t' read -r f cyc; do
-    [ -n "$f" ] || continue
-    n=$((n + 1))
-    if [ -z "${FST[$f]:-}" ]; then
-      unmerged=""
-      for k in ${FBL[$f]:-}; do
-        case " $keys " in *" $k "*) [ "${FST[$k]:-}" = merged ] || unmerged="${unmerged:+$unmerged }$k" ;; esac
-      done
-      if [ -n "$unmerged" ]; then
-        FST[$f]=blocked; FRS[$f]="by $unmerged"
-        [ "$cyc" = yes ] && FRS[$f]="${FRS[$f]} — a cycle: remove one of its links"
-      else
-        FST[$f]=ready; FRS[$f]="no branch yet: repos.sh cut $f"
-      fi
-    fi
-    [ "${FST[$f]}" = merged ] && m=$((m + 1))
-    [ "${FST[$f]}" = unknown ] && PLAN_RC=4
-    PLAN_OUT="$PLAN_OUT$f ${FST[$f]} ${FRS[$f]}
-"
-  done <<EOF
-$order
-EOF
-  if [ -z "$sb" ]; then
-    state=collecting; reason="no branch on origin yet: repos.sh cut $story"
-  else
-    sp=$(story_prs "$sb") || sp="unknown	${sp#unknown	}"   # failed: unknown, whatever it said
-    case "${sp%%	*}" in
-      unknown) state=unknown; reason=${sp#*	}; PLAN_RC=4 ;;
-      merged)  state=merged; reason=${sp#*	} ;;
-      *)
-        if [ "$n" -eq 0 ]; then state=collecting; reason="no features yet"
-        elif [ "$m" -lt "$n" ]; then state=collecting; reason="$m of $n features merged"
-        elif [ "${sp%%	*}" = open ]; then state=landing; reason=${sp#*	}
-        else state=qa; reason="every feature merged; no PR into its base yet: QA the story in its worktree (repos.sh cut $story)"; fi ;;
-    esac
-  fi
-  PLAN_OUT="$PLAN_OUT$story $state $reason
-"
-}
-
-v_plan() {
-  local set
-  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
-  plan_compute "$OPT_KEY"
-  [ -z "$PLAN_ERR" ] || { printf 'error=%s\n' "$PLAN_ERR"; exit "$PLAN_RC"; }
-  printf '%s' "$PLAN_OUT"
-  exit "$PLAN_RC"
 }
 
 # cut_worktree <branch> <KEY> — the worktree holding <branch>, added at <WORKTREES_DIR>/worktree-<KEY> when none does.
@@ -1817,15 +1388,14 @@ cut_provision() {
   printf '%s\n' "$out" | sed -n 's/^provisioned=//p'
 }
 
-# member_has <member> <branch> — the member's origin has <branch>, read without a checkout.
-member_has() {
-  local name url
-  name=$(submodules | awk -F'\t' -v p="$1" '$2 == p { print $1; exit }')
-  url=$(git config -f "$ROOT/.gitmodules" --get "submodule.$name.url" 2>/dev/null || true)
-  url=$(resolve_url "$(git -C "$ROOT" config --get remote.origin.url 2>/dev/null)" "$url")
-
-  $TMOUT_CMD git ls-remote --exit-code --heads "$url" "$2" >/dev/null 2>&1
+# cut_answer <KEY> — the machine's answer for KEY (repos.sh next's fields, machine/act.sh), into CUT_ANS: what cut
+# may do is next's state, never a reading of its own (JSW-93: plan's readiness, deleted with it).
+CUT_ANS=""
+cut_answer() {
+  mc_requires; mc_scratch; mc_read "$1" next
+  CUT_ANS=$(jq -r -f "$MACHINE_JQ" --arg view next "$MC_DIR/facts.json") || fail "the machine's decide failed for $1 (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
 }
+cut_field() { printf '%s\n' "$CUT_ANS" | sed -n "s/^$1=//p" | head -1; }
 
 v_cut() {
   local js summary parent set mem repo slug base role line state reason b sb heads wt members="" added="" a fbase
@@ -1837,39 +1407,22 @@ v_cut() {
   mem=$(members_of "$set")
   if [ -n "$parent" ]; then   # a feature
     [ -z "$OPT_ADD" ] || die_usage "--add is for a story's branch: a feature takes its story's members (provision --add grows them)"
-    plan_compute "$parent"
-    [ -z "$PLAN_ERR" ] || fail "$PLAN_ERR"
-    sb=$PLAN_SB
-    [ -n "$sb" ] || fail "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it"
-    line=$(printf '%s' "$PLAN_OUT" | awk -v k="$OPT_KEY" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }')
-    state=${line%% *}; reason=${line#* }
+    cut_answer "$OPT_KEY"
+    state=$(cut_field state); reason=$(cut_field reason); sb=$(cut_field base)
     case "$state" in
-      blocked) fail "$OPT_KEY is blocked $reason — cut it once they merge" ;;
+      blocked) fail "$OPT_KEY is blocked by $(cut_field blocked_by | tr ',' ' ') — cut it once they merge" ;;
       merged)  fail "$OPT_KEY is merged into $sb — nothing to cut" ;;
-      unknown) fail "plan can't read $OPT_KEY: $reason" ;;
-      "")      fail "$OPT_KEY isn't a feature of $parent in Jira" ;;
+      unknown) fail "the machine can't read $OPT_KEY: $reason" ;;
+      stopped) fail "$OPT_KEY is stopped: $reason" ;;
+      "")      fail "repos.sh next gave no state for $OPT_KEY" ;;
     esac
-    heads=$($TMOUT_CMD git -C "$ROOT" ls-remote --heads origin 2>"$ERRF") || fail "can't read the branches on origin: $(awk 'NF{print; exit}' "$ERRF")"
-    b=$(origin_branch "$heads" "$OPT_KEY")
-    if [ -z "$b" ]; then
-      b="${sb%%/*}/$OPT_KEY-$(slugify "$summary")"
-      git -C "$ROOT" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" || fail "can't fetch origin/$sb: $(awk 'NF{print; exit}' "$ERRF")"
-      git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null || git -C "$ROOT" branch -q --no-track "$b" "refs/remotes/origin/$sb" 2>"$ERRF" \
-        || fail "can't create $b: $(awk 'NF{print; exit}' "$ERRF")"
-      git -C "$ROOT" push -q -u origin "$b" 2>"$ERRF" || fail "created $b, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
-    elif ! git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
-      git -C "$ROOT" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>/dev/null
-      git -C "$ROOT" branch -q --track "$b" "refs/remotes/origin/$b" 2>"$ERRF" || fail "can't create $b: $(awk 'NF{print; exit}' "$ERRF")"
-    fi
-    git -C "$ROOT" config "branch.$b.parentbranch" "$sb"
-    while IFS=$'\t' read -r repo slug base role; do
-      [ -n "$repo" ] || continue
-      member_has "$repo" "$sb" && members="${members:+$members }$repo"
-    done <<EOF
-$mem
-EOF
-    wt=$(cut_worktree "$b" "$OPT_KEY")
-    [ -z "$mem" ] || members=$(cut_provision "$wt" "$members")
+    [ "$(cut_field kind)" = feature ] || fail "$OPT_KEY isn't a feature of $parent in Jira"
+    case "$sb" in ""|-|"$BASE_BRANCH") fail "the story $parent has no branch on origin yet — repos.sh cut $parent cuts it" ;; esac
+    ACT_DID=""
+    act_cut_feature "$OPT_KEY" "$sb"
+    b=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut [^ ]* \([^ ]*\) .*/\1/p' | head -1)
+    wt=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* worktree=\([^ ]*\).*/\1/p' | head -1)
+    members=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* members=\(.*\)$/\1/p' | head -1)
     printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$b" "$sb" "$wt" "$members"
     exit 0
   fi
@@ -1896,24 +1449,20 @@ EOF
     exit 0
   fi
   [ -z "$OPT_ADD" ] || fail "$OPT_KEY already has its branch ($sb) — a feature's executor grows the story into a member (provision --add)"
-  plan_compute "$OPT_KEY"
-  [ -z "$PLAN_ERR" ] || fail "$PLAN_ERR"
-  line=$(printf '%s' "$PLAN_OUT" | awk -v k="$OPT_KEY" '$1 == k { sub(/^[^ ]+ /, ""); print }' | tail -1)
-  state=${line%% *}; reason=${line#* }
+  cut_answer "$OPT_KEY"
+  state=$(cut_field state); reason=$(cut_field reason)
   case "$state" in
-    qa|landing) ;;
-    merged) fail "$OPT_KEY is merged — nothing to cut" ;;
-    unknown) fail "plan can't read $OPT_KEY: $reason" ;;
-    *) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
+    planned|collecting|refresh) fail "$OPT_KEY is $state ($reason) — its worktree comes once every feature has merged" ;;
+    merged)  fail "$OPT_KEY is merged — nothing to cut" ;;
+    unknown) fail "the machine can't read $OPT_KEY: $reason" ;;
+    stopped) fail "$OPT_KEY is stopped: $reason" ;;
+    "")      fail "repos.sh next gave no state for $OPT_KEY" ;;
   esac
-  if ! git -C "$ROOT" rev-parse -q --verify "refs/heads/$sb" >/dev/null; then
-    git -C "$ROOT" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>/dev/null
-    git -C "$ROOT" branch -q --track "$sb" "refs/remotes/origin/$sb" 2>"$ERRF" || fail "can't create $sb: $(awk 'NF{print; exit}' "$ERRF")"
-  fi
+  ACT_DID=""
+  act_story_worktree "$OPT_KEY" "$sb"
   fbase=$(git -C "$ROOT" config "branch.$sb.parentbranch" 2>/dev/null || true)
-  [ -n "$fbase" ] || { fbase=$BASE_BRANCH; git -C "$ROOT" config "branch.$sb.parentbranch" "$fbase"; }
-  wt=$(cut_worktree "$sb" "$OPT_KEY")
-  [ -z "$mem" ] || members=$(cut_provision "$wt" "")
+  wt=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* worktree=\([^ ]*\).*/\1/p' | head -1)
+  members=$(printf '%s' "$ACT_DID" | sed -n 's/^did=cut .* members=\(.*\)$/\1/p' | head -1)
   printf 'cut=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\n' "$OPT_KEY" "$sb" "$fbase" "$wt" "$members"
   exit 0
 }

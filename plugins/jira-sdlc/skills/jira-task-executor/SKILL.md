@@ -21,7 +21,7 @@ the issue key is derived from the current branch (see Discovery below).
   supplements rather than replaces.
 - **Resolve mode** — when the notes' first line is exactly
   `mode=resolve-conflicts`, this run resolves the merge conflict that
-  paused the issue (the gate's `phase=conflict`) instead of implementing it:
+  paused the issue (the machine's `state=conflict`) instead of implementing it:
   after Discovery and step 1 (provision and the fetch; not the bootstrap
   hook), read `../_shared/resolve-conflicts.md` and
   follow it in place of steps 2–12. Only that line asks for it; every other
@@ -170,7 +170,7 @@ context.
     always — for a single repo it prints `provisioned=` and does nothing:
 
     ```bash
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # win/repos.ps1 on Windows
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # POSIX only (Windows: statuscheck says the story machine isn't supported there yet)
     ```
 
     `provisioned=` lists the members whose issue branch exists — they take part
@@ -241,9 +241,11 @@ context.
         before continuing — not on a "this one's small" call.
       - **Empty** → `<KEY>` is a leaf: a single top-level issue, or — with a
         `PARENT_KEY` — a feature of a story, whose base is the story's branch.
-        Proceed; a feature first reads `../_shared/stories.md` § *A feature*
-        and runs `repos.sh plan <PARENT_KEY> --role executor`: its own line
-        **`blocked` → stop**, quoting that line.
+        Proceed; a feature first runs
+        `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role executor`:
+        **exit 3 (`state=blocked`) → stop**, quoting its `blocked_by=` and
+        `reason=` (building on code that lacks a blocker is what the order
+        prevents); exit 4 (unknown) → run it once more, still unknown → stop.
 
 02. **Refresh first (R3), then bring the worktree current.** Discovery already
     guaranteed you're on `<KEY>`'s own issue branch inside its own linked
@@ -260,8 +262,8 @@ context.
 
     A **feature** gets its story's branch merged in (members first, in plumbing,
     pushed); a single issue or a story is refreshed at gates, so R3 skips it.
-    (POSIX only: on Windows `win/repos.ps1` refuses it, exit 2, so skip it and
-    say so in the report.) Act on `result=`:
+    (POSIX only: on Windows there is no story machine yet, so skip it and say
+    so in the report.) Act on `result=`:
 
     - `refreshed`, `current`, `skipped`, `waits` → go on.
     - `conflict` (`files=`, `sensitive=`) → stop and ask: resolving a conflict
@@ -304,12 +306,13 @@ context.
     `fields.comment.comments` — so you inherit earlier context instead of
     rediscovering it cold, in this order of authority:
 
-    - **A reviewer verdict whose body starts `CHANGES REQUESTED — `**, if
-      present. On the re-run after a reject (step 11) it outranks everything
-      else here: its per-dimension `file:line` findings *are* the
-      specification for this pass, and a run that ignores them gets rejected
-      again. That prefix is the reviewer's own detection contract, kept
-      verbatim, so matching on it is stable.
+    - **The reviewer's latest report, when it requested changes** (its
+      `jsw/review` record is a failure: `repos.sh next`'s repo rows read
+      `review` `failure`; the report is the reviewer's latest Jira comment,
+      `## Review Status: …`, and its PR comments). On the re-run after a
+      reject (step 11) it outranks everything else here: its per-dimension
+      `file:line` findings *are* the specification for this pass, and a run
+      that ignores them gets rejected again.
     - **The assigner's `Assignment report`** — how this issue was scoped.
     - **Any `Task memory (jira-task-executor)` notes** an earlier session
       left — on a re-run, how you avoid repeating its dead ends.
@@ -458,7 +461,7 @@ context.
       head, an added `--base`) reads an open PR as none (JST-310):
 
       ```bash
-      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<branch-name>"   # win/repos.ps1 on Windows
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<branch-name>"   # POSIX only
       ```
 
       A row in state `error` is unknown, never none: stop and say which repo.

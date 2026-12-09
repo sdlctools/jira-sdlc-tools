@@ -20,15 +20,15 @@ is a change to both members, made in one issue. The source of each interface car
 A file is a header of `# key: value` lines, then its cases.
 
 ```
-# contract: repos-gate
+# contract: repos-next
 # kind: script
-# source: skills/_shared/scripts/posix/repos.sh (gate)
-# parser: core/landing.py (parse_gate, read_gate)
-# checked-by: scripts/check-repos.sh
+# source: skills/_shared/scripts/posix/repos.sh (next)
+# parser: core/machine.py (parse_next)
+# checked-by: scripts/check-machine.sh
 # what: one line or more on what the interface is and how it is read
 
-=== review
-phase=review
+=== single-in-review
+key=XX-5
 …
 exit=0
 ```

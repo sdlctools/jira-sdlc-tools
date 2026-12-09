@@ -5,10 +5,10 @@ accepted with the user on 2026-12-02 (decisions D1–D16 and Q1–Q6, in the use
 first story support (JSW-72, JSW-73), a design review and a spike that measured what Jira, GitHub and Claude Code
 really allow.
 
-**Today and the target.** [stories.md](stories.md) describes the commands that run now (`repos.sh plan`, `gate`,
-`cut`) and stays authoritative for them until §17's step 6 deletes them. This document is the target: where the two
-differ, a step of the build changes the code toward this text, never the other way round. The jira-sdlc web app's
-`docs/architecture.md` points here and repeats nothing.
+**The one document.** The first story support's commands (`repos.sh plan`, `gate` and the reviewer's verdict line)
+were deleted in §17's step 6 (JSW-93), and the skills' guide to stories, `stories.md`, was folded in here as §19.
+Where the code and this text differ, a step of the build changes the code toward this text, never the other way
+round. The jira-sdlc web app's `docs/architecture.md` points here and repeats nothing.
 
 **Its contracts.** Every output the new machine prints, and every record it posts, has a contract file in
 [contracts/](contracts/README.md), marked `planned` until the step that builds it makes it live (the README says what
@@ -834,8 +834,8 @@ ______________________________________________________________________
 Every difference lives in `strategies/single.sh` and `strategies/submodules.sh`. **POSIX only** (Linux and macOS):
 the old `win/` twins of `repos` are retired with the old commands; statuscheck on Windows says the machine isn't
 supported there yet; full Windows support is backlog item 160. Requirements checked by statuscheck: git ≥ 2.38
-and jq (its own row). No bash 4: the scripts stay bash 3.2-safe (macOS's), and `repos.sh plan`'s associative arrays
-(`declare -A`, the reason `plan` breaks on a stock Mac today) go with it into decide, in bash + jq (D14).
+and jq (its own row). No bash 4: the scripts stay bash 3.2-safe (macOS's); the old `repos.sh plan`'s associative
+arrays (`declare -A`, the reason it broke on a stock Mac) went with it, its readiness into decide, in bash + jq (D14).
 
 ______________________________________________________________________
 
@@ -979,3 +979,172 @@ ______________________________________________________________________
   review, not decided).
 - GitHub-side required checks, if the organisation ever moves to a paid plan: the same `jsw/review` and `jsw/qa`
   contexts become required, and GitHub itself refuses an uncovered merge.
+
+______________________________________________________________________
+
+## 19. The skills' part
+
+What each skill does when its run meets a story (it was `stories.md` until JSW-93). Every state and next action is
+the machine's; a skill reads it and never re-derives it from Jira links or PRs.
+
+### What a story is
+
+- **A Jira `Story`** (the container) whose **features are its `Subtask`s**. A piece of work that is one cohesive change
+  stays a single `Task`/`Bug`; a `Story` always means this container.
+- **One kind of edge, "depends on"**: B depends on A ⇔ Jira's `Blocks` link, A blocks B
+  (`jira.sh issue link add <B> --blocked-by <A>`). B waits until A is merged into the story's branch. Features with no
+  edge between them run in parallel, even when they touch the same files.
+- **Branches** (`jira-api-reference.md` §12): the story owns `feature/<STORY-KEY>-<slug>`, a long-lived integration
+  branch cut from `<DEFAULT_BASE_BRANCH>` in the workspace and every member it touches (§4). Each feature's branch is
+  cut from the story's branch **when the feature is ready** (never up front, never stacked on another feature's), and
+  its PRs target the story's branch in each repo.
+- **Worktrees**: each feature gets its own when it is cut; the story gets one only when every feature has merged, for
+  its QA and its one landing into `<DEFAULT_BASE_BRANCH>`.
+- **Members**: a feature that needs another member grows the story into it (`repos.sh provision --add`). Hotfixes stay
+  single issues, and with members they stay unsupported.
+
+### The commands
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role <your role>      # one issue's state and next action
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" story <STORY> --role <your role>   # the story, its features, waits, findings
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" advance <KEY> --role <your role>   # the script's due actions: cuts, refresh, the lander
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" cut <KEY> --role <your role>       # one cut, by next's answer
+```
+
+POSIX only (§13). Their formats are `contracts/repos-next.txt` and `repos-story.txt`; the states and actions are §6
+and §9. `cut` on a feature cuts its branch from the latest `origin/<story branch>`, pushes it, sets its
+`parentbranch`, adds `<WORKTREES_DIR>/worktree-<KEY>` and provisions the story's members, refused while `next` reads it
+blocked, stopped, unknown or merged; on a story without a branch it cuts and pushes the story's (`--add "<members>"`
+in those members too); on a story whose features have all merged it adds the story's worktree. It prints `cut=`,
+`branch=`, `base=`, `worktree=` and `members=`; `error=` and exit 1 when refused: relay that line. `advance` does the
+same cuts when the rules call for them, and more (§12). Run either from the main checkout or any worktree: neither
+moves the checkout it runs in.
+
+### Planning a story (`jira-task-assigner`)
+
+**When to propose one.** After investigating, if the request splits into *logically different* pieces, propose a
+story, including pieces that must run in sequence: an edge expresses the order. Show the proposal and ask one question
+(`AskUserQuestion`; headless, the question ends the run and the reply comes as a revision): **a single issue, or a
+story with these features in this order**. The proposal lists each feature (what it changes, which repos), each edge
+(`B depends on A`, and why B needs A's code), and which features run in parallel. A single cohesive change is never
+split to look like a story.
+
+**Edges.** Add one only when B needs A's result to start. Don't add one because two features *might* touch the same
+files: parallel features meet in the story's branch, and a conflict there goes through the conflict flow (§8). Only
+when an overlap is **certain** from the issues themselves (both add a database migration, both add strings to the same
+catalog) may you propose waiting, as a suggestion the user accepts or not.
+
+**Creating it**, once the user chose a story (step 6 of the assigner, in place of 6A–6C; `<A>` is
+`--assignee "$ASSIGNEE_EMAIL"` on every create, every body from a file):
+
+1. The story: `jira.sh --role assigner issue create --project <PROJECT-KEY> --type Story --summary … --desc-file … <A>`
+   (plus `--parent <EPIC-KEY>` when the request names an epic, assigner step 6) → `<STORY-KEY>`. Its description
+   carries the request, the acceptance criteria and the plan (features, edges, what runs in parallel).
+2. Its branch, in the workspace and each in-scope member (5D), from the main checkout:
+   `repos.sh cut <STORY-KEY> --role assigner [--add "<members>"]`. No worktree yet: none is due.
+3. Each feature: `issue create … --type Subtask --parent <STORY-KEY> …` → `<FEATURE-KEY>`, its description its own
+   scope and acceptance criteria.
+4. Each edge: `jira.sh --role assigner issue link add <B> --blocked-by <A>`. Then
+   `repos.sh story <STORY-KEY> --role assigner` must list every feature in the order you meant; a feature whose
+   reason names a cycle is a mistake to fix now.
+5. A `PR target branch:` comment on every feature, blocked ones included (the story's branch is its base):
+   `PR target branch: <story branch>. Worktree: <WORKTREES_DIR>/worktree-<FEATURE-KEY>.`, and on the story:
+   `PR target branch: <DEFAULT_BASE_BRANCH>. Story branch: <story branch>.`
+6. `repos.sh advance <STORY-KEY> --role assigner` cuts every feature that is ready (its branch, worktree and
+   members). The blocked ones get theirs later, from the story's branch as it is then, when `advance` runs again (the
+   web app's read, or the reviewer once a feature merges).
+
+The report (assigner step 7) lists the story, each feature with its link, the edges, `story`'s rows, each worktree
+`advance` cut (its `did=` lines), and which features wait for which.
+
+### A feature (`jira-task-executor`)
+
+A feature is a leaf issue whose base is the story's branch. At step 1b, with a `PARENT_KEY`, run
+`repos.sh next <KEY> --role executor`: **exit 3 (`state=blocked`) → stop**, quoting `blocked_by=` and `reason=` (its
+branch was cut by hand ahead of its blockers; building on code that lacks them is what the order prevents). Step 2's
+refresh (R3) then merges the story's branch into it, members first; the PRs target the story's branch in every repo
+(`pr_base.sh` reads it from `parentbranch`).
+
+### Reviewing (`jira-task-reviewer`)
+
+**From a feature's worktree** the feature is reviewed as a single issue whose `<BASE_BRANCH>` is the story's branch:
+the same state check (`repos.sh next`), review, record (`repos.sh record review`, on the feature's heads) and outcomes.
+Landing its member pointers on the story's branch is the lander's, never the reviewer's; every Jira comment lands on
+the feature. Merging stays the user's (or the app's, under its grant). When the feature's state is `merged`, also:
+
+1. `repos.sh advance <STORY-KEY> --role reviewer`: it cuts each feature that became ready, and the story's worktree
+   once every feature has merged. Name the new worktrees (its `did=cut …` lines) with the executor command for each;
+   when it refuses, relay its `error=` line.
+2. `repos.sh story <STORY-KEY> --role reviewer`, its lines in the report (`### Story`).
+3. The story in `qa` → tell the user: QA the story in its worktree (every feature's QA plan, together: one
+   `/jira-sdlc:jira-task-qa` run per plan, its note `plan=<path>` and `issue=<FEATURE-KEY>`, plus one
+   `findings=<ids>` run when the story has open findings, `qa-plan.md` §4), then run the reviewer from that worktree.
+   The web app does that cut and queues those runs by itself. Each run records its plan's result
+   (`repos.sh record qa … --plan`): `jsw/qa` is posted on the story's heads once every plan of the round has one, and
+   `JST_QA` decides whether a failure holds the Land (§10). A failed round under `required` waits for the user: a
+   fixes feature (`user.sh confirm-fixes <STORY>`), a finding dismissed (`user.sh dismiss`), or "Land without
+   passing QA" (`user.sh override`, with a reason). No skill runs these on its own: they are the user's.
+
+**From the story's worktree** (`<RUN-KEY>` is the story), the state check reads layer 2 until the story's QA gate is
+passed (§9):
+
+- `planned`, `collecting`, `refresh` → no review and no verdict: report `story`'s lines (and what `advance` cut, when
+  you ran it), in chat and as a plain Jira comment on the story, and stop: features are reviewed from their own
+  worktrees.
+- `qa`, `failed` → the story's QA isn't done: say what `next`'s action asks (QA runs, the user's confirm-fixes or
+  override) and stop.
+- Past the gate, the story's own branch by layer 1: no PRs yet (`in-progress`, action `review`) → open them with
+  `repos.sh open-prs --title "<STORY-KEY>: <summary>" --body-file <file> --base <BASE_BRANCH>` (with members, each
+  member with commits gets one, and so does the root, whose PR is the story's landing PR, merged last); the body links
+  the story and lists its features. Then, and in every later state, the single-issue track on the story's branch
+  against its base. The review is of the whole: integration across the features, anything that only shows when they
+  combine, and the story's QA report (dimension 8) when there is one; each feature's own diff was reviewed already.
+
+### The user's commands (`user.sh`, JSW-91)
+
+What is the user's decision about a story or an issue is a command of its own, `user.sh` (§11,
+`contracts/user-commands.txt`): `merge <KEY>` (an issue's or a feature's PRs, in the machine's order, only commits a
+`jsw/review` success covers), `land <STORY>` (the story's Land: R5 first, its QA gate, then as merge; under
+`JST_STORY_QA_ON_REFRESH=hold` it takes the landing hold in every layout, and its merge ends it),
+`relink <B> --drop <A> | --add <A>`, `confirm-fixes`, `dismiss`, `override`, `release-hold`.
+
+- **No skill pre-approves it**: each skill's `allowed-tools` names its own commands, and `jst-install` writes one
+  "always ask" rule for it into the project's Claude settings (`permissions.ask`: `Bash(*user.sh*)`; statuscheck's
+  `user_ask` row checks it), so every call is a permission the user grants: a prompt in a terminal, a card in the app,
+  denied with nobody to ask.
+- **A skill runs it only when the user says so** ("you merge"), never to get past a refusal; its `error=` is the
+  answer. Headless, the skill stops at `merge` and lists the PRs in their order; the user merges on GitHub, or says
+  "you merge".
+- **Inside an app run it refuses** (`JSW_RUN` set): there the app's landing queue and its buttons are the route.
+
+### Jira statuses: In Progress and In Review reconciled, Done never moved
+
+The skills move `<STATUS_IN_PROGRESS>` and `<STATUS_IN_REVIEW>` as they go, and `repos.sh advance` reconciles both with
+what the machine reads (`did=jira …`): a branch with no PR, or changes requested, is In Progress; PRs open, approved,
+merging or landing are In Review; a story collecting, refreshing or in QA is In Progress, except one whose own PRs are
+open and only behind its base (R5, the Land's refresh): it stays In Review unless changes were requested. It moves
+only out of To Do, In Progress or In Review, and only on a complete read. **Nothing moves an issue to Done**: once an
+issue merges, a feature merges into its story, or a story lands, `advance` prints `notice=<KEY> ready-for-done`; Done
+is the user's, by hand or by the project's automation.
+
+### A feature that won't be built, an abandoned story
+
+There is no "dropped" feature (D12). A feature Done in Jira with nothing merged reads `stopped code=done-not-merged`
+(`closed-pr` when its PR was closed), its story stays `collecting` and names it (`waiting=B Done in Jira, nothing
+merged`), and a feature that depends on it stays `blocked`. To go on without it, the user takes it out of the story in
+Jira (deletes the sub-task, or converts it to a standalone issue); a dependency on an issue outside the story stays
+`blocked` until the user removes the link: in Jira, or `user.sh relink C --drop B`.
+
+**Abandoning a story** is the user's, by hand (D15); the machine has no command for it:
+
+1. Close the story's open PRs in every repo: the features', the story's own and any landing PR (don't merge them).
+2. In Jira, move the Story and its open sub-tasks to Done, with a comment on the Story saying it was abandoned and why.
+3. Optionally delete the story's branches (`feature/<KEY>-…` in the workspace and each member) and remove its
+   worktrees (`git worktree remove`).
+4. If the story holds the landing lock (`JST_STORY_QA_ON_REFRESH=hold`: other landings are refused, naming it),
+   release it with a reason: `user.sh release-hold <KEY> --reason <text>`. Once the story reads closed, the next
+   `advance`, or the next landing the hold refuses, releases it too; `JST_QA_HOLD_TTL` is the backstop.
+
+The machine then reads the story as **closed without landing** (`stopped code=done-not-merged`: Done in Jira, no PR
+open, none merged), once: nothing waits on it, and `advance` does nothing on it.
