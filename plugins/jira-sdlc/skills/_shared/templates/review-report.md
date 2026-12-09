@@ -1,5 +1,7 @@
 # Canonical review report — template + outcome catalogue
 
+<!-- contract: reviewer-report (contracts/reviewer-report.txt): the jira-sdlc web app parses it -->
+
 Reference for `jira-task-reviewer`. Read this once per run, before the
 first report-shaped output you emit (normally 3d; 6 when the run
 skips the review loop). Everything the skill emits in report shape is
@@ -72,7 +74,10 @@ to reject unless it breaks the issue's own acceptance (3c, dimension 3).
 The report has no verdict line to match (the old first line that spelled the
 verdict was deleted in JSW-93): the verdict is the record, step 4's
 `jsw/review` status on each head, which 3a, the story machine and the web app
-read. `### Review Status` and `### Verdict recorded` say it for a person.
+read. `## Review Status` and `### Verdict recorded` say it for a person. The
+heading `## Review Status: <OUTCOME_TITLE>` is the report's own line
+(`contracts/reviewer-report.txt`): the web app tells the report from a later
+reply by it, so keep it verbatim, the run's last message included.
 
 ### One run-level render per run
 

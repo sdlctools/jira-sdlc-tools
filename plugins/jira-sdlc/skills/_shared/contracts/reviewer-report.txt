@@ -1,0 +1,21 @@
+# contract: reviewer-report
+# kind: marker
+# source: skills/_shared/templates/review-report.md
+# parser: core/setup_runs.py (report_rank, REVIEW_STATUS_RE)
+# literal: ## Review Status:
+# shape: ^Review Status: [^[:space:]]
+# what: the reviewer's report has a line of its own, its heading `## Review Status: <outcome title>` (JSW-93: what
+# told the report from a late reply once the old verdict line was deleted). The app reads it only to know which of a
+# reviewer run's results is its report (JSW-116: a later reply naming a PR never replaces the report); the verdict is
+# the `jsw/review` record (record-review.txt), never this line. As every marker, a line is read bare (its markdown
+# heading or list mark, emphasis and code ticks stripped), so any heading level reads; a heading with no title, or the
+# words inside a sentence, is no report's line.
+
+=== report-heading reads=report
+## Review Status: Changes requested — fix and re-run
+
+=== near-miss-no-title reads=-
+## Review Status:
+
+=== near-miss-in-a-sentence reads=-
+The Review Status: section below says it.
