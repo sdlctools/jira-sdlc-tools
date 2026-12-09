@@ -299,7 +299,7 @@ fi
 if [ "$OS" = windows ]; then
   row git_version INFO "not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)"
   row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
-  row story_machine INFO "not supported on Windows yet: repos.sh has no Windows port, so the story machine (next, story, advance, refresh, record, land, merge, cut) and the member repos' provision, push and open-prs are POSIX only (stories-spec.md §13; backlog item 160) — run a story, or a project with members, under WSL"
+  row story_machine INFO "not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue"
 else
   GIT_V=$(git version 2>/dev/null | awk '{ print $3 }')
   GIT_MAJ=${GIT_V%%.*}; GIT_MIN=${GIT_V#*.}; GIT_MIN=${GIT_MIN%%.*}

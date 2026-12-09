@@ -387,9 +387,7 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue
         │       │   └── jira-sdlc-tools.local.env.example  # placeholder local.env jst-install copies into place
         │       └── scripts/
-        │           ├── posix/jsw.sh                   # the web app's command: runs, waits, asks, backlog (§14)
-        │           ├── create_parent_and_subtasks.sh  # seed a parent + sub-tasks from a manifest (jira.sh wrapper)
-        │           └── list_subtasks.sh               # list a parent's sub-tasks (jira.sh wrapper)
+        │           └── posix/jsw.sh                   # the web app's command: runs, waits, asks, backlog (§14)
         ├── docs/
         │   ├── examples/
         │   │   ├── bootstrap.example.sh   # start here to write a project's .jst/bootstrap.sh

@@ -451,7 +451,7 @@ APPOK='| member_repo[app] | OK | acme/app · base development · on development 
 rows "every member usable (server has no main: WARN)" \
   "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | WARN | acme/server · base development · on development — no 'main' branch there, so a hotfix can't touch this member |"
 # On Windows repos.sh doesn't run (JSW-93): story_machine says so, JST_MEMBERS names the members, none is checked.
-SMW="| story_machine | INFO | not supported on Windows yet: repos.sh has no Windows port, so the story machine (next, story, advance, refresh, record, land, merge, cut) and the member repos' provision, push and open-prs are POSIX only (stories-spec.md §13; backlog item 160) — run a story, or a project with members, under WSL |"
+SMW="| story_machine | INFO | not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue |"
 rows "on Windows: story_machine, and the members named, unchecked" \
   "$SMW\n$GHA\n| repo_strategy | WARN | submodules (JST_MEMBERS: app server) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine) |" windows
 for port in sh ${PORTS:+ps}; do

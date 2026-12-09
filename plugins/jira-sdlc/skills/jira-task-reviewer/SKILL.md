@@ -26,6 +26,9 @@ here, credential block included; the blocks below are the POSIX form. On Windows
 `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 Statuscheck's `platform` row only *confirms* that choice afterwards, so it
 can't decide how statuscheck itself is run. It takes a required `--role reviewer` (no default credential) and no issue-key argument.
+**One exception, `repos.sh`, has no Windows twin yet** (backlog item 160), and this skill runs it for every issue (the
+state check's `next`, `prs`, step 4's `record review`), a single repo's too: on Windows it doesn't work for any issue
+yet (statuscheck's `story_machine` row says so), so run it under WSL.
 
 **Conventions used below:**
 

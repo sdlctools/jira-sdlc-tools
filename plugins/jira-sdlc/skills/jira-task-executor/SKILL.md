@@ -84,7 +84,10 @@ exit codes). Pick the branch from your own runtime *before the first call* —
 you know your OS without running anything — and use it for every script
 here, credential block included; the blocks below are the POSIX form.
 Statuscheck's `platform` row only *confirms* that choice afterwards, so it
-can't decide how statuscheck itself is run.
+can't decide how statuscheck itself is run. **One exception, `repos.sh`, has no
+Windows twin yet** (backlog item 160), and this skill runs it for every issue
+(steps 1a, 2, 9 and 10), a single repo's too: on Windows it doesn't work for any
+issue yet (statuscheck's `story_machine` row says so), so run it under WSL.
 
 **Get local credentials and confirm you own the issue — run these FIRST,
 before the healthcheck.** Both are idempotent and take no decisions of their
@@ -170,7 +173,7 @@ context.
     always — for a single repo it prints `provisioned=` and does nothing:
 
     ```bash
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # POSIX only (Windows: statuscheck says the story machine isn't supported there yet)
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # POSIX only: repos.sh has no Windows twin (statuscheck's story_machine row)
     ```
 
     `provisioned=` lists the members whose issue branch exists — they take part
@@ -262,8 +265,7 @@ context.
 
     A **feature** gets its story's branch merged in (members first, in plumbing,
     pushed); a single issue or a story is refreshed at gates, so R3 skips it.
-    (POSIX only: on Windows there is no story machine yet, so skip it and say
-    so in the report.) Act on `result=`:
+    (POSIX only, as every `repos.sh` verb: see *Script dispatch*.) Act on `result=`:
 
     - `refreshed`, `current`, `skipped`, `waits` → go on.
     - `conflict` (`files=`, `sensitive=`) → stop and ask: resolving a conflict
