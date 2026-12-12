@@ -112,7 +112,7 @@ ports use identical names:
 
 | variable | value |
 | -- | -- |
-| `JST_ISSUE_KEY` | the issue key derived from the branch, e.g. `PROJ-402` |
+| `JST_ISSUE_KEY` | the issue key derived from the branch, e.g. `PROJ-402`; empty in a playground's worktree (`repos.sh playground`, which runs the hook too, on `playground/<name>`) |
 | `JST_WORKTREE_DIR` | absolute path of *this* worktree's root (the script's working directory), not `WORKTREES_DIR` |
 | `JST_BRANCH` | the current branch, e.g. `feature/PROJ-402-some-slug` |
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
@@ -125,7 +125,7 @@ breaking scripts already written against it — a script that ignores a variable
 it doesn't know about keeps working. A project deriving **per-instance ports
 should derive them from `JST_INSTANCE`** when it is set: it is claimed, so two
 worktrees never share it. Without a contract stack, derive them deterministically
-from `JST_ISSUE_KEY` (hash or parse the numeric part into an index) so the same
+from `JST_ISSUE_KEY` (hash or parse the numeric part into an index; `JST_BRANCH` in a playground, where the key is empty) so the same
 worktree gets the same ports on every run, and check they are free: two keys can
 hash to the same index.
 

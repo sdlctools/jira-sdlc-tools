@@ -5,6 +5,7 @@
 #                                               pick and claim this checkout's N → "instance=<N>" "home=<dir>"
 #   instance.sh lookup [--checkout <dir>]       the N this checkout holds → "instance=<N|none>" ("home=<dir>")
 #   instance.sh number <KEY>                    the key's preferred N → "instance=<N>" (never "this worktree's N")
+#   (<KEY>: an issue key, or playground-<name> for a playground's worktree: repos.sh playground, JSW-120)
 #   instance.sh claim <N> [--checkout <dir>] [--force]
 #                                               record this checkout as N's owner
 #   instance.sh owner <N>                       → "owner=<dir|none>" "home=<dir>"
@@ -58,7 +59,7 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
 VERB=${1:-}; [ -n "$VERB" ] || usage; shift
 ARG=""; CHECKOUT=""; CONF_FILE=""; FORCE=0
@@ -84,8 +85,10 @@ valid_n() {
     || { printf 'instance: N must be an integer %s-%s (got %s)\n' "$MIN" "$MAX" "$1" >&2; exit 2; }
 }
 
+# valid_key <KEY> — an issue key, or a playground's name as playground-<name> (JSW-120: repos.sh playground).
 valid_key() {
-  [[ $1 =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { printf 'instance: not an issue key: %s\n' "$1" >&2; exit 1; }
+  [[ $1 =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ || $1 =~ ^playground-[a-z0-9]+(-[a-z0-9]+)*$ ]] \
+    || { printf 'instance: not an issue key or playground-<name>: %s\n' "$1" >&2; exit 1; }
 }
 
 preferred() {  # <KEY> → the key's hash N

@@ -1,0 +1,65 @@
+# contract: repos-playground
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (playground; its code in _playground.sh)
+# parser: jira-sdlc-web core/playgrounds.py (parse_playground): New playground's make runs it (core/instance_ops.py make_playground, JSW-122)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh playground <name> [--base <b>]`, from the main checkout (JSW-120): a worktree with no issue,
+# <WORKTREES_DIR>/worktree-playground-<name>, on playground/<name> in the root and every member (each from
+# origin/<its base>, its parentbranch that base), nothing pushed; its instance (`instance.sh assign playground-<name>`,
+# when ./stack follows the stack contract) and the project's `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, its output
+# on stderr). key=value lines: `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=` (`-` when none),
+# `bootstrap=` (`ok`, `failed`, `absent`: the project has none, `skipped`: no instance claimed), `urls=` (the
+# bootstrap's `{"urls": …}` line, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
+# worktree stands: Discard removes it); 1 refused, `error=` alone, nothing made (an invalid name, the branch or the
+# worktree already there, not the main checkout); 2 a usage error (stderr only). Below, check-repos.sh's workspace
+# (members app and server, a contract stack whose fake bootstrap echoes what it got) and a single repo.
+
+=== made
+playground=tab-layout
+branch=playground/tab-layout
+base=development
+worktree=<LAB>/pg/wts/worktree-playground-tab-layout
+members=app server
+instance=129
+bootstrap=ok
+urls={"urls": {"web app": "http://i129.localhost:1"}}
+stderr: boot: key=[] branch=playground/tab-layout parent=development members=[app server] instance=129
+stderr: {"urls": {"web app": "http://i129.localhost:1"}}
+exit=0
+
+=== exists
+error=<LAB>/pg/wts/worktree-playground-tab-layout already exists: pick another name, or remove that worktree
+exit=1
+
+=== invalid-name
+error=invalid name 'Tab_Layout': lowercase letters, digits and single hyphens, starting and ending with a letter or digit, 50 characters at most
+exit=1
+
+=== not-main
+error=run playground from the main checkout, not from a worktree (<LAB>/pg/wts/worktree-playground-tab-layout)
+exit=1
+
+=== bootstrap-failed
+playground=scratch
+branch=playground/scratch
+base=development
+worktree=<LAB>/pg/wts/worktree-playground-scratch
+members=app server
+instance=87
+bootstrap=failed
+urls=-
+reason=the bootstrap exited 1 (its output is above, on stderr)
+stderr: boot: key=[] branch=playground/scratch parent=development members=[app server] instance=87
+stderr: boot: failing on purpose
+exit=3
+
+=== single
+playground=tab-layout
+branch=playground/tab-layout
+base=development
+worktree=<LAB>/solopg-wts/worktree-playground-tab-layout
+members=
+instance=-
+bootstrap=absent
+urls=-
+exit=0

@@ -202,7 +202,28 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/active/":
             return self.send(200, {"live": True, "rows": [
                 {"key": "JSW-1", "project": {"slug": "p"}, "live": "waiting"},
-                {"key": "OTH-1", "project": {"slug": "o"}, "live": ""}]})
+                {"key": "OTH-1", "project": {"slug": "o"}, "live": ""}], "playgrounds": [
+                {"id": 40, "name": "tab-layout", "branch": "playground/tab-layout", "project": {"slug": "p", "name": "P"},
+                 "state": "running", "urls": {"web": "http://i40.localhost/"}, "created": "2026-12-12T00:00:00Z",
+                 "n": 40, "worktree_path": "/w/40", "last_op": None},
+                {"id": 41, "name": "dark", "branch": "playground/dark", "project": {"slug": "o", "name": "O"},
+                 "state": "stopped", "urls": {}, "created": "2026-12-11T00:00:00Z"}]})
+        if p == "/api/v1/playgrounds/40/chat/":  # JSW-124: a playground's chat; a message is the run scope's
+            turn = {"id": 60, "kind": "playground", "status": "done", "outcome": "", "message": "Move the tabs.",
+                    "reply": "Moved them; committed abc123.", "error": "", "waiting": 0, "requested_by": "s",
+                    "created": "2026-12-12T00:00:00Z", "finished": "2026-12-12T00:05:00Z", "cost_usd": 0.4,
+                    "session_id": "s-60", "allowed_tools": []}
+            if m == "GET":
+                return self.send(200, {"playground": {"id": 40, "kind": "playground", "name": "tab-layout"},
+                                       "session_id": "s-60", "live": None, "refusal": "", "count": 1, "turns": [turn]})
+            if token != "tok-lead":
+                return self.send(403, {"error": "manager-1 has no run scope"})
+            if (body or {}).get("message") == "busy":
+                return self.send(409, {"error": "turn 61 is running: wait for its reply, or stop it"})
+            return self.send(201, {**turn, "id": 61, "status": "queued", "message": body["message"], "reply": "",
+                                   "finished": None, "cost_usd": None})
+        if re.fullmatch(r"/api/v1/playgrounds/\d+/chat/", p):
+            return self.send(404, {"error": "instance 9 isn't a playground, and has no chat"})
         if p == "/api/v1/issues/JSW-1/work/":
             return self.send(200, {"key": "JSW-1", "project": {"slug": "p"}, "shown": 5,
                                    "runs": {"executor": [RUNS[10]], "reviewer": [RUNS[11]], "assigner": []},
@@ -1120,6 +1141,36 @@ JSW_ENTRY_SECRET=s7 CLAUDE_CODE_SESSION_ID= J entry check 8 --key JSW-5 --comman
 J entry check x --key JSW-5 --command merge >"$OUT" 2>"$ERR"; rc "an id that isn't one -> 2" 2 $?
 J entry check 7 --key JSW-5 >"$OUT" 2>"$ERR"; rc "no --command -> 2" 2 $?
 unset JSW_TOKEN
+
+# JSW-124: a playground's chat — list, read it, send a message (the run scope's).
+run playground list; rc "playground list -> 0" 0 $?
+eq "every project's live playgrounds" '[[40,"tab-layout","p"],[41,"dark","o"]]' "$(jq -c '[.playgrounds[] | [.id, .name, .project]]' "$OUT")"
+run playground list --project o; eq "--project keeps one's" '[41]' "$(jq -c '[.playgrounds[].id]' "$OUT")"
+run playground chat 40; rc "playground chat -> 0" 0 $?
+eq "it reads the chat's route" '["GET","/api/v1/playgrounds/40/chat/"]' "$(last -c '[.method, .path]')"
+eq "each turn's message and reply" '[60,"Move the tabs.","Moved them; committed abc123."]' "$(jq -c '.turns[0] | [.id, .message, .reply]' "$OUT")"
+eq "trimmed: no run payload beyond the turn's" 'null' "$(jq -c '.turns[0].allowed_tools' "$OUT")"
+eq "and why a message can or can't be sent" '""' "$(jq -c .refusal "$OUT")"
+run playground chat 40 --full; eq "--full: each turn as the app gives it" '[]' "$(jq -c '.turns[0].allowed_tools' "$OUT")"
+run playground chat 9; rc "no chat there -> 4" 4 $?
+run playground chat x; rc "an id that isn't one -> 2" 2 $?
+printf 'Make the tabs blue.\n' > "$TMP/msg"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground say 40 --note-file "$TMP/msg" >"$OUT" 2>"$ERR"
+rc "playground say, the lead -> 0" 0 $?
+eq "it posts the message to the chat" '["POST","/api/v1/playgrounds/40/chat/","Make the tabs blue."]' "$(last -c '[.method, .path, .body.message]')"
+eq "and prints the turn it queued: wait's RUN" '[61,"queued"]' "$(jq -c '[.id, .status]' "$OUT")"
+echo 'From stdin.' | JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground say 40 --note-file - >"$OUT" 2>"$ERR"
+eq "--note-file - reads stdin" '"From stdin."' "$(last -c .body.message)"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground say 40 --text busy >"$OUT" 2>"$ERR"
+rc "a turn under way: refused -> 5" 5 $?
+has "with the app's reason" "turn 61 is running" "$(cat "$ERR")"
+JSW_TOKEN=tok-1 J playground say 40 --text "Again." >"$OUT" 2>"$ERR"
+rc "a session without the run scope -> 5" 5 $?
+has "the app says which scope" "no run scope" "$(cat "$ERR")"
+run playground say 40 --text "   "; rc "an empty message -> 2" 2 $?
+run playground say 40; rc "no message -> 2" 2 $?
+run playground say 40 --text a --note-file "$TMP/msg"; rc "both a text and a file -> 2" 2 $?
+run playground nope; rc "an unknown playground verb -> 2" 2 $?
 
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

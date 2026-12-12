@@ -10,7 +10,8 @@
 # else a free N (the key's hash when free, else the next) claimed under a lock; `instance=` and `home=`, or exit 2
 # (`full=`, `claims=`; stderr the reason). A stop, teardown or wipe first reads `owner <N>` and refuses unless it is
 # the row's worktree; a teardown or wipe runs `release <N>` when the worktree still owns it. Never `number <KEY>`,
-# the key's hash, which two keys can share. Below, the check's scratch HOME and conf (NAME_PREFIX jstcontract).
+# the key's hash, which two keys can share. A playground's worktree (JSW-120, repos.sh playground) is assigned by its
+# name, `assign playground-<name>`, the same way. Below, the check's scratch HOME and conf (NAME_PREFIX jstcontract).
 
 === lookup-none
 instance=none
@@ -52,4 +53,9 @@ exit=2
 
 === release
 released=9
+exit=0
+
+=== assign-playground
+instance=129
+home=<LAB>/home/.local/state/jstcontract/i129
 exit=0

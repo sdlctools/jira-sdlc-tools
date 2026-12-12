@@ -267,7 +267,7 @@ bash scripts/check-credentials.sh [--ports]
 # base commit's for a project without members, plus exactly one INFO
 # repo_strategy row); repos.sh against golden output (prs, land's refusals,
 # provision, sync, push, open-prs, remove-check, conflicts, resolutions, since,
-# and the story base); and the repo_strategy / member_repo rows, driven by a fake
+# the story base, and the playground verbs: playground, diff, to-issue); and the repo_strategy / member_repo rows, driven by a fake
 # gh, with the story_machine row statuscheck prints on Windows. Run it after
 # touching _jst_root, repos.sh or its strategies/, or statuscheck. --ports adds
 # the win/ ports: Get-JstRoot and statuscheck.ps1 (repos.sh has none, JSW-93).
