@@ -1200,7 +1200,7 @@ pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
 # The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
 printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 2\n' > "$PM/stack"
-mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\nINSTANCE_MIN=1\nINSTANCE_MAX=250\n' > "$PM/stack.d/resources.conf"
+mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n' > "$PM/stack.d/resources.conf"
 cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
 #!/usr/bin/env bash
 echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"
@@ -1218,8 +1218,8 @@ is "  …each repo's parentbranch its base" \
 is "  …tracking nothing, pushed nowhere" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && echo tracks; git -C "$d" ls-remote --heads origin "$PB"; done | wc -l | tr -d ' ')" 0
 is "  …the main checkout's members didn't move" "$(git -C "$PM/app" branch --show-current)" development
-is "  …its instance claimed by the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+is "  …its instance recorded for the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
+  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
 cr repos-playground exists pgrpc "$PM" playground tab-layout
 cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
 cr repos-playground not-main pgrpc "$PG" playground other
@@ -1254,7 +1254,7 @@ is "  …on every origin, tracked" \
   "origin/feature/XX-1-x origin/feature/XX-1-x origin/feature/XX-1-x"
 is "  …no playground branch left" "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" branch --list "$PB"; done)" ""
 is "  …the instance's claim stays" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
 is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
 # A bootstrap that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
 # playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).

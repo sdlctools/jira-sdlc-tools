@@ -6,8 +6,8 @@
 #
 # Run from the project's main checkout. It makes a detached worktree at --ref
 # (default HEAD; with member repos, each member a worktree of its own repo at the
-# commit the ref records), picks a free instance N (default: the highest free one
-# in the stack's range), gives it a private home, and runs, from that checkout:
+# commit the ref records), picks a free instance N (default: the lowest free one
+# of TRIAL_RANGE, stack contract 2), gives it a private home, and runs, from that checkout:
 #
 #   bootstrap → start (+ its {"urls": …} line) → each URL answers → start again
 #   → teardown while running must exit 3 → stop (its ports free) → start (a
@@ -54,7 +54,8 @@ git -C "$MAIN" cat-file -e "$SHA:stack" 2>/dev/null || refuse "$REF has no ./sta
 CONF_TMP=$(mktemp); git -C "$MAIN" show "$SHA:stack.d/resources.conf" > "$CONF_TMP" 2>/dev/null
 stack_conf "$CONF_TMP" || { rm -f "$CONF_TMP"; refuse "no valid stack.d/resources.conf at $REF"; }
 rm -f "$CONF_TMP"
-stack_need NAME_PREFIX INSTANCE_MIN INSTANCE_MAX || refuse "resources.conf lacks a required key"
+stack_need NAME_PREFIX || refuse "resources.conf lacks NAME_PREFIX"
+stack_ranges || refuse "resources.conf's instance ranges are bad (above)"
 PREFIX=${CONF[NAME_PREFIX]}
 
 # The main checkout's services every instance needs (SHARED_PORTS: a broker, the database a seed
@@ -75,11 +76,13 @@ n_free() {  # <N> → 0 when nothing holds N
   read -r first last < <(stack_ports "$n") || true
   [ -z "${first:-}" ] || [ -z "$(ports_busy "$first" "$last")" ]
 }
+# The trial's N: TRIAL_RANGE's lowest free one (stack contract 2), never an issue's, a playground's or a job's.
+T_LO=${RANGE_LO[TRIAL]} T_HI=${RANGE_HI[TRIAL]}
 if [ -z "$N" ]; then
-  for ((n = CONF[INSTANCE_MAX]; n >= CONF[INSTANCE_MIN]; n--)); do n_free "$n" && { N=$n; break; }; done
-  [ -n "$N" ] || refuse "no free instance in ${CONF[INSTANCE_MIN]}-${CONF[INSTANCE_MAX]}"
+  for ((n = T_LO; n <= T_HI; n++)); do n_free "$n" && { N=$n; break; }; done
+  [ -n "$N" ] || refuse "no free instance in TRIAL_RANGE $T_LO-$T_HI"
 else
-  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "${CONF[INSTANCE_MIN]}" ] && [ "$N" -le "${CONF[INSTANCE_MAX]}" ] || refuse "bad --instance $N"
+  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "$T_LO" ] && [ "$N" -le "$T_HI" ] || refuse "bad --instance $N (TRIAL_RANGE is $T_LO-$T_HI)"
   n_free "$N" || refuse "instance $N is in use"
 fi
 read -r PORT_FIRST PORT_LAST < <(stack_ports "$N") || true

@@ -20,11 +20,11 @@ branch=playground/tab-layout
 base=development
 worktree=<LAB>/pg/wts/worktree-playground-tab-layout
 members=app server
-instance=129
+instance=128
 bootstrap=ok
-urls={"urls": {"web app": "http://i129.localhost:1"}}
-stderr: boot: key=[] branch=playground/tab-layout parent=development members=[app server] instance=129
-stderr: {"urls": {"web app": "http://i129.localhost:1"}}
+urls={"urls": {"web app": "http://i128.localhost:1"}}
+stderr: boot: key=[] branch=playground/tab-layout parent=development members=[app server] instance=128
+stderr: {"urls": {"web app": "http://i128.localhost:1"}}
 exit=0
 
 === exists
@@ -45,11 +45,11 @@ branch=playground/scratch
 base=development
 worktree=<LAB>/pg/wts/worktree-playground-scratch
 members=app server
-instance=87
+instance=129
 bootstrap=failed
 urls=-
 reason=the bootstrap exited 1 (its output is above, on stderr)
-stderr: boot: key=[] branch=playground/scratch parent=development members=[app server] instance=87
+stderr: boot: key=[] branch=playground/scratch parent=development members=[app server] instance=129
 stderr: boot: failing on purpose
 exit=3
 

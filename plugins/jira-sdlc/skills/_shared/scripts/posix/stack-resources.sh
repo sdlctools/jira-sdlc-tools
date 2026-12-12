@@ -2,12 +2,14 @@
 # stack-resources.sh — propose or check a stack's host resources, against the host
 # and every other project's stack.d/resources.conf.
 #
-#   stack-resources.sh propose --prefix <name> [--ports-per-instance K] [--instances M]
-#                              [--subnet] [--other <conf>]...
-#       → KEY=value lines for a new resources.conf: NAME_PREFIX, INSTANCE_MIN/MAX,
+#   stack-resources.sh propose --prefix <name> [--ports-per-instance K] [--subnet] [--other <conf>]...
+#       → KEY=value lines for a new resources.conf: NAME_PREFIX, the four instance ranges
+#         (stack contract 2: aligned power-of-two blocks, the same for every project: ISSUE_RANGE=64-127,
+#         PLAYGROUND_RANGE=128-191, JOB_RANGE=192-223, TRIAL_RANGE=224-239; 1-63 and 240-254 spare),
 #         PORT_BASE, PORT_COUNT, PORTS_PER_INSTANCE, and SUBNET with --subnet
 #   stack-resources.sh check [<conf>] [--other <conf>]...
-#       → a markdown table (check | status | detail); exit 1 on any FAIL
+#       → a markdown table (check | status | detail); exit 1 on any FAIL (keys: the ranges too, as the stack
+#         reads them; port_block: the highest N's ports fit it)
 #
 # Other projects: each --other <conf>, plus every path in $JST_STACK_CONFS
 # (colon-separated; the jira-sdlc web app sets it from its registry). A port
@@ -24,15 +26,14 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 VERB=${1:-}; [ -n "$VERB" ] || usage; shift
-PREFIX="" PER=10 COUNT_INST=100 WANT_SUBNET=0 TARGET="" OTHERS=()
+PREFIX="" PER=10 WANT_SUBNET=0 TARGET="" OTHERS=()
 while [ $# -gt 0 ]; do
   case $1 in
     --prefix) PREFIX=${2:-}; shift 2 ;;
     --ports-per-instance) PER=${2:-}; shift 2 ;;
-    --instances) COUNT_INST=${2:-}; shift 2 ;;
     --subnet) WANT_SUBNET=1; shift ;;
     --other) OTHERS+=("${2:-}"); shift 2 ;;
     -*) usage ;;
@@ -78,14 +79,16 @@ case $VERB in
     for x in "${other_prefixes[@]}"; do
       [ "$x" = "$PREFIX" ] && { echo "stack-resources: NAME_PREFIX $PREFIX is another project's" >&2; exit 1; }
     done
-    size=$((PER * COUNT_INST)); size=$(( (size + 999) / 1000 * 1000 ))
+    # The layout every project shares (its own prefix, ports and subnet keep them apart): the highest N is 239.
+    LAYOUT='ISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n'
+    size=$((PER * 239)); size=$(( (size + 999) / 1000 * 1000 ))
     base=""
     for ((b = 20000; b + size - 1 < ephemeral_low; b += 1000)); do
       [ -z "$(block_clash "$b" $((b + size - 1)))" ] && [ -z "$(ports_busy "$b" $((b + size - 1)))" ] && { base=$b; break; }
     done
     [ -n "$base" ] || { echo "stack-resources: no free block of $size ports below $ephemeral_low" >&2; exit 1; }
-    printf 'NAME_PREFIX=%s\nINSTANCE_MIN=1\nINSTANCE_MAX=%s\nPORT_BASE=%s\nPORT_COUNT=%s\nPORTS_PER_INSTANCE=%s\n' \
-      "$PREFIX" "$COUNT_INST" "$base" "$size" "$PER"
+    printf "NAME_PREFIX=%s\\n$LAYOUT"'PORT_BASE=%s\nPORT_COUNT=%s\nPORTS_PER_INSTANCE=%s\n' \
+      "$PREFIX" "$base" "$size" "$PER"
     if [ "$WANT_SUBNET" = 1 ]; then
       for ((o = 200; o <= 254; o++)); do
         ab="10.$o"
@@ -100,14 +103,18 @@ case $VERB in
     fail=0
     row() { printf '| %s | %s | %s |\n' "$1" "$2" "$3"; [ "$2" = FAIL ] && fail=1; }
     printf '| check | status | detail |\n| -- | -- | -- |\n'
-    miss=""; for k in NAME_PREFIX INSTANCE_MIN INSTANCE_MAX; do [ -n "${CONF[$k]:-}" ] || miss+="$k "; done
-    if [ -n "$miss" ]; then row keys FAIL "missing: $miss"; else row keys OK "NAME_PREFIX=${CONF[NAME_PREFIX]}, instances ${CONF[INSTANCE_MIN]}-${CONF[INSTANCE_MAX]}"; fi
+    if [ -z "${CONF[NAME_PREFIX]:-}" ]; then row keys FAIL "missing: NAME_PREFIX"
+    elif ! why=$(stack_ranges 2>&1); then row keys FAIL "${why#stack: resources.conf: }"
+    else
+      stack_ranges
+      row keys OK "NAME_PREFIX=${CONF[NAME_PREFIX]}, issues ${CONF[ISSUE_RANGE]}, playgrounds ${CONF[PLAYGROUND_RANGE]}, jobs ${CONF[JOB_RANGE]}, trials ${CONF[TRIAL_RANGE]}"
+    fi
     own=${CONF[NAME_PREFIX]:-}
     for x in "${other_prefixes[@]}"; do [ "$x" = "$own" ] && row name_prefix FAIL "$own is also another project's"; done
     if [ -n "${CONF[PORT_BASE]:-}" ]; then
       first=${CONF[PORT_BASE]}
-      last=$((first + ${CONF[PORT_COUNT]:-$(( (CONF[INSTANCE_MAX] - CONF[INSTANCE_MIN] + 1) * ${CONF[PORTS_PER_INSTANCE]:-1} ))} - 1))
-      need=$(( (CONF[INSTANCE_MAX] - CONF[INSTANCE_MIN] + 1) * ${CONF[PORTS_PER_INSTANCE]:-1} ))
+      need=$(( RANGE_TOP * ${CONF[PORTS_PER_INSTANCE]:-1} ))   # instance N's ports start at PORT_BASE + (N - 1) × per
+      last=$((first + ${CONF[PORT_COUNT]:-$need} - 1))
       if [ "$need" -gt $((last - first + 1)) ]; then row port_block FAIL "$need ports needed, PORT_COUNT gives $((last - first + 1))"
       elif [ "$last" -ge "$ephemeral_low" ]; then row port_block FAIL "$first-$last reaches the ephemeral range ($ephemeral_low+)"
       else c=$(block_clash "$first" "$last" "$own"); if [ -n "$c" ]; then row port_block FAIL "$first-$last overlaps $c"; else row port_block OK "$first-$last"; fi; fi
