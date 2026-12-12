@@ -25,6 +25,9 @@
 #        bash repos.sh relink <B> --role <role> (--drop <A> | --add <A>)  (the user's: user.sh relink)
 #        bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 #        bash repos.sh lease take|clear|show [--holder <h>]
+#        bash repos.sh playground <name> [--base <b>]                     (from the main checkout)
+#        bash repos.sh diff [--fetch] [--base <b>]
+#        bash repos.sh to-issue <KEY> <slug> [--push]                     (in a playground's worktree)
 #
 # A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
 # Jira's "Blocks" links (B depends on A: A blocks B). Each feature's branch is
@@ -222,6 +225,31 @@
 #             squash merge leaves exactly that behind. It deletes nothing —
 #             `git worktree remove` (with --force, when members are checked
 #             out) is the human's.
+#   playground  playground <name> (JSW-120; _playground.sh): a worktree with no issue, from the main checkout:
+#             <WORKTREES_DIR>/worktree-playground-<name> on playground/<name> cut from origin/<base> (--base, default
+#             DEFAULT_BASE_BRANCH), and in every member playground/<name> from origin/<its own base>, each repo's
+#             parentbranch its base; then its instance (instance.sh assign playground-<name>, when ./stack follows the
+#             stack contract) and the project's .jst/bootstrap.sh (JST_ISSUE_KEY empty; its output on stderr). Nothing
+#             pushed, no PR, no Jira. playground=, branch=, base=, worktree=, members=, instance= (- when none),
+#             bootstrap= (ok, failed, absent, skipped), urls= (the bootstrap's {"urls": …} line, - when none). Exit 0;
+#             3 made, but not ready (reason=: no instance claimed, or the bootstrap failed); 1 refused (error=, nothing
+#             made): an invalid name, the branch or the worktree already there in any repo or on any origin, not the
+#             main checkout. Removing it: git worktree remove --force drops its members' git dirs, which live in the
+#             worktree's own (and with them every playground commit in a member: nothing is pushed).
+#   diff      diff [--fetch] [--base <b>]: what this worktree changed, per repo (the root, then each checked-out
+#             member), against origin/<its base> (--base, else its branch's parentbranch, else the set's base).
+#             One block per repo, key=value: repo=, branch=, base=, changed=yes|no, ahead=, behind=, then
+#             commit=<sha> <subject> per commit ahead (newest first), file=<status>\t<path> per file changed since the
+#             merge base, uncommitted=<XY> <path> per `git status --porcelain` line (the root's member pointers and
+#             untracked .jst/ left out). --fetch fetches each base first. Read-only. A repo it can't read is
+#             repo= then error= (exit 4), never "no changes".
+#   to-issue  to-issue <KEY> <slug> [--push]: a playground becomes an issue's worktree: playground/<name> renamed in
+#             place to feature/<KEY>-<slug> in every repo (branch -m keeps its parentbranch, the base), members
+#             first; --push then pushes each with -u, members first, the root last. Refused (error=, exit 1, nothing
+#             renamed) unless the root and every member are on the same playground/* branch, each clean, and the
+#             target exists nowhere (locally or on any origin; exit 4 when an origin can't be read). Never merges or
+#             rebases; the instance's claim stays (it is the checkout's path). from=, branch=, base=, renamed=,
+#             pushed=; a failed push: those, then error= (exit 1).
 #
 # The strategy comes from JST_MEMBERS in .jst/jira-sdlc-tools.env: the
 # submodule paths that take part in issues. Unset or empty → single, whether or
@@ -233,6 +261,7 @@
 #          is invalid: stdout then ends with an `error=<reason>` line, which
 #          statuscheck's repo_strategy row relays.
 # Exit 1 — also: cut refused (error=).
+# Exit 3 — playground made the worktree, but it isn't ready (reason=); next's blocked has its own.
 # Exit 4 — prs couldn't look up at least one repo, conflicts or
 #          resolutions couldn't read at least one row (an `error` row),
 #          or since couldn't read the branch (verdict=error): unknown, never
@@ -254,6 +283,9 @@
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
+# contract: repos-playground (contracts/repos-playground.txt): playground: the web app's New playground will run it (JSW-122).
+# contract: repos-diff (contracts/repos-diff.txt): diff: the web app's playground page will show it (JSW-122).
+# contract: repos-to-issue (contracts/repos-to-issue.txt): to-issue: the assigner's retroactive mode (JSW-121) and the web app's Convert to issue (JSW-123) will run it.
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
@@ -262,19 +294,21 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink"
+VERBS="strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink) shift ;;
+  strategy|list|prs|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink|playground|diff|to-issue) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
 OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT="" OPT_AT=""
 OPT_PLAN="" OPT_REASON="" OPT_TEXT="" OPT_FINDING="" OPT_FINDINGS="" OPT_LEAVE="" OPT_PART="" OPT_QA="" OPT_SEEN=" "
-OPT_DROP="" OPT_LANDFLAG=""
+OPT_DROP="" OPT_LANDFLAG="" OPT_SLUG="" OPT_FETCH="" OPT_PUSH=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --fetch)     [ "$VERB" = diff ] || die_usage "--fetch is for diff only"; OPT_FETCH=1; shift ;;
+    --push)      [ "$VERB" = to-issue ] || die_usage "--push is for to-issue only"; OPT_PUSH=1; shift ;;
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
     --branch=*)  OPT_BRANCH="${1#--branch=}"; shift ;;
     --against)   OPT_AGAINST="$OPT_AGAINST ${2:-}"; shift 2 ;;
@@ -311,7 +345,9 @@ while [ $# -gt 0 ]; do
                  shift 2 ;;
     -*) die_usage "unknown argument '$1'" ;;
     *) case "$VERB" in
-         cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold|merge|relink) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         cut|next|story|advance|lease|land|refresh|dismiss|fixes|release-hold|merge|relink|playground) [ -z "$OPT_KEY" ] && { OPT_KEY="$1"; shift; continue; } ;;
+         to-issue) if [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue
+                   elif [ -z "$OPT_SLUG" ]; then OPT_SLUG="$1"; shift; continue; fi ;;
          record) if [ -z "$OPT_RECORD" ]; then OPT_RECORD="$1"; shift; continue
                  elif [ -z "$OPT_VERDICT" ] && [ "$OPT_RECORD" != finding ]; then OPT_VERDICT="$1"; shift; continue
                  elif [ -z "$OPT_KEY" ]; then OPT_KEY="$1"; shift; continue; fi ;;
@@ -1470,5 +1506,6 @@ v_cut() {
 . "$SC_DIR/machine/act.sh"
 . "$SC_DIR/machine/qa.sh"
 . "$SC_DIR/machine/merge.sh"
+. "$SC_DIR/_playground.sh"
 
 "s_${VERB//-/_}"

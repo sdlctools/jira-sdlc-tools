@@ -41,3 +41,6 @@ s_fixes()   { v_fixes; }
 s_release_hold() { v_release_hold; }
 s_merge()   { v_merge; }
 s_relink()  { v_relink; }
+s_playground() { v_playground; }
+s_diff()   { v_diff; }
+s_to_issue() { v_to_issue; }

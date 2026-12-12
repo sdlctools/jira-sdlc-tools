@@ -21,6 +21,9 @@ bash repos.sh refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6]
 bash repos.sh record review approved|changes-requested [<KEY>] --role <role>
 bash repos.sh land <KEY> --role <role> | land --check --commit <sha> [--base <b>]
 bash repos.sh lease take|clear|show [--holder <h>]
+bash repos.sh playground <name> [--base <b>]          # from the main checkout
+bash repos.sh diff [--fetch] [--base <b>]
+bash repos.sh to-issue <KEY> <slug> [--push]          # in a playground's worktree
 ```
 
 `--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to
@@ -56,6 +59,9 @@ to work on it (`next`, `advance` and `land` read the base from the story machine
 | `refresh [<KEY>] --role <r> [--at R1…R6]` | merges the branch's parent into it (JSW-89, the spec's §7, §8): a feature's story branch, else development; members first, each from the commit its parent's workspace records for it; in plumbing, each push leased on the tip it read; a branch with nothing of its own moved, never merged; the verdict re-posted on the new head (`… · kept over a clean refresh of <sha12>`, an approval or changes requested). `result=` (refreshed, current, conflict, refresh-feature, waits, skipped, held), `refreshed=<repo> <old12> <new12>`, `kept=<repo>#<pr> <sha12> <state>`, `feature=` (a story's refresh feature, created once: the machine records it in `refs/jsw/created/<STORY>` and the next search reconciles it), `files=` and `sensitive=` (a conflict: nothing pushed anywhere), `reason=`. `advance` runs it at R1, R2, R4, `land` at R5, the executor's step 2 at R3 | 0; 1 + `error=` (`held`: a run's lease, or refused); 4 unknown |
 | `lease take\|clear\|show [--holder <h>]` | a run's lease on the worktree it works in (`jsw-lease` in the worktree's git dir); `advance` never acts in a leased one | 0; 1 + `error=` when another run holds it |
 | `record review approved\|changes-requested [<KEY>] --role <r>` | the reviewer's verdict as the `jsw/review` commit status on every open PR head of the set, each the HEAD checked out in this worktree (JSW-87, [the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt)): `recorded=<repo>#<pr> <sha12> <state> <createdAt>` per status, then `record=<description>`; the run named from `JSW_RUN` (the web app's) or `CLAUDE_CODE_SESSION_ID`. The lock's release keeps what it posted (`refs/jsw/posted/<STORY>`), so a read that doesn't show it yet is `unknown`. The verdict is this status, never a comment's text: the reviewer's report is narrative | 0; 4 unknown (nothing posted); 1 + `error=` (refused, or a post failed) |
+| `playground <name> [--base <b>]` | a worktree with no issue ([below](#playgrounds-playground-diff-to-issue)): `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=`, `bootstrap=` (`ok`, `failed`, `absent`, `skipped`), `urls=`, and `reason=` when it isn't ready ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-playground.txt)) | 0; 3 made, not ready; 1 + `error=` (refused, nothing made) |
+| `diff [--fetch] [--base <b>]` | what this worktree changed, one key=value block per repo: `repo=`, `branch=`, `base=`, `changed=`, `ahead=`, `behind=`, then `commit=`, `file=` and `uncommitted=` lines ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-diff.txt)). Read-only | 0; 4 when a repo's block is `error=` |
+| `to-issue <KEY> <slug> [--push]` | the playground's branches renamed in place to `feature/<KEY>-<slug>`, members first; `--push` pushes them, members first: `from=`, `branch=`, `base=`, `renamed=`, `pushed=` ([the contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-to-issue.txt)) | 0; 1 + `error=` (refused: nothing renamed; or a failed push); 4 an origin unread |
 | `merge`, `relink`, `dismiss`, `fixes`, `release-hold`, `record qa override` | the user's decisions, each run through `user.sh` (JSW-91: `merge <KEY>`, `land <STORY>`, `relink`, `dismiss`, `confirm-fixes`, `override`, `release-hold`; [the contract](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/user-commands.txt)): `repos.sh merge` merges the set's PRs in the machine's order, then runs the lander, the landing PR last | as the contract |
 | `record qa`, `record finding` | a story's QA round as the `jsw/qa` status, and a finding as a comment on the story (JSW-90, [record-qa](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-qa.txt), [story-findings](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/story-findings.txt)) | as the contract |
 
@@ -173,6 +179,39 @@ still collecting, and `--add` anywhere but a new story's branch.
 `provision --add` on a feature grows the story into a member that lacks its branch: it pushes the story's branch there
 from the member's own base first, then cuts the feature's from it.
 
+### Playgrounds: `playground`, `diff`, `to-issue`
+
+A playground (JSW-119's story) is live work with no issue yet: a running instance changed with an agent while you watch
+it, then, once it's right, made into one issue whose PRs carry the work. The three verbs are its plumbing, the same for
+every project, so the web app and a project's own `./stack` call one script.
+
+- **`playground <name>`**, from the main checkout: `<WORKTREES_DIR>/worktree-playground-<name>` on `playground/<name>`,
+  cut from `origin/<base>` (`--base`, default `DEFAULT_BASE_BRANCH`), and in every member `playground/<name>` from
+  `origin/<its own base>`; each repo's `branch.<b>.parentbranch` is its base, and no branch tracks anything. Then its
+  instance, as an issue worktree's (`instance.sh assign playground-<name>`, claimed by the checkout's path), when
+  `./stack` follows the stack contract, and the project's `.jst/bootstrap.sh` with the `JST_*` variables
+  (`JST_ISSUE_KEY` empty); the bootstrap's output goes to stderr, its `{"urls": …}` line comes back as `urls=`. Nothing
+  is pushed, no PR is opened, Jira isn't touched. A name is lowercase letters, digits and single hyphens (50 at most).
+  It refuses, making nothing, when the name is invalid, the branch exists in any repo (locally or on its origin), the
+  worktree's folder exists, or it isn't run from the main checkout. A playground whose instance couldn't be claimed
+  (the range is full) or whose bootstrap failed is made all the same, exit 3, `reason=` saying why.
+- **`diff [--fetch]`**, in a playground's worktree (or any): per repo, its commits ahead of `origin/<base>`, the files
+  they change since the merge base, and its uncommitted paths (the root's member pointers and untracked `.jst/` files,
+  `ensure_local_env`'s copies, aren't work). `--fetch` fetches each base first. A repo it can't read is `error=` and
+  exit 4, never "no changes".
+- **`to-issue <KEY> <slug> [--push]`**: renames `playground/<name>` to `feature/<KEY>-<slug>` in every repo
+  (`git branch -m`, which keeps its `parentbranch`), refusing unless the root and every member are on the same
+  `playground/*` branch, each is clean, and the target exists nowhere, locally or on any origin. `--push` pushes each
+  with `-u`, members first, the root last (`push.recurseSubmodules=check` refuses a root that names an unpushed member
+  commit). It never merges or rebases, and the instance's claim stays (it is the checkout's path), so the ports stay
+  as they were. Then the worktree is an ordinary issue worktree: `provision`, `push`, `open-prs` take it.
+
+**Removing a playground loses its members' commits.** A member's git directory in a linked worktree lives inside that
+worktree's own (`<main>/.git/worktrees/worktree-playground-<name>/modules/<member>`), so `git worktree remove --force`
+deletes it, and with it every commit on the member's `playground/<name>`: nothing was pushed, and no other clone has
+them (`check-repos.sh` proves it). The root's branch stays in the main checkout (`git branch -D playground/<name>`
+deletes it). So a Discard (`.jst/teardown.sh`, then the worktree's removal) is final for the members' work, and says so.
+
 ## Which repos a verb touches
 
 - **single** (no `JST_MEMBERS`): the root only. `provision` and `sync` do nothing; `push` always pushes; `open-prs`
@@ -186,11 +225,12 @@ from the member's own base first, then cuts the feature's from it.
 ## What the web app reads
 
 The jira-sdlc web app runs `next`, `story`, `advance`, `cut`, `conflicts`, `sync`, `push`, `remove-check` and `merge`
-(its landing queue) and parses what they print (`resolutions` and `since` are the reviewer's). Each verb's output, its
+(its landing queue) and parses what they print (`resolutions` and `since` are the reviewer's); `playground`, `diff`
+and `to-issue` have their contracts ahead of the app's playground pages (JSW-122, JSW-123), which will read them. Each verb's output, its
 error and exit-code forms included, is a contract file in
 [`skills/_shared/contracts/`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/README.md) (`repos-next.txt`, `repos-story.txt`,
 `repos-conflicts.txt`, `repos-sync.txt`, `repos-remove-check.txt`, `repos-resolutions.txt`, `repos-merge.txt`,
-`repos-land.txt`): `check-repos.sh` and `check-machine.sh` compare the real output with it, and the web app's tests
+`repos-land.txt`, `repos-playground.txt`, `repos-diff.txt`, `repos-to-issue.txt`): `check-repos.sh` and `check-machine.sh` compare the real output with it, and the web app's tests
 parse it. A change to an output is a change to both members, made in one issue, with its contract file.
 
 ## Contributing

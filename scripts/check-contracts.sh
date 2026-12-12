@@ -178,6 +178,9 @@ contract_run instance assign-full inst assign JSW-31 --checkout "$LAB/co/three" 
 inst claim 9 --checkout "$LAB/co/one" --conf "$CONF" --force >/dev/null 2>&1
 contract_run instance lookup-claims inst lookup --checkout "$LAB/co/one" --conf "$CONF"
 contract_run instance release inst release 9 --conf "$CONF"
+# a playground's worktree (JSW-120: repos.sh playground) is claimed by its name, playground-<name>
+mkdir -p "$LAB/co/four"
+contract_run instance assign-playground inst assign playground-tab-layout --checkout "$LAB/co/four" --conf "$CONF"
 
 # stack-resources.sh check — a block nothing else uses, then one that overlaps another project's.
 res() { printf 'NAME_PREFIX=%s\nINSTANCE_MIN=1\nINSTANCE_MAX=10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=10\n' "$1" "$2" > "$3"; }
