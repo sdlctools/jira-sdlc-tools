@@ -1,19 +1,30 @@
 ---
 name: jira-task-assigner
-description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs.
+description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs. Run in a playground's worktree (`playground/<name>`), it converts that finished work into one issue instead, with its branches renamed and pushed and its PRs open.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
+<!-- contract: convert-markers (contracts/convert-markers.txt): the jira-sdlc web app parses it -->
+
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
 project. Given a task description from the user ($ARGUMENTS):
+
+**Playground mode — settle this first.** When `git branch --show-current`
+reads `playground/<name>` (a worktree `repos.sh playground` made), or the
+notes' first line is exactly `mode=playground-to-issue`, the work is already
+done: read `../_shared/playground-to-issue.md` and follow it in place of steps
+1–8. It converts the playground into one issue, its branches and its PRs, and
+ends on its `CONVERTED <KEY> <PR url> [<PR url> …]` or `NOT CONVERTED: <reason>`
+marker. On any other branch, this skill runs as below and never reads it.
 
 **Conventions used below:**
 
 - `$ARGUMENTS` is the task description — free-form prose, the sole input to
   steps 3–5. If it's empty, ask for it before running anything: there is
   nothing to investigate or scope without it, and the healthcheck costs a
-  round trip you'd only repeat.
+  round trip you'd only repeat. (The playground mode needs none: its input is
+  the diff.)
 - `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<DEFAULT_BASE_BRANCH>`,
   `<PRODUCTION_BRANCH>` — read all four off step 1's healthcheck rows
   (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`).
@@ -103,7 +114,7 @@ long-lived branch — the opposite reading from the executor/reviewer:
 
 | row | what it verifies / gathers |
 | -- | -- |
-| `worktree` | INFO: *main checkout* (`.git` is a directory) vs. *linked worktree* (`.git` is a file). **The assigner requires the main checkout** — it *creates* worktrees, it doesn't run inside one; on a linked-worktree reading, stop and tell the user to cd into the main checkout |
+| `worktree` | INFO: *main checkout* (`.git` is a directory) vs. *linked worktree* (`.git` is a file). **The assigner requires the main checkout** — it *creates* worktrees, it doesn't run inside one; on a linked-worktree reading, stop and tell the user to cd into the main checkout (a playground's worktree never gets here: the playground mode, above) |
 | `branch` | INFO: the script only knows the base branch by name, so it reports `<PRODUCTION_BRANCH>` as *neither* — match that yourself against the `production_branch` row. Step 2 judges every reading |
 | `worktrees_dir` | INFO when `<WORKTREES_DIR>` exists, WARN when missing or unset, FAIL when it isn't an absolute path. **The assigner requires it present** — it creates a worktree per leaf issue there and never `mkdir`s it; on WARN, stop and ask rather than creating the directory (the convention may have changed) |
 | `repo_strategy` | `single`, or `submodules` with its member repos — an issue's work can then span them (steps 3, 5D, 6A and 6C). Each member's `member_repo[…]` row FAILs when the PAT can't reach it or its base branch is missing, which blocks like any FAIL |
@@ -147,6 +158,8 @@ re-run it):
   HEAD**: **STOP.** An issue branch isn't a supported starting point, and a
   detached HEAD gives the new branches nothing nameable to be cut from. Tell
   the user to checkout the base branch first.
+- **`playground/<name>`**: never reached here; the playground mode (above)
+  runs instead.
 - **Any other branch name**: ask the user whether to treat it as a base
   branch or abort. Do not guess; if they accept it, 5C makes it both
   `<BRANCH_FROM>` and `<BASE_BRANCH>`.
