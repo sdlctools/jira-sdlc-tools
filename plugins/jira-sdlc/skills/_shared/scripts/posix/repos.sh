@@ -283,8 +283,8 @@
 # contract: repos-remove-check (contracts/repos-remove-check.txt): remove-check: read by jira-sdlc-web core/instance_ops.py (wipe, unsafe_rows).
 # contract: repos-resolutions (contracts/repos-resolutions.txt): resolutions, since: not run by the app; the reviewer reads them (skills/_shared/resolution-review.md, jira-task-reviewer step 3a).
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
-# contract: repos-playground (contracts/repos-playground.txt): playground: the web app's New playground will run it (JSW-122).
-# contract: repos-diff (contracts/repos-diff.txt): diff: the web app's playground page will show it (JSW-122).
+# contract: repos-playground (contracts/repos-playground.txt): playground: read by jira-sdlc-web core/playgrounds.py (parse_playground; New playground's make, core/instance_ops.py make_playground, JSW-122).
+# contract: repos-diff (contracts/repos-diff.txt): diff: read by jira-sdlc-web core/playgrounds.py (parse_diff, changes: a playground's page and its Discard's confirm, JSW-122).
 # contract: repos-to-issue (contracts/repos-to-issue.txt): to-issue: the assigner's retroactive mode (JSW-121) and the web app's Convert to issue (JSW-123) will run it.
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 

@@ -1,7 +1,7 @@
 # contract: repos-playground
 # kind: script
 # source: skills/_shared/scripts/posix/repos.sh (playground; its code in _playground.sh)
-# parser: none yet: the web app's New playground (JSW-122, PG3a) will run it and read these lines
+# parser: jira-sdlc-web core/playgrounds.py (parse_playground): New playground's make runs it (core/instance_ops.py make_playground, JSW-122)
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh playground <name> [--base <b>]`, from the main checkout (JSW-120): a worktree with no issue,
 # <WORKTREES_DIR>/worktree-playground-<name>, on playground/<name> in the root and every member (each from

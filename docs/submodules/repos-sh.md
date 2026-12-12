@@ -225,8 +225,9 @@ deletes it). So a Discard (`.jst/teardown.sh`, then the worktree's removal) is f
 ## What the web app reads
 
 The jira-sdlc web app runs `next`, `story`, `advance`, `cut`, `conflicts`, `sync`, `push`, `remove-check` and `merge`
-(its landing queue) and parses what they print (`resolutions` and `since` are the reviewer's); `playground`, `diff`
-and `to-issue` have their contracts ahead of the app's playground pages (JSW-122, JSW-123), which will read them. Each verb's output, its
+(its landing queue), and `playground` and `diff` (its playgrounds, JSW-122), and parses what they print (`resolutions`
+and `since` are the reviewer's); `to-issue` has its contract ahead of the app's Convert to issue (JSW-123), which will
+read it. Each verb's output, its
 error and exit-code forms included, is a contract file in
 [`skills/_shared/contracts/`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/README.md) (`repos-next.txt`, `repos-story.txt`,
 `repos-conflicts.txt`, `repos-sync.txt`, `repos-remove-check.txt`, `repos-resolutions.txt`, `repos-merge.txt`,
