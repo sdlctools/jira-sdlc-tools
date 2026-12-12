@@ -17,9 +17,12 @@
 #      (touching nothing) when it has none; JST_INSTANCE=<N> teardown.sh refuses an
 #      N the worktree doesn't own.
 #   8. A bad resources.conf: a misaligned range is refused, naming the nearest aligned block; overlapping ranges too.
-#   9. The example stack's clone and discard (stack.d/main.sh), on a scratch main checkout: a bootstrap step's own
-#      exit 3 takes one N and prints a valid line; N held meanwhile takes the next; a playground whose folder is gone
-#      is discarded from the main checkout (its unpushed commits counted first); a failed read refuses.
+#   9. The example stack's clone and discard (stack.d/main.sh), on a scratch main checkout with a member named unlike
+#      its path: the member cut from its .gitmodules branch, read by name; a bootstrap step's own exit 3 takes one N
+#      and prints a valid line; N held meanwhile takes the next; every N taken meanwhile refuses, nothing made; a
+#      playground whose folder is gone is discarded from the main checkout, its unpushed commits counted first (the
+#      root's, and every ref of each member's git dir, found by its submodule name: review run 694); a git dir matching
+#      no member, or a failed read, refuses.
 #
 # Runs against a scratch HOME (the homes live under ~/.local/state/<NAME_PREFIX>/), so it never touches real ones.
 #
@@ -213,13 +216,26 @@ git init -q --bare -b development "$X/origin.git"
 git init -q -b development "$X/main"; git -C "$X/main" remote add origin "$X/origin.git"
 cp -a "$EX/stack" "$EX/stack.d" "$X/main/"
 printf '.env.local\nnode_modules/\n.stack/\n' > "$X/main/.gitignore"; echo 'A=1' > "$X/main/.env.local"
+# A member whose submodule name isn't its path (libname, at lib: git keys its git dir and settings by the name), its
+# .gitmodules branch trunk, which origin has apart from development.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always   # local submodule URLs
+git init -q --bare -b development "$X/lib.git"; git init -q -b development "$X/libsrc"
+git -C "$X/libsrc" commit -q --allow-empty -m lib; git -C "$X/libsrc" remote add origin "$X/lib.git"
+git -C "$X/libsrc" push -q origin development 2>/dev/null
+git -C "$X/libsrc" switch -q -c trunk; git -C "$X/libsrc" commit -q --allow-empty -m trunk; git -C "$X/libsrc" push -q origin trunk 2>/dev/null
+TRUNK=$(git -C "$X/libsrc" rev-parse HEAD)
+git -C "$X/main" submodule add -q --name libname -b trunk "$X/lib.git" lib 2>/dev/null
 git -C "$X/main" add -A; git -C "$X/main" commit -qm example; git -C "$X/main" push -q -u origin development 2>/dev/null
-# racy: a playground's own ./stack whose first bootstrap finds its N taken meanwhile by another existing checkout
-git -C "$X/main" switch -q -c racy
-printf '%s\n' '#!/usr/bin/env bash' 'h="$HOME/.local/state/vitespa/i$3"; mkdir -p "$h"' \
-  'if [ ! -e "$h/../raced" ]; then touch "$h/../raced"; echo "$OTHER" > "$h/owner"; exit 3; fi' \
-  '( set -C; pwd -P > "$h/owner" ) 2>/dev/null || exit 3' > "$X/main/stack"
-git -C "$X/main" commit -qam racy; git -C "$X/main" push -q origin racy 2>/dev/null; git -C "$X/main" switch -q development
+# racy: a playground's own ./stack whose first bootstrap finds its N taken meanwhile by another existing checkout;
+# allraced: one whose every bootstrap does
+fake_stack() { # fake_stack <branch> <the line deciding the race>
+  git -C "$X/main" switch -q -c "$1" development
+  printf '%s\n' '#!/usr/bin/env bash' 'h="$HOME/.local/state/vitespa/i$3"; mkdir -p "$h"' "$2" \
+    '( set -C; pwd -P > "$h/owner" ) 2>/dev/null || exit 3' > "$X/main/stack"
+  git -C "$X/main" commit -qam "$1"; git -C "$X/main" push -q origin "$1" 2>/dev/null; git -C "$X/main" switch -q development
+}
+fake_stack racy 'if [ ! -e "$h/../raced" ]; then touch "$h/../raced"; echo "$OTHER" > "$h/owner"; exit 3; fi'
+fake_stack allraced 'echo "$OTHER" > "$h/owner"; exit 3'
 xs() { (cd "$X/main" && NODE_BIN="$X/bin" CF_WORKTREES_DIR="$X/wts" ./stack "$@" 2>"$LAB/xs.err"); }
 owners() { grep -lx "$1" "$XS"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/owner|\1|' | paste -sd' ' -; }
 json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "invalid: $1"; }
@@ -227,6 +243,8 @@ json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "in
 out=$(xs clone one); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
 is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:128
 is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 128
+is "  …a member named unlike its path, cut from its own .gitmodules branch (read by its name)" \
+  "$(git -C "$X/wts/worktree-playground-one/lib" rev-parse HEAD)" "$TRUNK"
 # finding 3: a step's own exit 3 is a failed bootstrap, never "N held": one N, a valid line, discard leaves no owner
 out=$(FAKE_YARN_EXIT=3 xs clone two); rc=$?; line=$(printf '%s\n' "$out" | tail -1)
 is "a bootstrap step exiting 3: clone exits 1" "$rc" 1
@@ -242,7 +260,16 @@ OTHER="$LAB/co/other"; mkdir -p "$OTHER"; export OTHER
 out=$(xs clone three --base racy); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
 is "N taken meanwhile by another checkout: the next free N" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:130
 is "  …the other's left as it is" "$(cat "$XS/i129/owner")" "$OTHER"
-rm -f "$XS/i129/owner"; unset OTHER
+rm -f "$XS/i129/owner"
+# every free N taken meanwhile: nothing made, refused (exit 2), no line outside the contract's shape
+before=$(ls "$XS"/i*/owner | wc -l)
+out=$(xs clone eleven --base allraced); rc=$?
+is "every N taken meanwhile: clone refuses (exit 2), printing no line" "$rc:$out" "2:"
+is "  …its worktree and branch taken back" \
+  "$([ -e "$X/wts/worktree-playground-eleven" ] && echo wt):$(git -C "$X/main" branch --list playground/eleven):$(git -C "$X/main" worktree list | grep -c eleven)" "::0"
+is "  …and it holds no N" "$(owners "$X/wts/worktree-playground-eleven")" ""
+grep -lx "$OTHER" "$XS"/i*/owner | xargs rm -f; unset OTHER
+is "  …(the other checkout's, removed, leave the homes as they were)" "$(ls "$XS"/i*/owner | wc -l)" "$before"
 # finding 2: the folder deleted by hand; discard finishes from the main checkout, and only that worktree's git entry goes
 xs clone four >/dev/null; W4="$X/wts/worktree-playground-four"; N4=$(owners "$W4")
 echo x > "$W4/x.txt"; git -C "$W4" add x.txt; git -C "$W4" commit -qm unpushed
@@ -254,6 +281,32 @@ is "  …--confirm finishes from the main checkout" "$rc:$out" "0:{\"discarded\"
 is "  …its instance torn down, N free" "$([ -e "$XS/i$N4/owner" ] && echo held)" ""
 is "  …its worktree and branch gone" "$(git -C "$X/main" worktree list | grep -c playground-four):$(git -C "$X/main" branch --list playground/four)" "0:"
 is "  …another deleted worktree's git entry kept" "$(git -C "$X/main" worktree list | grep -c playground-five)" 1
+# Review run 694: with the folder gone, a member's commits are in its git dir, modules/<its submodule name>, on any ref.
+gone() { # gone <name> <git commands in the member, ;-separated>: a clone, the member's commit, its folder deleted
+  local w="$X/wts/worktree-playground-$1"
+  xs clone "$1" >/dev/null; (cd "$w/lib" && eval "$2") >/dev/null 2>&1; rm -rf "$w"
+}
+LIB='{"would_lose": {"lib": {"uncommitted": 0, "unpushed": 1}}}'
+gone six 'git commit -q --allow-empty -m on-the-branch'
+out=$(xs discard six); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "folder gone: a member named unlike its path, its commit on the branch counted (exit 3)" "$rc:$out" "3:$LIB"
+gone seven 'git switch -q --detach && git commit -q --allow-empty -m detached'
+out=$(xs discard seven); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "folder gone: a member's commit on a detached HEAD counted (exit 3)" "$rc:$out" "3:$LIB"
+gone eight 'git switch -q -c side && git commit -q --allow-empty -m side'
+out=$(xs discard eight); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "folder gone: a member's commit on another branch counted (exit 3)" "$rc:$out" "3:$LIB"
+out=$(xs discard eight --confirm); rc=$?
+is "  …--confirm discards it" "$rc:$(git -C "$X/main" worktree list | grep -c playground-eight)" 0:0
+W9="$X/wts/worktree-playground-nine"; xs clone nine >/dev/null
+(cd "$W9/lib" && git switch -q -c side && git commit -q --allow-empty -m side && git switch -q playground/nine)
+out=$(xs discard nine); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "folder there: a member's other local branch counted too (its git dir goes with the worktree)" "$rc:$out" "3:$LIB"
+gone ten 'true'
+git init -q --bare "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree-playground-ten/modules/stray"
+out=$(xs discard ten --confirm); rc=$?
+is "folder gone: a git dir matching no member's name refuses (exit 2), even with --confirm" \
+  "$rc:$(git -C "$X/main" worktree list | grep -c playground-ten):$(grep -c 'modules/stray matches no member' "$LAB/xs.err")" 2:1:1
 out=$(cd "$X/main" && ./stack stop --instance 128 2>&1); rc=$?
 is "the main checkout won't stop an existing checkout's instance" "$rc" 2
 # a failed read is never "nothing to lose"
