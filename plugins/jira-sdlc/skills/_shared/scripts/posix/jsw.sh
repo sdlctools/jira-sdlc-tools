@@ -4,7 +4,8 @@
 # A coding assistant's session drives jira-sdlc through the web app with this, as the
 # skills drive Jira with jira.sh: it runs the executor and the reviewer, waits on their
 # asks and ends, reads their reports and costs, answers their question cards, works the
-# backlog and its ideas (JSW-54: the stage before it, and their questions), lists the station's teams and sets a
+# backlog (JSW-127: every write on an item, done by an issue too) and its ideas (JSW-54: the stage before it, and their
+# questions), lists the station's teams and sets a
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
 # brief (JSW-59: read alone with `lead brief`) and standing instructions, drives a project's jobs (JSW-62, JSW-63:
@@ -102,7 +103,7 @@ usage: jsw.sh [--url URL] <command>
                                         away mode's box, else the user's
   teams                                 this station's teams: each role's profile (name, model,
                                         effort), the default team, the built-in default
-  backlog list|add|show|triage …        --project SLUG (or JSW_PROJECT); see below
+  backlog list|add|show|edit|triage|merge|reject|reopen|done …   --project SLUG (or JSW_PROJECT); see below
   backlog request list|show|make|edit|discard|plan|team …
   backlog idea list|add|show|edit|status|promote …
   backlog idea question add|answer|withdraw|list …
@@ -211,7 +212,17 @@ backlog:
                                         an executor's or a reviewer's run; the item records who added
                                         it (added_by), from the token
   show ID · triage ID
-  request list · request show ID · request make ITEM… --title T
+  edit ID [--title T] [--what W | --what-file F] [--why W | --why-file F] [--urgency U] [--impact I]
+          [--ref R]… [--no-refs]
+                                        a new or triaged item's fields (staff and the lead): --ref ADDS
+                                        to its refs; --no-refs clears them first, so --no-refs --ref X
+                                        leaves exactly X
+  merge ID --into ID · reject ID --reason R · reopen ID
+                                        a duplicate merged into another; rejected, its text, refs and
+                                        history kept; reopen undoes a merge or a reject (plan scope)
+  done ID --issue KEY                   done by that issue's work: planned with KEY in its issue keys
+                                        (any well-formed key, synced or not; a planned item adds KEY);
+                                        refused in a request, merged or rejected (plan scope)
   request edit ID [--title T] [--text-file F] [--items ID,ID…] · request discard ID
   request plan ID [--team NAME] [--profile NAME]
                                         queues the assigner: the lead conversation's (plan scope);
@@ -860,6 +871,40 @@ cmd_backlog() {
       _call POST "$base/items/" "$body"; _out ;;
     show)   [ $# -eq 1 ] || usage; _int ID "$1"; _call GET "$base/items/$1/"; _out ;;
     triage) [ $# -eq 1 ] || usage; _int ID "$1"; _call POST "$base/items/$1/triage/" '{}'; _out ;;
+    reopen) [ $# -eq 1 ] || usage; _int ID "$1"; _call POST "$base/items/$1/reopen/" '{}'; _out ;;
+    edit)
+      # JSW-127: --ref adds to the item's refs (add_refs), --no-refs clears them first (refs: []), whatever the order
+      # given: --no-refs --ref X leaves exactly [X]. A field given twice is a usage error, as idea edit's.
+      [ $# -ge 1 ] || usage; local id="$1" body='{}' refs='[]' v k; shift; _int ID "$id"
+      while [ $# -gt 0 ]; do
+        if [ "$1" = --no-refs ]; then body=$(jq -c '. + {refs: []}' <<<"$body"); shift; continue; fi
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --title|--what|--why|--urgency|--impact) body=$(_put "$body" "${1#--}" "$2") || exit $? ;;
+          --what-file|--why-file)
+            v=$(_read_file "$2") || exit $?
+            k="${1#--}"; body=$(_put "$body" "${k%-file}" "$v") || exit $? ;;
+          --ref) refs=$(jq -c --arg v "$2" '. + [$v]' <<<"$refs") ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ "$refs" = '[]' ] || body=$(jq -c --argjson r "$refs" '. + {add_refs: $r}' <<<"$body")
+      [ "$body" != '{}' ] || die "$EX_USAGE" "backlog edit ID needs --title, --what, --why, --urgency, --impact, --ref or --no-refs"
+      _call PATCH "$base/items/$id/" "$body"; _out ;;
+    merge)
+      { [ $# -eq 3 ] && [ "$2" = --into ]; } || die "$EX_USAGE" "backlog merge ID --into ID"
+      _int ID "$1"; _int --into "$3"
+      _call POST "$base/items/$1/merge/" "$(jq -nc --arg i "$3" '{into: ($i | tonumber)}')"; _out ;;
+    reject)
+      { [ $# -eq 3 ] && [ "$2" = --reason ] && [ -n "$3" ]; } || die "$EX_USAGE" "backlog reject ID --reason R"
+      _int ID "$1"
+      _call POST "$base/items/$1/reject/" "$(jq -nc --arg r "$3" '{reason: $r}')"; _out ;;
+    done)
+      # JSW-127: done by an issue's work: planned with the key (any well-formed key, synced or not).
+      { [ $# -eq 3 ] && [ "$2" = --issue ] && [ -n "$3" ]; } || die "$EX_USAGE" "backlog done ID --issue KEY"
+      _int ID "$1"
+      _call POST "$base/items/$1/done/" "$(jq -nc --arg k "$3" '{issue: $k}')"; _out ;;
     request) _backlog_request "$base" "$@" ;;
     idea)    _backlog_idea "/api/v1/projects/$p/ideas" "$@" ;;
     *) usage ;;
