@@ -598,6 +598,35 @@ run backlog triage 4 --project p
 eq "backlog triage" "POST /api/v1/projects/p/backlog/items/4/triage/" "$(last -r '"\(.method) \(.path)"')"
 run backlog show 4 --project p
 eq "backlog show" "GET /api/v1/projects/p/backlog/items/4/" "$(last -r '"\(.method) \(.path)"')"
+# JSW-127: the item's other writes.
+run backlog edit 4 --project p --title T2 --what-file "$TMP/what" --urgency now --ref JSW-2 --ref y.md; rc "backlog edit -> 0" 0 $?
+eq "backlog edit is a PATCH" "PATCH /api/v1/projects/p/backlog/items/4/" "$(last -r '"\(.method) \(.path)"')"
+eq "of what was given, --ref as add_refs" '{"title":"T2","what":"what it is","urgency":"now","add_refs":["JSW-2","y.md"]}' "$(last -c .body)"
+run backlog edit 4 --project p --ref JSW-3 --no-refs
+eq "--no-refs clears first, whatever the order" '{"refs":[],"add_refs":["JSW-3"]}' "$(last -c .body)"
+run backlog edit 4 --project p --no-refs
+eq "--no-refs alone clears" '{"refs":[]}' "$(last -c .body)"
+run backlog edit 4 --project p; rc "backlog edit with nothing -> 2" 2 $?
+run backlog edit 4 --project p --what a --what-file "$TMP/what"; rc "backlog edit with --what and --what-file -> 2" 2 $?
+run backlog edit 4 --project p --source lead; rc "backlog edit --source (not edit's) -> 2" 2 $?
+run backlog edit x --project p --title T; rc "backlog edit of a non-number -> 2" 2 $?
+run backlog merge 4 --into 07 --project p; rc "backlog merge -> 0" 0 $?
+eq "backlog merge" '"POST /api/v1/projects/p/backlog/items/4/merge/ {\"into\":7}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog merge 4 --project p; rc "backlog merge without --into -> 2" 2 $?
+run backlog merge 4 --into x --project p; rc "backlog merge --into a non-number -> 2" 2 $?
+run backlog reject 4 --reason "not ours" --project p; rc "backlog reject -> 0" 0 $?
+eq "backlog reject" '"POST /api/v1/projects/p/backlog/items/4/reject/ {\"reason\":\"not ours\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog reject 4 --project p; rc "backlog reject without --reason -> 2" 2 $?
+run backlog reject 4 --reason "" --project p; rc "backlog reject with an empty reason -> 2" 2 $?
+run backlog reopen 4 --project p
+eq "backlog reopen" '"POST /api/v1/projects/p/backlog/items/4/reopen/ {}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog done 4 --issue JSW-127 --project p; rc "backlog done -> 0" 0 $?
+eq "backlog done" '"POST /api/v1/projects/p/backlog/items/4/done/ {\"issue\":\"JSW-127\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog done 4 --project p; rc "backlog done without --issue -> 2" 2 $?
+run backlog done 4 --issue JSW-1; rc "backlog done without a project -> 2" 2 $?
+run help; has "help lists the item's writes" "backlog list|add|show|edit|triage|merge|reject|reopen|done" "$(cat "$ERR")"
+has "and says --ref adds" "--ref ADDS" "$(cat "$ERR")"
+has "and done's form" "done ID --issue KEY" "$(cat "$ERR")"
 run backlog request make 4 5 --title "Two" --project p
 eq "request make" '{"items":[4,5],"title":"Two"}' "$(last -c .body)"
 printf 'the full text\n' > "$TMP/text"

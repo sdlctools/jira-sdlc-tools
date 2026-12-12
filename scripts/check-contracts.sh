@@ -355,6 +355,26 @@ playground_reads() {
   grep -qF '| {id, name, branch, project: .project.slug,' "$f" && echo 'reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug'
 }
 contract_run jsw-api playground playground_reads
+# JSW-127: the lead's writes on a backlog item, each route, what it sends, and the item it prints as the app answers it
+# (a line only when its literal is there).
+backlog_reads() {
+  local f="$P/jsw.sh" patch=0
+  grep -qF '_call PATCH "$base/items/$id/" "$body"; _out' "$f" && patch=1
+  [ "$patch" = 1 ] && echo 'PATCH /api/v1/projects/<slug>/backlog/items/<id>/'
+  grep -qF -- '--title|--what|--why|--urgency|--impact) body=$(_put "$body" "${1#--}" "$2")' "$f" \
+    && grep -qF "body=\$(jq -c '. + {refs: []}' <<<\"\$body\")" "$f" && grep -qF "'. + {add_refs: \$r}'" "$f" \
+    && echo 'sends .title .what .why .urgency .impact .refs .add_refs'
+  [ "$patch" = 1 ] && echo 'reads .id .title .refs .history'
+  grep -qF '_call POST "$base/items/$1/merge/" "$(jq -nc --arg i "$3" '"'"'{into: ($i | tonumber)}'"'"')"; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/merge/' 'sends .into' 'reads .status .merged_into'
+  grep -qF '_call POST "$base/items/$1/reject/" "$(jq -nc --arg r "$3" '"'"'{reason: $r}'"'"')"; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/reject/' 'sends .reason' 'reads .status .reject_reason'
+  grep -qF '_call POST "$base/items/$1/reopen/" '"'{}'"'; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/reopen/' 'reads .status'
+  grep -qF '_call POST "$base/items/$1/done/" "$(jq -nc --arg k "$3" '"'"'{issue: $k}'"'"')"; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/done/' 'sends .issue' 'reads .status .issue_keys .issues'
+}
+contract_run jsw-api backlog backlog_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"
