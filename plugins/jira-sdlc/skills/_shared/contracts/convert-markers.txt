@@ -2,7 +2,7 @@
 # kind: marker
 # source: skills/_shared/playground-to-issue.md
 # source: skills/jira-task-assigner/SKILL.md
-# parser: none yet: the web app's Convert to issue (JSW-123, PG3b) will send the note and read the marker
+# parser: core/convert.py (MODE_LINE, note_for: the note it sends; convert_marker: the marker it reads; Convert to issue, JSW-123)
 # literal: mode=playground-to-issue
 # literal: CONVERTED <KEY> <PR url> [<PR url> …]
 # literal: NOT CONVERTED: <reason>
@@ -14,7 +14,8 @@
 # session's requests, context only) converts the finished work to one Jira issue, its branches renamed and pushed, its
 # PRs open. Its last line is its marker: `CONVERTED <KEY> <PR url> [<PR url>…]` (the PRs in merge order: members
 # first, the root's last; at least one) or `NOT CONVERTED: <reason>` (naming whatever was created before it stopped).
-# A near-miss is no marker. The outcome is converted / not_converted.
+# A near-miss is no marker. The outcome is converted / not_converted: the web app's Convert to issue (JSW-123) sends the
+# note and reads the marker; on converted, the playground's row becomes the issue's.
 
 === note reads=convert
 mode=playground-to-issue
