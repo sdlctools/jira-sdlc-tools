@@ -8,7 +8,8 @@
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
 # brief (JSW-59: read alone with `lead brief`) and standing instructions, drives a project's jobs (JSW-62, JSW-63:
-# a kind or a prompt, a manager and its agents as app runs), and keeps its epics (JSW-76: links and done and left). It never reads the database, a run's stream file
+# a kind or a prompt, a manager and its agents as app runs), keeps its epics (JSW-76: links and done and left), and talks
+# to a playground's live session (JSW-124: its chat, a turn per message). It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command (refused for another host while
@@ -148,6 +149,16 @@ usage: jsw.sh [--url URL] <command>
                                         session.lead.brief.of), its latest version; --text prints
                                         the text alone; exit 4 when it has none
   job …                                 a project's jobs (JSW-62); see below
+  playground list [--project SLUG]      the live playgrounds (JSW-122): id, name, project, state, URLs
+  playground chat ID [--full]           a playground's chat (JSW-124): its turns, oldest first,
+                                        each {id, status, message, reply, …}, and why no message can
+                                        be sent now (refusal, "" when one can); --full: each turn as
+                                        run show has it. Kept, read only, after Convert to issue
+  playground say ID (--note-file F | --text T)
+                                        send it a message: the next turn of its session, queued in
+                                        its worktree (the run scope; refused to a session with a
+                                        lane). Prints the turn: its id is wait's RUN, and the reply
+                                        is the chat's once it has ended
 
 job (a skill or a prompt, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which
 a job's manager run has, with its token):
@@ -1434,6 +1445,50 @@ cmd_entry() {
   _out
 }
 
+# ─── playground (JSW-124) ───────────────────────────────────────────────────
+
+# A playground (JSW-122) is a worktree with no issue; its chat is one Claude session in it, a turn per message, each a
+# run of the app's (kind playground): `say` queues the next one, `wait RUN --until end` follows it, `chat` reads the
+# reply. ID is the playground's instance id (`list`, or the playground page's URL).
+_CHAT_TURN_JQ='{id, status, outcome, message, reply, error, waiting, requested_by, created, finished, cost_usd}'
+
+cmd_playground() {
+  local sub="${1-}"; shift || true
+  case "$sub" in
+    list)
+      local project=""
+      while [ $# -gt 0 ]; do case "$1" in --project) project="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac; done
+      _call GET /api/v1/active/
+      jq --arg p "$project" '{playgrounds: [(.playgrounds // [])[] | select($p == "" or .project.slug == $p)
+        | {id, name, branch, project: .project.slug, state, urls, created}]}' "$RESP_FILE" ;;
+    chat)
+      [ $# -ge 1 ] || usage
+      local id="$1" full=""; shift
+      _int ID "$id"
+      while [ $# -gt 0 ]; do case "$1" in --full) full=1; shift ;; *) usage ;; esac; done
+      _call GET "/api/v1/playgrounds/$id/chat/"
+      if [ -n "$full" ]; then _out; return; fi
+      jq "{playground, session_id, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}" "$RESP_FILE" ;;
+    say)
+      [ $# -ge 1 ] || usage
+      local id="$1" text="" file="" given=""; shift
+      _int ID "$id"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --note-file) [ -z "$given" ] || usage; file="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
+          --text)      [ -z "$given" ] || usage; text="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
+          *) usage ;;
+        esac
+      done
+      [ -n "$given" ] || usage
+      if [ -n "$file" ]; then text=$(_read_file "$file") || exit $?; fi
+      [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || die "$EX_USAGE" "say something: the message is empty"
+      _call POST "/api/v1/playgrounds/$id/chat/" "$(jq -nc --arg m "$text" '{message: $m}')"
+      jq "$_CHAT_TURN_JQ" "$RESP_FILE" ;;
+    *) usage ;;
+  esac
+}
+
 # ─── story (JSW-73) ─────────────────────────────────────────────────────────
 
 cmd_story() {
@@ -1508,7 +1563,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|entry|story|epic|recap|lead|job) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|entry|story|epic|recap|lead|job|playground) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -1541,4 +1596,5 @@ case "$cmd" in
   recap)   cmd_recap "$@" ;;
   lead)    cmd_lead "$@" ;;
   job)     cmd_job "$@" ;;
+  playground) cmd_playground "$@" ;;
 esac

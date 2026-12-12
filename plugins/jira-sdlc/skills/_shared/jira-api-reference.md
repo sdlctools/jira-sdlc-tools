@@ -779,7 +779,8 @@ Where a project is managed by the jira-sdlc web app, a coding assistant's sessio
 drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `instance.sh`): run the
 executor and the reviewer, wait on their asks and ends, read their reports and
 costs, answer their question cards, work the backlog, pick a request's team,
-follow the app's events, and drive a project's jobs (JSW-62).
+follow the app's events, drive a project's jobs (JSW-62), and talk to a playground's
+live session (JSW-124).
 It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
 exit codes. It calls the app's REST API only (never its database, a run's stream
 file or Dagster). Two skills call it: `lead`, which starts the lead conversation
@@ -910,7 +911,20 @@ jsw [--url URL] <command>
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
   job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment; the
                                              user's, or the lead's under its away Wipe box or a wipe grant)
+  playground list [--project SLUG]           GET active/'s playgrounds (JSW-122)
+  playground chat ID [--full]                GET playgrounds/ID/chat/: its turns (each {id, status, message, reply, …}),
+                                             live, refusal ("" when a message can be sent now)
+  playground say ID (--note-file F | --text T)
+                                             POST playgrounds/ID/chat/ {message} (run; a session with a lane is
+                                             refused): the next turn, queued in its worktree; 409 while one is under way
 ```
+
+- **`playground`** (JSW-124): a playground (JSW-122) is a worktree with no issue, and its chat one Claude session in
+  it: each message is a turn, an app run of kind `playground` whose prompt is the message, the first starting the
+  session and every later one resuming it. A turn holds the worktree as an executor run does (one at a time; a
+  Discard waits for it), commits every change on `playground/<name>` and never pushes; its asks and permissions are
+  cards like any run's (`ask answer`). `say` prints the turn: `wait <its id> --until end`, then `chat` reads its
+  reply. After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
 
 - **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
   issue is filed under it with `jira.sh issue edit --parent`, or by the assigner when the request names
