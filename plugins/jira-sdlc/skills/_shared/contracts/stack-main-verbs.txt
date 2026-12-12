@@ -24,20 +24,20 @@
 
 === clone-made reads=playground
 ::step::Make the worktree
-::step::Bootstrap instance 151
-{"playground": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "branch": "playground/tab-layout", "instance": 151}}
+::step::Bootstrap instance 128
+{"playground": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "branch": "playground/tab-layout", "instance": 128}}
 
 === clone-bootstrap-failed reads=playground
 ::step::Make the worktree
-::step::Bootstrap instance 152
-::step-failed::Bootstrap instance 152 (exit 1)
-{"playground": {"name": "scratch", "path": "/home/u/proj-worktrees/worktree-playground-scratch", "branch": "playground/scratch", "instance": 152}}
+::step::Bootstrap instance 129
+::step-failed::Bootstrap instance 129 (exit 1)
+{"playground": {"name": "scratch", "path": "/home/u/proj-worktrees/worktree-playground-scratch", "branch": "playground/scratch", "instance": 129}}
 
 === discarded reads=discarded
-::step::Stop instance 151
-::step::Tear down instance 151
+::step::Stop instance 128
+::step::Tear down instance 128
 ::step::Remove the worktree
-{"discarded": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "instance": 151}}
+{"discarded": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "instance": 128}}
 
 === discarded-already reads=discarded
 {"discarded": {"name": "tab-layout", "path": null, "instance": null}}

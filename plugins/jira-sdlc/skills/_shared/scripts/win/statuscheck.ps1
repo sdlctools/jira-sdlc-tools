@@ -877,15 +877,15 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
         $scVals = @{}
         if (Test-Path -LiteralPath $ScConf -PathType Leaf) {
             foreach ($cl in Get-Content -LiteralPath $ScConf) {
-                if ($cl -match '^(NAME_PREFIX|ISSUE_RANGE|PLAYGROUND_RANGE|JOB_RANGE)=(.*)$') { $scVals[$Matches[1]] = $Matches[2] }
+                if ($cl -match '^(NAME_PREFIX|ISSUE_RANGE|PLAYGROUND_RANGE|JOB_RANGE|TRIAL_RANGE)=(.*)$') { $scVals[$Matches[1]] = $Matches[2] }
             }
         }
-        $ScPrefix = $scVals['NAME_PREFIX']; $ScIssues = $scVals['ISSUE_RANGE']; $ScPgs = $scVals['PLAYGROUND_RANGE']; $ScJobs = $scVals['JOB_RANGE']
-        if ($ScPrefix -and $ScIssues -and $ScPgs -and $ScJobs) {
+        $ScPrefix = $scVals['NAME_PREFIX']; $ScIssues = $scVals['ISSUE_RANGE']; $ScPgs = $scVals['PLAYGROUND_RANGE']; $ScJobs = $scVals['JOB_RANGE']; $ScTrials = $scVals['TRIAL_RANGE']
+        if ($ScPrefix -and $ScIssues -and $ScPgs -and $ScJobs -and $ScTrials) {
             $StackContract = $true
-            Add-Row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs"
+            Add-Row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
         } else {
-            Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE or JOB_RANGE" `
+            Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
                 "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $Rerun."
         }
     } elseif ($stackLine2 -match '^# controlfreak-stack-contract: ([0-9]+)$') {

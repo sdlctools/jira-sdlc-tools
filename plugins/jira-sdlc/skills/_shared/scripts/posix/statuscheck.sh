@@ -921,11 +921,12 @@ if [ -f "$CFG_ROOT/stack" ]; then
     SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_PGS=$(sed -n 's/^PLAYGROUND_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ]; then
+    SC_TRIALS=$(sed -n 's/^TRIAL_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ] && [ -n "$SC_TRIALS" ]; then
       STACK_CONTRACT=1
-      row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS"
+      row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
     else
-      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE or JOB_RANGE" \
+      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
         "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $RERUN."
     fi
   elif [[ $SC_LINE2 =~ ^\#\ controlfreak-stack-contract:\ ([0-9]+)$ ]]; then

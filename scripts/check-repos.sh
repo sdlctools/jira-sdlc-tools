@@ -1200,7 +1200,7 @@ pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
 # The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
 printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 2\n' > "$PM/stack"
-mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=1-150\nPLAYGROUND_RANGE=151-220\nJOB_RANGE=221-250\nINSTANCE_MIN=1\nINSTANCE_MAX=250\n' > "$PM/stack.d/resources.conf"
+mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\nINSTANCE_MIN=1\nINSTANCE_MAX=250\n' > "$PM/stack.d/resources.conf"
 cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
 #!/usr/bin/env bash
 echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"

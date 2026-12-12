@@ -48,7 +48,8 @@ re-running `jst-stack`.
 Without `--instance`, the same verbs act on the main checkout (`teardown` refuses there).
 Every verb is **idempotent**: `start` on a running instance leaves it running, `stop` and
 `teardown` on a stopped or absent one succeed. A bad `--instance` (not an integer in one of the
-stack's ranges, or `007`), a bad `resources.conf` (below) or a bad environment exits **2 before
+stack's ranges, or `007`; an N outside them whose home still holds an `owner` file is not bad: a
+checkout keeps its N until its teardown), a bad `resources.conf` (below) or a bad environment exits **2 before
 touching anything**.
 
 ### The main checkout's
@@ -85,14 +86,19 @@ a value. The tool refuses any other line, so it and every caller read the same v
 | `ISSUE_RANGE` | `<first>-<last>`: the instance numbers of issue worktrees (below) |
 | `PLAYGROUND_RANGE` | `<first>-<last>`: the playgrounds' |
 | `JOB_RANGE` | `<first>-<last>`: the web app's job environments' |
+| `TRIAL_RANGE` | `<first>-<last>`: the trial's (`stack-trial.sh`) |
 | `SUBNET` | optional: a private `/16`; instance N gets `<a.b>.N.0/24` |
 | `PORT_BASE`, `PORT_COUNT` | optional: the host port block the stack uses |
 | `PORTS_PER_INSTANCE` | with a port block: instance N uses `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` onward |
 | `SHARED_PORTS` | optional: the main checkout's ports, comma-separated, of the services every instance needs running (a broker, the database a seed copies); the trial refuses to start while nothing listens on one |
 | `WORKTREES_DIR` | optional: the worktrees folder, where `clone` puts a playground; absolute, or relative to the main checkout; unset, `<main checkout>-worktrees`. `CF_WORKTREES_DIR` overrides it |
 
-**A valid file**: the three ranges hold integers from 1 to 1000, `<first>` ≤ `<last>`, and don't
-overlap; with a port block, the highest N's ports fit in it (`highest N × PORTS_PER_INSTANCE ≤ PORT_COUNT`); with `SUBNET`, the highest N is 254 at most. A stack refuses any other file (exit 2,
+**A valid file**: the four ranges are **aligned power-of-two blocks**: each holds a power of two
+of numbers and starts on a multiple of its size (`64-127`, `192-223`), so with `SUBNET` each kind
+is one CIDR (`64-127` is `<a.b>.64.0/18`); no range holds 0 (the main checkout) or passes 1000, and
+none overlap. A misaligned range is refused, naming the nearest aligned block. Numbers in no range
+are spare: a new kind later takes an aligned block of them, and nothing is renumbered. With a port
+block, the highest N's ports fit in it (`highest N × PORTS_PER_INSTANCE ≤ PORT_COUNT`); with `SUBNET`, the highest N is 254 at most. A stack refuses any other file (exit 2,
 naming the key and the fix) before touching anything. The plugin also checks it against every
 other `stack.d/resources.conf` on the machine (`stack-resources.sh check`, statuscheck's stack
 row): no shared prefix, port or subnet.
@@ -109,9 +115,10 @@ An instance's number N comes from rules every caller applies the same way, with 
 
 | A checkout on | Is | Its N |
 | -- | -- | -- |
-| `feature/<KEY>-…`, `hotfix/<KEY>-…`, a story's branch | an issue's worktree | `<first> + (<the key's number> mod <the range's size>)` of `ISSUE_RANGE`: `JSW-128` in `1-150` is 129 |
+| `feature/<KEY>-…`, `hotfix/<KEY>-…`, a story's branch | an issue's worktree | `<first> + (<the key's number> mod <the range's size>)` of `ISSUE_RANGE` (`JSW-128` in `64-127` is 64); when another checkout holds that N (an instance nobody tore down, its key a multiple of the size apart), the next free N of the range after it, wrapping round: as many issue instances at once as the range holds |
 | `playground/<name>` | a playground | the lowest N of `PLAYGROUND_RANGE` not in use (`clone` picks it) |
 | `job/<id>` | the web app's job environment | the lowest N of `JOB_RANGE` not in use (the app picks it) |
+| the trial's scratch checkout | the trial | the lowest N of `TRIAL_RANGE` not in use |
 | the main checkout's branch | the main checkout | none: the verbs without `--instance` |
 
 **In use** means N's home holds an `owner` file: the instance home is the one record. The home
@@ -122,7 +129,7 @@ whose instance it is.
   creates `owner` exclusively (bash's `set -C`: two checkouts racing for one N, one wins). An
   `owner` naming this checkout is its own N: it goes on. One naming another checkout refuses
   (exit 3), touching nothing, and says which: **held** by `<path>` (that checkout exists: the
-  rare issue whose number wraps onto another's), or an **orphan** of `<path>` (gone: its
+  caller picked an N in use, or lost a race for it, and picks again by its kind's rule), or an **orphan** of `<path>` (gone: its
   instance was never torn down; `./stack teardown --instance N` from the main checkout removes
   it). An orphan is never reused silently.
 - `teardown --instance N` frees N: it removes `owner` last, after everything else. From the
@@ -130,7 +137,8 @@ whose instance it is.
   holds.
 - **A checkout's N**, for any caller: the home whose `owner` names it, when there is one (a
   checkout keeps its N until its teardown, whatever the rules say now); otherwise its kind's
-  rule above.
+  rule above. An N is freed by its instance's teardown (the app's Wipe runs it), and the rules
+  reuse it.
 
 ## The environment
 
