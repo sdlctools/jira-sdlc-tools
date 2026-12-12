@@ -111,7 +111,7 @@ role-specific way; the live output of the rest explains itself.
 
 | row | what it verifies / gathers |
 | -- | -- |
-| `worktree` | INFO, never FAIL — *linked worktree* (`.git` is a file) vs. *main checkout* (`.git` is a directory). **Stop unless it reads linked**: the issue's own (`worktree-<RUN-KEY>`, per `jira-task-assigner` or `repos.sh cut`) |
+| `worktree` | INFO, never FAIL — *linked worktree* (`.git` is a file) vs. *main checkout* (`.git` is a directory). **Stop unless it reads linked**: the issue's own (`worktree-<RUN-KEY>`, per `jira-task-assigner` or `repos.sh cut`; a converted playground keeps its `worktree-playground-<name>`, on the issue's branch) |
 | `branch` | INFO, never FAIL — base branch vs. `feature/*`/`hotfix/*` issue branch (§12) vs. neither. **Stop unless it reads a feature/hotfix issue branch**: that is `<BRANCH>` |
 | `issue_key` | the key derived from the branch name — `<RUN-KEY>` |
 | `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — the base step 1's resolver reads first (a feature's is its story's branch) |
