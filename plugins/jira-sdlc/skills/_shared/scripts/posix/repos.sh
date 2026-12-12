@@ -229,13 +229,14 @@
 #             <WORKTREES_DIR>/worktree-playground-<name> on playground/<name> cut from origin/<base> (--base, default
 #             DEFAULT_BASE_BRANCH), and in every member playground/<name> from origin/<its own base>. With a ./stack that
 #             follows the stack contract (2), its `./stack clone <name> --base <base>` makes all that and its instance
-#             (CF_WORKTREES_DIR=WORKTREES_DIR; item 410), its last line read; otherwise git here, with no instance. Then
+#             (CF_WORKTREES_DIR=WORKTREES_DIR; item 410), its last line read; a project with no ./stack, git here, with no
+#             instance; one whose ./stack predates the contract's clone is refused (re-run jst-stack). Then
 #             jira-sdlc's part: each repo's parentbranch its base, the project's local env, and the project's
 #             .jst/bootstrap.sh (JST_ISSUE_KEY empty, JST_INSTANCE the clone's N; its output on stderr). Nothing
 #             pushed, no PR, no Jira. playground=, branch=, base=, worktree=, members=, instance= (- when none),
 #             bootstrap= (ok, failed, absent, skipped: the clone failed), urls= (the bootstrap's {"urls": …} line, -
 #             when none). Exit 0; 3 made, but not ready (reason=: the clone or the bootstrap failed); 1 refused
-#             (error=, nothing made): an invalid name, the worktree already there, the clone refused (its reason: the
+#             (error=, nothing made): an invalid name, the worktree already there, an older stack, the clone refused (its reason: the
 #             branch already in a repo or on an origin, no free instance), not the main checkout. Removing it: the
 #             stack's ./stack discard (the app's Discard runs it).
 #   diff      diff [--fetch] [--base <b>]: what this worktree changed, per repo (the root, then each checked-out

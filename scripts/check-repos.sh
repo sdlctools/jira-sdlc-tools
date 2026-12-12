@@ -1304,6 +1304,11 @@ SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
 withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
 printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
+# A ./stack under an older contract (no clone): refused, nothing made (item 410: re-run jst-stack), never the git path.
+printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$SP/stack"; chmod +x "$SP/stack"
+cr repos-playground old-stack pgrpc "$SP" playground tab-layout
+is "  …nothing made" "$([ -e "$LAB/solopg-wts/worktree-playground-tab-layout" ] && echo there; git -C "$SP" branch --list "$PB")" ""
+rm -f "$SP/stack"
 cr repos-playground single pgrpc "$SP" playground tab-layout
 SPG="$LAB/solopg-wts/worktree-playground-tab-layout"
 is "single: the worktree on $PB, its parentbranch the base" "$(git -C "$SPG" branch --show-current) $(git -C "$SPG" config "branch.$PB.parentbranch")" "$PB development"

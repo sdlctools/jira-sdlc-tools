@@ -74,7 +74,12 @@ v_playground() {
   [ ! -e "$PG_WT" ] || fail "$PG_WT already exists: pick another name, or remove that worktree"
   [ -n "$ROOT_BASE" ] || fail "no base: DEFAULT_BASE_BRANCH is unset, pass --base <b>"
 
-  if [ "$(sed -n 2p "$ROOT/stack" 2>/dev/null)" = "$STACK_MARKER" ] && [ -x "$ROOT/stack" ]; then
+  # A ./stack that isn't under the stack contract (2) has no clone: refused, never the git path (item 410: the project
+  # regenerates its stack). The git path is only for a project with no ./stack at all.
+  if [ -e "$ROOT/stack" ] && { [ "$(sed -n 2p "$ROOT/stack" 2>/dev/null)" != "$STACK_MARKER" ] || [ ! -x "$ROOT/stack" ]; }; then
+    fail "this project's stack predates clone and discard (its ./stack isn't under the stack contract 2): re-run jst-stack"
+  fi
+  if [ -e "$ROOT/stack" ]; then
     # The project's stack makes it (stack contract 2, item 410): ./stack clone, in the project's worktrees folder; its
     # progress on stderr, its last stdout line the playground. Refused (exit 2): nothing made, its reason relayed.
     ilog="$ERRF.clone"
@@ -123,7 +128,7 @@ EOF
   exit 0
 }
 
-# pg_make <worktrees dir> <members> — a project with no contract stack: the worktree and branches made here, in git
+# pg_make <worktrees dir> <members> — a project with no ./stack at all: the worktree and branches made here, in git
 # (no instance). The branch exists nowhere yet: not in the root, nor in any member, locally or on its origin. PG_MEMBERS
 # the members made.
 PG_MEMBERS=""
