@@ -1,0 +1,63 @@
+# contract: stack-main-verbs
+# kind: marker
+# planned: item 410's steps: the workspace's ./stack writes the verbs (step 2), repos.sh playground reads clone's line (step 3), the app's Discard reads discard's (step 4), the trial checks all three (step 5)
+# source: skills/_shared/stack/contract.md
+# parser: core/instance_ops.py (the Discard's ./stack discard; ./stack update's station update to come)
+# checked-by: scripts/stack-trial.sh's main-checkout phase (clone, discard, update in a scratch main checkout)
+# literal: {"playground": {"name": "<name>", "path": "<worktree>", "branch": "playground/<name>", "instance": N}}
+# literal: {"discarded": {"name": "<name>", "path": "<worktree>", "instance": N}}
+# literal: {"would_lose": {"<repo>": {"uncommitted": <n>, "unpushed": <n>}, …}}
+# literal: {"updated": {"repos": {"<repo>": {"from": "<sha>", "to": "<sha>"}, …}, "skipped": {"<repo>": "<why>", …}, "restarted": ["<service>", …]}}
+# literal: {"busy": {"<service>": "<what runs>"}}
+# shape: ^\{"playground": \{"name": "[a-z0-9-]+", "path": "[^"]+", "branch": "playground/[a-z0-9-]+", "instance": [0-9]+\}\}$
+# shape: ^\{"discarded": \{"name": "[a-z0-9-]+", "path": ("[^"]+"|null), "instance": ([0-9]+|null)\}\}$
+# shape: ^\{"would_lose": \{.+\}\}$
+# shape: ^\{"updated": \{"repos": \{.*\}, "skipped": \{.*\}, "restarted": \[.*\]\}\}$
+# shape: ^\{"busy": \{.+\}\}$
+# what: a project's `./stack` (stack contract v2), its main checkout's verbs (item 410): `clone <name> [--base <b>]`,
+# `discard <name> [--confirm]`, `update`, each ending on one JSON line on stdout (its progress on stderr, with the
+# contract's `::step::` markers). clone: exit 0 made, 1 a step failed (once the worktree is made, the line is still
+# printed), 2 refused; its line names the playground. discard: exit 0 discarded (`null` for what there was none of), 1
+# a step failed, 2 refused, 3 work would be lost without --confirm (`would_lose`, per repo, `.` the root). update: exit
+# 0 updated (`repos` the ones that moved, `skipped` the ones left, `restarted` the services), 1 a step failed, 2
+# refused, 3 busy (`busy`: what a restart would kill, nothing pulled), 4 can't tell (`busy` with null).
+
+=== clone-made reads=playground
+::step::Make the worktree
+::step::Bootstrap instance 151
+{"playground": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "branch": "playground/tab-layout", "instance": 151}}
+
+=== clone-bootstrap-failed reads=playground
+::step::Make the worktree
+::step::Bootstrap instance 152
+::step-failed::Bootstrap instance 152 (exit 1)
+{"playground": {"name": "scratch", "path": "/home/u/proj-worktrees/worktree-playground-scratch", "branch": "playground/scratch", "instance": 152}}
+
+=== discarded reads=discarded
+::step::Stop instance 151
+::step::Tear down instance 151
+::step::Remove the worktree
+{"discarded": {"name": "tab-layout", "path": "/home/u/proj-worktrees/worktree-playground-tab-layout", "instance": 151}}
+
+=== discarded-already reads=discarded
+{"discarded": {"name": "tab-layout", "path": null, "instance": null}}
+
+=== would-lose reads=would_lose
+would lose, in .: 2 commits on no remote
+would lose, in app: 1 uncommitted path
+{"would_lose": {".": {"uncommitted": 0, "unpushed": 2}, "app": {"uncommitted": 1, "unpushed": 0}}}
+
+=== updated reads=updated
+{"updated": {"repos": {".": {"from": "e648fbf", "to": "a1b2c3d"}, "app": {"from": "1234567", "to": "89abcde"}}, "skipped": {"server": "uncommitted changes"}, "restarted": ["api"]}}
+
+=== up-to-date reads=updated
+{"updated": {"repos": {}, "skipped": {}, "restarted": []}}
+
+=== busy reads=busy
+{"busy": {"dagster": "2 runs a restart would kill: skill run 41 (executor JSW-130), landing JSW-129"}}
+
+=== busy-unknown reads=unknown
+{"busy": {"dagster": null}}
+
+=== near-miss-in-a-sentence reads=-
+Made the playground {"playground": {"name": "tab-layout"}} and bootstrapped it.
