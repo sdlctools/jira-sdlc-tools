@@ -22,7 +22,9 @@
 # the one record, the same one the stack's bootstrap writes. assign creates it exclusively (bash's
 # set -C: of two checkouts racing for one N, one wins, the other takes the next), so no lock and no
 # registry; the stack's teardown removes it (release does, for a stack that didn't). A home with logs
-# but no owner file is free.
+# but no owner file is free. Two assigns of one checkout at once end on one N: each walks the same
+# candidates, takes an N this checkout already owns as its own, and after its take keeps the first
+# candidate the checkout owns, releasing the one it took if that isn't it.
 #
 # assign refuses with full=<first>-<last> when every N of the kind's range is in use, and lookup and
 # assign with claims=<N>,<M> when the checkout holds more than one (release the one it doesn't use):
@@ -96,6 +98,31 @@ take() {
   ( set -C; printf '%s\n' "$CHECKOUT" > "$home/owner" ) 2>/dev/null
 }
 
+# owner_of <N> — the checkout N's owner file names; nothing when it has none. An owner file that exists but is still
+# empty is a take in flight (set -C creates it, then writes): read again, briefly.
+owner_of() {
+  local f i o=""; f="$(stack_home "$1")/owner"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -e "$f" ] || return 0
+    o=$(head -n 1 "$f" 2>/dev/null || true)
+    [ -z "$o" ] || { printf '%s' "$o"; return 0; }
+    sleep 0.05
+  done
+}
+
+# settle <N> — after taking N: two assigns of one checkout at once must leave it one N, with no lock. Both walk the
+# same candidates in the same order, so the first of them this checkout holds is the one both keep; the N this run
+# took, when it isn't that one, is released (sets n to the kept N).
+settle() {
+  local c
+  for c in $(candidates "$ARG"); do
+    [ "$c" = "$1" ] && return 0
+    if [ "$(owner_of "$c")" = "$CHECKOUT" ]; then
+      rm -f "$(stack_home "$1")/owner"; n=$c; return 0
+    fi
+  done
+}
+
 several() {  # <claims, one per line> — refuse: the checkout holds more than one N
   local list; list=$(printf '%s\n' "$1" | tr '\n' ',' | sed 's/,$//')
   printf 'claims=%s\n' "$list"
@@ -131,11 +158,14 @@ case $VERB in
     for n in $(candidates "$ARG"); do
       [ -n "$first" ] || first=$n
       if take "$n"; then
+        settle "$n"
         [ "$kind" != ISSUE ] || [ "$n" = "$first" ] || printf 'instance: %s would be N=%s, held by %s: assigned N=%s\n' \
           "$ARG" "$first" "$(cat "$(stack_home "$first")/owner" 2>/dev/null)" "$n" >&2
         printf 'instance=%s\nhome=%s\n' "$n" "$(stack_home "$n")"
         exit 0
       fi
+      # A concurrent assign of this same checkout took it: that is this checkout's N.
+      if [ "$(owner_of "$n")" = "$CHECKOUT" ]; then printf 'instance=%s\nhome=%s\n' "$n" "$(stack_home "$n")"; exit 0; fi
     done
     printf 'full=%s-%s\n' "${RANGE_LO[$kind]}" "${RANGE_HI[$kind]}"
     printf 'instance: no free N in %s_RANGE %s-%s: tear down what is done (instance.sh list)\n' \

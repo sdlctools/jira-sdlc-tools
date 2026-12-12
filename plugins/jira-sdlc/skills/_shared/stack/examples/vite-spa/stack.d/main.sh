@@ -21,7 +21,9 @@ js() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/ }; printf '"%s"' "$
 mark() { printf '::step::%s\n' "$1" >&2; }
 mark_failed() { printf '::step-failed::%s (exit %s)\n' "$1" "$2" >&2; }
 
-MAIN_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/$NAME_PREFIX"   # the instance homes: i<N>/owner names its checkout
+# The instance homes (i<N>/owner names its checkout): the contract's ~/.local/state/<NAME_PREFIX>, as ./stack's
+# --instance and instance.sh read them (never XDG_STATE_HOME: every reader must look in one place).
+MAIN_STATE="$HOME/.local/state/$NAME_PREFIX"
 PG_NAME_RE='^[a-z0-9]+(-[a-z0-9]+)*$'
 
 main_members() { git -C "$HERE" config -f "$HERE/.gitmodules" --get-regexp '\.path$' 2>/dev/null | awk '{print $2}'; }
@@ -120,31 +122,68 @@ main_clone() {
     git -C "$HERE" branch -q -D "$branch" >/dev/null 2>&1 || true
     mark_failed "Make the worktree" 1; return 1
   fi
-  # The instance: its bootstrap records N (the owner file); one taken meanwhile (exit 3) moves on to the next free N.
+  # The instance: its bootstrap records N (the owner file). Only N held by another checkout (bootstrap's exit 3, its
+  # owner file naming someone else: taken since main_free_n read it) moves on to the next free N; any other failure,
+  # a step's own exit 3 too, ends the clone on that N (its owner file, if made, is the playground's: discard removes it).
   while :; do
     mark "Bootstrap instance $n"
     rc=0; (cd "$wt" && ./stack bootstrap --instance "$n") >&2 || rc=$?
-    [ "$rc" = 3 ] || break
-    after=$n; n=$(main_free_n "$after") || { rc=2; log "refused: no free instance in PLAYGROUND_RANGE $PLAYGROUND_RANGE"; break; }
+    [ "$rc" = 3 ] && main_held_by_other "$n" "$wt" || break
+    log "instance $n was taken meanwhile by $(head -1 "$MAIN_STATE/i$n/owner" 2>/dev/null): trying the next free one"
+    after=$n; n=$(main_free_n "$after") || { rc=2 n=""; log "refused: no free instance in PLAYGROUND_RANGE $PLAYGROUND_RANGE"; break; }
   done
-  [ "$rc" = 0 ] || mark_failed "Bootstrap instance $n" "$rc"
-  printf '{"playground": {"name": %s, "path": %s, "branch": %s, "instance": %s}}\n' "$(js "$name")" "$(js "$wt")" "$(js "$branch")" "$n"
+  [ "$rc" = 0 ] || mark_failed "Bootstrap instance ${n:-(none free)}" "$rc"
+  printf '{"playground": {"name": %s, "path": %s, "branch": %s, "instance": %s}}\n' \
+    "$(js "$name")" "$(js "$wt")" "$(js "$branch")" "${n:-null}"
   [ "$rc" = 0 ] || return 1
+}
+
+# main_held_by_other <N> <worktree>: N's owner file exists and names another checkout than <worktree>.
+main_held_by_other() {
+  local owner
+  owner=$(head -1 "$MAIN_STATE/i$1/owner" 2>/dev/null) || return 1
+  [ -n "$owner" ] && [ "$(readlink -f "$owner" 2>/dev/null || echo "$owner")" != "$(readlink -f "$2")" ]
 }
 
 # --- discard <name> [--confirm] -------------------------------------------------------------------------------
 
 # main_lost <dir> <the root?>: "<uncommitted> <unpushed>" of a repo (the root's member pointers aren't its own work).
+# 1 when either can't be read: a failed read is never "nothing to lose".
 main_lost() {
-  local u p
-  if [ "$2" = 1 ]; then u=$(git -C "$1" status --porcelain --ignore-submodules=all | grep -c . || true)
-  else u=$(git -C "$1" status --porcelain | grep -c . || true); fi
-  p=$(git -C "$1" rev-list --count HEAD --not --remotes 2>/dev/null || echo 0)
-  echo "$u $p"
+  local s p
+  if [ "$2" = 1 ]; then s=$(git -C "$1" status --porcelain --ignore-submodules=all) || return 1
+  else s=$(git -C "$1" status --porcelain) || return 1; fi
+  p=$(git -C "$1" rev-list --count HEAD --not --remotes) || return 1
+  [[ $p =~ ^[0-9]+$ ]] || return 1
+  echo "$(grep -c . <<<"$s") $p"
+}
+
+# main_unpushed <git dir> <branch>: the branch's commits on no remote, in a repo whose checkout is gone (its git dir
+# remains); 0 when the branch isn't there; 1 when it can't be read. A member's git dir still names its deleted folder
+# as core.worktree, which git can't chdir into: the git dir itself stands in for it.
+main_unpushed() {
+  local r p
+  r=$(git --git-dir="$1" --work-tree="$1" for-each-ref --format='%(refname)' "refs/heads/$2") || return 1
+  [ -n "$r" ] || { echo 0; return 0; }
+  p=$(git --git-dir="$1" --work-tree="$1" rev-list --count "refs/heads/$2" --not --remotes) || return 1
+  [[ $p =~ ^[0-9]+$ ]] || return 1
+  echo "$p"
+}
+
+# main_admin_of <worktree path>: the main checkout's admin dir of that worktree (.git/worktrees/<id>, where its
+# members' git dirs live under modules/), found by its gitdir file; nothing when git no longer has one.
+main_admin_of() {
+  local common d
+  common=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  for d in "$common"/worktrees/*/; do
+    d=${d%/}
+    [ "$(cat "$d/gitdir" 2>/dev/null)" = "$1/.git" ] && { printf '%s' "$d"; return 0; }
+  done
+  return 0
 }
 
 main_discard() {
-  local name="" confirm="" wt n m dir u p rc any="" sep="" out branch expect
+  local name="" confirm="" wt gone="" admin="" n m dir u p rc any="" sep="" out branch expect
   while [ $# -gt 0 ]; do
     case $1 in
       --confirm) confirm=1; shift ;;
@@ -155,6 +194,9 @@ main_discard() {
   pg_name "$name" discard
   branch="playground/$name"
   wt=$(git -C "$HERE" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
+  # Its folder deleted by hand: git still lists the worktree (its admin dir, with its members' git dirs, remains until
+  # a prune). Discard finishes from here: the orphan torn down by this checkout's ./stack, that one admin dir removed.
+  if [ -n "$wt" ] && [ ! -d "$wt" ]; then gone=$wt wt=""; admin=$(main_admin_of "$gone"); fi
   expect="$(main_worktrees_dir)/worktree-playground-$name"
   [ -n "$wt" ] || [ ! -d "$expect" ] \
     || refuse "$expect is on $(git -C "$expect" branch --show-current 2>/dev/null || echo '?'), not $branch: no longer only a playground"
@@ -163,23 +205,31 @@ main_discard() {
     [ "$(git -C "$wt/$m" branch --show-current)" = "$branch" ] \
       || refuse "$m in $wt is on $(git -C "$wt/$m" branch --show-current || echo '?'), not $branch: no longer only a playground"
   done
-  n=$(main_instance_of "${wt:-$expect}")
+  n=$(main_instance_of "${wt:-${gone:-$expect}}")
 
-  # What would be lost: per repo of the worktree; with none, the branch left in the main checkout.
+  # What would be lost: per repo of the worktree; with its folder gone, the commits its git dirs still hold.
   out='{"would_lose": {'
   if [ -n "$wt" ]; then
     for m in . $(main_members); do
       dir="$wt/$m"; [ "$m" = . ] && dir=$wt
       [ "$m" = . ] || [ -e "$dir/.git" ] || continue
-      read -r u p <<<"$(main_lost "$dir" "$([ "$m" = . ] && echo 1 || echo 0)")"
+      u=$(main_lost "$dir" "$([ "$m" = . ] && echo 1 || echo 0)") || refuse "can't read what discarding $name would lose in $m: nothing discarded"
+      read -r u p <<<"$u"
       [ "$u" = 0 ] && [ "$p" = 0 ] && continue
       any=1; out+="$sep$(js "$m"): {\"uncommitted\": $u, \"unpushed\": $p}"; sep=", "
       [ "$p" = 0 ] || log "would lose, in $m: $p commit(s) on no remote"
       [ "$u" = 0 ] || log "would lose, in $m: $u uncommitted path(s)"
     done
-  elif git -C "$HERE" show-ref -q --verify "refs/heads/$branch"; then
-    p=$(git -C "$HERE" rev-list --count "$branch" --not --remotes)
-    [ "$p" = 0 ] || { any=1; out+="\".\": {\"uncommitted\": 0, \"unpushed\": $p}"; log "would lose, in .: $p commit(s) on no remote"; }
+  else
+    for m in . $(main_members); do
+      if [ "$m" = . ]; then dir=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+        || refuse "can't read the main checkout's git dir: nothing discarded"
+      else [ -n "$admin" ] && [ -d "$admin/modules/$m" ] || continue; dir="$admin/modules/$m"; fi
+      p=$(main_unpushed "$dir" "$branch") || refuse "can't read what discarding $name would lose in $m: nothing discarded"
+      [ "$p" = 0 ] && continue
+      any=1; out+="$sep$(js "$m"): {\"uncommitted\": 0, \"unpushed\": $p}"; sep=", "
+      log "would lose, in $m: $p commit(s) on no remote"
+    done
   fi
   if [ -n "$any" ] && [ -z "$confirm" ]; then
     log "refused: discarding $name loses the work above; ./stack discard $name --confirm discards it anyway"
@@ -194,12 +244,17 @@ main_discard() {
     (cd "$dir" && ./stack stop --instance "$n") >&2 || { rc=$?; mark_failed "Stop instance $n" "$rc"; return 1; }
     mark "Tear down instance $n"
     (cd "$dir" && ./stack teardown --instance "$n") >&2 || { rc=$?; mark_failed "Tear down instance $n" "$rc"; return 1; }
-    [ "$(head -1 "$MAIN_STATE/i$n/owner" 2>/dev/null)" != "$(readlink -f "${wt:-$expect}" 2>/dev/null || echo "${wt:-$expect}")" ] \
+    [ "$(head -1 "$MAIN_STATE/i$n/owner" 2>/dev/null)" != "$(readlink -f "${wt:-${gone:-$expect}}" 2>/dev/null || echo "${wt:-${gone:-$expect}}")" ] \
       || rm -f "$MAIN_STATE/i$n/owner"
   fi
   if [ -n "$wt" ]; then
     mark "Remove the worktree"
     git -C "$HERE" worktree remove --force "$wt" >&2 || { mark_failed "Remove the worktree" 1; return 1; }
+  elif [ -n "$gone" ]; then
+    # Only this worktree's entry: a plain `git worktree prune` would also drop other deleted worktrees' git dirs, and
+    # the commits their members hold.
+    mark "Remove the worktree"
+    if [ -n "$admin" ]; then rm -rf -- "$admin" || { mark_failed "Remove the worktree" 1; return 1; }; fi
   fi
   mark "Delete the branches"
   for m in . $(main_members); do
@@ -208,7 +263,7 @@ main_discard() {
       || git -C "$HERE/$m" branch -q -D "$branch" >&2 || { mark_failed "Delete the branches" 1; return 1; }
   done
   printf '{"discarded": {"name": %s, "path": %s, "instance": %s}}\n' "$(js "$name")" \
-    "$([ -n "$wt" ] && js "$wt" || echo null)" "${n:-null}"
+    "$(if [ -n "$wt$gone" ]; then js "${wt:-$gone}"; else echo null; fi)" "${n:-null}"
 }
 
 # --- update ----------------------------------------------------------------------------------------------------

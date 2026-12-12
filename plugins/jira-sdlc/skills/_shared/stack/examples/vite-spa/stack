@@ -7,7 +7,9 @@
 #                                      answers; an instance ends with its URLs as JSON on stdout
 #   ./stack stop      [--instance N]   stop the dev server (files stay)
 #   ./stack teardown  --instance N     remove what instance N made (its logs stay); refuses while
-#                                      the dev server runs
+#                                      the dev server runs. stop and teardown also run in the main
+#                                      checkout, for an orphan's N (its checkout gone), never for
+#                                      another existing checkout's
 #   ./stack status    [--instance N]   whether it runs and answers
 #   ./stack bootstrap [--instance N]   prepare the checkout (node_modules, ignored files) only; an
 #                                      instance first records N as this checkout's (its owner file)
@@ -35,7 +37,7 @@ usage() { log "usage: ./stack <start|stop|teardown|status|bootstrap> [--instance
 VERB=${1:-}
 [ -n "$VERB" ] || usage
 shift
-INSTANCE="" ARGS=()
+INSTANCE="" ARGS=() IN_MAIN=""
 while [ $# -gt 0 ]; do
   case $1 in
     --instance) [ $# -ge 2 ] || usage; INSTANCE=$2; shift 2 ;;
@@ -64,7 +66,14 @@ if [ -n "$INSTANCE" ]; then
   fi
   MAIN=${CF_MAIN_CHECKOUT:-$(main_worktree "$HERE")}
   real_dir "$MAIN" || refuse "the main checkout $MAIN is missing"
-  [ "$(readlink -f "$MAIN")" != "$HERE" ] || refuse "this is the main checkout: an instance runs from another checkout"
+  # The main checkout runs no instance, but stops and tears down an orphan's (its checkout gone: discard's, or by
+  # hand), never another existing checkout's (refuse_others).
+  if [ "$(readlink -f "$MAIN")" = "$HERE" ]; then
+    case $VERB in
+      stop | teardown) IN_MAIN=1 ;;
+      *) refuse "this is the main checkout: an instance runs from another checkout (stop and teardown of an orphan's excepted)" ;;
+    esac
+  fi
   WEB_PORT=$((PORT_BASE + (INSTANCE - 1) * PORTS_PER_INSTANCE))
 else
   [ "$VERB" != teardown ] || refuse "teardown is for an instance (--instance N); the main checkout keeps its files"
@@ -176,6 +185,7 @@ case $VERB in
     [ -z "$INSTANCE" ] || printf '{"urls": {"web app": "http://127.0.0.1:%s"}}\n' "$WEB_PORT"
     ;;
   stop)
+    [ -z "$IN_MAIN" ] || refuse_others
     step "Stop the dev server" stop_svc web
     ;;
   teardown)

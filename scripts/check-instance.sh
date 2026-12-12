@@ -8,8 +8,8 @@
 #      too); a playground's name (playground-<name>) and a job's (job-<id>) take the lowest free N of their range;
 #      anything else is refused.
 #   3. lookup reads only the checkout's own N; none → instance=none; release frees it.
-#   4. Concurrent assigns (many checkouts, one key) get distinct Ns, with no lock: the owner file is created
-#      exclusively.
+#   4. Concurrent assigns (many checkouts, one key) get distinct Ns, and many of one checkout one N, with no lock:
+#      the owner file is created exclusively.
 #   5. A full range refuses (full=, exit 2), and records nothing.
 #   6. A checkout holding two Ns: lookup and assign refuse (claims=). A home with only logs (torn down) is free.
 #   7. The writing guide's .jst/bootstrap.sh and teardown.sh, with a fake ./stack:
@@ -17,6 +17,9 @@
 #      (touching nothing) when it has none; JST_INSTANCE=<N> teardown.sh refuses an
 #      N the worktree doesn't own.
 #   8. A bad resources.conf: a misaligned range is refused, naming the nearest aligned block; overlapping ranges too.
+#   9. The example stack's clone and discard (stack.d/main.sh), on a scratch main checkout: a bootstrap step's own
+#      exit 3 takes one N and prints a valid line; N held meanwhile takes the next; a playground whose folder is gone
+#      is discarded from the main checkout (its unpushed commits counted first); a failed read refuses.
 #
 # Runs against a scratch HOME (the homes live under ~/.local/state/<NAME_PREFIX>/), so it never touches real ones.
 #
@@ -106,6 +109,17 @@ got=$(cat "$LAB"/p*.n | sort -n); uniq=$(printf '%s\n' "$got" | sort -un | grep 
 is "12 concurrent assigns: 12 Ns" "$(printf '%s\n' "$got" | grep -c .)" 12
 is "all distinct" "$uniq" 12
 is "each home names its own checkout" "$(for i in $(seq 1 12); do cat "$STATE/i$(cat "$LAB/p$i.n")/owner"; done | sort -u | grep -c .)" 12
+# One checkout, many assigns at once (the reviewer's 30 trials): it ends with one N, and every run says that N.
+bad=0
+for t in $(seq 1 30); do
+  rm -rf "$STATE" "$LAB"/s*.n; S=$(co "same$t")
+  for i in $(seq 1 6); do (inst assign JSW-27 --checkout "$S" 2>/dev/null | val instance > "$LAB/s$i.n") & done
+  wait
+  held=$(grep -lx "$S" "$STATE"/i*/owner 2>/dev/null | grep -c .)
+  said=$(cat "$LAB"/s*.n | sort -u)
+  [ "$held" = 1 ] && [ "$said" = "$(grep -lx "$S" "$STATE"/i*/owner | sed 's|.*/i\([0-9]*\)/owner|\1|')" ] || bad=$((bad + 1))
+done
+is "6 concurrent assigns of one checkout, 30 times: one N each time, the one every run printed" "$bad" 0
 
 echo "== 5. a full range =="
 SMALL="$LAB/small.conf"; conf "$SMALL" 2-3 4-7 8-15 16-31
@@ -185,6 +199,68 @@ is "naming the nearest aligned block" "$out" "stack: resources.conf: ISSUE_RANGE
 conf "$BAD" 64-127 96-127
 out=$(cd "$LAB" && bash "$INST" lookup --checkout "$A" --conf "$BAD" 2>&1); rc=$?
 is "overlapping ranges exit 2" "$rc:$out" "2:stack: resources.conf: PLAYGROUND_RANGE (96-127) overlaps ISSUE_RANGE (64-127)"
+
+echo "== 9. the example stack's clone and discard (stack.d/main.sh) =="
+# A scratch main checkout of the vite-spa example, its origin a bare repo, Node and Yarn faked (FAKE_YARN_EXIT fails
+# the install step with that code). The homes are under the scratch HOME's ~/.local/state/vitespa.
+EX="$ROOT/plugins/jira-sdlc/skills/_shared/stack/examples/vite-spa"
+X="$LAB/ex"; XS="$HOME/.local/state/vitespa"; mkdir -p "$X/bin" "$X/wts"
+export GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@localhost GIT_COMMITTER_NAME=check GIT_COMMITTER_EMAIL=check@localhost
+printf '#!/usr/bin/env bash\nexit 0\n' > "$X/bin/node"
+printf '#!/usr/bin/env bash\n[ -z "${FAKE_YARN_EXIT:-}" ] || exit "$FAKE_YARN_EXIT"\nmkdir -p node_modules && touch node_modules/.yarn-integrity\n' > "$X/bin/yarn"
+chmod +x "$X/bin/node" "$X/bin/yarn"
+git init -q --bare -b development "$X/origin.git"
+git init -q -b development "$X/main"; git -C "$X/main" remote add origin "$X/origin.git"
+cp -a "$EX/stack" "$EX/stack.d" "$X/main/"
+printf '.env.local\nnode_modules/\n.stack/\n' > "$X/main/.gitignore"; echo 'A=1' > "$X/main/.env.local"
+git -C "$X/main" add -A; git -C "$X/main" commit -qm example; git -C "$X/main" push -q -u origin development 2>/dev/null
+# racy: a playground's own ./stack whose first bootstrap finds its N taken meanwhile by another existing checkout
+git -C "$X/main" switch -q -c racy
+printf '%s\n' '#!/usr/bin/env bash' 'h="$HOME/.local/state/vitespa/i$3"; mkdir -p "$h"' \
+  'if [ ! -e "$h/../raced" ]; then touch "$h/../raced"; echo "$OTHER" > "$h/owner"; exit 3; fi' \
+  '( set -C; pwd -P > "$h/owner" ) 2>/dev/null || exit 3' > "$X/main/stack"
+git -C "$X/main" commit -qam racy; git -C "$X/main" push -q origin racy 2>/dev/null; git -C "$X/main" switch -q development
+xs() { (cd "$X/main" && NODE_BIN="$X/bin" CF_WORKTREES_DIR="$X/wts" ./stack "$@" 2>"$LAB/xs.err"); }
+owners() { grep -lx "$1" "$XS"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/owner|\1|' | paste -sd' ' -; }
+json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "invalid: $1"; }
+
+out=$(xs clone one); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:128
+is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 128
+# finding 3: a step's own exit 3 is a failed bootstrap, never "N held": one N, a valid line, discard leaves no owner
+out=$(FAKE_YARN_EXIT=3 xs clone two); rc=$?; line=$(printf '%s\n' "$out" | tail -1)
+is "a bootstrap step exiting 3: clone exits 1" "$rc" 1
+is "  …its line is valid JSON" "$(json_ok "$line")" valid
+is "  …naming the one N it took" "$(printf '%s' "$line" | jq -r .playground.instance)" 129
+is "  …which is the only one it holds" "$(owners "$X/wts/worktree-playground-two")" 129
+is "  …no other N claimed" "$(ls "$XS" | grep -c '^i')" 2
+is "  …the step's failure named, with its code" "$(grep -c '^::step-failed::Prepare node_modules (exit 3)' "$LAB/xs.err")" 1
+xs discard two --confirm >/dev/null; rc=$?
+is "  …discard --confirm removes it, and its owner file" "$rc:$(owners "$X/wts/worktree-playground-two"):$(ls "$XS"/i*/owner | wc -l | tr -d ' ')" "0::1"
+# N held by another existing checkout (taken since free_n read it): the next free N
+OTHER="$LAB/co/other"; mkdir -p "$OTHER"; export OTHER
+out=$(xs clone three --base racy); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "N taken meanwhile by another checkout: the next free N" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:130
+is "  …the other's left as it is" "$(cat "$XS/i129/owner")" "$OTHER"
+rm -f "$XS/i129/owner"; unset OTHER
+# finding 2: the folder deleted by hand; discard finishes from the main checkout, and only that worktree's git entry goes
+xs clone four >/dev/null; W4="$X/wts/worktree-playground-four"; N4=$(owners "$W4")
+echo x > "$W4/x.txt"; git -C "$W4" add x.txt; git -C "$W4" commit -qm unpushed
+xs clone five >/dev/null; rm -rf "$W4" "$X/wts/worktree-playground-five"
+out=$(xs discard four); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "its folder gone: discard still sees the unpushed commit (exit 3)" "$rc:$out" '3:{"would_lose": {".": {"uncommitted": 0, "unpushed": 1}}}'
+out=$(xs discard four --confirm); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "  …--confirm finishes from the main checkout" "$rc:$out" "0:{\"discarded\": {\"name\": \"four\", \"path\": \"$W4\", \"instance\": $N4}}"
+is "  …its instance torn down, N free" "$([ -e "$XS/i$N4/owner" ] && echo held)" ""
+is "  …its worktree and branch gone" "$(git -C "$X/main" worktree list | grep -c playground-four):$(git -C "$X/main" branch --list playground/four)" "0:"
+is "  …another deleted worktree's git entry kept" "$(git -C "$X/main" worktree list | grep -c playground-five)" 1
+out=$(cd "$X/main" && ./stack stop --instance 128 2>&1); rc=$?
+is "the main checkout won't stop an existing checkout's instance" "$rc" 2
+# a failed read is never "nothing to lose"
+chmod 000 "$X/wts/worktree-playground-three/.git"
+xs discard three --confirm >/dev/null; rc=$?
+chmod 644 "$X/wts/worktree-playground-three/.git"
+is "can't read what would be lost: discard refuses (exit 2), the worktree stays" "$rc:$(git -C "$X/main" worktree list | grep -c playground-three)" 2:1
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

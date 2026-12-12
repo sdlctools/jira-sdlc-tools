@@ -80,7 +80,10 @@ the main checkout only and end on one JSON line each (the contract's table).
 
 - `clone <name> [--base <b>]` and `discard <name> [--confirm]` need nothing from the project: git,
   `.gitmodules` (a workspace's members), the worktrees folder (`WORKTREES_DIR`, `CF_WORKTREES_DIR`)
-  and the instance verbs.
+  and the instance verbs. Two of those the project's `./stack` must allow: `stop` and
+  `teardown --instance N` in the main checkout, for an orphan's N (`discard` of a playground whose
+  folder is gone ends there), refusing another existing checkout's; and a bootstrap step of its own
+  may exit 3, which `clone` tells from "N held" by the `owner` file, so it is never read as a race.
 - `update` asks `./stack` what only the project knows, as functions:
 
 | Hook | The project's answer |
