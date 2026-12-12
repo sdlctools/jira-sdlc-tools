@@ -1199,7 +1199,35 @@ pgrp() { HOME="$PGHOME" rp "$@"; }      # the instance's claims under a scratch 
 pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
 # The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
-printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 2\n' > "$PM/stack"
+# Its clone is the contract's (stack contract 2, item 410): playground/<name> in the root and every member from origin,
+# the worktree in CF_WORKTREES_DIR, PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively),
+# its last stdout line the playground; FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed).
+cat > "$PM/stack" <<'STACK'
+#!/usr/bin/env bash
+# controlfreak-stack-contract: 2
+set -u
+[ "${1:-}" = clone ] || exit 2
+name=$2 base=development; [ "${3:-}" = --base ] && base=$4
+b="playground/$name" wt="${CF_WORKTREES_DIR:?}/worktree-playground-$name"
+for m in . $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+  ! git -C "$m" show-ref -q --verify "refs/heads/$b" || { echo "refused: the branch $b already exists in $m" >&2; exit 2; }
+done
+echo "::step::Make the worktree" >&2
+git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" && git worktree add -q --no-track -b "$b" "$wt" "refs/remotes/origin/$base" \
+  && git -C "$wt" submodule update -q --init --recursive || exit 1
+for m in $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+  mb=$(git config -f .gitmodules "submodule.$m.branch" || echo "$base")
+  git -C "$wt/$m" fetch -q origin "+refs/heads/$mb:refs/remotes/origin/$mb" && git -C "$wt/$m" switch -q --no-track -c "$b" "refs/remotes/origin/$mb" || exit 1
+done
+for ((n = 128; n <= 191; n++)); do
+  mkdir -p "$HOME/.local/state/jstpg/i$n" && ( set -C; readlink -f "$wt" > "$HOME/.local/state/jstpg/i$n/owner" ) 2>/dev/null && break
+done
+echo "::step::Bootstrap instance $n" >&2
+rc=0; [ -z "${FAKE_CLONE_FAIL:-}" ] || { echo "::step-failed::Bootstrap instance $n (exit 1)" >&2; rc=1; }
+printf '{"playground": {"name": "%s", "path": "%s", "branch": "%s", "instance": %s}}\n' "$name" "$wt" "$b" "$n"
+exit $rc
+STACK
+chmod +x "$PM/stack"
 mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n' > "$PM/stack.d/resources.conf"
 cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
 #!/usr/bin/env bash
@@ -1224,8 +1252,7 @@ cr repos-playground exists pgrpc "$PM" playground tab-layout
 cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
 cr repos-playground not-main pgrpc "$PG" playground other
 git -C "$PM/server" branch -q playground/taken
-is "playground: a branch already in a member refuses, nothing made" "$(pgrp "$PM" playground taken)" \
-  "$(printf 'error=the branch playground/taken already exists in server\nexit=1')"
+cr repos-playground clone-refused pgrpc "$PM" playground taken   # a branch already in a member: ./stack clone refuses
 is "  …no worktree, no branch in the root" "$([ -e "$PWT/worktree-playground-taken" ] && echo wt; git -C "$PM" branch --list playground/taken)" ""
 git -C "$PM/server" branch -q -D playground/taken
 # diff: nothing yet, then a commit in one member (and a stray file in the root's .jst/, which isn't work)
@@ -1260,6 +1287,10 @@ is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)"
 # playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).
 FAKE_BOOT_FAIL=1 cr repos-playground bootstrap-failed pgrpc "$PM" playground scratch
 PS="$PWT/worktree-playground-scratch"
+# ./stack clone failing after the worktree (its bootstrap step): made, not ready, no bootstrap run (exit 3); refused (its
+# reason relayed): nothing made (exit 1).
+FAKE_CLONE_FAIL=1 cr repos-playground clone-failed pgrpc "$PM" playground broken
+is "  …the clone's worktree stands" "$(git -C "$PWT/worktree-playground-broken" branch --show-current)" playground/broken
 echo lost > "$PS/app/lost.txt"; git -C "$PS/app" add lost.txt; git -C "$PS/app" commit -qm lost; LOST=$(git -C "$PS/app" rev-parse HEAD)
 is "  …a member's git dir lives in the worktree's" "$(git -C "$PS/app" rev-parse --git-dir | sed "s#$LAB#<LAB>#")" \
   "<LAB>/$ns/main/.git/worktrees/worktree-playground-scratch/modules/app"

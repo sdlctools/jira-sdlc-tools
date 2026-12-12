@@ -5,14 +5,16 @@
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh playground <name> [--base <b>]`, from the main checkout (JSW-120): a worktree with no issue,
 # <WORKTREES_DIR>/worktree-playground-<name>, on playground/<name> in the root and every member (each from
-# origin/<its base>, its parentbranch that base), nothing pushed; its instance (`instance.sh assign playground-<name>`,
-# when ./stack follows the stack contract) and the project's `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, its output
-# on stderr). key=value lines: `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=` (`-` when none),
-# `bootstrap=` (`ok`, `failed`, `absent`: the project has none, `skipped`: no instance claimed), `urls=` (the
+# origin/<its base>, its parentbranch that base), nothing pushed. With a stack under the stack contract (2), its
+# `./stack clone <name> --base <b>` makes it and its instance (item 410: CF_WORKTREES_DIR=WORKTREES_DIR, the clone's
+# progress on stderr); then the project's `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, `JST_INSTANCE` the clone's N, its
+# output on stderr). key=value lines: `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=` (`-` when
+# none), `bootstrap=` (`ok`, `failed`, `absent`: the project has none, `skipped`: the clone failed), `urls=` (the
 # bootstrap's `{"urls": …}` line, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
-# worktree stands: Discard removes it); 1 refused, `error=` alone, nothing made (an invalid name, the branch or the
-# worktree already there, not the main checkout); 2 a usage error (stderr only). Below, check-repos.sh's workspace
-# (members app and server, a contract stack whose fake bootstrap echoes what it got) and a single repo.
+# worktree stands: Discard removes it); 1 refused, `error=` alone, nothing made (an invalid name, the worktree already
+# there, the clone refused, not the main checkout); 2 a usage error (stderr only). Below, check-repos.sh's workspace
+# (members app and server, a contract stack whose clone is the contract's and whose fake bootstrap echoes what it got)
+# and a single repo.
 
 === made
 playground=tab-layout
@@ -23,6 +25,8 @@ members=app server
 instance=128
 bootstrap=ok
 urls={"urls": {"web app": "http://i128.localhost:1"}}
+stderr: ::step::Make the worktree
+stderr: ::step::Bootstrap instance 128
 stderr: boot: key=[] branch=playground/tab-layout parent=development members=[app server] instance=128
 stderr: {"urls": {"web app": "http://i128.localhost:1"}}
 exit=0
@@ -49,9 +53,31 @@ instance=129
 bootstrap=failed
 urls=-
 reason=the bootstrap exited 1 (its output is above, on stderr)
+stderr: ::step::Make the worktree
+stderr: ::step::Bootstrap instance 129
 stderr: boot: key=[] branch=playground/scratch parent=development members=[app server] instance=129
 stderr: boot: failing on purpose
 exit=3
+
+=== clone-failed
+playground=broken
+branch=playground/broken
+base=development
+worktree=<LAB>/pg/wts/worktree-playground-broken
+members=app server
+instance=130
+bootstrap=skipped
+urls=-
+reason=./stack clone failed at "Bootstrap instance 130" (its output is above, on stderr)
+stderr: ::step::Make the worktree
+stderr: ::step::Bootstrap instance 130
+stderr: ::step-failed::Bootstrap instance 130 (exit 1)
+exit=3
+
+=== clone-refused
+error=./stack clone refused, nothing made: the branch playground/taken already exists in server
+stderr: refused: the branch playground/taken already exists in server
+exit=1
 
 === single
 playground=tab-layout
