@@ -48,10 +48,10 @@ FOLLOWUP = {"measured": True, "model": "claude-opus-5-5", "context": 300000, "tu
 RUNS = {
     10: {"id": 10, "kind": "executor", "status": "done", "issue_key": "JSW-1", "outcome": "pr", "revisable": True,
          "session_id": "s-10", "own_cost_usd": 2.5, "session_cost_usd": 2.5, "tokens_cost_usd": 2.4,
-         "cache_missed": False, "followup": FOLLOWUP, "report": "done.", "prs": [], "asks": []},
+         "cache_missed": False, "followup": FOLLOWUP, "report": "done.", "prs": [], "asks": [], "project": "p"},
     11: {"id": 11, "kind": "reviewer", "status": "running", "issue_key": "JSW-1", "outcome": "", "revisable": False,
          "session_id": "s-11", "own_cost_usd": None, "session_cost_usd": None, "tokens_cost_usd": None,
-         "cache_missed": None, "followup": None, "report": "", "prs": [], "asks": [QUESTION, PERMISSION]},
+         "cache_missed": None, "followup": None, "report": "", "prs": [], "asks": [QUESTION, PERMISSION], "project": "p"},
     # JSW-65: a run stopped on the usage limit, its resume queued for the reset (run 22).
     12: {"id": 12, "kind": "agent", "status": "failed", "outcome": "limit_stopped", "project": "p", "job": 5,
          "queued_resume": 22, "limit": {"window": "five_hour", "resets_at": "2026-12-01T00:50:00Z"}},
@@ -265,6 +265,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "run 12's resume (run 22) is already queued for the reset; --now resumes now"})
             return self.send(201, {"id": 22, "kind": "agent", "status": "queued", "revises": 12, "not_before": None,
                                    "limit_resume": True, "sent": body})
+        if p == "/api/v1/projects/p/runs/10/relink/" and m == "POST":  # JSW-128
+            return self.send(200, {**RUNS[10], "issue_keys": [], "prs": [{"url": "https://github.com/o/r/pull/7"}],
+                                   "pr_url": "https://github.com/o/r/pull/7", "relinked": {"prs": 1, "was": 0}})
+        if p == "/api/v1/projects/p/runs/11/relink/" and m == "POST":
+            return self.send(409, {"error": "run 11 is running: relink reads a finished run"})
         if mm := re.fullmatch(r"/api/v1/runs/(\d+)/", p):
             run = RUNS.get(int(mm[1]))
             return self.send(200, run) if run else self.send(404, {"error": f"no run {mm[1]}"})
@@ -538,6 +543,17 @@ run run resume 99 --now; rc "run resume of no run -> 4" 4 $?
 run run resume; rc "run resume without a run -> 2" 2 $?
 run run resume 12 --later; rc "run resume with an unknown flag -> 2" 2 $?
 run run resume x; rc "run resume of a run that isn't a number -> 2" 2 $?
+# JSW-128: run relink RUN, through the run's own project.
+run run relink 10; rc "run relink -> 0" 0 $?
+eq "it relinks on the run's project" 'POST /api/v1/projects/p/runs/10/relink/ {}' \
+  "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+eq "the answer is the run, its PRs read again" "https://github.com/o/r/pull/7" "$(jq -r .pr_url "$OUT")"
+run run relink 11; rc "run relink of a live run -> 5" 5 $?
+has "the refusal is the app's" "relink reads a finished run" "$(cat "$ERR")"
+run run relink 99; rc "run relink of no run -> 4" 4 $?
+run run relink; rc "run relink without a run -> 2" 2 $?
+run run relink 10 11; rc "run relink of two runs -> 2" 2 $?
+run run relink x; rc "run relink of a run that isn't a number -> 2" 2 $?
 run runs cost 10 11; rc "runs cost -> 0" 0 $?
 eq "own cost and its window share (K = 0.5)" '[2.5,5]' "$(jq -c '[.runs[0].own_cost_usd, .runs[0].window_share_pct]' "$OUT")"
 eq "an unmeasured run is null, not zero" '[null,null]' "$(jq -c '[.runs[1].own_cost_usd, .runs[1].window_share_pct]' "$OUT")"

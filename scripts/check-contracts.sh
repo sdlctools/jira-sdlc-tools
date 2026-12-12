@@ -375,6 +375,15 @@ backlog_reads() {
     && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/done/' 'sends .issue' 'reads .status .issue_keys .issues'
 }
 contract_run jsw-api backlog backlog_reads
+# JSW-128: run relink, its run's project from the run's detail, then the relink route, printed as the app answers it.
+relink_reads() {
+  local f="$P/jsw.sh"
+  grep -qF 'relink) cmd_run_relink "$@"; return ;;' "$f" && echo 'GET /api/v1/runs/<id>/'
+  grep -qF "slug=\$(jq -r '.project // empty' \"\$RESP_FILE\")" "$f" && echo 'reads .project'
+  grep -qF "_call POST \"/api/v1/projects/\$(_enc \"\$slug\")/runs/\$id/relink/\" '{}'" "$f" && echo 'POST /api/v1/projects/<slug>/runs/<id>/relink/'
+  grep -qF "with \`relinked\`: what it read" "$f" && echo 'reads .id .issue_keys .prs .pr_url .relinked'
+}
+contract_run jsw-api relink relink_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"

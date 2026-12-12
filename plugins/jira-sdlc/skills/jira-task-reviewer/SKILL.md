@@ -440,7 +440,11 @@ feature still in review has none.
 ## 7. Merging and Done are the user's
 
 This skill never merges and never moves an issue to `<STATUS_DONE>`, and it
-asks about neither: the report's `Next step` is where it stops. Approved with
+asks about neither: the report's `Next step` is where it stops. **The report is
+the run's final chat message**, its "Found outside this issue" section last: a
+note this step adds (the PRs to merge, the user's command) goes inside the
+report's `Next step` or before the report, never after it, since a caller reads
+the final message as the report. Approved with
 no app driving (`JSW_RUN` unset), list the PRs to merge in their order (step
 4's `next` rows: the member PRs first, the root's landing PR last) and leave it
 to the user: they merge on GitHub, or they say "you merge", and then this
