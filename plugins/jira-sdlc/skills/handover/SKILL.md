@@ -6,6 +6,7 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw
 ---
 
 <!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
+
 <!-- contract: run-marks (contracts/run-marks.txt): the jira-sdlc web app parses it -->
 
 You are the **outgoing lead conversation** of a project managed by the jira-sdlc web

@@ -6,6 +6,7 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jir
 ---
 
 <!-- contract: convert-markers (contracts/convert-markers.txt): the jira-sdlc web app parses it -->
+
 <!-- contract: assigner-report (contracts/assigner-report.txt): the jira-sdlc web app parses it -->
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
