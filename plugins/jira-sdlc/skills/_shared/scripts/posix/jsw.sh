@@ -75,6 +75,11 @@ usage: jsw.sh [--url URL] <command>
                                         queue a run in the issue's instance; --revise resumes
                                         the latest run's session with the note
   run show RUN                          a run, its outcome, report, PRs, cost and asks
+  run relink RUN                        read a finished run's record from the world again
+                                        (JSW-128): an assigner's issues from Jira (those its
+                                        account created in the run's window), an executor's or
+                                        a reviewer's PRs from GitHub (by the issue's branch);
+                                        an assigner's backlog request moves on. The plan scope
   run resume RUN [--now]                resume a run stopped on the usage limit, in its session:
                                         after the reset; --now at once, and the user's word that
                                         the window is open (every run waiting for it goes too)
@@ -466,6 +471,7 @@ cmd_run() {
   case "$kind" in
     show) [ $# -eq 1 ] || usage; _int RUN "$1"; _call GET "/api/v1/runs/$1/"; _out; return ;;
     resume) cmd_run_resume "$@"; return ;;
+    relink) cmd_run_relink "$@"; return ;;
     executor|reviewer) : ;;
     *) usage ;;
   esac
@@ -1274,6 +1280,20 @@ cmd_run_resume() {
   slug=$(jq -r '.project // empty' "$RESP_FILE")
   [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
   _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(jq -nc --argjson n "$now" '{now: $n}')"
+  _out
+}
+
+# run relink RUN (JSW-128): the run's project from its detail, then the project's relink route. The app reads the run's
+# record from the world again (an assigner's issues from Jira, an executor's or a reviewer's PRs from GitHub) and moves
+# its backlog request on; it prints the run as run show has it, with `relinked`: what it read.
+cmd_run_relink() {
+  [ $# -eq 1 ] || usage
+  local id="$1" slug
+  _int RUN "$id"
+  _call GET "/api/v1/runs/$id/"
+  slug=$(jq -r '.project // empty' "$RESP_FILE")
+  [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
+  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/relink/" '{}'
   _out
 }
 

@@ -6,6 +6,7 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jir
 ---
 
 <!-- contract: convert-markers (contracts/convert-markers.txt): the jira-sdlc web app parses it -->
+<!-- contract: assigner-report (contracts/assigner-report.txt): the jira-sdlc web app parses it -->
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
 project. Given a task description from the user ($ARGUMENTS):
@@ -24,7 +25,9 @@ marker. On any other branch, this skill runs as below and never reads it.
   steps 3–5. If it's empty, ask for it before running anything: there is
   nothing to investigate or scope without it, and the healthcheck costs a
   round trip you'd only repeat. (The playground mode needs none: its input is
-  the diff.)
+  the diff.) A first line `backlog-request=<id>` means the jira-sdlc web app
+  started this run to plan its backlog request `<id>`: the rest is the request.
+  Say so in the report (step 7), never that you ran from a terminal.
 - `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<DEFAULT_BASE_BRANCH>`,
   `<PRODUCTION_BRANCH>` — read all four off step 1's healthcheck rows
   (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`).
@@ -448,8 +451,14 @@ variable, nor one with a heredoc or a redirection into a file, so write
 Begin the report with the marker line `Assignment report` — the executor greps
 the issue's comments for exactly that prefix to recover this context
 (`../_shared/jira-api-reference.md` §11), so it must be the first line and
-verbatim. Then list:
+verbatim, in the Jira comment **and in your final chat message**. Before you
+end, check the final message: its report starts on that line, alone. (The web
+app reads what you planned from Jira, never from this report, but without the
+line it can't tell the report from a question, and says so on the run.) Then
+list:
 
+- the backlog request it planned, when the arguments began
+  `backlog-request=<id>` (conventions)
 - each created issue key and its link
   (`https://<JIRA_ACCOUNT_URL>/browse/<KEY>`, built from step 1's
   `jira_account_url` row and from nothing else —

@@ -17,6 +17,11 @@ One line per entry: where, what is wrong, why it matters, and how sure you are
 (`read`: seen in the code; `reproduced`: made to happen). With nothing to list,
 the section holds the one line `None`.
 
+Name a pull request here as `<repo>#<N>` (`app#11`), never by its
+URL: a PR outside the issue is no PR of this run's, and a link here reads as one
+to anyone who scans the report for its PRs (the web app reads a run's PRs from
+GitHub, by the issue's branch, JSW-128).
+
 ## What goes here
 
 - A problem outside the issue's scope, **more of the same bug class in older

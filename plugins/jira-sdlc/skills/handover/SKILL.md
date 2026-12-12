@@ -6,6 +6,7 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw
 ---
 
 <!-- contract: lead-start (contracts/lead-start.txt): the jira-sdlc web app parses it -->
+<!-- contract: run-marks (contracts/run-marks.txt): the jira-sdlc web app parses it -->
 
 You are the **outgoing lead conversation** of a project managed by the jira-sdlc web
 app, writing your **handover brief**: what the next lead needs from this conversation
@@ -43,9 +44,11 @@ The app runs this skill headless in a fork of an ended lead's conversation, when
 asks the Lead view for a handover that lead never wrote. The fork isn't the lead (no
 token, no conversation the app binds), so **write nothing and call nothing**: compose the
 brief from the conversation and end with it as your final message, exactly the brief and
-nothing around it, **under the 8,000-character budget**. The app stores that message as
-the lead's brief; over the budget it stores nothing (the run's outcome says so), so the
-user would pay for the run and still have no brief.
+nothing around it, **under the 8,000-character budget**, then one last line alone:
+`END OF HANDOVER BRIEF`. The app stores that message, without the line, as the lead's
+brief; over the budget it stores nothing (the run's outcome says so), so the user would pay
+for the run and still have no brief. The line is how the app tells the brief from a reply
+in a later turn (a background task's notice), so never leave it out.
 
 ## Otherwise: the live lead writes it
 
