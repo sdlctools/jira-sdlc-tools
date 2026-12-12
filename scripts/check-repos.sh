@@ -38,6 +38,10 @@
 #      grows the story into a member. gate and plan went with repos.sh's win/
 #      twin (JSW-93); cut decides through the story machine, and
 #      scripts/check-machine.sh tests it.
+#   8. playgrounds (JSW-120): playground (a workspace with a contract stack, its
+#      instance and bootstrap, and a single repo; its refusals), diff, to-issue
+#      (refusals, then renamed and pushed, members first), and what
+#      git worktree remove --force does to a member's unpushed commits.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -398,7 +402,7 @@ setmembers "$LAB/single" "app"
 golden "invalid: no .gitmodules" "$LAB/single" strategy \
   "strategy=submodules\nroot=<LAB>/single\nmembers=\npinned=\nerror=JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project\nexit=2"
 setmembers "$LAB/single" ""
-golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink\nexit=2"
+golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue\nexit=2"
 golden "usage: outside a repo" "$LAB/norepo" strategy "repos: not inside a git repository\nexit=2"
 setmembers "$M" "app server"
 
@@ -1184,6 +1188,102 @@ is "provision --add server: the story grows into server first" "$(rp "$W61" prov
 is "  …server's origin has the story's branch (from its base) and the feature's, its parentbranch the story's" \
   "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
 fi   # section 7
+
+# --- 8. playgrounds: playground, diff, to-issue (JSW-120) -------------------------------------------------------------
+# A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance claimed (a
+# stack under the contract, a scratch HOME) and the bootstrap run; diff per repo; to-issue renames it into an issue's.
+if runs; then
+echo "repos.sh — playground, diff, to-issue (fake gh, real git)"
+PGHOME="$LAB/pghome"; mkdir -p "$PGHOME"
+pgrp() { HOME="$PGHOME" rp "$@"; }      # the instance's claims under a scratch HOME
+pgrpc() { HOME="$PGHOME" rpc "$@"; }
+ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
+# The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
+printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$PM/stack"
+mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nINSTANCE_MIN=1\nINSTANCE_MAX=250\n' > "$PM/stack.d/resources.conf"
+cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
+#!/usr/bin/env bash
+echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"
+[ -z "${FAKE_BOOT_FAIL:-}" ] || { echo "boot: failing on purpose" >&2; exit 1; }
+echo "{\"urls\": {\"web app\": \"http://i$JST_INSTANCE.localhost:1\"}}"
+BOOT
+git -C "$PM" add stack stack.d .jst/bootstrap.sh; git -C "$PM" commit -qm "the stack"; git -C "$PM" push -q origin development
+withtok "$PM"; printf 'WORKTREES_DIR=%s\n' "$PWT" >> "$PM/.jst/jira-sdlc-tools.local.env"
+PG="$PWT/worktree-playground-tab-layout"; PB=playground/tab-layout
+cr repos-playground made pgrpc "$PM" playground tab-layout
+is "playground: the worktree, on $PB" "$(git -C "$PG" branch --show-current)" "$PB"
+is "  …every member on $PB too" "$(git -C "$PG/app" branch --show-current) $(git -C "$PG/server" branch --show-current)" "$PB $PB"
+is "  …each repo's parentbranch its base" \
+  "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" config "branch.$PB.parentbranch"; done | paste -sd' ' -)" "development development development"
+is "  …tracking nothing, pushed nowhere" \
+  "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && echo tracks; git -C "$d" ls-remote --heads origin "$PB"; done | wc -l | tr -d ' ')" 0
+is "  …the main checkout's members didn't move" "$(git -C "$PM/app" branch --show-current)" development
+is "  …its instance claimed by the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
+  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+cr repos-playground exists pgrpc "$PM" playground tab-layout
+cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
+cr repos-playground not-main pgrpc "$PG" playground other
+git -C "$PM/server" branch -q playground/taken
+is "playground: a branch already in a member refuses, nothing made" "$(pgrp "$PM" playground taken)" \
+  "$(printf 'error=the branch playground/taken already exists in server\nexit=1')"
+is "  …no worktree, no branch in the root" "$([ -e "$PWT/worktree-playground-taken" ] && echo wt; git -C "$PM" branch --list playground/taken)" ""
+git -C "$PM/server" branch -q -D playground/taken
+# diff: nothing yet, then a commit in one member (and a stray file in the root's .jst/, which isn't work)
+cr repos-diff clean pgrpc "$PG" diff
+echo ok > "$PG/.jst/scratch.txt"   # untracked under .jst/: a provisioning copy's place, never work
+echo tabs > "$PG/app/tabs.txt"; git -C "$PG/app" add tabs.txt; git -C "$PG/app" commit -qm "tab layout"
+echo note > "$PG/app/notes.txt"
+cr repos-diff member pgrpc "$PG" diff --fetch
+is "diff: the untouched repos changed nothing" "$(pgrp "$PG" diff | grep -E '^(repo|changed)=' | paste -sd' ' -)" \
+  "repo=. changed=no repo=app changed=yes repo=server changed=no"
+cr repos-diff error pgrpc "$PG" diff --base nope
+# to-issue: refused while a repo is dirty, or the target exists; then renamed and pushed, members first.
+cr repos-to-issue dirty pgrpc "$PG" to-issue XX-1 x
+rm "$PG/app/notes.txt"
+git -C "$PG/server" branch -q feature/XX-1-x
+cr repos-to-issue exists pgrpc "$PG" to-issue XX-1 x
+git -C "$PG/server" branch -q -D feature/XX-1-x
+is "to-issue: not a playground's worktree refuses" "$(pgrp "$PM" to-issue XX-1 x)" \
+  "$(printf "error=the root is on 'development', not a playground/* branch: nothing renamed\nexit=1")"
+cr repos-to-issue pushed pgrpc "$PG" to-issue XX-1 x --push
+is "  …every repo on feature/XX-1-x, its parentbranch kept" \
+  "$(for d in "$PG" "$PG/app" "$PG/server"; do printf '%s:%s ' "$(git -C "$d" branch --show-current)" "$(git -C "$d" config branch.feature/XX-1-x.parentbranch)"; done)" \
+  "feature/XX-1-x:development feature/XX-1-x:development feature/XX-1-x:development "
+is "  …on every origin, tracked" \
+  "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse --abbrev-ref '@{u}'; done | paste -sd' ' -)" \
+  "origin/feature/XX-1-x origin/feature/XX-1-x origin/feature/XX-1-x"
+is "  …no playground branch left" "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" branch --list "$PB"; done)" ""
+is "  …the instance's claim stays" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
+  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
+# A bootstrap that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
+# playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).
+FAKE_BOOT_FAIL=1 cr repos-playground bootstrap-failed pgrpc "$PM" playground scratch
+PS="$PWT/worktree-playground-scratch"
+echo lost > "$PS/app/lost.txt"; git -C "$PS/app" add lost.txt; git -C "$PS/app" commit -qm lost; LOST=$(git -C "$PS/app" rev-parse HEAD)
+is "  …a member's git dir lives in the worktree's" "$(git -C "$PS/app" rev-parse --git-dir | sed "s#$LAB#<LAB>#")" \
+  "<LAB>/$ns/main/.git/worktrees/worktree-playground-scratch/modules/app"
+git -C "$PM" worktree remove --force "$PS" 2>/dev/null
+is "git worktree remove --force: the worktree is gone" "$([ -e "$PS" ] && echo there)" ""
+is "  …and with it the member's playground commit (in no other clone)" \
+  "$(for d in "$PM/app" "$LAB/$ns/remotes/app.git"; do git -C "$d" cat-file -e "$LOST^{commit}" 2>/dev/null && echo "$d"; done)" ""
+is "  …the root's branch stays (delete it by hand)" "$(git -C "$PM" branch --list playground/scratch | tr -d ' *')" playground/scratch
+# A single repo: the root alone, with no stack and no bootstrap.
+SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP/.jst" "$LAB/solopg-wts"
+printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
+withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
+printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
+cr repos-playground single pgrpc "$SP" playground tab-layout
+SPG="$LAB/solopg-wts/worktree-playground-tab-layout"
+is "single: the worktree on $PB, its parentbranch the base" "$(git -C "$SPG" branch --show-current) $(git -C "$SPG" config "branch.$PB.parentbranch")" "$PB development"
+is "  …its .jst/ provisioned (untracked, not work)" "$([ -f "$SPG/.jst/jira-sdlc-tools.env" ] && echo yes) $(pgrp "$SPG" diff | grep '^changed=')" "yes changed=no"
+echo x > "$SPG/x.txt"; git -C "$SPG" add x.txt; git -C "$SPG" commit -qm "x"
+is "single: diff names the root's commit and file" "$(pgrp "$SPG" diff | grep -E '^(repo|changed|ahead|file)=' | paste -sd' ' -)" \
+  "$(printf 'repo=. changed=yes ahead=1 file=A\tx.txt')"
+is "single: to-issue --push renames and pushes the root" "$(pgrp "$SPG" to-issue XX-2 solo --push)" \
+  "$(printf 'from=%s\nbranch=feature/XX-2-solo\nbase=development\nrenamed=.\npushed=.\nexit=0' "$PB")"
+is "  …it's on the origin" "$(git -C "$SPG" ls-remote --heads origin feature/XX-2-solo | wc -l | tr -d ' ')" 1
+fi   # section 8
 
 unset GIT_CONFIG_GLOBAL
 

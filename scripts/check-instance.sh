@@ -4,7 +4,8 @@
 #
 #   1. Two keys with the same hash N (JSW-27 and JSW-29, both 120 in 1-250) get
 #      different Ns from assign; a key nothing collides with keeps its hash N.
-#   2. assign is idempotent, and finds a claim made before assign (claim <N>).
+#   2. assign is idempotent, and finds a claim made before assign (claim <N>); assign and
+#      number take a playground's name, playground-<name> (JSW-120), and refuse anything else.
 #   3. lookup reads only the checkout's own claim; none → instance=none.
 #   4. Concurrent assigns (many checkouts, one key) get distinct Ns.
 #   5. A full range refuses (full=, exit 2), and leaves no claim behind.
@@ -71,6 +72,19 @@ is "assign again (moved one): same N" "$(inst assign JSW-29 --checkout "$B" | va
 D=$(co d); inst claim 7 --checkout "$D" >/dev/null
 is "assign keeps a claim made by hand" "$(inst assign JSW-29 --checkout "$D" | val instance)" 7
 is "assign's home" "$(inst assign JSW-27 --checkout "$A" | val home)" "$STATE/i$NA"
+
+echo "== 2b. a playground's name (JSW-120: repos.sh playground) =="
+PGN=$(inst number playground-tab-layout | val instance)
+is "number takes playground-<name>: its hash N" "$PGN" 129
+P=$(co p)
+is "assign takes it, as a key" "$(inst assign playground-tab-layout --checkout "$P" | val instance)" "$PGN"
+is "  …and again: the same N" "$(inst assign playground-tab-layout --checkout "$P" | val instance)" "$PGN"
+is "a name with capitals or underscores is refused (exit 1)" \
+  "$(inst assign playground-Tab_Layout --checkout "$P" 2>&1; echo "exit=$?")" \
+  "$(printf 'instance: not an issue key or playground-<name>: playground-Tab_Layout\nexit=1')"
+is "so is a bare name" "$(inst number tab-layout 2>&1; echo "exit=$?")" \
+  "$(printf 'instance: not an issue key or playground-<name>: tab-layout\nexit=1')"
+inst release "$PGN" >/dev/null
 
 echo "== 3. lookup =="
 is "lookup A" "$(inst lookup --checkout "$A" | val instance)" "$NA"
