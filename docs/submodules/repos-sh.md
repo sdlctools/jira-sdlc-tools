@@ -206,6 +206,13 @@ every project, so the web app and a project's own `./stack` call one script.
   commit). It never merges or rebases, and the instance's claim stays (it is the checkout's path), so the ports stay
   as they were. Then the worktree is an ordinary issue worktree: `provision`, `push`, `open-prs` take it.
 
+**Converting a playground** is the assigner's playground mode (JSW-121): `/jira-sdlc:jira-task-assigner` run in the
+playground's worktree reads `diff`, creates one Jira issue describing what the diff does, runs `to-issue --push`, opens
+the PRs with `open-prs`, posts the PR-target comment and the Assignment report, moves the issue to In Review, and ends
+on `CONVERTED <KEY> <PR url> [<PR url> …]` (or `NOT CONVERTED: <reason>`; [the
+contract](https://github.com/sdlctools/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/convert-markers.txt)).
+The ordinary reviewer then reviews it from that worktree, and the landing lands it.
+
 **Removing a playground loses its members' commits.** A member's git directory in a linked worktree lives inside that
 worktree's own (`<main>/.git/worktrees/worktree-playground-<name>/modules/<member>`), so `git worktree remove --force`
 deletes it, and with it every commit on the member's `playground/<name>`: nothing was pushed, and no other clone has

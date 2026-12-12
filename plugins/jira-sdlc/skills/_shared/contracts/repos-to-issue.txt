@@ -1,7 +1,7 @@
 # contract: repos-to-issue
 # kind: script
 # source: skills/_shared/scripts/posix/repos.sh (to-issue; its code in _playground.sh)
-# parser: none yet: the assigner's retroactive mode (JSW-121) and the web app's Convert to issue (JSW-123) will run it
+# parser: none yet: the assigner's playground mode runs it (JSW-121, _shared/playground-to-issue.md); the web app's Convert to issue (JSW-123) will run that mode
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh to-issue <KEY> <slug> [--push]`, in a playground's worktree (JSW-120): playground/<name> renamed in
 # place to feature/<KEY>-<slug> in every repo (members first, the root last; `git branch -m` keeps its parentbranch),

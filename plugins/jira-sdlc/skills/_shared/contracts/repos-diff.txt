@@ -1,7 +1,7 @@
 # contract: repos-diff
 # kind: script
 # source: skills/_shared/scripts/posix/repos.sh (diff; its code in _playground.sh)
-# parser: jira-sdlc-web core/playgrounds.py (parse_diff, changes): a playground's page and its Discard's confirm (JSW-122); the assigner's retroactive mode (JSW-121) reads it
+# parser: jira-sdlc-web core/playgrounds.py (parse_diff, changes): a playground's page and its Discard's confirm (JSW-122); the assigner's playground mode reads it (JSW-121, _shared/playground-to-issue.md)
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh diff [--fetch] [--base <b>]`, in a playground's (or any) worktree (JSW-120): what it changed, per
 # repo, read-only. One block per repo, the root first, then each member checked out here; a `repo=` line starts each.
