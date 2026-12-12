@@ -65,7 +65,7 @@ A fourth skill sits outside that lifecycle and runs before it:
 | -- | -- | -- |
 | `jst-install` | Once per project, before the first assigner run | Sets up: walks [Step-by-step installation](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation) — local tooling, GitHub repo prep, Jira board prep, healthcheck — verifying each with `statuscheck` before advancing. Writes the team-shared `.jst/jira-sdlc-tools.env`; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env`. |
 | `jst-survey` | Optional, once per project (again when its architecture changes) | Surveys the project and opens a PR with `.jst/STACK.md`: its repo layout and run pattern, components, and what an issue worktree shares with the main checkout versus gets its own copy of. Merging the PR confirms it. |
-| `jst-stack` | After the `jst-survey` PR is merged | Builds `./stack` (stack contract v1) and the `.jst/bootstrap.sh` / `teardown.sh` wrappers from `.jst/STACK.md`, tries them end to end, and opens a PR. From then on the executor starts each issue worktree's own instance. |
+| `jst-stack` | After the `jst-survey` PR is merged | Builds `./stack` (stack contract 2) and the `.jst/bootstrap.sh` / `teardown.sh` wrappers from `.jst/STACK.md`, tries them end to end, and opens a PR. From then on the executor starts each issue worktree's own instance. |
 
 And one for a project managed by the jira-sdlc web app:
 

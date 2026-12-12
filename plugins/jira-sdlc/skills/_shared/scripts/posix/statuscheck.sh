@@ -898,7 +898,7 @@ else
 fi
 
 # The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v1; skills/_shared/stack/). Optional, so INFO — WARN only
+# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
 # for a contract stack this script can't read, or an instance number another
 # checkout holds. Never runs ./stack: reading files and the owner record only.
 # A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
@@ -944,7 +944,7 @@ else
 fi
 if [ -n "$STACK_CONTRACT" ] && [ -n "$IS_WORKTREE" ] && [ -n "$BR_KEY" ]; then
   if [ "$OS" = windows ]; then
-    row instance INFO "not on Windows (stack contract v1 is bash: run the stack under WSL)"
+    row instance INFO "not on Windows (stack contract v2 is bash: run the stack under WSL)"
   else
     # This worktree's claim (instance.sh lookup), never the key's hash: two keys can share it (JSW-31).
     IN_OUT=$(bash "$SC_DIR/instance.sh" lookup --checkout "$CFG_ROOT" --conf "$SC_CONF" 2>/dev/null); IN_RC=$?

@@ -148,7 +148,7 @@ note below**:
 | `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
 | `production_branch` | INFO: `<PRODUCTION_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
 | `bootstrap` | INFO either way: whether this project ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
-| `stack`, `instance` | INFO (WARN on a double claim): whether `./stack` follows the stack contract, and this worktree's claimed N, or none yet. `stack contract 1` → step 1a assigns N and the hook starts the instance |
+| `stack`, `instance` | INFO (WARN on a double claim): whether `./stack` follows the stack contract, and this worktree's claimed N, or none yet. `stack contract 2` → step 1a assigns N and the hook starts the instance |
 | `jira_account_url` | INFO: `<JIRA_ACCOUNT_URL>` — step 10 builds the PR body's issue link from it, so it never has to open the credential-bearing `.jst/jira-sdlc-tools.local.env` |
 | `repo_strategy` | `single`, or `submodules` with its member repos — the issue's work can then span several repos, one PR per member it touches. Steps 1, 2 and 6–12 cover them through `repos.sh`, which does nothing extra for a single repo |
 
@@ -187,9 +187,9 @@ context.
     (`../_shared/project-config.md` § *the optional worktree hook* defines every
     variable):
 
-    **A contract stack** (Discovery's `stack` row read `stack contract 1`): this
-    worktree gets instance N. `assign` picks a free N and claims it in one locked
-    step (the one it already holds on a re-run); never compute N from the key:
+    **A contract stack** (Discovery's `stack` row read `stack contract 2`): this
+    worktree gets instance N. `assign` picks N by the contract's rules and records it
+    in one step (the one it already holds on a re-run); never compute N from the key:
 
     ```bash
     bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" assign <KEY>; echo "assign exit: $?"

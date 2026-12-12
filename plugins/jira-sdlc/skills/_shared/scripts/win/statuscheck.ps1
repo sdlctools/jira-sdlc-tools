@@ -849,7 +849,7 @@ if (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
 }
 
 # The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v1; skills/_shared/stack/). Optional, so INFO — WARN only
+# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
 # for a contract stack this script can't read, or an instance number another
 # checkout holds. Never runs ./stack: reading files and the owner record only.
 # A `toolchain` project gets no ./stack by design, only the bootstrap hook.
@@ -903,7 +903,7 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
 }
 if ($StackContract -and $IsWt -and $BrKey) {
     if ($OS -eq 'windows') {
-        Add-Row instance INFO "not on Windows (stack contract v1 is bash: run the stack under WSL)"
+        Add-Row instance INFO "not on Windows (stack contract v2 is bash: run the stack under WSL)"
     } else {
         # Off Windows, bash is there: the claim comes from the posix instance.sh lookup, so
         # the two ports can never disagree on N. Never the key's hash: two keys can share it (JSW-31).
