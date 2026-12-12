@@ -914,18 +914,23 @@ else
 fi
 STACK_CONTRACT=""
 if [ -f "$CFG_ROOT/stack" ]; then
-  if [ "$(sed -n 2p "$CFG_ROOT/stack")" = "# controlfreak-stack-contract: 1" ]; then
+  SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
+  if [ "$SC_LINE2" = "# controlfreak-stack-contract: 2" ]; then
     SC_CONF="$CFG_ROOT/stack.d/resources.conf"
     SC_PREFIX=$(sed -n 's/^NAME_PREFIX=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    SC_MIN=$(sed -n 's/^INSTANCE_MIN=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    SC_MAX=$(sed -n 's/^INSTANCE_MAX=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    if [ -n "$SC_PREFIX" ] && [ -n "$SC_MIN" ] && [ -n "$SC_MAX" ]; then
+    SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_PGS=$(sed -n 's/^PLAYGROUND_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ]; then
       STACK_CONTRACT=1
-      row stack INFO "./stack (stack contract 1) · NAME_PREFIX=$SC_PREFIX · instances $SC_MIN-$SC_MAX"
+      row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS"
     else
-      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, INSTANCE_MIN or INSTANCE_MAX" \
+      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE or JOB_RANGE" \
         "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $RERUN."
     fi
+  elif [[ $SC_LINE2 =~ ^\#\ controlfreak-stack-contract:\ ([0-9]+)$ ]]; then
+    row stack WARN "./stack follows stack contract ${BASH_REMATCH[1]}, not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" \
+      "rerun /jira-sdlc:jst-stack to regenerate it, then $RERUN."
   else
     row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
   fi

@@ -11,7 +11,7 @@ in every issue worktree, through `.jst/bootstrap.sh`. It follows the
 ## What you write
 
 ```text
-./stack                    bash, executable, line 2: # controlfreak-stack-contract: 1
+./stack                    bash, executable, line 2: # controlfreak-stack-contract: 2
 stack.d/resources.conf     the host resources, plain KEY=value (the contract's keys and the project's own)
 stack.d/lib.sh             the helpers (take the example's: named steps, read_conf, PID files, waits)
 stack.d/README.md          what you decided and why (readme-spec.md: every section)

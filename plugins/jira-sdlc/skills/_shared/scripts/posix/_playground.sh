@@ -9,7 +9,7 @@
 # repos-diff.txt and repos-to-issue.txt.
 
 PG_NAME_RE='[a-z0-9]+(-[a-z0-9]+)*'   # a playground's name, a slug's: lowercase letters, digits, single hyphens
-STACK_MARKER='# controlfreak-stack-contract: 1'   # ./stack's second line, as statuscheck's stack row reads it
+STACK_MARKER='# controlfreak-stack-contract: 2'   # ./stack's second line, as statuscheck's stack row reads it
 
 # first_err — the first non-blank line git wrote to ERRF.
 first_err() { awk 'NF{print; exit}' "$ERRF"; }

@@ -49,7 +49,7 @@ refuse() { printf 'stack-trial: %s\n' "$*" >&2; echo "TRIAL FAILED: refused: $*"
 MAIN=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not in a git repository"
 SHA=$(git -C "$MAIN" rev-parse --verify --short "$REF^{commit}" 2>/dev/null) || refuse "no commit $REF"
 git -C "$MAIN" cat-file -e "$SHA:stack" 2>/dev/null || refuse "$REF has no ./stack"
-[ "$(git -C "$MAIN" show "$SHA:stack" | sed -n 2p)" = "# controlfreak-stack-contract: 1" ] \
+[ "$(git -C "$MAIN" show "$SHA:stack" | sed -n 2p)" = "# controlfreak-stack-contract: 2" ] \
   || refuse "./stack at $REF has no contract marker on line 2"
 CONF_TMP=$(mktemp); git -C "$MAIN" show "$SHA:stack.d/resources.conf" > "$CONF_TMP" 2>/dev/null
 stack_conf "$CONF_TMP" || { rm -f "$CONF_TMP"; refuse "no valid stack.d/resources.conf at $REF"; }

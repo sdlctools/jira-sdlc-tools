@@ -60,7 +60,7 @@ project that mixes two names the main one and the other's part.
 
 ## An existing stack or hook
 
-- **A `./stack` whose line 2 is `# controlfreak-stack-contract: 1`** is the ground truth
+- **A `./stack` whose line 2 is `# controlfreak-stack-contract: 2`** is the ground truth
   for an instance: the document describes what it does. What you'd do differently goes
   under *Changes to the existing stack* once decided (asked, or plainly a bug), never under
   Open questions: `jst-stack` changes that stack rather than rebuilding it.
