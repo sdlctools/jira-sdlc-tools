@@ -4,6 +4,8 @@ version 2 (item 410) added the main checkout's verbs and the instance ranges; Co
 
 <!-- contract: stack-verbs (contracts/stack-verbs.txt): the jira-sdlc web app parses it -->
 
+<!-- contract: stack-main-verbs (contracts/stack-main-verbs.txt): repos.sh playground and the web app parse it -->
+
 # The stack contract, version 2
 
 What a caller needs from a project's own `./stack`, and nothing more. The callers are the

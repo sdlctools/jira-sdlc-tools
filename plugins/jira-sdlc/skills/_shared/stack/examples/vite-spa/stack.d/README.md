@@ -1,6 +1,6 @@
 # This app's stack (example: a Vite SPA)
 
-The example of the [stack contract](../../../contract.md), version 1:
+The example of the [stack contract](../../../contract.md), version 2:
 a single-page app whose only service is the Vite dev server. A real stack's README also names
 when `jst-stack` wrote it and the human's answers. For Postgres in Docker and an instance
 network, see [`compose-services.md`](../../../patterns/compose-services.md).
@@ -8,14 +8,15 @@ network, see [`compose-services.md`](../../../patterns/compose-services.md).
 | File | What it holds |
 | -- | -- |
 | `../stack` | the verbs, each a list of named steps; the main checkout and instance N side by side |
-| `resources.conf` | the host resources: the name prefix, the instance range, the port block, the main checkout's port |
-| `lib.sh` | generic helpers: `step`, `read_conf`, services by PID file, ports, HTTP waits |
+| `resources.conf` | the host resources: the name prefix, the four instance ranges, the port block, the main checkout's port |
+| `lib.sh` | generic helpers: `step`, `read_conf`, the ranges' check, the owner record, services by PID file, ports, HTTP waits |
+| `main.sh` | the main checkout's verbs, `clone`, `discard` and `update`, generic; `./stack` supplies update's hooks (the dev server: restarted only for a new `package.json` or `yarn.lock`, which `yarn install` follows; never busy; no data to migrate) |
 
 ## Services
 
 | Service | Runs | Main checkout | Instance N | Ready when |
 | -- | -- | -- | -- | -- |
-| web | `yarn dev --host 127.0.0.1 --port <port> --strictPort` | `MAIN_WEB_PORT` (5173) | `PORT_BASE + (N - INSTANCE_MIN) × PORTS_PER_INSTANCE` | `GET /` → 200 |
+| web | `yarn dev --host 127.0.0.1 --port <port> --strictPort` | `MAIN_WEB_PORT` (5173) | `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` | `GET /` → 200 |
 
 ## What an instance shares and what it gets
 

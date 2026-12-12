@@ -1,9 +1,8 @@
 # contract: stack-main-verbs
 # kind: marker
-# planned: item 410's steps: the workspace's ./stack writes the verbs (step 2), repos.sh playground reads clone's line (step 3), the app's Discard reads discard's (step 4), the trial checks all three (step 5)
 # source: skills/_shared/stack/contract.md
-# parser: core/instance_ops.py (the Discard's ./stack discard; ./stack update's station update to come)
-# checked-by: scripts/stack-trial.sh's main-checkout phase (clone, discard, update in a scratch main checkout)
+# parser: core/instance_ops.py (DISCARDED_RE: the Discard's ./stack discard); repos.sh playground reads clone's line (jq)
+# checked-by: scripts/stack-trial.sh's main-checkout phase (clone, discard, update in a scratch main checkout), against a project's real ./stack
 # literal: {"playground": {"name": "<name>", "path": "<worktree>", "branch": "playground/<name>", "instance": N}}
 # literal: {"discarded": {"name": "<name>", "path": "<worktree>", "instance": N}}
 # literal: {"would_lose": {"<repo>": {"uncommitted": <n>, "unpushed": <n>}, …}}
