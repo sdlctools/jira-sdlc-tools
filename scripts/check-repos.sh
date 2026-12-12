@@ -1219,6 +1219,7 @@ for m in $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}');
   mb=$(git config -f .gitmodules "submodule.$m.branch" || echo "$base")
   git -C "$wt/$m" fetch -q origin "+refs/heads/$mb:refs/remotes/origin/$mb" && git -C "$wt/$m" switch -q --no-track -c "$b" "refs/remotes/origin/$mb" || exit 1
 done
+[ -z "${FAKE_CLONE_OFFBRANCH:-}" ] || git -C "$wt/server" switch -q -c elsewhere   # a clone that left a member off it
 for ((n = 128; n <= 191; n++)); do
   mkdir -p "$HOME/.local/state/jstpg/i$n" && ( set -C; readlink -f "$wt" > "$HOME/.local/state/jstpg/i$n/owner" ) 2>/dev/null && break
 done
@@ -1291,6 +1292,9 @@ PS="$PWT/worktree-playground-scratch"
 # reason relayed): nothing made (exit 1).
 FAKE_CLONE_FAIL=1 cr repos-playground clone-failed pgrpc "$PM" playground broken
 is "  …the clone's worktree stands" "$(git -C "$PWT/worktree-playground-broken" branch --show-current)" playground/broken
+# jira-sdlc's part failing after a clone that worked: the worktree stands, so made, not ready (exit 3), never error=.
+FAKE_CLONE_OFFBRANCH=1 cr repos-playground after-clone-failed pgrpc "$PM" playground offbranch
+is "  …its worktree stands" "$(git -C "$PWT/worktree-playground-offbranch" branch --show-current)" playground/offbranch
 echo lost > "$PS/app/lost.txt"; git -C "$PS/app" add lost.txt; git -C "$PS/app" commit -qm lost; LOST=$(git -C "$PS/app" rev-parse HEAD)
 is "  …a member's git dir lives in the worktree's" "$(git -C "$PS/app" rev-parse --git-dir | sed "s#$LAB#<LAB>#")" \
   "<LAB>/$ns/main/.git/worktrees/worktree-playground-scratch/modules/app"

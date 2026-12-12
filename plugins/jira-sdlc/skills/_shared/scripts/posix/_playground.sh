@@ -56,6 +56,27 @@ pg_undo() {
 }
 pg_fail() { pg_undo; fail "$1"; }
 
+# pg_after_clone <member rows> — jira-sdlc's part of a playground ./stack clone made: each repo's parentbranch (what the
+# diff and the conversion read), the project's local env. 1 at the first failure, PG_REASON saying it.
+PG_REASON=""
+pg_after_clone() {
+  local repo slug base role out
+  git -C "$PG_WT" config "branch.$PG_BRANCH.parentbranch" "$ROOT_BASE" 2>"$ERRF" \
+    || { PG_REASON="can't set the root's parentbranch: $(first_err)"; return 1; }
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$(git -C "$PG_WT/$repo" branch --show-current 2>/dev/null)" = "$PG_BRANCH" ] \
+      || { PG_REASON="$repo isn't on $PG_BRANCH in $PG_WT after ./stack clone"; return 1; }
+    git -C "$PG_WT/$repo" config "branch.$PG_BRANCH.parentbranch" "$base" 2>"$ERRF" \
+      || { PG_REASON="$repo: can't set its parentbranch: $(first_err)"; return 1; }
+  done <<EOF
+$1
+EOF
+  [ -z "$1" ] || git -C "$ROOT" config push.recurseSubmodules check
+  out=$(cd "$PG_WT" && bash "$SC_DIR/ensure_local_env.sh" 2>&1) \
+    || { PG_REASON="ensure_local_env in $PG_WT: $(printf '%s\n' "$out" | awk 'NF{print; exit}')"; return 1; }
+}
+
 v_playground() {
   local name="$OPT_KEY" set mem repo slug base role dir url wtdir rc out key inst="-" boot=absent urls="-" reason=""
   local members="" root_url sm m_url ilog line
@@ -94,19 +115,10 @@ v_playground() {
     PG_WT=$(printf '%s' "$line" | jq -r '.playground.path') && inst=$(printf '%s' "$line" | jq -r '.playground.instance') \
       || fail "./stack clone's line isn't its contract's: $line"
     if [ "$rc" != 0 ]; then boot=skipped; reason="./stack clone failed${key:+ at \"$key\"} (its output is above, on stderr)"; fi
-    # jira-sdlc's part: each repo's parentbranch (what the diff and the conversion read), the project's local env.
-    git -C "$PG_WT" config "branch.$PG_BRANCH.parentbranch" "$ROOT_BASE" 2>"$ERRF" || fail "can't set the root's parentbranch: $(first_err)"
-    while IFS=$'\t' read -r repo slug base role; do
-      [ -n "$repo" ] || continue
-      [ "$(git -C "$PG_WT/$repo" branch --show-current 2>/dev/null)" = "$PG_BRANCH" ] \
-        || fail "$repo isn't on $PG_BRANCH in $PG_WT after ./stack clone"
-      git -C "$PG_WT/$repo" config "branch.$PG_BRANCH.parentbranch" "$base" 2>"$ERRF" || fail "$repo: can't set its parentbranch: $(first_err)"
-      members="${members:+$members }$repo"
-    done <<EOF
-$mem
-EOF
-    [ -z "$mem" ] || git -C "$ROOT" config push.recurseSubmodules check
-    out=$(cd "$PG_WT" && bash "$SC_DIR/ensure_local_env.sh" 2>&1) || fail "ensure_local_env in $PG_WT: $(printf '%s\n' "$out" | awk 'NF{print; exit}')"
+    members=$(printf '%s\n' "$mem" | awk -F'\t' 'NF && $1 != "" {print $1}' | paste -sd' ' -)
+    # jira-sdlc's part. The worktree stands from here on: a failure is "made, not ready" (exit 3, Discard removes it),
+    # never error= ("nothing made").
+    if ! pg_after_clone "$mem" && [ -z "$reason" ]; then boot=skipped; reason="made, but $PG_REASON"; fi
   else
     pg_make "$wtdir" "$mem"; members=$PG_MEMBERS
   fi

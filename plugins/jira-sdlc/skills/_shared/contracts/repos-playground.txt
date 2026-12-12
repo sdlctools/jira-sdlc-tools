@@ -11,7 +11,8 @@
 # output on stderr). key=value lines: `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=` (`-` when
 # none), `bootstrap=` (`ok`, `failed`, `absent`: the project has none, `skipped`: the clone failed), `urls=` (the
 # bootstrap's `{"urls": …}` line, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
-# worktree stands: Discard removes it); 1 refused, `error=` alone, nothing made (an invalid name, the worktree already
+# worktree stands: Discard removes it; jira-sdlc's own part failing after the clone made it is this too, `bootstrap=skipped`,
+# `reason=made, but …`); 1 refused, `error=` alone, nothing made (an invalid name, the worktree already
 # there, an older ./stack: re-run jst-stack, the clone refused, not the main checkout); 2 a usage error (stderr only). Below, check-repos.sh's workspace
 # (members app and server, a contract stack whose clone is the contract's and whose fake bootstrap echoes what it got)
 # and a single repo.
@@ -72,6 +73,20 @@ reason=./stack clone failed at "Bootstrap instance 130" (its output is above, on
 stderr: ::step::Make the worktree
 stderr: ::step::Bootstrap instance 130
 stderr: ::step-failed::Bootstrap instance 130 (exit 1)
+exit=3
+
+=== after-clone-failed
+playground=offbranch
+branch=playground/offbranch
+base=development
+worktree=<LAB>/pg/wts/worktree-playground-offbranch
+members=app server
+instance=131
+bootstrap=skipped
+urls=-
+reason=made, but server isn't on playground/offbranch in <LAB>/pg/wts/worktree-playground-offbranch after ./stack clone
+stderr: ::step::Make the worktree
+stderr: ::step::Bootstrap instance 131
 exit=3
 
 === clone-refused
