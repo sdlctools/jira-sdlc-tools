@@ -14,6 +14,11 @@ worktree until something provisions a per-worktree copy. That something is
 what to isolate: [Optional: parallel worktrees](../configuration/optional-parallel-worktrees.md)
 and [Parallel instances](../../parallel-instances/RUNNING-MULTIPLE-COPIES.md).
 
+**A project with a stack skips this page.** When the stack plugin's `/stack:build` has given the
+project a `./stack` under the stack contract 3, the executor runs `./stack start --instance auto --kind issue`
+itself and the stack hands out the instance numbers: there is no hook to write, and a
+`.jst/bootstrap.sh` there is never run.
+
 What the scripts contain depends entirely on the kind of project, so this page
 doesn't give you a script. It gives you the contract, the example closest to
 your stack, and a task prompt that points the skills back at this page.
@@ -43,7 +48,7 @@ the docker-compose case. Take the shape from these, not the values.
 
 ## The contract, in brief
 
-The executor exports seven variables before it runs the hook:
+The executor exports six variables before it runs the hook:
 
 | variable | value |
 | -- | -- |
@@ -53,7 +58,6 @@ The executor exports seven variables before it runs the hook:
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
 | `JST_PROJECT_KEY` | `PROJECT_KEY` from `.jst/jira-sdlc-tools.env` |
 | `JST_MEMBERS` | the member repos on the issue branch, space-separated, already checked out; empty for a single repo |
-| `JST_INSTANCE` | the worktree's instance number N, claimed by the plugin, when the project's `./stack` follows the stack contract; empty otherwise |
 
 Four rules make a hook that holds up:
 

@@ -22,6 +22,7 @@
 # bad resources.conf. The contract: ../contract.md (the stack plugin's skills/_shared/contract.md).
 #
 # check's table is read by hosts (the jira-sdlc web app): its rows and their names are kept as they are.
+# contract: stack-resources (contracts/stack-resources.txt): in the jira-sdlc plugin; read by its web app's Resources page.
 
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"

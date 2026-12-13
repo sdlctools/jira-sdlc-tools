@@ -118,12 +118,15 @@ members, what's shared, what each worktree gets its own copy of), and once that'
 merged, `/stack:build` builds a `./stack` against the stack contract and tries it
 end to end. Neither pushes: each commits on a local branch (`stack/survey`,
 `stack/build`), and jira-sdlc delivers it as a PR with its own credentials
-(`repos.sh deliver`, or the web app's Stack tab, which runs both skills). The
-executor then gives each worktree its own instance.
+(`repos.sh deliver`, or the web app's Stack tab, which runs both skills). A
+project with a stack then has **no hook at all**: when `./stack`'s line 2 is
+`# stack-contract: 3`, the executor runs `./stack start --instance auto --kind issue`
+in each worktree itself, and `./stack` hands out the instance numbers (below).
+The rest of this section is for a project with no stack.
 
 Four properties of the contract are worth knowing before you write one.
 
-**1. The environment contract.** The executor exports seven variables
+**1. The environment contract.** The executor exports six variables
 before invoking, and both ports use identical names:
 
 | variable | value |
@@ -134,7 +137,6 @@ before invoking, and both ports use identical names:
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
 | `JST_PROJECT_KEY` | `PROJECT_KEY` from `.jst/jira-sdlc-tools.env` |
 | `JST_MEMBERS` | the member repos on the issue branch, space-separated, already checked out; empty for a single repo |
-| `JST_INSTANCE` | the worktree's instance number N, claimed by the plugin, when the project's `./stack` follows the stack contract; empty otherwise |
 
 They're environment variables rather than positional arguments so the set
 can grow later without breaking scripts already written against it — a
@@ -162,23 +164,20 @@ database is not re-seeded. The two scripts in
 [the Python example](python.md) open by exiting quietly when the worktree
 is already provisioned, which is the cheapest form of this.
 
-**4. Take the instance index from its record, not from the key alone.**
+**4. Take the instance index from a record, not from the key alone.**
 Anything per-instance — ports, subnets, container names, data
 directories — should be a function of a single **instance index `N`**,
-and the same worktree must keep its `N` on every run. With a stack that
-follows the stack contract (version 2), the executor hands the hook
-`JST_INSTANCE`: the `N` `instance.sh assign` gave this worktree by the
-contract's rules. Each kind of checkout has its own aligned range in
-`stack.d/resources.conf` (issues `64-127`, playgrounds `128-191`, jobs
-`192-223`, the trial `224-239`); an issue's `N` is the range's first plus
-its key's number mod the range's size, or the next free `N` when another
-worktree holds that one. The record is the `owner` file in `N`'s home,
-created exclusively, so two worktrees bootstrapping at once can't take the
-same one. Anything that later needs the worktree's `N` (a teardown, a
-status check) reads that record back (`instance.sh lookup`), never the
-formula.
+and the same worktree must keep its `N` on every run. A stack under the
+stack contract 3 does this itself: each kind of checkout has its own aligned
+range in `stack.d/resources.conf` (issues `64-127`, playgrounds `128-191`,
+jobs `192-223`, the trial `224-239`), `./stack start --instance auto --kind issue`
+takes the lowest free `N` of the issues' range, and the record is the `owner`
+file in `N`'s home, created exclusively, so two worktrees starting at once
+can't take the same one. Anything that later needs the worktree's `N` (a
+teardown, a status check) asks `./stack status --instance auto`, never a
+formula; `./stack teardown` frees it.
 
-Without a contract stack, a hook can still derive `N` from the key, by
+Without a stack, a hook can derive `N` from the key, by
 parsing its numeric part or hashing the whole key:
 
 ```bash
@@ -195,7 +194,7 @@ ports and names it already had, so existing habits and docs that say
 schemes above are modular, so two keys can collide (`PROJ-226` and
 `PROJ-289` both give 38 in the first one). With 250 numbers, two of 7 live
 issues share one about 8 % of the time, and two of 19 about half the time.
-A derived `N` alone is why the contract stack reads a record (JSW-31): the
+A derived `N` alone is why a stack keeps a record (JSW-31): the
 plugin used to hash the key and refuse the second claim (onboarding
 decision D2), and that left the second issue with no instance, while every
 tool that recomputed the hash (a teardown, the web app's Instances tab)
@@ -206,11 +205,15 @@ There's a full example pair to start from at
 [`docs/examples/bootstrap.example.sh`](../examples/bootstrap.example.sh) /
 [`bootstrap.example.ps1`](../examples/bootstrap.example.ps1), and
 statuscheck's `bootstrap` row reports whether your project has a hook —
-INFO either way, since most projects won't.
+INFO either way, since most projects won't (and a stack project gets no
+such row).
 
 ### Tearing it back down
 
-`.jst/teardown.sh` is the counterpart convention: it undoes what
+With a stack, `./stack stop --instance auto` and then
+`./stack teardown --instance auto`, run in the worktree, remove its instance
+and free its number; the reviewer's report says so when a merged issue's
+worktree can go. Without one, `.jst/teardown.sh` is the counterpart convention: it undoes what
 `bootstrap.sh` provisioned, so a worktree can be removed without leaving
 a container, a docker network, or a few hundred megabytes of cloned media
 behind. **No skill runs it** — there is no teardown hook in the executor,

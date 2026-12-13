@@ -45,7 +45,7 @@ Most projects are a mix: take the closest page and add what the document says be
   contract's stack. Keep the project's own verbs where they don't clash (`logs`, `restart`);
   never break what the person runs in the main checkout today, and say in the report what
   changed for them.
-- **A `./stack` with an older marker** (`# controlfreak-stack-contract: 2` or before): regenerate it
+- **A `./stack` with an older marker** (contract 2's or before, under its old name): regenerate it
   as this contract's, keeping its `resources.conf` values where they are still valid (a misaligned
   range takes the aligned block `stack-resources.sh check` names) and everything the project's own
   verbs do. A hook that computed N for it (from an issue key, `cksum`) is gone: `--instance auto`

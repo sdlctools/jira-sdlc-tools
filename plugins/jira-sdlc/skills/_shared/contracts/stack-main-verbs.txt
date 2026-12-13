@@ -1,8 +1,8 @@
 # contract: stack-main-verbs
 # kind: marker
-# source: skills/_shared/stack/contract.md
+# source: plugins/stack/skills/_shared/contract.md
 # parser: core/instance_ops.py (DISCARDED_RE: the Discard's ./stack discard); repos.sh playground reads clone's line (jq)
-# checked-by: scripts/stack-trial.sh's main-checkout phase (clone, discard, update in a scratch main checkout), against a project's real ./stack
+# checked-by: the stack plugin's skills/_shared/scripts/stack-trial.sh's main-checkout phase (clone, discard, update in a scratch main checkout), against a project's real ./stack
 # literal: {"playground": {"name": "<name>", "path": "<worktree>", "branch": "playground/<name>", "instance": N}}
 # literal: {"discarded": {"name": "<name>", "path": "<worktree>", "instance": N}}
 # literal: {"would_lose": {"<repo>": {"uncommitted": <n>, "unpushed": <n>}, …}}
@@ -13,7 +13,7 @@
 # shape: ^\{"would_lose": \{.+\}\}$
 # shape: ^\{"updated": \{"repos": \{.*\}, "skipped": \{.*\}, "restarted": \[.*\]\}\}$
 # shape: ^\{"busy": \{.+\}\}$
-# what: a project's `./stack` (stack contract v2), its main checkout's verbs (item 410): `clone <name> [--base <b>]`,
+# what: a project's `./stack` (stack contract 3, the stack plugin's), its main checkout's verbs: `clone <name> [--base <b>]`,
 # `discard <name> [--confirm]`, `update`, each ending on one JSON line on stdout (its progress on stderr, with the
 # contract's `::step::` markers). clone: exit 0 made, 1 a step failed (once the worktree is made, the line is still
 # printed), 2 refused; its line names the playground. discard: exit 0 discarded (`null` for what there was none of), 1

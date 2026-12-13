@@ -2,7 +2,7 @@
 name: jira-task-qa
 description: Follows the QA plan the executor wrote for the issue whose worktree you are standing in — no issue-key argument; the key comes from the branch. Checks that the plan covers every acceptance criterion, makes sure the issue's instance is up, performs each step in Chrome through Claude in Chrome, and records it as pass, fail or couldn't perform with its evidence (screenshots, a GIF, console and network errors). Ends with a report whose last line is its marker (QA PASSED / FAILED / INCOMPLETE / NOT NEEDED). Never edits, commits or pushes code, never judges the change, and posts nothing to Jira or GitHub. Runs by hand or headless (claude -p --chrome); a rerun after a revision repeats only the steps the fix touched and the ones that didn't pass.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
 ---
 
 <!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->
@@ -96,7 +96,7 @@ STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/sk
 | `worktree`, `branch` | the plan and the instance are this issue's worktree's | not a linked worktree on an issue branch |
 | `issue_key` | `<KEY>` | — |
 | `jst_dir`, `env_*`, `credentials`, `jira_auth`, `jira_project` | step 2 reads the issue | FAIL |
-| `stack`, `instance` | step 4: a contract stack, and this worktree's N | — (step 4 decides) |
+| `stack` | step 4: a contract stack (its instance is `./stack`'s own) | — (step 4 decides) |
 | `repo_strategy` | where to look for the plan | — |
 
 `gh_*` and `current_pr` don't concern this run (it posts nothing to GitHub): a FAIL
@@ -159,23 +159,23 @@ records it, never a pass on the steps that ran.
 
 ## 4. The instance
 
-With a contract stack (the `stack` row reads `stack contract 2`), from the worktree root:
+With a contract stack (the `stack` row reads `stack contract 3`), from the worktree root: the
+worktree's N is the one `./stack` recorded for it (the stack hands out its own numbers, JSW-133):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" lookup                      # instance=<N>, or instance=none
-./stack status --instance <N>; echo "status exit: $?"
+./stack status --instance auto; echo "status exit: $?"     # first line: instance: <N>, or instance: none
 ```
 
-`instance=none` → `QA INCOMPLETE 0/<n>: no instance for this worktree (the executor's step 1 assigns one)`, except
-in a story's worktree, which no executor runs in: there give it one, as the executor's step 1a does
-(`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" assign <KEY>`, then `.jst/bootstrap.sh` with its `JST_*` variables and `JST_INSTANCE`), once. Status exit 0 → up. Otherwise start it, once:
+`instance: none` → `QA INCOMPLETE 0/<n>: no instance for this worktree (the executor's step 1 starts one)`, except
+in a story's worktree, which no executor runs in: there start one, as the executor's step 1a does, once
+(`./stack start --instance auto --kind issue`). Status exit 0 → up. Otherwise start it, once:
 
 ```bash
-./stack start --instance <N> 2>&1; echo "start exit: $?"
+./stack start --instance auto --kind issue; echo "start exit: $?"
 ```
 
 Non-zero → `QA INCOMPLETE 0/<n>: instance <N> didn't come up: <its last ::step-failed:: line>`.
-The URLs are `./stack status`'s (or `start`'s last `{"urls": …}` line); where they differ
+The URLs are `./stack status`'s (or `start`'s last `{"instance": N, "urls": …}` line); where they differ
 from the plan's, use the live ones and say so. Without a contract stack, the plan's
 *Instance* section says how it runs: check its URL answers
 (`curl -s -o /dev/null -w '%{http_code}' <url>`), and a URL that doesn't answer is the

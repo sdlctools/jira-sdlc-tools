@@ -5,17 +5,19 @@
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh playground <name> [--base <b>]`, from the main checkout (JSW-120): a worktree with no issue,
 # <WORKTREES_DIR>/worktree-playground-<name>, on playground/<name> in the root and every member (each from
-# origin/<its base>, its parentbranch that base), nothing pushed. With a stack under the stack contract (2), its
-# `./stack clone <name> --base <b>` makes it and its instance (item 410: CF_WORKTREES_DIR=WORKTREES_DIR, the clone's
-# progress on stderr); then the project's `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, `JST_INSTANCE` the clone's N, its
-# output on stderr). key=value lines: `playground=`, `branch=`, `base=`, `worktree=`, `members=`, `instance=` (`-` when
-# none), `bootstrap=` (`ok`, `failed`, `absent`: the project has none, `skipped`: the clone failed), `urls=` (the
-# bootstrap's `{"urls": …}` line, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
+# origin/<its base>, its parentbranch that base), nothing pushed. With a stack under the stack contract 3, its
+# `./stack clone <name> --base <b>` makes it and records its instance (STACK_WORKTREES_DIR=WORKTREES_DIR, the clone's
+# progress on stderr), then `./stack start --instance N` starts it (JSW-133: no hook for a stack project, a
+# `.jst/bootstrap.sh` there is never run; the start's output on stderr). A project with no stack: made in git, then its
+# `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, its output on stderr). key=value lines: `playground=`, `branch=`, `base=`,
+# `worktree=`, `members=`, `instance=` (`-` when none), `bootstrap=` (`ok`: started, or the hook ran; `failed`; `absent`:
+# no stack and no hook; `skipped`: the clone failed), `urls=` (the start's `{"instance": N, "urls": …}` line, or the
+# hook's `{"urls": …}`, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
 # worktree stands: Discard removes it; jira-sdlc's own part failing after the clone made it is this too, `bootstrap=skipped`,
 # `reason=made, but …`); 1 refused, `error=` alone, nothing made (an invalid name, the worktree already
-# there, an older ./stack: re-run jst-stack, the clone refused, not the main checkout); 2 a usage error (stderr only). Below, check-repos.sh's workspace
-# (members app and server, a contract stack whose clone is the contract's and whose fake bootstrap echoes what it got)
-# and a single repo.
+# there, a ./stack under an older contract: regenerate it with /stack:build, the clone refused, not the main checkout); 2 a
+# usage error (stderr only). Below, check-repos.sh's workspace (members app and server, a contract stack whose clone is
+# the contract's and whose fake start says what it got) and a single repo.
 
 === made
 playground=tab-layout
@@ -25,11 +27,12 @@ worktree=<LAB>/pg/wts/worktree-playground-tab-layout
 members=app server
 instance=128
 bootstrap=ok
-urls={"urls": {"web app": "http://i128.localhost:1"}}
+urls={"instance": 128, "urls": {"web app": "http://i128.localhost:1"}}
 stderr: ::step::Make the worktree
 stderr: ::step::Bootstrap instance 128
-stderr: boot: key=[] branch=playground/tab-layout parent=development members=[app server] instance=128
-stderr: {"urls": {"web app": "http://i128.localhost:1"}}
+stderr: start: instance=128 in worktree-playground-tab-layout
+stderr: ::step::Start the services
+stderr: {"instance": 128, "urls": {"web app": "http://i128.localhost:1"}}
 exit=0
 
 === exists
@@ -44,7 +47,7 @@ exit=1
 error=run playground from the main checkout, not from a worktree (<LAB>/pg/wts/worktree-playground-tab-layout)
 exit=1
 
-=== bootstrap-failed
+=== start-failed
 playground=scratch
 branch=playground/scratch
 base=development
@@ -53,11 +56,13 @@ members=app server
 instance=129
 bootstrap=failed
 urls=-
-reason=the bootstrap exited 1 (its output is above, on stderr)
+reason=./stack start --instance 129 exited 1 at "Start the services" (its output is above, on stderr)
 stderr: ::step::Make the worktree
 stderr: ::step::Bootstrap instance 129
-stderr: boot: key=[] branch=playground/scratch parent=development members=[app server] instance=129
-stderr: boot: failing on purpose
+stderr: start: instance=129 in worktree-playground-scratch
+stderr: ::step::Start the services
+stderr: start: failing on purpose
+stderr: ::step-failed::Start the services (exit 1)
 exit=3
 
 === clone-failed
@@ -95,7 +100,7 @@ stderr: refused: the branch playground/taken already exists in server
 exit=1
 
 === old-stack
-error=this project's stack predates clone and discard (its ./stack isn't under the stack contract 2): re-run jst-stack
+error=this project's ./stack isn't under the stack contract 3: regenerate it with the stack plugin's /stack:build
 exit=1
 
 === single

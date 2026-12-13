@@ -879,19 +879,24 @@ else
     "$(if [ -n "$WD_ABS" ]; then printf 'set WORKTREES_DIR=%s in .jst/$JST_LOCAL_ENV_NAME' "$WD_ABS"; else printf 'set WORKTREES_DIR in .jst/$JST_LOCAL_ENV_NAME to the absolute path of that directory (e.g. %s)' "$WD_EXAMPLE"; fi), then $RERUN."
 fi
 
+# The stack contract's marker (line 2 of ./stack): a project with a contract-3 stack has no per-checkout hook, and the
+# executor, the reviewer's cleanup, the QA skill and the app run ./stack themselves (JSW-133). Older markers are
+# refused: no compatibility, /stack:build regenerates them.
+SC_LINE2=""
+[ -f "$CFG_ROOT/stack" ] && SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
-# tracked hook a project writes to turn a fresh worktree into a *runnable*
-# instance: clone the database, pick per-instance ports, install deps. See
-# project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
-# (which carries three worked examples). Optional by design, so
-# it is INFO either way — never WARN or FAIL, because most projects won't have
-# one. This script only REPORTS it: jira-task-executor step 1 is what runs it,
-# which keeps a broken hook visible in that run's transcript instead of
-# swallowed in here, and keeps this script side-effect-free and role-agnostic.
+# tracked hook a project with no stack writes to turn a fresh worktree into a
+# *runnable* instance: clone the database, pick per-instance ports, install deps.
+# See project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies.
+# Optional by design, so it is INFO either way. This script only REPORTS it:
+# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CFG_DIR (this
 # checkout's .jst/), not the main checkout.
 if [ "$OS" = windows ]; then BOOTSTRAP_FILE=bootstrap.ps1; else BOOTSTRAP_FILE=bootstrap.sh; fi
-if [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
+if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
+  :
+elif [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
   row bootstrap INFO "$CFG_DIR/$BOOTSTRAP_FILE (present — jira-task-executor runs it in step 1)"
 else
   row bootstrap INFO "no .jst/$BOOTSTRAP_FILE (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
@@ -899,8 +904,9 @@ fi
 
 # The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
 # /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
-# for a contract stack this script can't read, or an instance number another
-# checkout holds. Never runs ./stack: reading files and the owner record only.
+# for a contract stack this script can't read, or one under an older marker.
+# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
+# own (./stack status --instance auto), so there is no instance row (JSW-133).
 # A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
 # ./stack by design (/stack:build's STACK SKIPPED), so its row says so instead of
 # pointing at /stack:build.
@@ -915,10 +921,8 @@ if [ -f "$SD_DOC" ]; then
 else
   row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
 fi
-STACK_CONTRACT=""
 if [ -f "$CFG_ROOT/stack" ]; then
-  SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
-  if [ "$SC_LINE2" = "# controlfreak-stack-contract: 2" ]; then
+  if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
     SC_CONF="$CFG_ROOT/stack.d/resources.conf"
     SC_PREFIX=$(sed -n 's/^NAME_PREFIX=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
@@ -926,17 +930,16 @@ if [ -f "$CFG_ROOT/stack" ]; then
     SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_TRIALS=$(sed -n 's/^TRIAL_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ] && [ -n "$SC_TRIALS" ]; then
-      STACK_CONTRACT=1
-      row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
+      row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
     else
       row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
         "fix stack.d/resources.conf (or rerun /stack:build), then $RERUN."
     fi
-  elif [[ $SC_LINE2 =~ ^\#\ controlfreak-stack-contract:\ ([0-9]+)$ ]]; then
-    row stack WARN "./stack follows stack contract ${BASH_REMATCH[1]}, not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" \
-      "rerun /stack:build to regenerate it, then $RERUN."
+  elif [[ $SC_LINE2 =~ ^\#\ ([a-z]+-)?stack-contract:\ ([0-9]+)$ ]]; then   # an older marker, under any name
+    row stack WARN "./stack follows the old stack contract ${BASH_REMATCH[2]}, not 3: no instance is started with it (no compatibility)" \
+      "regenerate it with the stack plugin's /stack:build, then $RERUN."
   else
-    row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
+    row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
   fi
 elif [ "$SD_PATTERN" = toolchain ] && [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
   row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BOOTSTRAP_FILE sets up each worktree)"
@@ -944,26 +947,6 @@ elif [ "$SD_PATTERN" = toolchain ]; then
   row stack INFO "none needed (pattern toolchain), but no .jst/$BOOTSTRAP_FILE yet — the project adds one"
 else
   row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
-fi
-if [ -n "$STACK_CONTRACT" ] && [ -n "$IS_WORKTREE" ] && [ -n "$BR_KEY" ]; then
-  if [ "$OS" = windows ]; then
-    row instance INFO "not on Windows (stack contract v2 is bash: run the stack under WSL)"
-  else
-    # This worktree's claim (instance.sh lookup), never the key's hash: two keys can share it (JSW-31).
-    IN_OUT=$(bash "$SC_DIR/instance.sh" lookup --checkout "$CFG_ROOT" --conf "$SC_CONF" 2>/dev/null); IN_RC=$?
-    IN_N=$(printf '%s\n' "$IN_OUT" | sed -n 's/^instance=//p')
-    IN_CLAIMS=$(printf '%s\n' "$IN_OUT" | sed -n 's/^claims=//p')
-    if [ -n "$IN_CLAIMS" ]; then
-      row instance WARN "this worktree holds N=$IN_CLAIMS (instance.sh lookup)" \
-        "release the one it doesn't use (instance.sh release <N>, after ./stack teardown --instance <N>), then $RERUN."
-    elif [ "$IN_RC" -ne 0 ] || [ -z "$IN_N" ]; then
-      row instance WARN "no answer from instance.sh lookup (exit $IN_RC)" "check stack.d/resources.conf, then $RERUN."
-    elif [ "$IN_N" = none ]; then
-      row instance INFO "no instance yet (jira-task-executor assigns one in step 1)"
-    else
-      row instance INFO "N=$IN_N (this worktree's claim) · ./stack status --instance $IN_N"
-    fi
-  fi
 fi
 
 row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"
