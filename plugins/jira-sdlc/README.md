@@ -64,8 +64,14 @@ A fourth skill sits outside that lifecycle and runs before it:
 | Skill | Runs | Does |
 | -- | -- | -- |
 | `jst-install` | Once per project, before the first assigner run | Sets up: walks [Step-by-step installation](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation) — local tooling, GitHub repo prep, Jira board prep, healthcheck — verifying each with `statuscheck` before advancing. Writes the team-shared `.jst/jira-sdlc-tools.env`; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env`. |
-| `jst-survey` | Optional, once per project (again when its architecture changes) | Surveys the project and opens a PR with `.jst/STACK.md`: its repo layout and run pattern, components, and what an issue worktree shares with the main checkout versus gets its own copy of. Merging the PR confirms it. |
-| `jst-stack` | After the `jst-survey` PR is merged | Builds `./stack` (stack contract 2) and the `.jst/bootstrap.sh` / `teardown.sh` wrappers from `.jst/STACK.md`, tries them end to end, and opens a PR. From then on the executor starts each issue worktree's own instance. |
+
+A project's running instances come from a second plugin of this marketplace, **stack**
+([its README](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/stack/README.md)): `/stack:survey` writes
+`stack.d/STACK.md` (the project's members, components, and what each worktree shares with the main checkout versus
+gets its own copy of), `/stack:build` builds `./stack` from it and tries it end to end. Each commits on a local branch
+(`stack/survey`, `stack/build`) and never pushes: jira-sdlc delivers the branch with its own credentials,
+`repos.sh deliver` from the main checkout (members first, one PR each), and the web app's Stack tab runs both skills and
+delivers for them. Merging the survey's PR confirms the document.
 
 And one for a project managed by the jira-sdlc web app:
 
@@ -368,10 +374,6 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │   │   └── SKILL.md                 # follows the executor's QA plan in Chrome, reports for the reviewer
         │   ├── jst-install/
         │   │   └── SKILL.md                 # guided first-time setup — run once, before the other three
-        │   ├── jst-survey/
-        │   │   └── SKILL.md                 # writes .jst/STACK.md: what each issue worktree's instance needs
-        │   ├── jst-stack/
-        │   │   └── SKILL.md                 # builds ./stack from it, tries it, opens a PR
         │   ├── lead/
         │   │   └── SKILL.md                 # starts the web app's lead conversation: jsw login, the brief, the away grant, the state
         │   ├── handover/

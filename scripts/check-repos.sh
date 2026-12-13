@@ -42,6 +42,9 @@
 #      instance and bootstrap, and a single repo; its refusals), diff, to-issue
 #      (refusals, then renamed and pushed, members first), and what
 #      git worktree remove --force does to a member's unpushed commits.
+#   9. deliver (JSW-132): a tool's local branch (the stack plugin's stack/build) pushed and given its PRs from the
+#      main checkout, a member it moved first; again (the PRs exist), a new commit, a diverged branch refused under an
+#      open PR and replaced once it merged, a single repo, and the refusals.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -294,7 +297,7 @@ else
     done
     # Allowed: the new table is the old one, plus exactly one repo_strategy row
     # when the base predates it (JST-322) — once the base has the row, nothing.
-    local stack_none='^\| (stack_doc \| INFO \| no \.jst/STACK\.md|stack \| INFO \| no \./stack) '
+    local stack_none='^\| (stack_doc \| INFO \| no (\.jst|stack\.d)/STACK\.md|stack \| INFO \| no \./stack) '
     # JSW-86: the story machine's requirement rows, git_version and jq, each exactly once (added when the base predates them).
     local machine_rows='^\| (git_version|jq) \| '
     # JSW-89: the CI gate's two rows, ci_required and ci_required_features, each exactly once (INFO: none declared here).
@@ -402,7 +405,7 @@ setmembers "$LAB/single" "app"
 golden "invalid: no .gitmodules" "$LAB/single" strategy \
   "strategy=submodules\nroot=<LAB>/single\nmembers=\npinned=\nerror=JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project\nexit=2"
 setmembers "$LAB/single" ""
-golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue\nexit=2"
+golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue, deliver\nexit=2"
 golden "usage: outside a repo" "$LAB/norepo" strategy "repos: not inside a git repository\nexit=2"
 setmembers "$M" "app server"
 
@@ -558,6 +561,7 @@ case "$1 $2" in
     n=99; [ -f "$D/next" ] && n=$(cat "$D/next")
     mkdir -p "$D/body"; cp "$(opt --body-file "$@")" "$D/body/${s//\//_}#$n"
     u="https://github.com/$s/pull/$n"
+    case " $* " in *" --draft "*) echo "$s#$n" >> "$D/drafts" ;; esac
     printf '%s\tOPEN\t%s\t%s\n' "$n" "$b" "$u" >> "$D/prs/$(key "$s" "$h")"
     echo "$u"; exit 0 ;;
 esac
@@ -1324,6 +1328,66 @@ is "single: to-issue --push renames and pushes the root" "$(pgrp "$SPG" to-issue
   "$(printf 'from=%s\nbranch=feature/XX-2-solo\nbase=development\nrenamed=.\npushed=.\nexit=0' "$PB")"
 is "  …it's on the origin" "$(git -C "$SPG" ls-remote --heads origin feature/XX-2-solo | wc -l | tr -d ' ')" 1
 fi   # section 8
+
+# --- 9. deliver (JSW-132) ---------------------------------------------------------------------------------------------
+# A tool's local branch (the stack plugin's stack/build), never pushed, delivered from the main checkout: members whose
+# pointer it moved first (their own stack/build, into their own base), the root last; again: the PRs exist; a diverged
+# origin branch replaced once its PR merged, refused while one is open; a single repo; the refusals.
+if runs; then
+echo "repos.sh — deliver (fake gh, real git)"
+ns="dl"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"; SB=stack/build
+withtok "$DM"
+git -C "$DM" submodule update -q --init
+git -C "$DM" worktree add -q -b "$SB" "$DW" development
+mkdir -p "$DW/stack.d"; echo "# stack" > "$DW/stack.d/README.md"; git -C "$DW" add stack.d; git -C "$DW" commit -qm "stack build: new stack"
+rmdir "$DW/app" 2>/dev/null; git -C "$DM/app" worktree add -q -B "$SB" "$DW/app" "$(git -C "$DW" ls-tree HEAD -- app | awk '{print $3}')"
+echo hook > "$DW/app/hook.sh"; git -C "$DW/app" add hook.sh; git -C "$DW/app" commit -qm "stack build: app's hook"
+git -C "$DW" add app; git -C "$DW" commit -qm "stack build: app at its stack/build"
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited" "$FGH/drafts"; echo 21 > "$FGH/next"
+printf 'The stack, built.\n' > "$LAB/$ns/body.md"
+cr repos-deliver delivered rpc "$DM" deliver --branch "$SB" --title "stack build: new stack" --body-file "$LAB/$ns/body.md"
+is "  …app's PR into its base, then the root's (in that order)" "$(cut -d' ' -f1-3 "$FGH/created" | paste -sd';' -)" \
+  "$ns/app development $SB;$ns/parent development $SB"
+is "  …each branch on its origin, the local one's commit" \
+  "$(for d in "$DM" "$DM/app"; do [ "$(git -C "$d" ls-remote origin "refs/heads/$SB" | cut -f1)" = "$(git -C "$d" rev-parse "$SB")" ] && echo on; done | paste -sd' ' -)" "on on"
+is "  …server, whose pointer didn't move, takes no part" "$(git -C "$DM/server" ls-remote --heads origin "$SB" | wc -l | tr -d ' ')" 0
+cr repos-deliver again rpc "$DM" deliver --branch "$SB" --title "stack build: new stack" --body-file "$LAB/$ns/body.md"
+is "  …nothing created again" "$(wc -l < "$FGH/created" | tr -d ' ')" 2
+# A run continued on the branch (state=continue): its new commit fast-forwards the open PR's branch.
+echo more >> "$DW/stack.d/README.md"; git -C "$DW" commit -qam "stack build: more"
+is "deliver: a new commit on the branch updates the open PRs" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | sed -n '4,5p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf 'app\texists .\texists')"
+is "  …origin's branch is the local one" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
+# Someone's commit on the open PR's branch, and the local branch cut again (diverged): refused while the PR is open.
+git -C "$DM" fetch -q origin "$SB"; git -C "$DM" worktree add -q --detach "$LAB/$ns/other" "origin/$SB"
+echo theirs > "$LAB/$ns/other/theirs.txt"; git -C "$LAB/$ns/other" add theirs.txt; git -C "$LAB/$ns/other" commit -qm theirs
+git -C "$LAB/$ns/other" push -q origin "HEAD:refs/heads/$SB"
+git -C "$DW" reset -q --hard HEAD~1   # the local branch now lacks origin's two commits: diverged once it moves on
+echo other > "$DW/stack.d/other.md"; git -C "$DW" add stack.d/other.md; git -C "$DW" commit -qm "stack build: other"
+cr repos-deliver diverged-open rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+is "  …nothing of the root pushed: origin's branch is theirs" \
+  "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$LAB/$ns/other" rev-parse HEAD)"
+# The PRs merged (the last delivery): the diverged branch is replaced, and new PRs opened.
+echo 22 > "$FGH/next"
+for r in app parent; do sed -i 's/\tOPEN\t/\tMERGED\t/' "$FGH/prs/$(printf '%s@%s' "${ns}_$r" "${SB//\//%}")"; done
+cr repos-deliver replaced rpc "$DM" deliver --branch "$SB" --title "stack build: again" --body-file "$LAB/$ns/body.md" --draft
+is "  …origin's branch is the local one again" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
+is "  …the new PRs are drafts" "$(paste -sd' ' "$FGH/drafts" 2>/dev/null)" "$ns/app#22 $ns/parent#22"
+# The refusals: no local branch, an issue's branch, its PRs unknown.
+cr repos-deliver no-branch rpc "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md"
+is "deliver: an issue's branch is a usage error" "$(rp "$DM" deliver --branch "$E" --title t --body-file "$LAB/$ns/body.md")" "exit=2"
+echo "gh: HTTP 502" > "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
+cr repos-deliver unknown rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+rm -f "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
+# A single repo: the root alone.
+DS="$LAB/dlsolo"; git clone -q git@github.com:acme/solo.git "$DS"; mkdir -p "$DS/.jst"
+printf 'DEFAULT_BASE_BRANCH=development\n' > "$DS/.jst/jira-sdlc-tools.env"; withtok "$DS"
+printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path info/exclude)"
+git -C "$DS" switch -qc stack/survey; mkdir -p "$DS/stack.d"; echo "# survey" > "$DS/stack.d/STACK.md"
+git -C "$DS" add stack.d; git -C "$DS" commit -qm "stack survey: stack.d/STACK.md"; git -C "$DS" switch -q development
+cr repos-deliver single rpc "$DS" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file "$LAB/$ns/body.md"
+fi   # section 9
 
 unset GIT_CONFIG_GLOBAL
 

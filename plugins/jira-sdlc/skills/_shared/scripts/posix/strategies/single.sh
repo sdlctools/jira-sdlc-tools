@@ -44,3 +44,4 @@ s_relink()  { v_relink; }
 s_playground() { v_playground; }
 s_diff()   { v_diff; }
 s_to_issue() { v_to_issue; }
+s_deliver()  { v_deliver; }
