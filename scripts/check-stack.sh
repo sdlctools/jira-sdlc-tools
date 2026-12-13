@@ -13,12 +13,19 @@
 #   6. The members: the main checkout's verbs read stack.d/STACK.md's "Members:" line; without it they refuse.
 #   7. clone and discard (stack.d/main.sh), on a scratch main checkout whose member is named unlike its path (ported
 #      from check-instance.sh's section 9, review runs 694, 696 and 698).
-#   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered, a local base
-#      ahead of origin, a diverged one, a member refused.
+#   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered (merged, or
+#      squashed), a moved base merged in, a conflict refused, a local base ahead of origin, a diverged one, a member
+#      refused, a delivered member change (its checkout follows the recorded pointer).
 #   9. stack-resources.sh: propose clear of another project's block, check's rows (a shared prefix through
 #      STACK_CONFS, a misaligned range).
-#  10. stack-trial.sh: its refusals (no ./stack, an older marker, no "Members:" line, a shared port nothing listens on),
-#      then the example's whole trial: TRIAL PASSED.
+#  10. stack-trial.sh: its refusals (no ./stack, an older marker, no "Members:" line, a shared port nothing listens on,
+#      an option without its value), then the example's whole trial: TRIAL PASSED, its claim on N released; two trials
+#      at once on two Ns; a status naming N on its second line fails; a project with an uninitialised vendored
+#      submodule passes.
+#
+# Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
+# submodule's git dir, section 7), 3 (section 10), 5 (a delivered member change, section 8). Finding 4 is the build
+# skill's prose (state=continue goes to the trial with two fresh rounds): nothing here can run it.
 #
 # Node and Yarn are faked (yarn dev serves the checkout with python3's http.server), so nothing but bash, git, jq, curl,
 # ss, setsid and python3 is needed. Runs against a scratch HOME: real instance homes are never touched.
@@ -207,6 +214,11 @@ git -C "$X/libsrc" switch -q -c release; git -C "$X/libsrc" commit -q --allow-em
 git -C "$X/libsrc" tag v9.9.9-lab.1; git -C "$X/libsrc" push -q origin v9.9.9-lab.1 2>/dev/null
 git -C "$X/libsrc" switch -q trunk; git -C "$X/libsrc" branch -q -D release
 git -C "$X/main" submodule add -q --name libname -b trunk "$X/lib.git" lib 2>/dev/null
+# and a vendored submodule that isn't a member (not on the Members: line): review run 704's finding 2
+git init -q --bare -b development "$X/vendor.git"; git init -q -b development "$X/vendorsrc"
+git -C "$X/vendorsrc" commit -q --allow-empty -m vendor; git -C "$X/vendorsrc" remote add origin "$X/vendor.git"
+git -C "$X/vendorsrc" push -q origin development 2>/dev/null
+git -C "$X/main" submodule add -q --name vendored "$X/vendor.git" vendor 2>/dev/null
 git -C "$X/main" add -A; git -C "$X/main" commit -qm example; git -C "$X/main" push -q -u origin development 2>/dev/null
 # racy: a playground's own ./stack whose first bootstrap finds its N taken meanwhile by another existing checkout;
 # allraced: one whose every bootstrap does
@@ -328,11 +340,20 @@ out=$(XWTS="$X/wts/../wts" xs discard dotdot); rc=$?; out=$(printf "%s\n" "$out"
 is "STACK_WORKTREES_DIR with ..: the detached root found, its commit counted (exit 3)" "$rc:$out" '3:{"would_lose": {".": {"uncommitted": 0, "unpushed": 1}}}'
 out=$(XWTS="$X/wts/../wts" xs discard dotdot --confirm); rc=$?
 is "  …--confirm removes its own git entry" "$rc:$(git -C "$X/main" worktree list | grep -c playground-dotdot)" 0:0
+# A submodule that isn't a member (review run 704, finding 2): clone leaves it uninitialised; one a stack checked out
+# in a playground whose folder is gone is counted by discard, under its path, and never refused.
+WV="$X/wts/worktree-playground-vend"; xs clone vend >/dev/null
+is "clone leaves a submodule that isn't a member uninitialised" "$([ -e "$WV/vendor/.git" ] && echo initialised || echo empty)" empty
+git -C "$WV" submodule update -q --init vendor 2>/dev/null; git -C "$WV/vendor" commit -q --allow-empty -m vendor-work; rm -rf "$WV"
+out=$(xs discard vend); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "folder gone, a vendored submodule's git dir in it: its unpushed commit counted (exit 3)" "$rc:$out" '3:{"would_lose": {"vendor": {"uncommitted": 0, "unpushed": 1}}}'
+out=$(xs discard vend --confirm); rc=$?
+is "  …--confirm discards it (no 'matches no member' refusal)" "$rc:$(git -C "$X/main" worktree list | grep -c playground-vend)" 0:0
 gone ten 'true'
 git init -q --bare "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree-playground-ten/modules/stray"
 out=$(xs discard ten --confirm); rc=$?
 is "folder gone: a git dir matching no member's name refuses (exit 2), even with --confirm" \
-  "$rc:$(git -C "$X/main" worktree list | grep -c playground-ten):$(grep -c 'modules/stray matches no member' "$LAB/xs.err")" 2:1:1
+  "$rc:$(git -C "$X/main" worktree list | grep -c playground-ten):$(grep -c 'modules/stray matches no submodule' "$LAB/xs.err")" 2:1:1
 out=$(cd "$X/main" && ./stack stop --instance 128 2>&1); rc=$?
 is "the main checkout won't stop an existing checkout's instance" "$rc" 2
 # a failed read is never "nothing to lose"
@@ -364,6 +385,24 @@ rm "$WS/dirt"
 git -C "$R" merge -q --ff-only stack/survey; git -C "$R" push -q origin development 2>/dev/null
 sw survey; rc=$?
 is "delivered (in the base): cut again from it" "$rc:$(swv state):$(swv commits):$(swv doc)" "0:reset:0:present"
+# Review run 704, finding 1: delivered by a squash, the branch is cut again; a base that moved on is merged in.
+printf 'Members: none\n# v2\n' > "$WS/stack.d/STACK.md"; git -C "$WS" commit -qam v2
+git -C "$R" merge -q --squash stack/survey >/dev/null; git -C "$R" commit -qm "survey (squashed)"; git -C "$R" push -q origin development 2>/dev/null
+sw survey; rc=$?
+is "delivered by a squash: cut again from the base" "$rc:$(swv state):$(swv commits):$(git -C "$WS" rev-parse HEAD)" "0:reset:0:$(git -C "$R" rev-parse HEAD)"
+echo notes > "$WS/notes.txt"; git -C "$WS" add notes.txt; git -C "$WS" commit -qm notes
+echo base > "$R/base.txt"; git -C "$R" add base.txt; git -C "$R" commit -qm base-moved; git -C "$R" push -q origin development 2>/dev/null
+sw survey; rc=$?
+is "the base moved on, the branch's work not delivered: continued, the base merged in" "$rc:$(swv state):$(swv merged)" "0:continue:yes"
+is "  …the worktree is the base plus the branch's work" "$(cat "$WS/base.txt" "$WS/notes.txt" | paste -sd' ' -):$(git -C "$WS" status --porcelain)" "base notes:"
+sw survey; rc=$?
+is "  …and the next run has nothing to merge" "$rc:$(swv state):$(swv merged)" "0:continue:no"
+printf 'Members: none\n# the branch\n' > "$WS/stack.d/STACK.md"; git -C "$WS" commit -qam branch-side; before=$(git -C "$WS" rev-parse HEAD)
+printf 'Members: none\n# the base\n' > "$R/stack.d/STACK.md"; git -C "$R" commit -qam base-side; git -C "$R" push -q origin development 2>/dev/null
+sw survey; rc=$?
+is "a conflict with the moved base: refused (exit 2), naming the file" "$rc:$(grep -c 'conflicts with development (stack.d/STACK.md)' "$LAB/sw.err")" 2:1
+is "  …the branch as it was, no merge left in progress" "$(git -C "$WS" rev-parse HEAD):$(git -C "$WS" status --porcelain)" "$before:"
+git -C "$R" branch -q -D stack/survey 2>/dev/null; git -C "$R" worktree remove --force "$WS"
 git -C "$R" commit -q --allow-empty -m local-only
 sw build; rc=$?
 is "the local base ahead of origin: read there, its commits counted" "$rc:$(swv base_ref):$(swv ahead):$(swv branch)" "0:development:1:stack/build"
@@ -372,6 +411,26 @@ sw build; rc=$?
 is "the local base and origin's diverged: refused (exit 2)" "$rc:$(grep -c 'have diverged' "$LAB/sw.err")" 2:1
 (cd "$X/main/lib" && bash "$SW" survey) >/dev/null 2>"$LAB/sw.err"; rc=$?
 is "run inside a member: refused (exit 2)" "$rc:$(grep -c 'is a member of the workspace' "$LAB/sw.err")" 2:1
+# Review run 704, finding 5: a build that changed a member (its worktree in the build's, as build's step 5 makes it),
+# delivered as the lander does (the root's branch merged, the member's merged with a merge commit, the new pointer
+# recorded): the next run's worktree is clean, its member at the pointer the base records.
+xw() { (cd "$X/main" && bash "$SW" build --dir "$X/sw" --create-dir) >"$LAB/sw.out" 2>"$LAB/sw.err"; }
+xw; rc=$?; WB=$(swv worktree)
+is "build in a workspace: ready" "$rc:$(swv state)" 0:new
+LSHA=$(git -C "$WB" ls-tree HEAD -- lib | awk '{print $3}')
+rmdir "$WB/lib"; git -C "$X/main/lib" worktree add -q -B stack/build "$WB/lib" "$LSHA" 2>/dev/null
+echo change > "$WB/lib/stack-change.txt"; git -C "$WB/lib" add stack-change.txt; git -C "$WB/lib" commit -qm "member change"
+git -C "$WB" add lib; git -C "$WB" commit -qm "stack build: lib at its stack/build"
+git -C "$X/main" -c submodule.recurse=false merge -q --no-ff -m deliver stack/build
+git -C "$X/main/lib" merge -q --no-ff -m "deliver lib" stack/build; MSHA=$(git -C "$X/main/lib" rev-parse HEAD)
+git -C "$X/main" add lib; git -C "$X/main" commit -qm "land lib"
+xw; rc=$?
+is "the next run after a delivered member change: exit 0, reset" "$rc:$(swv state):$(grep -c 'holds uncommitted work' "$LAB/sw.err")" 0:reset:0
+is "  …its member at the pointer the base records, the worktree clean" "$(git -C "$WB/lib" rev-parse HEAD):$(git -C "$WB" status --porcelain)" "$MSHA:"
+echo wip > "$WB/lib/wip.txt"
+xw; rc=$?
+is "uncommitted work inside a member checked out in it: refused (exit 2)" "$rc:$(grep -c "$WB/lib holds uncommitted work" "$LAB/sw.err")" 2:1
+rm "$WB/lib/wip.txt"
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"
@@ -395,6 +454,8 @@ out=$(PATH=$SR_PATH bash "$SR" check "$LAB/mis.conf"); rc=$?
 is "a misaligned range: the keys row fails" "$rc:$(grep -c '^| keys | FAIL | ISSUE_RANGE (60-127) is not an aligned power-of-two block: the nearest is 64-127 |' <<<"$out")" 1:1
 out=$(PATH=$SR_PATH bash "$SR" propose --prefix other --other "$LAB/other.conf" 2>&1); rc=$?
 is "propose refuses another project's prefix" "$rc" 1
+timeout 10 bash "$SR" propose --prefix >/dev/null 2>&1; rc=$?
+is "an option without its value: usage (exit 2), never a loop (item 464)" "$rc" 2
 
 echo "== 10. stack-trial.sh =="
 ST="$SCRIPTS/stack-trial.sh"
@@ -402,6 +463,8 @@ T="$LAB/t"; git init -q -b development "$T"; git -C "$T" commit -q --allow-empty
 tr_run() { (cd "$T" && NODE_BIN="$BIN" bash "$ST" "$@") >"$LAB/tr.out" 2>"$LAB/tr.err"; }
 tr_run; rc=$?
 is "no ./stack: refused (exit 2)" "$rc:$(tail -1 "$LAB/tr.out")" "2:TRIAL FAILED: refused: HEAD has no ./stack"
+(cd "$T" && timeout 10 bash "$ST" --ref) >/dev/null 2>&1; rc=$?
+is "an option without its value: usage (exit 2), never a loop (item 464)" "$rc" 2
 cp -a "$EX/stack" "$EX/stack.d" "$T/"; sed -i '2s/.*/# controlfreak-stack-contract: 2/' "$T/stack"
 git -C "$T" add -A; git -C "$T" commit -qm old
 tr_run; rc=$?
@@ -420,6 +483,32 @@ is "the example's trial: TRIAL PASSED (exit 0)" "$rc:$(tail -1 "$LAB/tr.out")" "
 [ "$rc" = 0 ] || cat "$LAB/tr.out"
 is "  …its status step named the instance" "$(grep -c '^| status | OK |' "$LAB/tr.out")" 1
 is "  …and the main checkout's verbs ran" "$(grep -c -e '^| clone | OK' -e '^| discard | OK' -e '^| update | OK' "$LAB/tr.out")" 3
+is "  …its claim on N released" "$(ls "$STATE" 2>/dev/null | grep -c '^i2[23][0-9]$')" 0
+# Two trials started together take two Ns (item 466: each claims its N in the usual home, which the other reads).
+(cd "$M" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr1.out" 2>"$LAB/tr1.err" &
+(cd "$M" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr2.out" 2>"$LAB/tr2.err" &
+wait
+n1=$(sed -n 's/.* as instance \([0-9]*\) .*/\1/p' "$LAB/tr1.err" | head -1); n2=$(sed -n 's/.* as instance \([0-9]*\) .*/\1/p' "$LAB/tr2.err" | head -1)
+is "two trials at once: both pass" "$(tail -1 "$LAB/tr1.out"):$(tail -1 "$LAB/tr2.out")" "TRIAL PASSED:TRIAL PASSED"
+[ -n "$n1" ] && [ "$n1" != "$n2" ] && ok "  …on two Ns ($n1, $n2)" || no "  …on one N: '$n1' and '$n2'"
+# The status step reads the first line only (review run 704's non-blocking point).
+cp -a "$EX/stack" "$EX/stack.d" "$T/"
+sed -i '/printf .instance: %s (owner: %s)/i\      echo "a header line"' "$T/stack"
+grep -q "a header line" "$T/stack" || no "the status variant wasn't made"
+printf '.env.local\nnode_modules/\n.stack/\n' > "$T/.gitignore"; echo 'A=1' > "$T/.env.local"; git -C "$T" add -A; git -C "$T" commit -qm status-second-line
+tr_run; rc=$?
+is "status naming the instance on its second line: TRIAL FAILED: status" "$rc:$(tail -1 "$LAB/tr.out")" "1:TRIAL FAILED: status"
+# Review run 704, finding 3: a vendored submodule (not a member) never initialised in the main checkout.
+V="$LAB/v"; git init -q --bare -b development "$LAB/vend.git"; git init -q -b development "$LAB/vendsrc"
+git -C "$LAB/vendsrc" commit -q --allow-empty -m v; git -C "$LAB/vendsrc" push -q "$LAB/vend.git" development 2>/dev/null
+git init -q -b development "$LAB/vsrc"; cp -a "$EX/stack" "$EX/stack.d" "$LAB/vsrc/"
+printf '.env.local\nnode_modules/\n.stack/\n' > "$LAB/vsrc/.gitignore"
+git -C "$LAB/vsrc" submodule add -q "$LAB/vend.git" vendor 2>/dev/null; git -C "$LAB/vsrc" add -A; git -C "$LAB/vsrc" commit -qm vendored
+git clone -q "$LAB/vsrc" "$V"; echo 'A=1' > "$V/.env.local"
+is "  (its vendored submodule isn't initialised)" "$([ -e "$V/vendor/.git" ] && echo initialised || echo empty)" empty
+(cd "$V" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr.out" 2>"$LAB/tr.err"; rc=$?
+is "the trial of a project with an uninitialised vendored submodule: TRIAL PASSED" "$rc:$(tail -1 "$LAB/tr.out")" "0:TRIAL PASSED"
+[ "$rc" = 0 ] || cat "$LAB/tr.out"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

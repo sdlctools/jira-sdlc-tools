@@ -32,10 +32,10 @@ VERB=${1:-}; [ -n "$VERB" ] || usage; shift
 PREFIX="" PER=10 WANT_SUBNET=0 TARGET="" OTHERS=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --prefix) PREFIX=${2:-}; shift 2 ;;
-    --ports-per-instance) PER=${2:-}; shift 2 ;;
+    --prefix) [ $# -ge 2 ] || usage; PREFIX=$2; shift 2 ;;
+    --ports-per-instance) [ $# -ge 2 ] || usage; PER=$2; shift 2 ;;
     --subnet) WANT_SUBNET=1; shift ;;
-    --other) OTHERS+=("${2:-}"); shift 2 ;;
+    --other) [ $# -ge 2 ] || usage; OTHERS+=("$2"); shift 2 ;;
     -*) usage ;;
     *) TARGET=$1; shift ;;
   esac

@@ -30,6 +30,9 @@ PG_NAME_RE='^[a-z0-9]+(-[a-z0-9]+)*$'
 # main_members: the members, read once by main_verb (MAIN_MEMBERS): the survey decided them, in stack.d/STACK.md.
 MAIN_MEMBERS=""
 main_members() { [ -z "$MAIN_MEMBERS" ] || printf '%s\n' "$MAIN_MEMBERS"; }
+# main_submodules: every submodule path in .gitmodules, the members and the rest (a vendored library). Only discard reads
+# them: whatever a playground holds goes with it, so what it would lose is counted in every one of them.
+main_submodules() { git -C "$HERE" config -f "$HERE/.gitmodules" --get-regexp '\.path$' 2>/dev/null | awk '{print $2}'; }
 main_checked_out() { [ -e "$HERE/$1/.git" ]; }
 # main_member_name <path>: the member's submodule name in .gitmodules. git keys a member by its name, not its path: its
 # settings (submodule.<name>.branch) and its git dir (modules/<name>).
@@ -92,7 +95,9 @@ main_make() {
   git -C "$HERE" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || return 1
   MAIN_ADDED=1   # from here a failure has things of this clone's own to take back (main_unmake)
   git -C "$HERE" worktree add -q --no-track -b "$branch" "$wt" "refs/remotes/origin/$base" || return 1
-  git -C "$wt" submodule update -q --init --recursive || return 1
+  # The members only: a submodule that isn't one stays uninitialised, as the contract leaves it (a stack that needs a
+  # vendored one checks it out itself).
+  [ -z "$MAIN_MEMBERS" ] || git -C "$wt" submodule update -q --init --recursive -- $(main_members) || return 1
   for m in $(main_members); do
     mb=$(git -C "$HERE" config -f "$HERE/.gitmodules" "submodule.$(main_member_name "$m").branch" || echo "$base")
     git -C "$wt/$m" fetch -q origin "+refs/heads/$mb:refs/remotes/origin/$mb" || return 1
@@ -217,8 +222,9 @@ main_lost() {
 # main_gone_lost <admin dir or empty> <branch>: what a playground whose folder was deleted would lose, one
 # "<repo> <unpushed>" line per repo with commits on no remote (. the root). The root: its worktree's HEAD (in its admin
 # dir) and <branch>. Each member: its git dir, modules/<name> in the admin dir (a nested submodule's under it), counted
-# by main_member_unpushed (another branch, a detached HEAD, a stash). Every git dir found must be a member's:
-# one that can't be matched by name to .gitmodules returns 1, as does any read that fails, its reason on stderr. A git
+# by main_member_unpushed (another branch, a detached HEAD, a stash); a submodule that isn't a member (a vendored one a
+# stack checked out) is counted the same way, under its path. A git dir that matches no submodule's name in .gitmodules
+# returns 1, as does any read that fails, its reason on stderr. A git
 # dir still names its deleted folder as core.worktree, which git can't chdir into: the git dir itself stands in for it.
 main_gone_lost() {
   local admin=$1 branch=$2 common revs=() d rel m name p found
@@ -239,11 +245,11 @@ main_gone_lost() {
     [ -n "$d" ] || continue
     d=${d%/HEAD}; [ -d "$d/objects" ] || continue   # a git dir, not its logs/
     rel=${d#"$admin/modules/"} m=""
-    for p in $(main_members); do
+    for p in $(main_submodules); do
       name=$(main_member_name "$p")
       if [ "$rel" = "$name" ] || [[ $rel == "$name/modules/"* ]]; then m=$p; break; fi
     done
-    [ -n "$m" ] || { echo "the git dir modules/$rel matches no member's name in .gitmodules" >&2; return 1; }
+    [ -n "$m" ] || { echo "the git dir modules/$rel matches no submodule's name in .gitmodules" >&2; return 1; }
     p=$(main_member_unpushed --git-dir="$d" --work-tree="$d") || return 1
     [[ $p =~ ^[0-9]+$ ]] || return 1
     sum[$m]=$(( ${sum[$m]:-0} + p ))
@@ -322,7 +328,7 @@ main_discard() {
   # What would be lost: per repo of the worktree; with its folder gone, the commits its git dirs still hold.
   out='{"would_lose": {'
   if [ -n "$wt" ]; then
-    for m in . $(main_members); do
+    for m in . $(main_submodules); do
       dir="$wt/$m"; [ "$m" = . ] && dir=$wt
       [ "$m" = . ] || [ -e "$dir/.git" ] || continue
       u=$(main_lost "$dir" "$([ "$m" = . ] && echo 1 || echo 0)") || refuse "can't read what discarding $name would lose in $m: nothing discarded"

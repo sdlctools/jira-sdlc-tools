@@ -7,7 +7,9 @@
 # Run from the project's main checkout. It makes a detached worktree at --ref
 # (default HEAD; with member repos, each member a worktree of its own repo at the
 # commit the ref records), picks a free instance N (default: the lowest free one
-# of TRIAL_RANGE, stack contract 3), gives it a private home, and runs, from that checkout:
+# of TRIAL_RANGE, stack contract 3), claims it in N's usual home while it runs (an owner
+# file naming the trial's checkout: another trial, or any caller, sees N in use), gives it
+# a private home, and runs, from that checkout:
 #
 #   bootstrap → start (+ its {"instance": N, "urls": …} line) → each URL answers → status (names N)
 #   → start again
@@ -47,8 +49,8 @@ usage() { sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; 
 REF=HEAD N="" KEEP=0
 while [ $# -gt 0 ]; do
   case $1 in
-    --ref) REF=${2:-}; shift 2 ;;
-    --instance) N=${2:-}; shift 2 ;;
+    --ref) [ $# -ge 2 ] || usage; REF=$2; shift 2 ;;
+    --instance) [ $# -ge 2 ] || usage; N=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
     *) usage ;;
   esac
@@ -83,6 +85,12 @@ if [ -n "${CONF[SHARED_PORTS]:-}" ]; then
   [ -z "$down" ] || refuse "nothing listens on the main checkout's shared port(s) ${down% } (SHARED_PORTS): start those services in the main checkout (stack.d/README.md, \"Shared services that must already run\"), then run the trial again"
 fi
 
+# The trial's folder, its own even for two trials started in the same second.
+TRIALS=${XDG_STATE_HOME:-$HOME/.local/state}/stack-trials
+mkdir -p "$TRIALS" && RUN_DIR=$(mktemp -d "$TRIALS/$PREFIX-$(date +%Y%m%d-%H%M%S)-XXXX") \
+  || refuse "can't make the trial's folder under $TRIALS"
+CHECKOUT=$RUN_DIR/checkout HOME_DIR=$RUN_DIR/home LOGS=$RUN_DIR/home/logs
+
 n_free() {  # <N> → 0 when nothing holds N
   local n=$1 first last
   [ -e "$(stack_home "$n")/owner" ] && return 1
@@ -90,19 +98,35 @@ n_free() {  # <N> → 0 when nothing holds N
   read -r first last < <(stack_ports "$n") || true
   [ -z "${first:-}" ] || [ -z "$(ports_busy "$first" "$last")" ]
 }
+# n_claim <N>: record N as the trial's in its usual home (an owner file naming the trial's checkout, created
+# exclusively), though the trial's stack keeps its files in the trial's own home: so a trial started meanwhile, or any
+# other caller, sees N in use. Released when the trial ends (CLAIMED); one killed outright leaves an orphan, which
+# ./stack teardown --instance N from the main checkout removes.
+CLAIMED=""
+n_claim() {
+  local home; home=$(stack_home "$1")
+  mkdir -p "$home" 2>/dev/null && ( set -C; printf '%s\n' "$CHECKOUT" > "$home/owner" ) 2>/dev/null || return 1
+  CLAIMED=$1
+}
+release_claim() {
+  local home
+  [ -n "$CLAIMED" ] || return 0
+  home=$(stack_home "$CLAIMED")
+  [ "$(head -1 "$home/owner" 2>/dev/null)" != "$CHECKOUT" ] || rm -f "$home/owner"
+  rmdir "$home" 2>/dev/null
+  CLAIMED=""
+}
+trap 'release_claim' EXIT
 # The trial's N: TRIAL_RANGE's lowest free one (stack contract 3), never an issue's, a playground's or a job's.
 T_LO=${RANGE_LO[TRIAL]} T_HI=${RANGE_HI[TRIAL]}
 if [ -z "$N" ]; then
-  for ((n = T_LO; n <= T_HI; n++)); do n_free "$n" && { N=$n; break; }; done
-  [ -n "$N" ] || refuse "no free instance in TRIAL_RANGE $T_LO-$T_HI"
+  for ((n = T_LO; n <= T_HI; n++)); do n_free "$n" && n_claim "$n" && { N=$n; break; }; done
+  [ -n "$N" ] || { rm -rf "$RUN_DIR"; refuse "no free instance in TRIAL_RANGE $T_LO-$T_HI"; }
 else
-  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "$T_LO" ] && [ "$N" -le "$T_HI" ] || refuse "bad --instance $N (TRIAL_RANGE is $T_LO-$T_HI)"
-  n_free "$N" || refuse "instance $N is in use"
+  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "$T_LO" ] && [ "$N" -le "$T_HI" ] || { rm -rf "$RUN_DIR"; refuse "bad --instance $N (TRIAL_RANGE is $T_LO-$T_HI)"; }
+  n_free "$N" && n_claim "$N" || { rm -rf "$RUN_DIR"; refuse "instance $N is in use"; }
 fi
 read -r PORT_FIRST PORT_LAST < <(stack_ports "$N") || true
-
-RUN_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/stack-trials/$PREFIX-$(date +%Y%m%d-%H%M%S)
-CHECKOUT=$RUN_DIR/checkout HOME_DIR=$RUN_DIR/home LOGS=$RUN_DIR/home/logs
 mkdir -p "$LOGS" && chmod 700 "$HOME_DIR"
 
 
@@ -172,7 +196,7 @@ lifecycle() {
   [ "$(jq -r '.instance // empty' <<< "$line" 2>/dev/null)" = "$N" ] \
     || { row urls FAIL "start's last line names no \"instance\": $N"; return; }
   expect status status 0 || return
-  grep -qx "instance: $N.*" "$LOGS/status.out" \
+  [[ $(head -1 "$LOGS/status.out") =~ ^instance:\ $N([^0-9].*)?$ ]] \
     || { row status FAIL "its first line doesn't name instance $N: $(head -1 "$LOGS/status.out")"; return; }
   expect start start-again 0 || return
   expect teardown teardown-while-running 3 || return
@@ -212,19 +236,23 @@ leak_check() {
 # lowest free N, in the real homes, and discard removes it.
 SM=$RUN_DIR/main-phase/main SO=$RUN_DIR/main-phase/origin SW=$RUN_DIR/main-phase/worktrees PG_NAME="" PG_N=""
 sgit() { GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always git "$@"; }
+# The members only (stack.d/STACK.md's Members: line): a submodule that isn't one (a vendored library, maybe never
+# initialised in the main checkout) is left alone, as ./stack leaves it.
 make_scratch_main() {
-  local m name url sha mb
+  local m name sha mb
   mkdir -p "$SO" "$SW" || return 1
   sgit clone -q --bare "$MAIN" "$SO/root.git" && sgit -C "$SO/root.git" update-ref refs/heads/trial-main "$SHA" || return 1
   sgit clone -q -b trial-main "$SO/root.git" "$SM" || return 1
-  while read -r name m; do
-    name=${name#submodule.}; name=${name%.path}
+  for m in $MEMBERS; do
+    name=$(git -C "$SM" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+      | awk -v p="$m" '$2 == p { k = $1; sub(/^submodule\./, "", k); sub(/\.path$/, "", k); print k; exit }')
+    [ -n "$name" ] || { echo "member $m: not in .gitmodules at $SHA"; return 1; }
     sha=$(git -C "$MAIN" ls-tree "$SHA" -- "$m" | awk '$1 == "160000" {print $3}')
     mb=$(git -C "$SM" config -f .gitmodules "submodule.$name.branch" || echo trial-main)
     sgit clone -q --bare "$MAIN/$m" "$SO/$name.git" && sgit -C "$SO/$name.git" update-ref "refs/heads/$mb" "$sha" || return 1
     sgit -C "$SM" config "submodule.$name.url" "$SO/$name.git"
     sgit -C "$SM" submodule update -q --init -- "$m" && sgit -C "$SM/$m" switch -q "$mb" || return 1
-  done < <(git -C "$SM" config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
+  done
 }
 # main_run <label> <seconds> <args…> → ./stack <args…> in the scratch main checkout; sets RC and LINE (its last line)
 main_run() {
@@ -243,7 +271,7 @@ main_phase() {
   PG_NAME="trial-$(date +%H%M%S)"
   main_run clone "$T_BOOT" clone "$PG_NAME"
   wt=$(jq -r '.playground.path // empty' <<< "$LINE" 2>/dev/null); n=$(jq -r '.playground.instance // empty' <<< "$LINE" 2>/dev/null)
-  others=$(for m in $(git -C "$SM" config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+  others=$(for m in $MEMBERS; do
       [ "$(git -C "$wt/$m" branch --show-current 2>/dev/null)" = "playground/$PG_NAME" ] || echo "$m"; done)
   if [ "$RC" = 0 ] && [ -n "$wt" ] && [ "$(git -C "$wt" branch --show-current 2>/dev/null)" = "playground/$PG_NAME" ] && [ -z "$others" ]; then
     PG_N=$n; row clone OK "playground/$PG_NAME in every repo, instance $n"
@@ -275,7 +303,7 @@ remove_scratch_main() {
   rm -rf "$RUN_DIR/main-phase"
 }
 
-trap 'row interrupted FAIL "the trial was interrupted"; verb stop cleanup-stop; verb teardown cleanup-teardown; [ "$KEEP" = 1 ] || remove_checkout; exit 1' INT TERM
+trap 'row interrupted FAIL "the trial was interrupted"; verb stop cleanup-stop; verb teardown cleanup-teardown; [ "$KEEP" = 1 ] || remove_checkout; release_claim; exit 1' INT TERM
 
 printf 'Trial of %s at %s as instance %s (%s-i%s)\n\n' "$(basename "$MAIN")" "$SHA" "$N" "$PREFIX" "$N" >&2
 if make_checkout; then
