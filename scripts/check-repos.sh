@@ -44,7 +44,9 @@
 #      git worktree remove --force does to a member's unpushed commits.
 #   9. deliver (JSW-132): a tool's local branch (the stack plugin's stack/build) pushed and given its PRs from the
 #      main checkout, a member it moved first; again (the PRs exist), a new commit, a diverged branch refused under an
-#      open PR and replaced once it merged, a single repo, and the refusals.
+#      open PR and replaced once it merged (origin's tip that PR's head), a single repo, and the refusals: any branch
+#      but stack/survey and stack/build, a diverged branch no merged or closed PR ended on, nothing to deliver, a
+#      non-member's unpushed pointer; and a pointer the base moved, measured from the merge base.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -1332,7 +1334,9 @@ fi   # section 8
 # --- 9. deliver (JSW-132) ---------------------------------------------------------------------------------------------
 # A tool's local branch (the stack plugin's stack/build), never pushed, delivered from the main checkout: members whose
 # pointer it moved first (their own stack/build, into their own base), the root last; again: the PRs exist; a diverged
-# origin branch replaced once its PR merged, refused while one is open; a single repo; the refusals.
+# origin branch replaced once its PR merged (its tip that PR's head), refused while one is open, or when no merged or
+# closed PR ended on it; a single repo; the refusals (any other branch, nothing to deliver, a non-member's pointer); the
+# merge base, not the base's tip.
 if runs; then
 echo "repos.sh — deliver (fake gh, real git)"
 ns="dl"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"; SB=stack/build
@@ -1368,19 +1372,74 @@ echo other > "$DW/stack.d/other.md"; git -C "$DW" add stack.d/other.md; git -C "
 cr repos-deliver diverged-open rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
 is "  …nothing of the root pushed: origin's branch is theirs" \
   "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$LAB/$ns/other" rev-parse HEAD)"
-# The PRs merged (the last delivery): the diverged branch is replaced, and new PRs opened.
-echo 22 > "$FGH/next"
+# The PRs merged (the last delivery), origin's branch their head: the diverged branch is replaced, and new PRs opened.
+echo 22 > "$FGH/next"; mkdir -p "$FGH/heads"
 for r in app parent; do sed -i 's/\tOPEN\t/\tMERGED\t/' "$FGH/prs/$(printf '%s@%s' "${ns}_$r" "${SB//\//%}")"; done
+git -C "$LAB/$ns/other" rev-parse HEAD > "$FGH/heads/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}")"
 cr repos-deliver replaced rpc "$DM" deliver --branch "$SB" --title "stack build: again" --body-file "$LAB/$ns/body.md" --draft
 is "  …origin's branch is the local one again" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
 is "  …the new PRs are drafts" "$(paste -sd' ' "$FGH/drafts" 2>/dev/null)" "$ns/app#22 $ns/parent#22"
-# The refusals: no local branch, an issue's branch, its PRs unknown.
+# The refusals: no local branch, an issue's branch, a base, its PRs unknown.
 cr repos-deliver no-branch rpc "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md"
 is "deliver: an issue's branch is a usage error" "$(rp "$DM" deliver --branch "$E" --title t --body-file "$LAB/$ns/body.md")" "exit=2"
+# The reviewer's reproduction (JSW-132 round 2): a stale local base, delivered, rewound origin's. Any branch but the
+# stack plugin's two is refused before anything is read.
+devtip=$(git -C "$DM" ls-remote origin refs/heads/development | cut -f1)
+for b in development main stack/other; do
+  is "deliver: --branch $b is a usage error" "$(rp "$DM" deliver --branch "$b" --title t --body-file "$LAB/$ns/body.md")" "exit=2"
+done
+is "  …origin's development untouched" "$(git -C "$DM" ls-remote origin refs/heads/development | cut -f1)" "$devtip"
 echo "gh: HTTP 502" > "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
 cr repos-deliver unknown rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
 rm -f "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
+# A branch pushed some other way (no PR from it ever) that the local one lacks: refused, never replaced.
+rm -f "$FGH/prs/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+git -C "$DM/app" fetch -q origin "$SB"; git -C "$DM/app" worktree add -q --detach "$LAB/$ns/app-other" "origin/$SB"
+echo theirs > "$LAB/$ns/app-other/theirs.txt"; git -C "$LAB/$ns/app-other" add theirs.txt; git -C "$LAB/$ns/app-other" commit -qm theirs
+git -C "$LAB/$ns/app-other" push -q origin "HEAD:refs/heads/$SB"
+cr repos-deliver diverged-no-pr rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+is "  …app's origin branch is still theirs" "$(git -C "$DM/app" ls-remote origin "refs/heads/$SB" | cut -f1)" \
+  "$(git -C "$LAB/$ns/app-other" rev-parse HEAD)"
+# Its PR closed, but someone pushed after it ended: origin's tip isn't that PR's head, so still refused.
+printf '30\tCLOSED\tdevelopment\thttps://github.com/%s/app/pull/30\n' "$ns" > "$FGH/prs/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+git -C "$LAB/$ns/app-other" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+is "deliver: a closed PR's branch moved since: refused" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | grep -E '^(error|exit)=' | paste -sd' ' -)" \
+  "error=app: origin's stack/build has commits the local one lacks, and isn't a merged or closed PR's head: replace or delete it by hand, nothing of it pushed exit=1"
+# Nothing to deliver: a branch with no commit its base lacks (a re-run that changed nothing).
+git -C "$DM" branch -q --no-track stack/survey origin/development
+cr repos-deliver nothing rpc "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md"
+git -C "$DM" branch -q -D stack/survey
+# Measured from the merge base: the base moved app's pointer during the run, and app's local stack/survey is a stale,
+# unmerged one. The branch didn't move app, so app takes no part (measured from the base's tip, it would be pushed).
+old=$(git -C "$DM" rev-parse origin/development)
+git -C "$DM/app" switch -q development; echo base > "$DM/app/base.txt"; git -C "$DM/app" add base.txt
+git -C "$DM/app" commit -qm "base moves app"; git -C "$DM/app" push -q origin development
+git -C "$DM/app" branch stack/survey HEAD~1; git -C "$DM/app" switch -q stack/survey
+echo stale > "$DM/app/stale.txt"; git -C "$DM/app" add stale.txt; git -C "$DM/app" commit -qm stale; git -C "$DM/app" switch -q development
+git -C "$DM" add app; git -C "$DM" commit -qm "app moved"; git -C "$DM" push -q origin development
+git -C "$DM" worktree add -q -b stack/survey "$LAB/$ns/wt-survey" "$old"
+mkdir -p "$LAB/$ns/wt-survey/stack.d"; echo "# survey" > "$LAB/$ns/wt-survey/stack.d/STACK.md"
+git -C "$LAB/$ns/wt-survey" add stack.d; git -C "$LAB/$ns/wt-survey" commit -qm "stack survey"
+echo 40 > "$FGH/next"
+is "deliver: the base's pointer move isn't the branch's: the root alone" \
+  "$(rp "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | sed -n '4,$p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf '.\tcreated exit=0')"
+is "  …app's stale stack/survey stays local" "$(git -C "$DM/app" ls-remote --heads origin stack/survey | wc -l | tr -d ' ')" 0
+# A submodule outside JST_MEMBERS moved to a commit its origin lacks: refused before anything is pushed (it can't be
+# delivered, and the root's push would be refused after the members' were).
+sed -i 's/^JST_MEMBERS = .*/JST_MEMBERS = app/' "$DM/.jst/jira-sdlc-tools.env"
+git -C "$DM/server" commit -q --allow-empty -m "server, unpushed"
+git -C "$LAB/$ns/wt-survey" update-index --cacheinfo "160000,$(git -C "$DM/server" rev-parse HEAD),server"
+git -C "$LAB/$ns/wt-survey" commit -qm "stack survey: server"
+before=$(git -C "$DM" ls-remote origin refs/heads/stack/survey | cut -f1)
+is "deliver: a non-member's unpushed pointer is refused, nothing delivered" \
+  "$(rp "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | sed 's/records [0-9a-f]*/records <sha>/')" \
+  "$(printf "error=server: stack/survey records <sha>, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered\nexit=1")"
+is "  …the root's branch untouched" "$(git -C "$DM" ls-remote origin refs/heads/stack/survey | cut -f1)" "$before"
+git -C "$DM" checkout -q -- .jst/jira-sdlc-tools.env
 # A single repo: the root alone.
+echo 22 > "$FGH/next"
 DS="$LAB/dlsolo"; git clone -q git@github.com:acme/solo.git "$DS"; mkdir -p "$DS/.jst"
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$DS/.jst/jira-sdlc-tools.env"; withtok "$DS"
 printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path info/exclude)"

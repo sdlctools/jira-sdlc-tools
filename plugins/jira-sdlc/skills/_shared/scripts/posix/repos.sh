@@ -254,20 +254,22 @@
 #             target exists nowhere (locally or on any origin; exit 4 when an origin can't be read). Never merges or
 #             rebases; the instance's claim stays (it is the checkout's path). from=, branch=, base=, renamed=,
 #             pushed=; a failed push: those, then error= (exit 1).
-#   deliver   deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft] (JSW-132): a local branch another
-#             tool committed and never pushed (the stack plugin's stack/survey and stack/build: it never pushes, its host
-#             delivers), pushed and given a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo,
-#             members first: each member whose pointer the branch moved (from the one origin/<base> records) to a commit
-#             its own <b> holds (that <b>, into its own base; a commit only its origin holds moves the pointer alone, one
-#             neither holds is refused), then the root (into --base, default
-#             DEFAULT_BASE_BRANCH; pushed under push.recurseSubmodules=check). Origin's <b>, when the local one contains
-#             it, is fast-forwarded; when they diverged it is replaced (--force-with-lease) only while no PR on it is open
-#             (the last delivery merged or closed), else refused: the open PR's own commits come first. An open PR into
-#             the base is kept (the push updated it); otherwise one is opened, a draft with --draft. branch=, base=, then
-#             TSV repo slug pr action url (action created|exists), members first, the root last. Exit 0; 1 refused or
-#             failed (error=, after the rows of the repos already delivered: the failing one and the rest untouched); 4
-#             a repo's PRs unknown (error=, nothing of it pushed); 2 a usage error. An issue's branch is refused: the
-#             executor's push and open-prs deliver those.
+#   deliver   deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft] (JSW-132): the stack plugin's
+#             local branch (stack/survey or stack/build, no other: it never pushes, its host delivers), pushed and given
+#             a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
+#             whose pointer the branch moved (since it left origin/<base>: their merge base) to a commit its own <b>
+#             holds and its base lacks (that <b>, into its own base; a commit its origin holds moves the pointer alone;
+#             one neither holds, or a submodule outside JST_MEMBERS whose commit its origin lacks, is refused before
+#             anything is pushed), then the root (into --base, default DEFAULT_BASE_BRANCH; pushed under
+#             push.recurseSubmodules=check). A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
+#             Origin's <b>, when the local one contains it, is fast-forwarded; when they diverged it is replaced
+#             (--force-with-lease) only when no PR from it is open and its tip is a merged or closed PR's head (a past
+#             delivery), else refused: an open PR's commits come first, and a branch pushed any other way is someone's.
+#             An open PR into the base is kept (the push updated it); otherwise one is opened, a draft with --draft.
+#             branch=, base=, then TSV repo slug pr action url (action created|exists), members first, the root last.
+#             Exit 0; 1 refused or failed (error=, after the rows of the repos already delivered: the failing one and
+#             the rest untouched); 4 a repo's PRs unknown (error=, nothing of it pushed); 2 a usage error (any other
+#             branch: an issue's is push and open-prs').
 #
 # The strategy comes from JST_MEMBERS in .jst/jira-sdlc-tools.env: the
 # submodule paths that take part in issues. Unset or empty → single, whether or
@@ -1299,7 +1301,7 @@ EOF
 # deliver_one <dir> <repo> <slug> <base> — push the branch in <dir> and see to its PR: its row on stdout. Refused or
 # failed: error= (exit 1; 4 when its PRs are unknown), nothing of this repo pushed or opened but what it says.
 deliver_one() {
-  local dir="$1" repo="$2" slug="$3" base="$4" lsha rsha rows open nopen url how="" pr
+  local dir="$1" repo="$2" slug="$3" base="$4" lsha rsha rows open nopen url how="" pr heads
   local -a cfg=()
   [ "$repo" = . ] && cfg=(-c push.recurseSubmodules=check)
   [ "$slug" != - ] || fail "$repo: origin isn't a github.com remote, so its PR can't be opened: nothing of it pushed"
@@ -1323,7 +1325,16 @@ deliver_one() {
     if git -C "$dir" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then how=""
     elif [ -n "$open" ]; then
       fail "$repo: origin's $OPT_BRANCH has commits the local one lacks, on its open PR #$pr: bring them in first (git merge origin/$OPT_BRANCH on $OPT_BRANCH), nothing of it pushed"
-    else how="--force-with-lease=refs/heads/$OPT_BRANCH:$rsha"; fi   # the last delivery merged or closed: replaced
+    else
+      # Replaced only when origin's tip is a past delivery's (the head of a PR from it, merged or closed, none open):
+      # a branch pushed some other way, or moved after its PR ended, is someone's work, never overwritten.
+      heads=$($TMOUT_CMD bash "$GH_SH" pr list -R "$slug" --head "$OPT_BRANCH" --state all --json headRefOid \
+              --jq '.[].headRefOid' 2>"$ERRF") \
+        || { printf 'error=%s: its PRs are unknown (%s): nothing of it pushed\n' "$slug" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4; }
+      printf '%s\n' "$heads" | grep -qxF "$rsha" \
+        || fail "$repo: origin's $OPT_BRANCH has commits the local one lacks, and isn't a merged or closed PR's head: replace or delete it by hand, nothing of it pushed"
+      how="--force-with-lease=refs/heads/$OPT_BRANCH:$rsha"
+    fi
   fi
   if [ "$rsha" != "$lsha" ]; then
     git -C "$dir" "${cfg[@]}" push -q ${how:+"$how"} -u origin "refs/heads/$OPT_BRANCH:refs/heads/$OPT_BRANCH" 2>"$ERRF" \
@@ -1339,39 +1350,59 @@ deliver_one() {
 }
 
 v_deliver() {
-  local set mem repo slug base role rec brec targets="" root_row held
+  local set mem repo slug base role rec targets="" root_row held fork moved row
   [ -n "$OPT_BRANCH" ] || die_usage "deliver needs --branch <the local branch to deliver>"
   [ -n "$OPT_TITLE" ] || die_usage "deliver needs --title"
   [ -f "$OPT_BODY" ] || die_usage "deliver needs --body-file <an existing file>"
-  ! is_issue_branch "$OPT_BRANCH" || die_usage "deliver is for a tool's local branch, not an issue's ($OPT_BRANCH): push and open-prs deliver those"
-  [ "$OPT_BRANCH" != "$ROOT_BASE" ] || die_usage "deliver --branch is the base itself ($OPT_BRANCH)"
-  git -C "$ROOT" check-ref-format --branch "$OPT_BRANCH" >/dev/null 2>&1 || die_usage "not a branch name: $OPT_BRANCH"
+  # Only the stack plugin's branches: deliver may replace origin's copy of the branch, so it never takes any other
+  # (an issue's is push and open-prs'; a base, or whatever a model's last line names, is nobody's to replace).
+  case "$OPT_BRANCH" in
+    stack/survey|stack/build) ;;
+    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build), not $OPT_BRANCH" ;;
+  esac
   git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}" >/dev/null || fail "no local branch $OPT_BRANCH in the root: nothing to deliver"
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
   git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
     || fail "can't fetch origin/$ROOT_BASE: $(awk 'NF{print; exit}' "$ERRF")"
-  # The members the branch moved to a commit their origin lacks: theirs is delivered too, and first.
-  while IFS=$'\t' read -r repo slug base role; do
+  # What the branch changed is measured from where it left the base (the merge base), not the base's tip: a pointer
+  # the base moved meanwhile isn't the branch's.
+  fork=$(git -C "$ROOT" merge-base "refs/heads/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" 2>"$ERRF") \
+    || fail "$OPT_BRANCH and origin/$ROOT_BASE share no history: nothing delivered"
+  [ "$fork" != "$(git -C "$ROOT" rev-parse "refs/heads/$OPT_BRANCH")" ] \
+    || fail "$OPT_BRANCH has no commit origin/$ROOT_BASE lacks: nothing to deliver"
+  moved=$(git -C "$ROOT" diff-tree -r --no-commit-id "$fork" "refs/heads/$OPT_BRANCH" 2>"$ERRF") \
+    || fail "can't read what $OPT_BRANCH changed: $(awk 'NF{print; exit}' "$ERRF")"
+  # Every submodule the branch moved to a commit its origin lacks is delivered too, and first: a member's own <b>
+  # must hold it; a submodule that isn't a member can't be delivered, so it is refused before anything is pushed.
+  while IFS=$'\t' read -r rec repo; do
     [ -n "$repo" ] || continue
-    rec=$(git -C "$ROOT" ls-tree "refs/heads/$OPT_BRANCH" -- "$repo" 2>"$ERRF") || fail "$repo: can't read the branch's pointer: $(awk 'NF{print; exit}' "$ERRF")"
-    brec=$(git -C "$ROOT" ls-tree "refs/remotes/origin/$ROOT_BASE" -- "$repo" 2>"$ERRF") || fail "$repo: can't read origin/$ROOT_BASE's pointer: $(awk 'NF{print; exit}' "$ERRF")"
-    rec=$(printf '%s\n' "$rec" | awk '$2 == "commit" { print $3 }'); brec=$(printf '%s\n' "$brec" | awk '$2 == "commit" { print $3 }')
-    [ -n "$rec" ] && [ "$rec" != "$brec" ] || continue
+    set -- $rec; [ "$2" = 160000 ] || continue   # :oldmode newmode oldsha newsha status: a gitlink there now
+    rec=$4
+    row=$(printf '%s\n' "$mem" | awk -F'\t' -v p="$repo" '$1 == p')
     [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] \
       || fail "$repo: $OPT_BRANCH moves its pointer, but it isn't checked out here: nothing delivered"
-    # Its own <b> holds the commit: the member takes part (pushed when it must be, its PR opened or kept).
-    if ! git -C "$ROOT/$repo" merge-base --is-ancestor "$rec" "refs/heads/$OPT_BRANCH" 2>/dev/null; then
-      git -C "$ROOT/$repo" fetch -q origin 2>"$ERRF" || fail "$repo: can't fetch its origin: $(awk 'NF{print; exit}' "$ERRF")"
-      held=$(git -C "$ROOT/$repo" for-each-ref --contains "$rec" --format='%(refname)' refs/remotes/origin 2>"$ERRF") \
-        || fail "$repo: $OPT_BRANCH records $rec, which isn't here: nothing delivered"
-      [ -n "$held" ] || fail "$repo: $OPT_BRANCH records $rec, which its own $OPT_BRANCH doesn't hold and its origin lacks: nothing delivered"
-      continue   # on its origin already: only the root's pointer moves
-    fi
-    targets="$targets$repo	$slug	$base	$role
+    if [ -n "$row" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$rec" "refs/heads/$OPT_BRANCH" 2>/dev/null; then
+      IFS=$'\t' read -r repo slug base role <<<"$row"
+      git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
+        || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
+      # Its own <b> holds the commit: it takes part (pushed, its PR opened or kept), unless its base has it all.
+      if ! git -C "$ROOT/$repo" merge-base --is-ancestor "refs/heads/$OPT_BRANCH" "refs/remotes/origin/$base" 2>/dev/null; then
+        targets="$targets$row
 "
+        continue
+      fi
+    fi
+    git -C "$ROOT/$repo" fetch -q origin 2>"$ERRF" || fail "$repo: can't fetch its origin: $(awk 'NF{print; exit}' "$ERRF")"
+    held=$(git -C "$ROOT/$repo" for-each-ref --contains "$rec" --format='%(refname)' refs/remotes/origin 2>"$ERRF") \
+      || fail "$repo: $OPT_BRANCH records $rec, which isn't here: nothing delivered"
+    if [ -z "$held" ] && [ -z "$row" ]; then
+      fail "$repo: $OPT_BRANCH records $rec, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered"
+    fi
+    [ -n "$held" ] || fail "$repo: $OPT_BRANCH records $rec, which its own $OPT_BRANCH doesn't hold and its origin lacks: nothing delivered"
+    # on its origin already: only the root's pointer moves
   done <<EOF
-$mem
+$(printf '%s\n' "$moved")
 EOF
   root_row=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
   printf 'branch=%s\nbase=%s\n' "$OPT_BRANCH" "$ROOT_BASE"

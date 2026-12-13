@@ -22,6 +22,9 @@
 # The `ask-*` cases keep the user's commands' ask rule row instead (JSW-91, stories-spec.md §11, D16): `user_ask`, OK
 # when `Bash(*user.sh*)` is in permissions.ask of the project's .claude/settings.json (or settings.local.json), WARN when
 # it is missing or the file isn't a JSON object, saying why; never FAIL (no skill needs it to run: it is the user's gate).
+# The `worktrees-*` cases keep the worktrees folder's row instead (JSW-132): `worktrees_dir`, INFO `<dir> (present)`
+# (the web app's worktrees_dir reads the folder from it, for the stack plugin's STACK_WORKTREES_DIR: it never opens the
+# local env file), WARN when WORKTREES_DIR is unset or the folder is missing (no folder read from either).
 
 === credentials-project
 ## jira-sdlc statuscheck — no issue key
@@ -141,3 +144,27 @@ exit=1
 |---|---|---|
 | user_ask | WARN | .claude/settings.json isn't a JSON object, so the Bash(*user.sh*) ask rule can't be read: fix it, then rerun jst-install |
 exit=1
+
+=== worktrees-unset
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| worktrees_dir | WARN | WORKTREES_DIR unset in .jst/jira-sdlc-tools(.local).env |
+exit=1
+
+
+=== worktrees-missing
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| worktrees_dir | WARN | <LAB>/own-worktrees missing — the assigner won't create it; check WORKTREES_DIR in .jst/jira-sdlc-tools.local.env if the convention changed |
+exit=1
+
+
+=== worktrees-present
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| worktrees_dir | INFO | <LAB>/own-worktrees (present) |
+exit=1
+
