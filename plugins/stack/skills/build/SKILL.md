@@ -67,10 +67,14 @@ Exit and rows as in `/stack:survey`'s step 1 (0 ready, `worktree=` is `<W>`; 2 r
 - **An unchecked `- [ ]` under *Before the build* or *Open questions*** of `<W>/stack.d/STACK.md`
   → list them and stop (`STACK NOT WRITTEN: <n> items before the build`): they are the user's to
   settle, in the document.
-- **`state=continue`**: an earlier run's work is on `stack/build` (`commits=`; `git -C "<W>" log --oneline <base_sha>..`). When that run ended on a failed trial (its report, or the user, says
-  so), go to step 6 with two fresh fix rounds; otherwise ask what to change, unless the user said.
-- **`state=reset`**: the last build was delivered; a change now comes through the document's
-  *Changes to the existing stack*.
+- **`state=continue`**: an earlier run's work is on `stack/build`, not delivered yet (`commits=`;
+  `git -C "<W>" log --oneline <base_sha>..`), with the base merged in when it had moved on
+  (`merged=yes`). Nothing records how that run ended, so don't ask: read steps 2 and 3 for
+  knowledge, make the changes the user asked for this time (none → none), then go to step 6, the
+  trial at the branch's head, **with two fresh fix rounds**. A run that ended on a failed trial is
+  retried that way; a passed one is confirmed (the base may have moved since).
+- **`state=reset`**: the last build was delivered (by any kind of merge); a change now comes
+  through the document's *Changes to the existing stack*.
 
 ## 2 · Read
 
@@ -136,7 +140,10 @@ Commit in `<W>` only the stack's files (`stack`, `stack.d/`, and the app change 
 with `stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
 
 **A change inside a member**: put that member in `<W>` as a worktree of its own repo, on
-`stack/build` from the commit the workspace records, commit there, then record it in the root:
+`stack/build` from the commit the workspace records, commit there, then record it in the root.
+An earlier run's member worktree is already there (`<W>/<member>/.git` exists): `stack-worktree.sh`
+put it at the commit the root records (or kept its `stack/build`, continuing), so only
+`git -C "<W>/<member>" switch -C stack/build` replaces the first three lines:
 
 ```bash
 git -C "<W>" ls-tree HEAD -- <member>     # its third column is <sha>

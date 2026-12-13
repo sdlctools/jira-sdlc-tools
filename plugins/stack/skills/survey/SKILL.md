@@ -78,8 +78,8 @@ Then read its rows:
 | Row | Value | Do |
 | -- | -- | -- |
 | `state` | `new` | a first survey on this base, or the first since the last was delivered |
-|  | `continue` | an earlier survey is on `stack/survey`, not delivered yet (`commits=`): **revise it**, and ask what to change unless the user said so |
-|  | `reset` | the last survey was delivered: `stack/survey` was cut again from the base |
+|  | `continue` | an earlier survey is on `stack/survey`, not delivered yet (`commits=`), with the base merged in when it had moved on (`merged=yes`): **revise it**, and ask what to change unless the user said so |
+|  | `reset` | the last survey was delivered (by any kind of merge: a squash too): `stack/survey` was cut again from the base |
 | `doc` | `present` | the base has a document: **re-survey**, starting from it; keep the human's decisions unless the repo now contradicts them, and add a line under *Changes* |
 | `ahead` | `> 0` | the base was read from the local branch, that many commits ahead of origin: the branch carries them, so its delivery delivers them. Name them in the report and under *Notes* |
 | `stack` | `# stack-contract: 3`, an older marker, or `none` | `survey-method.md` → *An existing stack or hook* |
@@ -93,7 +93,7 @@ checkout.
 ## 2 · Read the repo
 
 Follow `survey-method.md` → *Read the repo as a new team member would*. Read tracked files in
-`<W>` (it is exactly the base); read the members, and list the ignored paths, in the main
+`<W>` (it is the base, plus an earlier survey's own commit when continuing); read the members, and list the ignored paths, in the main
 checkout:
 
 ```bash
