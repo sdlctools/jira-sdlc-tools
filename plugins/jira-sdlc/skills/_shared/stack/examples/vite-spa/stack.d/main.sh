@@ -166,9 +166,21 @@ main_held_by_other() {
 
 # --- discard <name> [--confirm] -------------------------------------------------------------------------------
 
+# main_member_unpushed <git option>…: a member's commits on no remote: its HEAD, every branch and its stash, wherever they
+# point (another branch, a detached HEAD). Never its tags: a release tag on no branch (jira-sdlc-plugin's lab tags) isn't
+# the playground's work. 1 when it can't be read.
+main_member_unpushed() {
+  local s p revs=(HEAD --branches)
+  s=$(git "$@" for-each-ref --format='%(refname)' refs/stash) || return 1
+  [ -z "$s" ] || revs+=(refs/stash)
+  p=$(git "$@" rev-list --count "${revs[@]}" --not --remotes) || return 1
+  [[ $p =~ ^[0-9]+$ ]] || return 1
+  echo "$p"
+}
+
 # main_lost <dir> <the root?>: "<uncommitted> <unpushed>" of a repo (the root's member pointers aren't its own work).
 # The root's unpushed: its HEAD's (its git dir is the main checkout's, whose other branches aren't the playground's). A
-# member's: every ref and its HEAD, wherever they point: its git dir is the playground's own and goes with it.
+# member's: main_member_unpushed's (its git dir is the playground's own and goes with it).
 # 1 when either can't be read: a failed read is never "nothing to lose".
 main_lost() {
   local s p
@@ -177,7 +189,7 @@ main_lost() {
     p=$(git -C "$1" rev-list --count HEAD --not --remotes) || return 1
   else
     s=$(git -C "$1" status --porcelain) || return 1
-    p=$(git -C "$1" rev-list --count HEAD --all --not --remotes) || return 1
+    p=$(main_member_unpushed -C "$1") || return 1
   fi
   [[ $p =~ ^[0-9]+$ ]] || return 1
   echo "$(grep -c . <<<"$s") $p"
@@ -185,8 +197,8 @@ main_lost() {
 
 # main_gone_lost <admin dir or empty> <branch>: what a playground whose folder was deleted would lose, one
 # "<repo> <unpushed>" line per repo with commits on no remote (. the root). The root: its worktree's HEAD (in its admin
-# dir) and <branch>. Each member: its git dir, modules/<name> in the admin dir (a nested submodule's under it), all of
-# its refs and its HEAD, wherever they point (another branch, a detached HEAD). Every git dir found must be a member's:
+# dir) and <branch>. Each member: its git dir, modules/<name> in the admin dir (a nested submodule's under it), counted
+# by main_member_unpushed (another branch, a detached HEAD, a stash). Every git dir found must be a member's:
 # one that can't be matched by name to .gitmodules returns 1, as does any read that fails, its reason on stderr. A git
 # dir still names its deleted folder as core.worktree, which git can't chdir into: the git dir itself stands in for it.
 main_gone_lost() {
@@ -213,7 +225,7 @@ main_gone_lost() {
       if [ "$rel" = "$name" ] || [[ $rel == "$name/modules/"* ]]; then m=$p; break; fi
     done
     [ -n "$m" ] || { echo "the git dir modules/$rel matches no member's name in .gitmodules" >&2; return 1; }
-    p=$(git --git-dir="$d" --work-tree="$d" rev-list --count HEAD --all --not --remotes) || return 1
+    p=$(main_member_unpushed --git-dir="$d" --work-tree="$d") || return 1
     [[ $p =~ ^[0-9]+$ ]] || return 1
     sum[$m]=$(( ${sum[$m]:-0} + p ))
   done <<<"$found"
@@ -248,6 +260,12 @@ main_discard() {
   # a prune). Discard finishes from here: the orphan torn down by this checkout's ./stack, that one admin dir removed.
   if [ -n "$wt" ] && [ ! -d "$wt" ]; then gone=$wt wt=""; admin=$(main_admin_of "$gone"); fi
   expect="$(main_worktrees_dir)/worktree-playground-$name"
+  # The root left on a detached HEAD, its folder deleted: git lists it at its path, on no branch. Its own entry is
+  # removed too (its HEAD's commits counted first); one on another branch is no longer only a playground (below).
+  if [ -z "$wt$gone" ]; then
+    gone=$(git -C "$HERE" worktree list --porcelain | awk -v w="$expect" '/^worktree /{p=substr($0,10)} $0=="detached" && p==w {print p; exit}')
+    if [ -n "$gone" ] && [ ! -d "$gone" ]; then admin=$(main_admin_of "$gone"); else gone=""; fi
+  fi
   [ -n "$wt" ] || [ ! -d "$expect" ] \
     || refuse "$expect is on $(git -C "$expect" branch --show-current 2>/dev/null || echo '?'), not $branch: no longer only a playground"
   for m in $(main_members); do

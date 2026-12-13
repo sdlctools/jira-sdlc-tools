@@ -21,8 +21,9 @@
 #      its path: the member cut from its .gitmodules branch, read by name; a bootstrap step's own exit 3 takes one N
 #      and prints a valid line; N held meanwhile takes the next; every N taken meanwhile refuses, nothing made; a
 #      playground whose folder is gone is discarded from the main checkout, its unpushed commits counted first (the
-#      root's, and every ref of each member's git dir, found by its submodule name: review run 694); a git dir matching
-#      no member, or a failed read, refuses.
+#      root's, and each member's HEAD, branches and stash, never its tags, in its git dir found by its submodule name:
+#      review runs 694 and 696); a root left detached has its own entry removed; a git dir matching no member, or a
+#      failed read, refuses.
 #
 # Runs against a scratch HOME (the homes live under ~/.local/state/<NAME_PREFIX>/), so it never touches real ones.
 #
@@ -224,6 +225,10 @@ git -C "$X/libsrc" commit -q --allow-empty -m lib; git -C "$X/libsrc" remote add
 git -C "$X/libsrc" push -q origin development 2>/dev/null
 git -C "$X/libsrc" switch -q -c trunk; git -C "$X/libsrc" commit -q --allow-empty -m trunk; git -C "$X/libsrc" push -q origin trunk 2>/dev/null
 TRUNK=$(git -C "$X/libsrc" rev-parse HEAD)
+# and a release tag on a commit no remote branch holds (as jira-sdlc-plugin's lab tags): never a playground's work
+git -C "$X/libsrc" switch -q -c release; git -C "$X/libsrc" commit -q --allow-empty -m release-only
+git -C "$X/libsrc" tag v9.9.9-lab.1; git -C "$X/libsrc" push -q origin v9.9.9-lab.1 2>/dev/null
+git -C "$X/libsrc" switch -q trunk; git -C "$X/libsrc" branch -q -D release
 git -C "$X/main" submodule add -q --name libname -b trunk "$X/lib.git" lib 2>/dev/null
 git -C "$X/main" add -A; git -C "$X/main" commit -qm example; git -C "$X/main" push -q -u origin development 2>/dev/null
 # racy: a playground's own ./stack whose first bootstrap finds its N taken meanwhile by another existing checkout;
@@ -302,6 +307,26 @@ W9="$X/wts/worktree-playground-nine"; xs clone nine >/dev/null
 (cd "$W9/lib" && git switch -q -c side && git commit -q --allow-empty -m side && git switch -q playground/nine)
 out=$(xs discard nine); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
 is "folder there: a member's other local branch counted too (its git dir goes with the worktree)" "$rc:$out" "3:$LIB"
+# Review run 696: a member's tags aren't counted (lib's origin has a release tag on no branch), its stash is.
+W12="$X/wts/worktree-playground-twelve"; xs clone twelve >/dev/null
+is "  (the member's git dir has the release tag)" "$(git -C "$W12/lib" tag --list v9.9.9-lab.1)" v9.9.9-lab.1
+out=$(xs discard twelve); rc=$?
+is "an untouched playground: a commit held only by a tag isn't counted, discard exits 0" "$rc:$(printf '%s\n' "$out" | tail -1 | jq -r 'keys[0]')" 0:discarded
+gone thirteen 'true'
+out=$(xs discard thirteen); rc=$?
+is "  …its folder gone too" "$rc:$(printf '%s\n' "$out" | tail -1 | jq -r 'keys[0]')" 0:discarded
+gone fourteen 'echo x > stashed.txt && git add stashed.txt && git stash -q'
+out=$(xs discard fourteen); rc=$?
+is "folder gone: a member's stash counted (exit 3)" "$rc:$(printf '%s\n' "$out" | tail -1 | jq -r '.would_lose.lib.unpushed > 0')" 3:true
+xs discard fourteen --confirm >/dev/null
+# the root left on a detached HEAD, its folder deleted: its commit counted, then its own git entry removed
+W15="$X/wts/worktree-playground-fifteen"; xs clone fifteen >/dev/null
+git -C "$W15" switch -q --detach; git -C "$W15" commit -q --allow-empty -m detached-root; rm -rf "$W15"
+out=$(xs discard fifteen); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "the root detached, its folder gone: its commit counted (exit 3)" "$rc:$out" '3:{"would_lose": {".": {"uncommitted": 0, "unpushed": 1}}}'
+out=$(xs discard fifteen --confirm); rc=$?
+is "  …--confirm removes its own git entry" \
+  "$rc:$(git -C "$X/main" worktree list | grep -c playground-fifteen):$(ls "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees" | grep -c fifteen)" 0:0:0
 gone ten 'true'
 git init -q --bare "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree-playground-ten/modules/stray"
 out=$(xs discard ten --confirm); rc=$?
