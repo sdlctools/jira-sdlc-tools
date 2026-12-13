@@ -13,7 +13,8 @@
 #   the folder    --dir, else STACK_WORKTREES_DIR, else <main checkout>-worktrees (relative: to the main checkout).
 #                 Missing → exit 3 with missing=<dir>, unless --create-dir
 #   the branch    stack/<kind>. Missing → cut from the base (state=new). Delivered, by any kind of merge (in the base's
-#                 history; or squashed or rebased: every file it changed holds its content at a commit of the base) →
+#                 history; or squashed or rebased: every file it changed holds its content at a commit of the base,
+#                 and every member pointer it moved is contained in the pointer the base records) →
 #                 cut again from the base (state=reset). Otherwise its work is kept and a run continues on it
 #                 (state=continue); when the base moved on since, the base is merged in first (merged=yes), so the
 #                 worktree is always the base plus the branch's own work. A conflict there is refused, the merge undone
@@ -85,13 +86,26 @@ DIR=$(cd "$DIR" && pwd -P)
 BRANCH="stack/$KIND" WT="$DIR/worktree-stack-$KIND"
 
 # delivered: the branch's own changes are in the base already, by any kind of merge (a merge commit, a squash, a
-# rebase): every path it changed since its merge base with the base (member pointers aside: a member's delivery is that
-# member's) holds exactly the branch's content at the base or at one of the base's commits since. A branch that changed
-# nothing counts as delivered. 1 not delivered, or can't tell.
+# rebase). Since its merge base with the base:
+#   - every file it changed holds exactly the branch's content at the base or at one of the base's commits since;
+#   - every member pointer it moved is delivered only when the pointer the base records contains the branch's member
+#     commit (in the member's repo, the main checkout's), so a member change the base lacks is never thrown away; one
+#     it removed, only when the base has no pointer there either. A member that can't be read counts as not delivered.
+# A branch that changed nothing counts as delivered. 1 not delivered, or can't tell.
 delivered() {
-  local mb c
+  local mb c src dst old new st path rec
   local -a paths
   mb=$(g merge-base "$BRANCH" "$BASE_SHA") || return 1
+  while IFS=$'\t' read -r st path; do
+    read -r src dst old new _ <<<"${st#:}"
+    if [ "$dst" = 160000 ]; then
+      rec=$(g ls-tree "$BASE_SHA" -- "$path" | awk '$1 == "160000" {print $3}')
+      [ -n "$rec" ] && [ -e "$MAIN/$path/.git" ] || return 1
+      [ "$rec" = "$new" ] || git -C "$MAIN/$path" merge-base --is-ancestor "$new" "$rec" 2>/dev/null || return 1
+    elif [ "$src" = 160000 ]; then
+      [ -z "$(g ls-tree "$BASE_SHA" -- "$path")" ] || return 1
+    fi
+  done < <(g diff --raw --no-abbrev --no-renames --ignore-submodules=none "$mb" "$BRANCH")
   mapfile -t paths < <(g diff --name-only --no-renames --ignore-submodules=all "$mb" "$BRANCH")
   [ ${#paths[@]} -gt 0 ] || return 0
   for c in $(g rev-list "$mb..$BASE_SHA"); do
@@ -131,7 +145,7 @@ if [ -e "$WT" ]; then
   if [ "$STATE" = continue ]; then git -C "$WT" checkout -q "$BRANCH" || refuse "can't check out $BRANCH in $WT"
   else git -C "$WT" checkout -q -B "$BRANCH" "$BASE_SHA" || refuse "can't cut $BRANCH in $WT"; fi
 else
-  [ "$LISTED" != yes ] || refuse "git still lists a worktree at $WT, its folder gone: git worktree prune, then run again"
+  [ "$LISTED" != yes ] || refuse "git still lists a worktree at $WT, its folder gone: git worktree remove --force '$WT' (that entry only: a plain git worktree prune would drop other deleted worktrees' commits too), then run again"
   if [ "$STATE" = continue ]; then g worktree add -q "$WT" "$BRANCH" >/dev/null 2>&1 || refuse "can't add the worktree $WT on $BRANCH"
   else g worktree add -q -B "$BRANCH" "$WT" "$BASE_SHA" >/dev/null 2>&1 || refuse "can't add the worktree $WT"; fi
 fi

@@ -143,11 +143,22 @@ make_checkout() {
     git -C "$MAIN/$m" worktree add --detach "$CHECKOUT/$m" "$sha" >/dev/null 2>>"$LOGS/checkout.err" || return 1
   done
 }
+# drop_worktree <repo> <path>: remove that one worktree of <repo>, its git entry too, the folder there or gone (git
+# removes an entry whose folder is gone, named as its list names it). Never a blanket `git worktree prune`: it would
+# also drop every other deleted worktree's entry, with the unpushed commits its git dirs hold (item 468).
+drop_worktree() {
+  local repo=$1 path=$2 listed
+  git -C "$repo" worktree remove --force "$path" >/dev/null 2>&1 && return 0
+  rm -rf -- "$path"
+  listed=$(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' \
+    | while IFS= read -r w; do [ "$w" = "$path" ] || [ "$(readlink -m "$w")" = "$(readlink -m "$path")" ] && { echo "$w"; break; }; done)
+  [ -z "$listed" ] || git -C "$repo" worktree remove --force "$listed" >/dev/null 2>&1
+}
 remove_checkout() {
   local m
-  for m in $MEMBERS; do git -C "$MAIN/$m" worktree remove --force "$CHECKOUT/$m" >/dev/null 2>&1; git -C "$MAIN/$m" worktree prune 2>/dev/null; done
-  git -C "$MAIN" worktree remove --force "$CHECKOUT" >/dev/null 2>&1
-  rm -rf "$CHECKOUT"; git -C "$MAIN" worktree prune 2>/dev/null
+  for m in $MEMBERS; do drop_worktree "$MAIN/$m" "$CHECKOUT/$m"; done
+  drop_worktree "$MAIN" "$CHECKOUT"
+  rm -rf -- "$CHECKOUT"
 }
 
 # verb <verb> <label> → runs ./stack <verb> --instance N; sets RC

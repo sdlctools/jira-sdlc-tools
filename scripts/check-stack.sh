@@ -23,7 +23,8 @@
 #      at once on two Ns; a status naming N on its second line fails; a project with an uninitialised vendored
 #      submodule passes.
 #
-# Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
+# Review run 706's: 1 (a build's only change a member pointer, section 8), 2 (item 468: other deleted worktrees kept
+# by the trial, section 10). Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
 # submodule's git dir, section 7), 3 (section 10), 5 (a delivered member change, section 8). Finding 4 is the build
 # skill's prose (state=continue goes to the trial with two fresh rounds): nothing here can run it.
 #
@@ -431,6 +432,22 @@ echo wip > "$WB/lib/wip.txt"
 xw; rc=$?
 is "uncommitted work inside a member checked out in it: refused (exit 2)" "$rc:$(grep -c "$WB/lib holds uncommitted work" "$LAB/sw.err")" 2:1
 rm "$WB/lib/wip.txt"
+# Review run 706, finding 1: a build whose only change is a member pointer (step 5 reusing the member worktree), not
+# delivered, while the base gets an unrelated commit: kept and continued, never taken for delivered; delivered only
+# once the pointer the base records contains the branch's member commit.
+git -C "$WB/lib" switch -q -C stack/build; echo change2 > "$WB/lib/stack-change2.txt"
+git -C "$WB/lib" add stack-change2.txt; git -C "$WB/lib" commit -qm "member change 2"; L2=$(git -C "$WB/lib" rev-parse HEAD)
+git -C "$WB" add lib; git -C "$WB" commit -qm "stack build: lib at its stack/build"
+git -C "$X/main" commit -q --allow-empty -m unrelated
+xw; rc=$?
+is "only a member pointer moved, the base on: continued (the base merged in), not reset" "$rc:$(swv state):$(swv merged)" 0:continue:yes
+is "  …the root still records the branch's member commit, and the member keeps it" \
+  "$(git -C "$WB" ls-tree HEAD -- lib | awk '{print $3}'):$(git -C "$WB/lib" rev-parse HEAD):$(git -C "$X/main/lib" rev-parse stack/build)" "$L2:$L2:$L2"
+git -C "$X/main/lib" merge -q --no-ff -m "deliver lib 2" stack/build; M2=$(git -C "$X/main/lib" rev-parse HEAD)
+git -C "$X/main" add lib; git -C "$X/main" commit -qm "land lib 2"
+xw; rc=$?
+is "  …delivered once the base's pointer contains it: reset" "$rc:$(swv state)" 0:reset
+is "  …its member at the base's pointer" "$(git -C "$WB/lib" rev-parse HEAD):$(git -C "$WB" status --porcelain)" "$M2:"
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"
@@ -509,6 +526,19 @@ is "  (its vendored submodule isn't initialised)" "$([ -e "$V/vendor/.git" ] && 
 (cd "$V" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr.out" 2>"$LAB/tr.err"; rc=$?
 is "the trial of a project with an uninitialised vendored submodule: TRIAL PASSED" "$rc:$(tail -1 "$LAB/tr.out")" "0:TRIAL PASSED"
 [ "$rc" = 0 ] || cat "$LAB/tr.out"
+# Item 468 (review run 706, finding 2): the trial removes only its own worktrees. Another deleted worktree, holding an
+# unpushed commit, of the root and of a member, keeps its git entry (a blanket prune would drop it, and the commit).
+git -C "$X/main" worktree add -q --detach "$LAB/gone-root" HEAD 2>/dev/null
+git -C "$LAB/gone-root" commit -q --allow-empty -m unpushed-root; rm -rf "$LAB/gone-root"
+git -C "$X/main/lib" worktree add -q --detach "$LAB/gone-member" HEAD 2>/dev/null
+git -C "$LAB/gone-member" commit -q --allow-empty -m unpushed-member; rm -rf "$LAB/gone-member"
+(cd "$X/main" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr.out" 2>"$LAB/tr.err"; rc=$?
+is "a workspace's trial (a member checked out in its checkout): TRIAL PASSED" "$rc:$(tail -1 "$LAB/tr.out")" "0:TRIAL PASSED"
+[ "$rc" = 0 ] || cat "$LAB/tr.out"
+is "  …another deleted worktree's entry kept, in the root and in the member" \
+  "$(git -C "$X/main" worktree list | grep -c gone-root):$(git -C "$X/main/lib" worktree list | grep -c gone-member)" 1:1
+is "  …and the trial's own entries gone" \
+  "$(git -C "$X/main" worktree list | grep -c stack-trials):$(git -C "$X/main/lib" worktree list | grep -c stack-trials)" 0:0
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
