@@ -39,7 +39,7 @@
 #      twin (JSW-93); cut decides through the story machine, and
 #      scripts/check-machine.sh tests it.
 #   8. playgrounds (JSW-120): playground (a workspace with a contract stack, its
-#      instance and bootstrap, and a single repo; its refusals), diff, to-issue
+#      instance recorded by its clone and started by ./stack start, and a single repo; its refusals), diff, to-issue
 #      (refusals, then renamed and pushed, members first), and what
 #      git worktree remove --force does to a member's unpushed commits.
 #   9. deliver (JSW-132): a tool's local branch (the stack plugin's stack/build) pushed and given its PRs from the
@@ -1196,25 +1196,34 @@ is "  …server's origin has the story's branch (from its base) and the feature'
 fi   # section 7
 
 # --- 8. playgrounds: playground, diff, to-issue (JSW-120) -------------------------------------------------------------
-# A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance claimed (a
-# stack under the contract, a scratch HOME) and the bootstrap run; diff per repo; to-issue renames it into an issue's.
+# A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance recorded (a
+# stack under the contract, a scratch HOME) and started (./stack start, no hook: JSW-133); diff per repo; to-issue renames
+# it into an issue's.
 if runs; then
 echo "repos.sh — playground, diff, to-issue (fake gh, real git)"
 PGHOME="$LAB/pghome"; mkdir -p "$PGHOME"
 pgrp() { HOME="$PGHOME" rp "$@"; }      # the instance's claims under a scratch HOME
 pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
-# The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
-# Its clone is the contract's (stack contract 2, item 410): playground/<name> in the root and every member from origin,
-# the worktree in CF_WORKTREES_DIR, PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively),
-# its last stdout line the playground; FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed).
+# The project's stack under the contract (a resources.conf no other check uses). Its clone is the contract's (stack
+# contract 3): playground/<name> in the root and every member from origin, the worktree in STACK_WORKTREES_DIR,
+# PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively), its last stdout line the playground;
+# FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed). Its start says what it got and ends
+# on the contract's {"instance": N, "urls": …} line; FAKE_START_FAIL fails it.
 cat > "$PM/stack" <<'STACK'
 #!/usr/bin/env bash
-# controlfreak-stack-contract: 2
+# stack-contract: 3
 set -u
+if [ "${1:-}" = start ]; then
+  [ "${2:-}" = --instance ] || exit 2
+  echo "start: instance=$3 in $(basename "$PWD")" >&2
+  echo "::step::Start the services" >&2
+  [ -z "${FAKE_START_FAIL:-}" ] || { echo "start: failing on purpose" >&2; echo "::step-failed::Start the services (exit 1)" >&2; exit 1; }
+  printf '{"instance": %s, "urls": {"web app": "http://i%s.localhost:1"}}\n' "$3" "$3"; exit 0
+fi
 [ "${1:-}" = clone ] || exit 2
 name=$2 base=development; [ "${3:-}" = --base ] && base=$4
-b="playground/$name" wt="${CF_WORKTREES_DIR:?}/worktree-playground-$name"
+b="playground/$name" wt="${STACK_WORKTREES_DIR:?}/worktree-playground-$name"
 for m in . $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
   ! git -C "$m" show-ref -q --verify "refs/heads/$b" || { echo "refused: the branch $b already exists in $m" >&2; exit 2; }
 done
@@ -1236,12 +1245,8 @@ exit $rc
 STACK
 chmod +x "$PM/stack"
 mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n' > "$PM/stack.d/resources.conf"
-cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
-#!/usr/bin/env bash
-echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"
-[ -z "${FAKE_BOOT_FAIL:-}" ] || { echo "boot: failing on purpose" >&2; exit 1; }
-echo "{\"urls\": {\"web app\": \"http://i$JST_INSTANCE.localhost:1\"}}"
-BOOT
+# A hook a stack project may still carry: never run (no hook for a stack project, JSW-133).
+printf '#!/usr/bin/env bash\necho "boot: ran" >&2; exit 9\n' > "$PM/.jst/bootstrap.sh"
 git -C "$PM" add stack stack.d .jst/bootstrap.sh; git -C "$PM" commit -qm "the stack"; git -C "$PM" push -q origin development
 withtok "$PM"; printf 'WORKTREES_DIR=%s\n' "$PWT" >> "$PM/.jst/jira-sdlc-tools.local.env"
 PG="$PWT/worktree-playground-tab-layout"; PB=playground/tab-layout
@@ -1253,8 +1258,9 @@ is "  …each repo's parentbranch its base" \
 is "  …tracking nothing, pushed nowhere" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && echo tracks; git -C "$d" ls-remote --heads origin "$PB"; done | wc -l | tr -d ' ')" 0
 is "  …the main checkout's members didn't move" "$(git -C "$PM/app" branch --show-current)" development
-is "  …its instance recorded for the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
+# owned_by <checkout>: the Ns whose owner file names it (./stack's own record, stack contract 3)
+owned_by() { grep -lx "$(readlink -f "$1")" "$PGHOME/.local/state/jstpg"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/owner|\1|' | paste -sd' ' -; }
+is "  …its instance recorded for the worktree's path" "$(owned_by "$PG")" 128   # PLAYGROUND_RANGE's lowest free N
 cr repos-playground exists pgrpc "$PM" playground tab-layout
 cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
 cr repos-playground not-main pgrpc "$PG" playground other
@@ -1287,14 +1293,13 @@ is "  …on every origin, tracked" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse --abbrev-ref '@{u}'; done | paste -sd' ' -)" \
   "origin/feature/XX-1-x origin/feature/XX-1-x origin/feature/XX-1-x"
 is "  …no playground branch left" "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" branch --list "$PB"; done)" ""
-is "  …the instance's claim stays" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
+is "  …the instance's record stays" "$(owned_by "$PG")" 128
 is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
-# A bootstrap that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
+# A start that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
 # playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).
-FAKE_BOOT_FAIL=1 cr repos-playground bootstrap-failed pgrpc "$PM" playground scratch
+FAKE_START_FAIL=1 cr repos-playground start-failed pgrpc "$PM" playground scratch
 PS="$PWT/worktree-playground-scratch"
-# ./stack clone failing after the worktree (its bootstrap step): made, not ready, no bootstrap run (exit 3); refused (its
+# ./stack clone failing after the worktree (its bootstrap step): made, not ready, nothing started (exit 3); refused (its
 # reason relayed): nothing made (exit 1).
 FAKE_CLONE_FAIL=1 cr repos-playground clone-failed pgrpc "$PM" playground broken
 is "  …the clone's worktree stands" "$(git -C "$PWT/worktree-playground-broken" branch --show-current)" playground/broken
@@ -1314,8 +1319,9 @@ SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
 withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
 printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
-# A ./stack under an older contract (no clone): refused, nothing made (item 410: re-run jst-stack), never the git path.
-printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$SP/stack"; chmod +x "$SP/stack"
+# A ./stack under an older contract: refused, nothing made (no compatibility: /stack:build regenerates it), never the
+# git path.
+printf '#!/usr/bin/env bash\n# stack-contract: 2\n' > "$SP/stack"; chmod +x "$SP/stack"
 cr repos-playground old-stack pgrpc "$SP" playground tab-layout
 is "  …nothing made" "$([ -e "$LAB/solopg-wts/worktree-playground-tab-layout" ] && echo there; git -C "$SP" branch --list "$PB")" ""
 rm -f "$SP/stack"

@@ -24,9 +24,14 @@ Its README is [plugins/stack/README.md](plugins/stack/README.md). jira-sdlc's ow
 (JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey` and `/stack:build` directly, and a
 stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its PRs opened with jira-sdlc's
 credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
-stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). Until JSW-133
-switches the instances over, `skills/_shared/stack/` (contract 2) stays for jira-sdlc's instance tooling: the stack
-plugin's library started as a copy of it, and the two are not kept in sync.
+stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). The instances
+are `./stack`'s too (JSW-133): jira-sdlc has no instance tooling of its own (its instance helper, its copies of the stack
+library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 3`, the executor
+(step 1a), the reviewer's cleanup (its report's *Next step*), the QA skill and the web app call
+`./stack start --instance auto --kind issue|job`, `./stack status --instance auto` and `./stack teardown --instance N|auto`
+directly, and `repos.sh playground` runs `./stack clone`, then `./stack start --instance N`; `.jst/bootstrap.sh` stays
+only for a project with no stack. A stack under an older contract is refused (no compatibility). The contracts on
+those lines (`stack-verbs`, `stack-main-verbs`, `stack-resources`) name the stack plugin's files as their sources.
 
 ## The one rule that matters most
 
@@ -316,16 +321,9 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 # anything under plugins/stack/.
 bash scripts/check-stack.sh
 
-# instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
-# assign is idempotent and atomic under concurrency, lookup and the writing
-# guide's bootstrap/teardown hooks act only on the checkout's own claim, a full
-# range refuses. Scratch HOME, so real claims are never touched. Run it after
-# touching instance.sh, _stack.sh or the guide's hooks.
-bash scripts/check-instance.sh
-
 # the contracts with the jira-sdlc web app (JSW-60): every script and skill
 # marker the app parses has a file in skills/_shared/contracts/ (its README is
-# the format), and this checks the real output against each case: instance.sh,
+# the format), and this checks the real output against each case: the stack plugin's
 # stack-resources.sh, jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's
 # versions, the credential profile and the env template here; repos.sh's verbs
 # through check-repos.sh and statuscheck's credentials row through
@@ -546,11 +544,10 @@ argument, but to a *function* as an array, which splatting then splits into
 three. `Invoke-JstGh` joins arrays back, so call sites keep reading like `& gh`.
 A fake `gh` that ignores its `--json` value can't see this. Check the value.
 
-**POSIX only, on purpose:** `instance.sh`, `stack-resources.sh`, `stack-trial.sh` and
-their sourced `_stack.sh` have no `win/` twins. They serve the stack contract, which is bash
-(`skills/_shared/stack/contract.md`; Windows is deferred, onboarding decision D11).
-statuscheck's `instance` row says so on Windows in both ports, so the parity diff still holds.
-Nor does `jst-credentials.sh` (JSW-37): a one-time migration run by hand, never by a skill.
+**POSIX only, on purpose:** the stack contract is bash (the stack plugin's `skills/_shared/contract.md`;
+Windows through WSL), and jira-sdlc has no stack scripts of its own since JSW-133: statuscheck's `stack` row only reads
+`./stack`'s marker and `stack.d/`, in both ports, so the parity diff still holds. `jst-credentials.sh` has no `win/` twin either (JSW-37): a one-time migration run by hand,
+never by a skill.
 Nor does `repos.sh` with its `strategies/` and `machine/` (JSW-93): its win/ twin was retired with the old plan and
 gate, the story machine being POSIX only (stories-spec.md §13; full Windows support is backlog item 160). statuscheck
 runs it for the `repo_strategy` and `member_repo` rows off Windows, in both ports; on Windows both print the

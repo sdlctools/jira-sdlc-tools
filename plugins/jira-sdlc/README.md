@@ -71,7 +71,10 @@ A project's running instances come from a second plugin of this marketplace, **s
 gets its own copy of), `/stack:build` builds `./stack` from it and tries it end to end. Each commits on a local branch
 (`stack/survey`, `stack/build`) and never pushes: jira-sdlc delivers the branch with its own credentials,
 `repos.sh deliver` from the main checkout (members first, one PR each), and the web app's Stack tab runs both skills and
-delivers for them. Merging the survey's PR confirms the document.
+delivers for them. Merging the survey's PR confirms the document. Once `./stack` carries `# stack-contract: 3`, the
+executor starts each issue worktree's instance with `./stack start --instance auto --kind issue` (the stack hands out
+the numbers), and the reviewer's report says to `./stack teardown --instance auto` before the worktree goes: a stack
+project has no `.jst/bootstrap.sh`.
 
 And one for a project managed by the jira-sdlc web app:
 
@@ -167,7 +170,8 @@ shares it or gets its own. A project records the answer it landed on in
 an optional, tracked [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
 hook ([example](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/examples/bootstrap.example.sh)); when it exists,
 `jira-task-executor` runs it in the worktree it's about to work in — once
-per worktree, automatically, fail-soft.
+per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 3)
+needs no hook: the executor runs `./stack start --instance auto --kind issue` instead.
 
 **What the assigner creates.** The assigner runs from a long-lived branch,
 normally your base branch — invoke it from an existing feature/hotfix branch
@@ -384,7 +388,6 @@ jira-sdlc-tools/                # marketplace root (this repo)
         │       ├── qa-plan.md               # the QA plan, the QA report and its markers (executor, QA, reviewer)
         │       ├── stories-spec.md          # the story machine: states, refresh, QA, landing, and each skill's part (§19)
         │       ├── stories.md               # a pointer to stories-spec.md
-        │       ├── stack/                   # the stack contract, writing guide, patterns, example, survey method
         │       ├── templates/
         │       │   ├── review-report.md     # jira-task-reviewer's report template + outcome catalogue
         │       │   └── jira-sdlc-tools.local.env.example  # placeholder local.env jst-install copies into place
@@ -619,9 +622,10 @@ Deliberately never automated, regardless of how routine a run looks:
   worked example). Projects that need per-worktree provisioning put it in
   an optional
   [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook),
-  which the executor runs per worktree — but the plugin still ships
-  nothing that provisions an instance for you; it only runs what your
-  project wrote, and reports (never blocks on) a non-zero exit.
+  which the executor runs per worktree, or a `./stack` from the stack plugin
+  (`/stack:survey`, `/stack:build`), which the executor starts per worktree —
+  jira-sdlc itself still ships nothing that provisions an instance; it only runs
+  what your project has, and reports (never blocks on) a non-zero exit.
 
 ## First-run verification checklist
 

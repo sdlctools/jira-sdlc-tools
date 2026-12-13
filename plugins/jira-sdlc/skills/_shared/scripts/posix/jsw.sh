@@ -40,7 +40,7 @@
 #   with "woke": "idle"; a wait that fails once its cursor is taken prints "woke": "error" with that `after`, and
 #   exits with the failure's code.
 #
-# POSIX only, like instance.sh: the web app runs where bash does. Tests: jsw.test.sh
+# POSIX only, like repos.sh: the web app runs where bash does. Tests: jsw.test.sh
 # (a stub server, no app needed).
 #
 # contract: jsw-api (contracts/jsw-api.txt): read by jira-sdlc-web core/version.py (API_VERSION), core/events.py (EVENTS_VERSION).

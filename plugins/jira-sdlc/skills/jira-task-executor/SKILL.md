@@ -2,7 +2,7 @@
 name: jira-task-executor
 description: Implements the Jira issue whose worktree you are standing in — branch, status transition, investigation, implementation, tests, commit, push, PR — and reports the PR link and new status. Run it bare from inside the issue's own worktree (created by jira-task-assigner); the issue key comes from the branch name, never from an argument. Re-run it the same way after a review rejects the PR — it reads the reviewer's findings from the issue and updates the existing PR instead of opening a second one. Any argument you pass is treated as free-form notes for this run.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* JST_INSTANCE=* bash .jst/bootstrap.sh), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Edit, Write, AskUserQuestion, TaskStop
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* bash .jst/bootstrap.sh), Bash(./stack start --instance auto --kind issue), Bash(./stack status --instance auto), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Edit, Write, AskUserQuestion, TaskStop
 ---
 
 <!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
@@ -147,8 +147,8 @@ note below**:
 | `issue_key` | the key derived from the branch name — becomes `<KEY>` for the rest of the run |
 | `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
 | `production_branch` | INFO: `<PRODUCTION_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
-| `bootstrap` | INFO either way: whether this project ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
-| `stack`, `instance` | INFO (WARN on a double claim): whether `./stack` follows the stack contract, and this worktree's claimed N, or none yet. `stack contract 2` → step 1a assigns N and the hook starts the instance |
+| `stack` | INFO (WARN for an older contract): whether `./stack` follows the stack contract. `stack contract 3` → step 1a starts this worktree's instance with `./stack` itself; anything else → no instance from a stack |
+| `bootstrap` | INFO, printed only for a project with no contract-3 stack: whether it ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
 | `jira_account_url` | INFO: `<JIRA_ACCOUNT_URL>` — step 10 builds the PR body's issue link from it, so it never has to open the credential-bearing `.jst/jira-sdlc-tools.local.env` |
 | `repo_strategy` | `single`, or `submodules` with its member repos — the issue's work can then span several repos, one PR per member it touches. Steps 1, 2 and 6–12 cover them through `repos.sh`, which does nothing extra for a single repo |
 
@@ -167,9 +167,9 @@ above read (a message batched with the healthcheck can't: the values don't
 exist yet). Then continue to step 1, carrying the INFO rows forward as
 context.
 
-01. **Run the project's bootstrap hook, then fetch the issue.**
+01. **Start the worktree's instance, then fetch the issue.**
 
-    **1a. Put the member repos on the issue branch, then bootstrap.** First,
+    **1a. Put the member repos on the issue branch, then start the instance.** First,
     always — for a single repo it prints `provisioned=` and does nothing:
 
     ```bash
@@ -180,44 +180,45 @@ context.
     in this issue, and are now checked out on it; `pinned=` lists the rest,
     left at their recorded commits. `error=` → relay it and stop.
 
-    Then bootstrap — only if Discovery's `bootstrap` row read *present*. A worktree is a source tree, not a running instance; this hook is
-    how a project closes that gap (clone the database, pick per-instance ports,
-    install deps). Run it from the worktree root, **automatically — no
-    confirmation prompt** — passing the `JST_*` contract
-    (`../_shared/project-config.md` § *the optional worktree hook* defines every
-    variable):
+    A worktree is a source tree, not a running instance. Close that gap from the worktree root,
+    **automatically — no confirmation prompt**, by the first of these that applies:
 
-    **A contract stack** (Discovery's `stack` row read `stack contract 2`): this
-    worktree gets instance N. `assign` picks N by the contract's rules and records it
-    in one step (the one it already holds on a re-run); never compute N from the key:
+    **A contract stack** (Discovery's `stack` row read `stack contract 3`): `./stack` gives
+    this worktree its instance itself, with no hook (a `.jst/bootstrap.sh` there is never run):
 
     ```bash
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" assign <KEY>; echo "assign exit: $?"
+    cd "<the worktree root>"
+    ./stack start --instance auto --kind issue; echo "start exit: $?"
     ```
 
-    Exit 0 → pass its `instance=` value as `JST_INSTANCE` below (a stderr line saying the preferred N
-    was taken goes in the report). Exit 2 (`full=`, `claims=`) → **don't run the
-    hook**: relay its stderr line in the final report (the human resolves it) and go to 1b.
+    `auto` takes the lowest free N of the stack's issue range and records it (on a re-run, the N
+    this worktree already holds); never compute N from the key. Its last stdout line is
+    `{"instance": N, "urls": {…}}`: put N and those URLs in the final report, with
+    `./stack status --instance auto` (and, for whoever removes the worktree,
+    `./stack teardown --instance auto`, run from it first). Exit 2 with `full:` in its reason (no
+    free N) → relay that line in the final report: the human frees one.
+
+    **No contract-3 stack (none, or a project's own `./stack` without the marker), and Discovery's `bootstrap` row
+    read *present*:** run the project's hook,
+    passing the `JST_*` contract (`../_shared/project-config.md` § *the optional worktree hook*
+    defines every variable):
 
     ```bash
     cd "<the worktree root>"
     JST_ISSUE_KEY=<KEY> JST_WORKTREE_DIR="<the worktree root>" JST_BRANCH="<the branch row>" \
     JST_PARENT_BRANCH="<parent_branch row, empty when unset>" JST_PROJECT_KEY="<PROJECT-KEY>" \
-    JST_MEMBERS="<provision's provisioned= value>" JST_INSTANCE="<N, empty without a contract stack>" \
+    JST_MEMBERS="<provision's provisioned= value>" \
       bash .jst/bootstrap.sh; echo "bootstrap exit: $?"
     ```
 
-    With a contract stack, the hook starts the instance and its last stdout line is
-    `{"urls": {…}}`: put those URLs in the final report, with `./stack status --instance N`
-    and `.jst/teardown.sh` (run before the worktree is removed).
-
-    (Windows: no contract stack runs there, so set the same six, without `JST_INSTANCE`, as `$env:JST_*`, then
+    (Windows: no contract stack runs there, so set the same six as `$env:JST_*`, then
     `pwsh -NoProfile -File .jst\bootstrap.ps1`.)
-    **Fail-soft, always**: report a non-zero exit and its output in your final
-    report, then carry on with the issue — a broken hook is the project's
+    **Fail-soft, always**: report a non-zero exit and its output (the stack's last
+    `::step-failed::<step>` line names where it stopped) in your final
+    report, then carry on with the issue — a broken instance is the project's
     environment problem, not a reason to abandon work the executor can still do.
-    Absent row → say nothing and go straight to 1b. Re-runs re-invoke the hook
-    by design; tolerating that is the script's job, not yours.
+    Neither applies → say nothing and go straight to 1b. Re-runs start it again
+    by design; tolerating that is the stack's (or the hook's) job, not yours.
 
     **1b. Fetch the issue** —
 

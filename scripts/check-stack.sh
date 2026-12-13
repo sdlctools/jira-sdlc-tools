@@ -12,7 +12,7 @@
 #   5. A bad resources.conf: a misaligned range names the nearest aligned block; overlapping ranges refuse.
 #   6. The members: the main checkout's verbs read stack.d/STACK.md's "Members:" line; without it they refuse.
 #   7. clone and discard (stack.d/main.sh), on a scratch main checkout whose member is named unlike its path (ported
-#      from check-instance.sh's section 9, review runs 694, 696 and 698).
+#      from jira-sdlc's former instance checks' section 9, review runs 694, 696 and 698).
 #   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered (merged, or
 #      squashed), a moved base merged in, a conflict refused, a local base ahead of origin, a diverged one, a member
 #      refused, a delivered member change (its checkout follows the recorded pointer).
@@ -482,7 +482,7 @@ tr_run; rc=$?
 is "no ./stack: refused (exit 2)" "$rc:$(tail -1 "$LAB/tr.out")" "2:TRIAL FAILED: refused: HEAD has no ./stack"
 (cd "$T" && timeout 10 bash "$ST" --ref) >/dev/null 2>&1; rc=$?
 is "an option without its value: usage (exit 2), never a loop (item 464)" "$rc" 2
-cp -a "$EX/stack" "$EX/stack.d" "$T/"; sed -i '2s/.*/# controlfreak-stack-contract: 2/' "$T/stack"
+cp -a "$EX/stack" "$EX/stack.d" "$T/"; sed -i '2s/.*/# stack-contract: 2/' "$T/stack"
 git -C "$T" add -A; git -C "$T" commit -qm old
 tr_run; rc=$?
 is "an older marker: refused (exit 2)" "$rc:$(grep -c "has no '# stack-contract: 3' on line 2" "$LAB/tr.out")" 2:1

@@ -1,11 +1,11 @@
 # contract: stack-resources
 # kind: script
-# source: skills/_shared/scripts/posix/stack-resources.sh (check)
+# source: plugins/stack/skills/_shared/scripts/stack-resources.sh (check)
 # parser: core/resources.py (run_check, ROW_RE)
 # checked-by: scripts/check-contracts.sh
-# what: the Resources page (slice 5c): `stack-resources.sh check <resources.conf>`, the other projects' confs in
-# JST_STACK_CONFS (colon-separated). statuscheck's table (`check | status | detail`): `keys` names the prefix and the four instance ranges (stack contract
-# 2; a missing, misaligned or overlapping range is its FAIL), `port_block` the block the highest N needs; a FAIL row is a
+# what: the Resources page (slice 5c): the stack plugin's `stack-resources.sh check <resources.conf>` (JSW-133: jira-sdlc's
+# copy went), the other projects' confs in STACK_CONFS (colon-separated). statuscheck's table (`check | status | detail`): `keys` names the prefix and the four instance ranges (stack contract
+# 3; a missing, misaligned or overlapping range is its FAIL), `port_block` the block the highest N needs; a FAIL row is a
 # clash (exit 1);
 # exit 2 on a bad conf, its reason on stderr.
 

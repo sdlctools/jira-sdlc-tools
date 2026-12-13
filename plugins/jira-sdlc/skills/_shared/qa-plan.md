@@ -41,9 +41,9 @@ commit set.
 
 ## Instance
 
-- N: <N> (`instance.sh lookup` in the worktree, or the project's own way to run it)
+- N: <N> (`./stack status --instance auto`'s first line in the worktree, or the project's own way to run it)
 - URLs: frontend <url> · api <url>        # by the names `./stack status --instance N` prints
-- Start: `./stack start --instance <N>`   # or the project's own command
+- Start: `./stack start --instance auto --kind issue`   # or the project's own command
 - Login: none on loopback | <how, without a secret value>
 
 ## Setup

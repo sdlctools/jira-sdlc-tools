@@ -776,7 +776,7 @@ prefix rather than a long-lived branch name.
 ## 14. The `jsw.sh` command — the web app's API
 
 Where a project is managed by the jira-sdlc web app, a coding assistant's session
-drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `instance.sh`): run the
+drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `repos.sh`): run the
 executor and the reviewer, wait on their asks and ends, read their reports and
 costs, answer their question cards, work the backlog, pick a request's team,
 follow the app's events, drive a project's jobs (JSW-62), and talk to a playground's
