@@ -8,7 +8,7 @@
 # literal: 0 only when every service answers
 # shape: ^\{"urls": \{.*\}\}$
 # shape: ^::step-failed::[^[:space:]].* \(exit [0-9]+\)$
-# what: a project's `./stack` (stack contract v1), not a plugin script: the plugin defines the contract. The
+# what: a project's `./stack` (stack contract v2), not a plugin script: the plugin defines the contract. The
 # Instances tab reads `./stack status --instance N`'s exit code (0 = every service answers, 2 = refused) and shows
 # its output as is; its ops (slice 5b) run `./stack start|stop|teardown --instance N`: exit 0 done, 2 refused (a bad
 # --instance or environment), 3 a teardown refused while a service runs; the last `::step-failed::<step> (exit N)`

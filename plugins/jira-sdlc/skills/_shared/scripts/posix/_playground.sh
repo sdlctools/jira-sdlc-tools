@@ -3,13 +3,15 @@
 # and set_bases. POSIX only, as repos.sh.
 #
 # A playground is a worktree with no issue: live work first, an issue after (Convert to issue). `playground <name>`
-# makes it from the main checkout (playground/<name> in the root and every member, nothing pushed, no PR, no Jira),
-# claims its instance and runs the project's bootstrap; `diff` says what a worktree changed against each repo's base;
+# makes it from the main checkout (playground/<name> in the root and every member, nothing pushed, no PR, no Jira):
+# through the project's ./stack clone when it follows the stack contract (item 410: the stack makes the worktree and
+# its instance; this adds jira-sdlc's part, the parentbranch config and the local env), else in git here; then it runs
+# the project's bootstrap; `diff` says what a worktree changed against each repo's base;
 # `to-issue <KEY> <slug>` renames its branches in place to the issue's. The formats are contracts/repos-playground.txt,
 # repos-diff.txt and repos-to-issue.txt.
 
 PG_NAME_RE='[a-z0-9]+(-[a-z0-9]+)*'   # a playground's name, a slug's: lowercase letters, digits, single hyphens
-STACK_MARKER='# controlfreak-stack-contract: 1'   # ./stack's second line, as statuscheck's stack row reads it
+STACK_MARKER='# controlfreak-stack-contract: 2'   # ./stack's second line, as statuscheck's stack row reads it
 
 # first_err — the first non-blank line git wrote to ERRF.
 first_err() { awk 'NF{print; exit}' "$ERRF"; }
@@ -54,9 +56,30 @@ pg_undo() {
 }
 pg_fail() { pg_undo; fail "$1"; }
 
+# pg_after_clone <member rows> — jira-sdlc's part of a playground ./stack clone made: each repo's parentbranch (what the
+# diff and the conversion read), the project's local env. 1 at the first failure, PG_REASON saying it.
+PG_REASON=""
+pg_after_clone() {
+  local repo slug base role out
+  git -C "$PG_WT" config "branch.$PG_BRANCH.parentbranch" "$ROOT_BASE" 2>"$ERRF" \
+    || { PG_REASON="can't set the root's parentbranch: $(first_err)"; return 1; }
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$(git -C "$PG_WT/$repo" branch --show-current 2>/dev/null)" = "$PG_BRANCH" ] \
+      || { PG_REASON="$repo isn't on $PG_BRANCH in $PG_WT after ./stack clone"; return 1; }
+    git -C "$PG_WT/$repo" config "branch.$PG_BRANCH.parentbranch" "$base" 2>"$ERRF" \
+      || { PG_REASON="$repo: can't set its parentbranch: $(first_err)"; return 1; }
+  done <<EOF
+$1
+EOF
+  [ -z "$1" ] || git -C "$ROOT" config push.recurseSubmodules check
+  out=$(cd "$PG_WT" && bash "$SC_DIR/ensure_local_env.sh" 2>&1) \
+    || { PG_REASON="ensure_local_env in $PG_WT: $(printf '%s\n' "$out" | awk 'NF{print; exit}')"; return 1; }
+}
+
 v_playground() {
   local name="$OPT_KEY" set mem repo slug base role dir url wtdir rc out key inst="-" boot=absent urls="-" reason=""
-  local members="" root_url sm m_url ilog
+  local members="" root_url sm m_url ilog line
   [ -n "$name" ] || die_usage "playground needs a name: repos.sh playground <name>"
   printf '%s' "$name" | grep -Eqx "$PG_NAME_RE" && [ "${#name}" -le 50 ] \
     || fail "invalid name '$name': lowercase letters, digits and single hyphens, starting and ending with a letter or digit, 50 characters at most"
@@ -72,7 +95,57 @@ v_playground() {
   [ ! -e "$PG_WT" ] || fail "$PG_WT already exists: pick another name, or remove that worktree"
   [ -n "$ROOT_BASE" ] || fail "no base: DEFAULT_BASE_BRANCH is unset, pass --base <b>"
 
-  # The branch exists nowhere yet: not in the root, nor in any member, locally or on its origin.
+  # A ./stack that isn't under the stack contract (2) has no clone: refused, never the git path (item 410: the project
+  # regenerates its stack). The git path is only for a project with no ./stack at all.
+  if [ -e "$ROOT/stack" ] && { [ "$(sed -n 2p "$ROOT/stack" 2>/dev/null)" != "$STACK_MARKER" ] || [ ! -x "$ROOT/stack" ]; }; then
+    fail "this project's stack predates clone and discard (its ./stack isn't under the stack contract 2): re-run jst-stack"
+  fi
+  if [ -e "$ROOT/stack" ]; then
+    # The project's stack makes it (stack contract 2, item 410): ./stack clone, in the project's worktrees folder; its
+    # progress on stderr, its last stdout line the playground. Refused (exit 2): nothing made, its reason relayed.
+    ilog="$ERRF.clone"
+    out=$(cd "$ROOT" && CF_WORKTREES_DIR="$wtdir" ./stack clone "$name" --base "$ROOT_BASE" 2>"$ilog" </dev/null); rc=$?
+    cat "$ilog" >&2
+    line=$(printf '%s\n' "$out" | grep -E '^\{"playground":' | tail -1)
+    if [ -z "$line" ]; then
+      key=$(sed -n 's/^refused: //p' "$ilog" | tail -1); rm -f "$ilog"
+      fail "./stack clone $([ "$rc" = 2 ] && echo refused || echo "exited $rc"), nothing made: ${key:-no reason given}"
+    fi
+    key=$(sed -n 's/^::step-failed::\(.*\) (exit [0-9]*)$/\1/p' "$ilog" | tail -1); rm -f "$ilog"
+    PG_WT=$(printf '%s' "$line" | jq -r '.playground.path') && inst=$(printf '%s' "$line" | jq -r '.playground.instance') \
+      || fail "./stack clone's line isn't its contract's: $line"
+    if [ "$rc" != 0 ]; then boot=skipped; reason="./stack clone failed${key:+ at \"$key\"} (its output is above, on stderr)"; fi
+    members=$(printf '%s\n' "$mem" | awk -F'\t' 'NF && $1 != "" {print $1}' | paste -sd' ' -)
+    # jira-sdlc's part. The worktree stands from here on: a failure is "made, not ready" (exit 3, Discard removes it),
+    # never error= ("nothing made").
+    if ! pg_after_clone "$mem" && [ -z "$reason" ]; then boot=skipped; reason="made, but $PG_REASON"; fi
+  else
+    pg_make "$wtdir" "$mem"; members=$PG_MEMBERS
+  fi
+
+  # The project's bootstrap (it starts the instance), its output on stderr, its {"urls": …} line relayed.
+  if [ "$boot" != skipped ] && [ -f "$PG_WT/.jst/bootstrap.sh" ]; then
+    ilog="$ERRF.boot"
+    ( cd "$PG_WT" && JST_ISSUE_KEY="" JST_WORKTREE_DIR="$PG_WT" JST_BRANCH="$PG_BRANCH" JST_PARENT_BRANCH="$ROOT_BASE" \
+        JST_PROJECT_KEY="$(cfg 'PROJECT[-_]KEY' || true)" JST_MEMBERS="$members" JST_INSTANCE="${inst#-}" \
+        bash .jst/bootstrap.sh ) > "$ilog" 2>&1 < /dev/null; rc=$?
+    cat "$ilog" >&2
+    out=$(grep -E '^\{"urls":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out
+    rm -f "$ilog"
+    if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason="the bootstrap exited $rc (its output is above, on stderr)"; fi
+  fi
+  printf 'playground=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\ninstance=%s\nbootstrap=%s\nurls=%s\n' \
+    "$name" "$PG_BRANCH" "$ROOT_BASE" "$PG_WT" "$members" "$inst" "$boot" "$urls"
+  if [ -n "$reason" ]; then printf 'reason=%s\n' "$reason"; exit 3; fi
+  exit 0
+}
+
+# pg_make <worktrees dir> <members> — a project with no ./stack at all: the worktree and branches made here, in git
+# (no instance). The branch exists nowhere yet: not in the root, nor in any member, locally or on its origin. PG_MEMBERS
+# the members made.
+PG_MEMBERS=""
+pg_make() {
+  local wtdir=$1 mem=$2 repo slug base role dir url rc out key root_url sm m_url
   local_has "$ROOT" "$PG_BRANCH"; rc=$?
   case "$rc" in 0) fail "the branch $PG_BRANCH already exists in the root" ;; 2) fail "git can't read the root's branches: $(first_err)" ;; esac
   remote_has "$ROOT" "$PG_BRANCH"; rc=$?
@@ -119,35 +192,13 @@ EOF
         || pg_fail "$repo: can't create $PG_BRANCH: $(first_err)"
       git -C "$dir" config "branch.$PG_BRANCH.parentbranch" "$base" 2>"$ERRF" || pg_fail "$repo: can't set its parentbranch: $(first_err)"
       git -C "$dir" submodule update -q --init --recursive 2>"$ERRF" || pg_fail "$repo: submodule update failed: $(first_err)"
-      members="${members:+$members }$repo"
+      PG_MEMBERS="${PG_MEMBERS:+$PG_MEMBERS }$repo"
     done <<EOF
 $mem
 EOF
     git -C "$ROOT" config push.recurseSubmodules check
   fi
-  PG_MADE=""   # made: from here on the worktree stands, whatever the instance or the bootstrap say
-
-  # The instance, as an issue worktree's (instance.sh assign, keyed by the checkout's path), when ./stack follows the
-  # stack contract; then the project's bootstrap, its output on stderr, its {"urls": …} line relayed.
-  if [ "$(sed -n 2p "$PG_WT/stack" 2>/dev/null)" = "$STACK_MARKER" ] && [ -f "$PG_WT/stack.d/resources.conf" ]; then
-    out=$(cd "$PG_WT" && bash "$SC_DIR/instance.sh" assign "playground-$name" 2>"$ERRF"); rc=$?
-    if [ "$rc" -eq 0 ]; then inst=$(printf '%s\n' "$out" | sed -n 's/^instance=//p')
-    else reason="instance.sh assign: $(first_err)"; boot=skipped; fi
-  fi
-  if [ "$boot" != skipped ] && [ -f "$PG_WT/.jst/bootstrap.sh" ]; then
-    ilog="$ERRF.boot"
-    ( cd "$PG_WT" && JST_ISSUE_KEY="" JST_WORKTREE_DIR="$PG_WT" JST_BRANCH="$PG_BRANCH" JST_PARENT_BRANCH="$ROOT_BASE" \
-        JST_PROJECT_KEY="$(cfg 'PROJECT[-_]KEY' || true)" JST_MEMBERS="$members" JST_INSTANCE="${inst#-}" \
-        bash .jst/bootstrap.sh ) > "$ilog" 2>&1 < /dev/null; rc=$?
-    cat "$ilog" >&2
-    out=$(grep -E '^\{"urls":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out
-    rm -f "$ilog"
-    if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason="the bootstrap exited $rc (its output is above, on stderr)"; fi
-  fi
-  printf 'playground=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\ninstance=%s\nbootstrap=%s\nurls=%s\n' \
-    "$name" "$PG_BRANCH" "$ROOT_BASE" "$PG_WT" "$members" "$inst" "$boot" "$urls"
-  if [ -n "$reason" ]; then printf 'reason=%s\n' "$reason"; exit 3; fi
-  exit 0
+  PG_MADE=""   # made: from here on the worktree stands, whatever the bootstrap says
 }
 
 # --- diff --------------------------------------------------------------------------------------------------------

@@ -1199,8 +1199,37 @@ pgrp() { HOME="$PGHOME" rp "$@"; }      # the instance's claims under a scratch 
 pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
 # The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
-printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$PM/stack"
-mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nINSTANCE_MIN=1\nINSTANCE_MAX=250\n' > "$PM/stack.d/resources.conf"
+# Its clone is the contract's (stack contract 2, item 410): playground/<name> in the root and every member from origin,
+# the worktree in CF_WORKTREES_DIR, PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively),
+# its last stdout line the playground; FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed).
+cat > "$PM/stack" <<'STACK'
+#!/usr/bin/env bash
+# controlfreak-stack-contract: 2
+set -u
+[ "${1:-}" = clone ] || exit 2
+name=$2 base=development; [ "${3:-}" = --base ] && base=$4
+b="playground/$name" wt="${CF_WORKTREES_DIR:?}/worktree-playground-$name"
+for m in . $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+  ! git -C "$m" show-ref -q --verify "refs/heads/$b" || { echo "refused: the branch $b already exists in $m" >&2; exit 2; }
+done
+echo "::step::Make the worktree" >&2
+git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" && git worktree add -q --no-track -b "$b" "$wt" "refs/remotes/origin/$base" \
+  && git -C "$wt" submodule update -q --init --recursive || exit 1
+for m in $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+  mb=$(git config -f .gitmodules "submodule.$m.branch" || echo "$base")
+  git -C "$wt/$m" fetch -q origin "+refs/heads/$mb:refs/remotes/origin/$mb" && git -C "$wt/$m" switch -q --no-track -c "$b" "refs/remotes/origin/$mb" || exit 1
+done
+[ -z "${FAKE_CLONE_OFFBRANCH:-}" ] || git -C "$wt/server" switch -q -c elsewhere   # a clone that left a member off it
+for ((n = 128; n <= 191; n++)); do
+  mkdir -p "$HOME/.local/state/jstpg/i$n" && ( set -C; readlink -f "$wt" > "$HOME/.local/state/jstpg/i$n/owner" ) 2>/dev/null && break
+done
+echo "::step::Bootstrap instance $n" >&2
+rc=0; [ -z "${FAKE_CLONE_FAIL:-}" ] || { echo "::step-failed::Bootstrap instance $n (exit 1)" >&2; rc=1; }
+printf '{"playground": {"name": "%s", "path": "%s", "branch": "%s", "instance": %s}}\n' "$name" "$wt" "$b" "$n"
+exit $rc
+STACK
+chmod +x "$PM/stack"
+mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n' > "$PM/stack.d/resources.conf"
 cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
 #!/usr/bin/env bash
 echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"
@@ -1218,14 +1247,13 @@ is "  …each repo's parentbranch its base" \
 is "  …tracking nothing, pushed nowhere" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && echo tracks; git -C "$d" ls-remote --heads origin "$PB"; done | wc -l | tr -d ' ')" 0
 is "  …the main checkout's members didn't move" "$(git -C "$PM/app" branch --show-current)" development
-is "  …its instance claimed by the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+is "  …its instance recorded for the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
+  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
 cr repos-playground exists pgrpc "$PM" playground tab-layout
 cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
 cr repos-playground not-main pgrpc "$PG" playground other
 git -C "$PM/server" branch -q playground/taken
-is "playground: a branch already in a member refuses, nothing made" "$(pgrp "$PM" playground taken)" \
-  "$(printf 'error=the branch playground/taken already exists in server\nexit=1')"
+cr repos-playground clone-refused pgrpc "$PM" playground taken   # a branch already in a member: ./stack clone refuses
 is "  …no worktree, no branch in the root" "$([ -e "$PWT/worktree-playground-taken" ] && echo wt; git -C "$PM" branch --list playground/taken)" ""
 git -C "$PM/server" branch -q -D playground/taken
 # diff: nothing yet, then a commit in one member (and a stray file in the root's .jst/, which isn't work)
@@ -1254,12 +1282,19 @@ is "  …on every origin, tracked" \
   "origin/feature/XX-1-x origin/feature/XX-1-x origin/feature/XX-1-x"
 is "  …no playground branch left" "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" branch --list "$PB"; done)" ""
 is "  …the instance's claim stays" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" number playground-tab-layout | sed 's/^instance=//')"
+  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
 is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
 # A bootstrap that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
 # playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).
 FAKE_BOOT_FAIL=1 cr repos-playground bootstrap-failed pgrpc "$PM" playground scratch
 PS="$PWT/worktree-playground-scratch"
+# ./stack clone failing after the worktree (its bootstrap step): made, not ready, no bootstrap run (exit 3); refused (its
+# reason relayed): nothing made (exit 1).
+FAKE_CLONE_FAIL=1 cr repos-playground clone-failed pgrpc "$PM" playground broken
+is "  …the clone's worktree stands" "$(git -C "$PWT/worktree-playground-broken" branch --show-current)" playground/broken
+# jira-sdlc's part failing after a clone that worked: the worktree stands, so made, not ready (exit 3), never error=.
+FAKE_CLONE_OFFBRANCH=1 cr repos-playground after-clone-failed pgrpc "$PM" playground offbranch
+is "  …its worktree stands" "$(git -C "$PWT/worktree-playground-offbranch" branch --show-current)" playground/offbranch
 echo lost > "$PS/app/lost.txt"; git -C "$PS/app" add lost.txt; git -C "$PS/app" commit -qm lost; LOST=$(git -C "$PS/app" rev-parse HEAD)
 is "  …a member's git dir lives in the worktree's" "$(git -C "$PS/app" rev-parse --git-dir | sed "s#$LAB#<LAB>#")" \
   "<LAB>/$ns/main/.git/worktrees/worktree-playground-scratch/modules/app"
@@ -1273,6 +1308,11 @@ SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
 withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
 printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
+# A ./stack under an older contract (no clone): refused, nothing made (item 410: re-run jst-stack), never the git path.
+printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$SP/stack"; chmod +x "$SP/stack"
+cr repos-playground old-stack pgrpc "$SP" playground tab-layout
+is "  …nothing made" "$([ -e "$LAB/solopg-wts/worktree-playground-tab-layout" ] && echo there; git -C "$SP" branch --list "$PB")" ""
+rm -f "$SP/stack"
 cr repos-playground single pgrpc "$SP" playground tab-layout
 SPG="$LAB/solopg-wts/worktree-playground-tab-layout"
 is "single: the worktree on $PB, its parentbranch the base" "$(git -C "$SPG" branch --show-current) $(git -C "$SPG" config "branch.$PB.parentbranch")" "$PB development"

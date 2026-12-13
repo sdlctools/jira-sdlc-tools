@@ -1,6 +1,6 @@
 ---
 name: jst-stack
-description: Build a project's `./stack` from its confirmed `.jst/STACK.md` — the stack contract's tool that runs the app in the main checkout and as instance N in every issue worktree — plus `stack.d/` and the `.jst/bootstrap.sh` / `teardown.sh` hooks the executor runs, then try it end to end with the trial (bootstrap, start, its URLs, restart, teardown, a leak check) in a throwaway checkout. For a project that already has a stack, changes only what the document lists. Lands everything as a PR on `chore/jst-stack` with the trial's report. Run it from the project root after the `jst-survey` PR is merged.
+description: Build a project's `./stack` from its confirmed `.jst/STACK.md` — the stack contract's tool that runs the app in the main checkout and as instance N in every issue worktree, and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/` and the `.jst/bootstrap.sh` / `teardown.sh` hooks the executor runs, then try it end to end with the trial (bootstrap, start, its URLs, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout). For a project that already has a stack, changes only what the document lists. Lands everything as a PR on `chore/jst-stack` with the trial's report. Run it from the project root after the `jst-survey` PR is merged.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/stack-trial.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN='rerun /jira-sdlc:jst-stack' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(bash .jst/bootstrap.sh), Bash(JST_INSTANCE=1 bash .jst/bootstrap.sh), Bash(./stack *), Bash(chmod *), Bash(rmdir *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
@@ -9,7 +9,9 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.
 
 You are building **the user's project's stack**: the tool that runs the app in the main
 checkout every day and as **instance N** in every issue worktree, so each issue gets a fully
-working copy of the app beside the others. You build it from one input, the confirmed
+working copy of the app beside the others. It also makes and removes a playground (`clone`,
+`discard`) and updates the main checkout after a landing (`update`), with no plugin and no app:
+the stack contract's version 2. You build it from one input, the confirmed
 `.jst/STACK.md`, and prove it with the trial before anyone merges it.
 
 **Conventions** (as in `jst-survey`): run from the project root (with member repos, the
@@ -91,8 +93,12 @@ in the report and the PR.
 ## 5 · Write
 
 By `writing-guide.md`: `./stack` (marker on line 2), `stack.d/resources.conf`,
-`stack.d/lib.sh`, `stack.d/README.md` (every section of `readme-spec.md`), anything else the
-stack needs, and the two hooks. Start from the closest example; for an existing stack, change
+`stack.d/lib.sh`, `stack.d/main.sh` (the main checkout's `clone`, `discard` and `update`, the
+example's unchanged; `./stack` supplies `update`'s hooks: what needs a restart, install, migrate,
+busy, restart), `stack.d/README.md` (every section of `readme-spec.md`), anything else the stack
+needs, and the two hooks. A stack under an older contract marker is regenerated, not patched: the
+plugin refuses its playgrounds and its Discard until it is (keep its `resources.conf` values where
+they are still valid; a misaligned range takes the aligned block `stack-resources.sh check` names). Start from the closest example; for an existing stack, change
 exactly the document's change rows and nothing else, except a hook that computes N from the
 issue key (`cksum`): rewrite it from the guide, since a shared hash acts on another issue's instance.
 
@@ -106,7 +112,7 @@ install yourself; the trial does:
 
 ```bash
 bash -n "<W>/stack"
-bash -n "<W>/stack.d/<file>.sh"      # each file of stack.d/*.sh and .jst/*.sh in turn
+bash -n "<W>/stack.d/<file>.sh"      # each file of stack.d/*.sh (main.sh too) and .jst/*.sh in turn
 shellcheck -x "<W>/stack" <W>/stack.d/*.sh <W>/.jst/*.sh    # when shellcheck is installed
 chmod +x "<W>/stack" "<W>/.jst/bootstrap.sh" "<W>/.jst/teardown.sh"
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/stack-resources.sh" check "<W>/stack.d/resources.conf" --other …   # the same others as step 4
@@ -145,7 +151,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/stack-trial.sh" --ref <
 ```
 
 It prints a table (step | result | detail), the logs' folder, and `TRIAL PASSED` or
-`TRIAL FAILED: <step>`. On a failure, read that step's `logs/<step>.err` (stderr, with the
+`TRIAL FAILED: <step>`. After the instance's lifecycle it tries the main checkout's verbs in a
+scratch main checkout at `<sha>` (scratch origins): `clone`, `discard` refusing unpushed work then
+`--confirm`, and `update` pulling a new commit, then nothing. On a failure, read that step's `logs/<step>.err` (stderr, with the
 stack's `::step-failed::` marker) and `.out`, fix the cause in `<W>`, commit, and run the trial
 again: **at most two fix rounds**, then stop and report what still fails — a stack that fails
 its trial is not opened as a ready PR. `refused` (exit 2) means it never started: no marker,
@@ -178,7 +186,8 @@ no `--no-verify`.
 ## 9 · Report
 
 Briefly: what you wrote or changed and why, the values, the trial's outcome (its table), what
-the human runs differently now in the main checkout (if anything), assumed answers, the
+the human runs differently now in the main checkout (if anything: `./stack update` after a
+landing, `./stack clone <name>` and `./stack discard <name>` for a playground), assumed answers, the
 PR(s). Then the next step: review and merge; from then on each new issue worktree starts its
 instance (`./stack status --instance N` to see it, `.jst/teardown.sh` before removing a
 worktree). `<W>` can go once the PR is merged.

@@ -2,7 +2,7 @@
 # stack-resources.sh and stack-trial.sh. Sourced, never run:
 #   . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 #
-# POSIX only: stack contract v1 is bash, so these scripts have no win/ twins
+# POSIX only: the stack contract (version 2) is bash, so these scripts have no win/ twins
 # (onboarding decision D11: Windows deferred). Docs:
 # https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
 
@@ -35,12 +35,58 @@ stack_need() {
   done
 }
 
+# The instance ranges (stack contract 2): one per kind, each an aligned power-of-two block (a power of two of
+# numbers, starting on a multiple of it) within 1-1000, none overlapping.
+STACK_KINDS="ISSUE PLAYGROUND JOB TRIAL"
+
+# stack_aligned_near <first> <last> — the largest aligned block inside a range (a refusal names it).
+stack_aligned_near() {
+  local lo=$1 hi=$2 size=1 start
+  while [ $((size * 2)) -le $((hi - lo + 1)) ]; do size=$((size * 2)); done
+  while [ "$size" -ge 1 ]; do
+    start=$(((lo + size - 1) / size * size)); [ "$start" -gt 0 ] || start=$size
+    [ $((start + size - 1)) -le "$hi" ] && { printf '%s-%s\n' "$start" $((start + size - 1)); return 0; }
+    size=$((size / 2))
+  done
+}
+
+# stack_ranges — check CONF's four ranges; return 2 naming the first bad one (missing, malformed, misaligned,
+# overlapping). On success RANGE_LO[<kind>] and RANGE_HI[<kind>] hold them, RANGE_TOP the highest N.
+declare -gA RANGE_LO=() RANGE_HI=()
+RANGE_TOP=0
+stack_ranges() {
+  local k v lo hi size o
+  RANGE_LO=() RANGE_HI=() RANGE_TOP=0
+  for k in $STACK_KINDS; do
+    v=${CONF[${k}_RANGE]:-}
+    if ! [[ $v =~ ^([1-9][0-9]{0,3})-([1-9][0-9]{0,3})$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ] \
+        || [ "${BASH_REMATCH[2]}" -gt 1000 ]; then
+      printf 'stack: resources.conf: %s_RANGE must be <first>-<last>, an aligned block within 1-1000 (got %s)\n' "$k" "${v:-nothing}" >&2
+      return 2
+    fi
+    lo=${BASH_REMATCH[1]} hi=${BASH_REMATCH[2]} size=$((BASH_REMATCH[2] - BASH_REMATCH[1] + 1))
+    if [ $((size & (size - 1))) != 0 ] || [ $((lo % size)) != 0 ]; then
+      printf 'stack: resources.conf: %s_RANGE (%s) is not an aligned power-of-two block: the nearest is %s\n' \
+        "$k" "$v" "$(stack_aligned_near "$lo" "$hi")" >&2
+      return 2
+    fi
+    for o in "${!RANGE_LO[@]}"; do
+      if [ "$hi" -ge "${RANGE_LO[$o]}" ] && [ "$lo" -le "${RANGE_HI[$o]}" ]; then
+        printf 'stack: resources.conf: %s_RANGE (%s) overlaps %s_RANGE (%s-%s)\n' "$k" "$v" "$o" "${RANGE_LO[$o]}" "${RANGE_HI[$o]}" >&2
+        return 2
+      fi
+    done
+    RANGE_LO[$k]=$lo RANGE_HI[$k]=$hi
+    [ "$hi" -le "$RANGE_TOP" ] || RANGE_TOP=$hi
+  done
+}
+
 # stack_ports <N> — "first last" of instance N's port block, or nothing when the
 # stack has no port block (PORT_BASE and PORTS_PER_INSTANCE).
 stack_ports() {
-  local n=$1 base=${CONF[PORT_BASE]:-} per=${CONF[PORTS_PER_INSTANCE]:-} min=${CONF[INSTANCE_MIN]:-1}
+  local n=$1 base=${CONF[PORT_BASE]:-} per=${CONF[PORTS_PER_INSTANCE]:-}
   [ -n "$base" ] && [ -n "$per" ] || return 0
-  local first=$((base + (n - min) * per))
+  local first=$((base + (n - 1) * per))
   printf '%s %s\n' "$first" $((first + per - 1))
 }
 

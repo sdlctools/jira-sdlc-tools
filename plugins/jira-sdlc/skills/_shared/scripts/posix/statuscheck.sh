@@ -898,7 +898,7 @@ else
 fi
 
 # The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v1; skills/_shared/stack/). Optional, so INFO — WARN only
+# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
 # for a contract stack this script can't read, or an instance number another
 # checkout holds. Never runs ./stack: reading files and the owner record only.
 # A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
@@ -914,18 +914,24 @@ else
 fi
 STACK_CONTRACT=""
 if [ -f "$CFG_ROOT/stack" ]; then
-  if [ "$(sed -n 2p "$CFG_ROOT/stack")" = "# controlfreak-stack-contract: 1" ]; then
+  SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
+  if [ "$SC_LINE2" = "# controlfreak-stack-contract: 2" ]; then
     SC_CONF="$CFG_ROOT/stack.d/resources.conf"
     SC_PREFIX=$(sed -n 's/^NAME_PREFIX=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    SC_MIN=$(sed -n 's/^INSTANCE_MIN=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    SC_MAX=$(sed -n 's/^INSTANCE_MAX=//p' "$SC_CONF" 2>/dev/null | tail -1)
-    if [ -n "$SC_PREFIX" ] && [ -n "$SC_MIN" ] && [ -n "$SC_MAX" ]; then
+    SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_PGS=$(sed -n 's/^PLAYGROUND_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_TRIALS=$(sed -n 's/^TRIAL_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ] && [ -n "$SC_TRIALS" ]; then
       STACK_CONTRACT=1
-      row stack INFO "./stack (stack contract 1) · NAME_PREFIX=$SC_PREFIX · instances $SC_MIN-$SC_MAX"
+      row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
     else
-      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, INSTANCE_MIN or INSTANCE_MAX" \
+      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
         "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $RERUN."
     fi
+  elif [[ $SC_LINE2 =~ ^\#\ controlfreak-stack-contract:\ ([0-9]+)$ ]]; then
+    row stack WARN "./stack follows stack contract ${BASH_REMATCH[1]}, not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" \
+      "rerun /jira-sdlc:jst-stack to regenerate it, then $RERUN."
   else
     row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
   fi
@@ -938,7 +944,7 @@ else
 fi
 if [ -n "$STACK_CONTRACT" ] && [ -n "$IS_WORKTREE" ] && [ -n "$BR_KEY" ]; then
   if [ "$OS" = windows ]; then
-    row instance INFO "not on Windows (stack contract v1 is bash: run the stack under WSL)"
+    row instance INFO "not on Windows (stack contract v2 is bash: run the stack under WSL)"
   else
     # This worktree's claim (instance.sh lookup), never the key's hash: two keys can share it (JSW-31).
     IN_OUT=$(bash "$SC_DIR/instance.sh" lookup --checkout "$CFG_ROOT" --conf "$SC_CONF" 2>/dev/null); IN_RC=$?

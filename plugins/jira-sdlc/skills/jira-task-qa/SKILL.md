@@ -159,7 +159,7 @@ records it, never a pass on the steps that ran.
 
 ## 4. The instance
 
-With a contract stack (the `stack` row reads `stack contract 1`), from the worktree root:
+With a contract stack (the `stack` row reads `stack contract 2`), from the worktree root:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/instance.sh" lookup                      # instance=<N>, or instance=none

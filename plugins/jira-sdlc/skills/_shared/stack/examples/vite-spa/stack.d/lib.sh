@@ -5,7 +5,7 @@
 log() { printf '%s\n' "$*" >&2; }
 refuse() { log "refused: $*"; exit 2; }
 
-# step NAME COMMAND...: one named step of a verb (the stack contract): "::step::NAME" before
+# step NAME COMMAND...: one named step of a verb (the stack contract, 2): "::step::NAME" before
 # it, "::step-failed::NAME (exit CODE)" if it fails, and the verb ends with that code. The
 # command runs in a subshell with `set -e`: any failing line fails the step.
 step() {
@@ -34,6 +34,78 @@ read_conf() {
       || refuse "$file line $n is not a plain KEY=value: $line"
     printf -v "${BASH_REMATCH[1]}" '%s' "${BASH_REMATCH[2]}"
   done <"$file"
+}
+
+# --- the instance ranges (stack contract 2) ---------------------------------------------------------------------
+# ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE and TRIAL_RANGE are <first>-<last>, each an aligned power-of-two block
+# (its size a power of two, <first> a multiple of it), within 1-1000, not overlapping; the highest N's ports fit the
+# block (N x PORTS_PER_INSTANCE <= PORT_COUNT) and, with SUBNET, it is 254 at most (<a.b>.N.0/24).
+
+RANGE_KEYS="ISSUE_RANGE PLAYGROUND_RANGE JOB_RANGE TRIAL_RANGE"
+
+# aligned_near FIRST LAST: the largest aligned block inside a range (a refusal names it).
+aligned_near() {
+  local lo=$1 hi=$2 size=1 start
+  while [ $((size * 2)) -le $((hi - lo + 1)) ]; do size=$((size * 2)); done
+  while [ "$size" -ge 1 ]; do
+    start=$(((lo + size - 1) / size * size)); [ "$start" -gt 0 ] || start=$size
+    [ $((start + size - 1)) -le "$hi" ] && { echo "$start-$((start + size - 1))"; return 0; }
+    size=$((size / 2))
+  done
+}
+
+# check_ranges: refuse a resources.conf whose ranges are missing, malformed, misaligned, overlapping or don't fit.
+check_ranges() {
+  local k v lo hi size top=0 seen="" other olo ohi
+  for k in $RANGE_KEYS; do
+    v=${!k:-}
+    [[ $v =~ ^([1-9][0-9]{0,3})-([1-9][0-9]{0,3})$ ]] && lo=${BASH_REMATCH[1]} hi=${BASH_REMATCH[2]} \
+      && [ "$lo" -le "$hi" ] && [ "$hi" -le 1000 ] \
+      || refuse "$k in stack.d/resources.conf must be <first>-<last>, an aligned block within 1-1000 (got '$v')"
+    size=$((hi - lo + 1))
+    [ $((size & (size - 1))) = 0 ] && [ $((lo % size)) = 0 ] \
+      || refuse "$k ($v) in stack.d/resources.conf isn't an aligned power-of-two block: the nearest is $(aligned_near "$lo" "$hi")"
+    for other in $seen; do
+      olo=${other#*:} ohi=${olo#*-} olo=${olo%-*}
+      [ "$hi" -lt "$olo" ] || [ "$lo" -gt "$ohi" ] \
+        || refuse "$k ($v) overlaps ${other%%:*} ($olo-$ohi) in stack.d/resources.conf: make the ranges disjoint"
+    done
+    seen="$seen $k:$lo-$hi"
+    [ "$hi" -le "$top" ] || top=$hi
+  done
+  [ -z "${PORT_BASE:-}" ] || [ $((top * PORTS_PER_INSTANCE)) -le "$PORT_COUNT" ] \
+    || refuse "the highest instance, $top, needs $((top * PORTS_PER_INSTANCE)) ports but PORT_COUNT is $PORT_COUNT"
+  [ -z "${SUBNET:-}" ] || [ "$top" -le 254 ] || refuse "with SUBNET the highest N is 254 (the ranges reach $top)"
+}
+
+# in_ranges N: N is in one of the ranges (check_ranges first).
+in_ranges() {
+  local k v
+  for k in $RANGE_KEYS; do v=${!k}; [ "$1" -ge "${v%-*}" ] && [ "$1" -le "${v#*-}" ] && return 0; done
+  return 1
+}
+
+# --- the owner record (stack contract 2): N's home's owner file names the checkout whose instance it is ---------
+
+# this_checkout DIR: the checkout a caller runs ./stack from: a workspace's worktree when DIR is a member in one.
+this_checkout() {
+  local top
+  top=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null || true)
+  readlink -f "${top:-$1}"
+}
+
+# own_instance HOME N DIR: record N as DIR's checkout's, its owner file created exclusively (set -C: of two checkouts
+# racing for one N, one wins). Its own N: go on. Another checkout's: refuse (exit 3), touching nothing.
+own_instance() {
+  local home=$1 n=$2 me owner
+  me=$(this_checkout "$3")
+  mkdir -p "$home"
+  if ( set -C; printf '%s\n' "$me" >"$home/owner" ) 2>/dev/null; then return 0; fi
+  owner=$(head -1 "$home/owner" 2>/dev/null || true)
+  [ "$(readlink -f "$owner" 2>/dev/null || echo "$owner")" = "$me" ] && return 0
+  if [ -n "$owner" ] && [ -d "$owner" ]; then log "refused: instance $n is held by $owner (its owner file, $home/owner)"
+  else log "refused: instance $n is an orphan of ${owner:-an unnamed checkout}, which is gone: ./stack teardown --instance $n from the main checkout removes it"; fi
+  exit 3
 }
 
 # a directory that exists and is not a symlink

@@ -6,12 +6,20 @@
 #
 # Run from the project's main checkout. It makes a detached worktree at --ref
 # (default HEAD; with member repos, each member a worktree of its own repo at the
-# commit the ref records), picks a free instance N (default: the highest free one
-# in the stack's range), gives it a private home, and runs, from that checkout:
+# commit the ref records), picks a free instance N (default: the lowest free one
+# of TRIAL_RANGE, stack contract 2), gives it a private home, and runs, from that checkout:
 #
 #   bootstrap → start (+ its {"urls": …} line) → each URL answers → start again
 #   → teardown while running must exit 3 → stop (its ports free) → start (a
 #   restart) → stop → teardown → teardown again → the leak check
+#
+# then the main checkout's verbs (stack contract 2), in a scratch main checkout at the ref whose origins (the
+# repo's, each member's) are scratch bare repos:
+#
+#   clone <name> (its line; playground/<name> in every repo) → a commit there → discard must
+#   refuse (exit 3, would_lose) → discard --confirm (the worktree, its branches, its N's owner
+#   file gone) → a commit pushed to the scratch origin → update (it is pulled) → update again
+#   (nothing)
 #
 # The leak check: no process from the checkout, nothing listening in N's ports,
 # no container, network or volume named <NAME_PREFIX>-i<N>, nothing in the home
@@ -49,12 +57,13 @@ refuse() { printf 'stack-trial: %s\n' "$*" >&2; echo "TRIAL FAILED: refused: $*"
 MAIN=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not in a git repository"
 SHA=$(git -C "$MAIN" rev-parse --verify --short "$REF^{commit}" 2>/dev/null) || refuse "no commit $REF"
 git -C "$MAIN" cat-file -e "$SHA:stack" 2>/dev/null || refuse "$REF has no ./stack"
-[ "$(git -C "$MAIN" show "$SHA:stack" | sed -n 2p)" = "# controlfreak-stack-contract: 1" ] \
+[ "$(git -C "$MAIN" show "$SHA:stack" | sed -n 2p)" = "# controlfreak-stack-contract: 2" ] \
   || refuse "./stack at $REF has no contract marker on line 2"
 CONF_TMP=$(mktemp); git -C "$MAIN" show "$SHA:stack.d/resources.conf" > "$CONF_TMP" 2>/dev/null
 stack_conf "$CONF_TMP" || { rm -f "$CONF_TMP"; refuse "no valid stack.d/resources.conf at $REF"; }
 rm -f "$CONF_TMP"
-stack_need NAME_PREFIX INSTANCE_MIN INSTANCE_MAX || refuse "resources.conf lacks a required key"
+stack_need NAME_PREFIX || refuse "resources.conf lacks NAME_PREFIX"
+stack_ranges || refuse "resources.conf's instance ranges are bad (above)"
 PREFIX=${CONF[NAME_PREFIX]}
 
 # The main checkout's services every instance needs (SHARED_PORTS: a broker, the database a seed
@@ -75,11 +84,13 @@ n_free() {  # <N> → 0 when nothing holds N
   read -r first last < <(stack_ports "$n") || true
   [ -z "${first:-}" ] || [ -z "$(ports_busy "$first" "$last")" ]
 }
+# The trial's N: TRIAL_RANGE's lowest free one (stack contract 2), never an issue's, a playground's or a job's.
+T_LO=${RANGE_LO[TRIAL]} T_HI=${RANGE_HI[TRIAL]}
 if [ -z "$N" ]; then
-  for ((n = CONF[INSTANCE_MAX]; n >= CONF[INSTANCE_MIN]; n--)); do n_free "$n" && { N=$n; break; }; done
-  [ -n "$N" ] || refuse "no free instance in ${CONF[INSTANCE_MIN]}-${CONF[INSTANCE_MAX]}"
+  for ((n = T_LO; n <= T_HI; n++)); do n_free "$n" && { N=$n; break; }; done
+  [ -n "$N" ] || refuse "no free instance in TRIAL_RANGE $T_LO-$T_HI"
 else
-  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "${CONF[INSTANCE_MIN]}" ] && [ "$N" -le "${CONF[INSTANCE_MAX]}" ] || refuse "bad --instance $N"
+  [[ $N =~ ^[1-9][0-9]*$ ]] && [ "$N" -ge "$T_LO" ] && [ "$N" -le "$T_HI" ] || refuse "bad --instance $N (TRIAL_RANGE is $T_LO-$T_HI)"
   n_free "$N" || refuse "instance $N is in use"
 fi
 read -r PORT_FIRST PORT_LAST < <(stack_ports "$N") || true
@@ -186,6 +197,76 @@ leak_check() {
   for p in $procs; do kill -9 -- "-$(ps -o pgid= "$p" | tr -d ' ')" 2>/dev/null || kill -9 "$p" 2>/dev/null; done
 }
 
+# --- the main checkout's verbs (stack contract 2): clone, discard, update, in a scratch main checkout -------------
+# A scratch main checkout at the ref, its origin and each member's a bare scratch repo (the member's .gitmodules branch
+# at the commit the ref records), so clone's branches, discard's removals and update's pull touch nothing real. Its
+# dependencies come from the real main checkout (CF_MAIN_CHECKOUT); its playground's instance is PLAYGROUND_RANGE's
+# lowest free N, in the real homes, and discard removes it.
+SM=$RUN_DIR/main-phase/main SO=$RUN_DIR/main-phase/origin SW=$RUN_DIR/main-phase/worktrees PG_NAME="" PG_N=""
+sgit() { GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always git "$@"; }
+make_scratch_main() {
+  local m name url sha mb
+  mkdir -p "$SO" "$SW" || return 1
+  sgit clone -q --bare "$MAIN" "$SO/root.git" && sgit -C "$SO/root.git" update-ref refs/heads/trial-main "$SHA" || return 1
+  sgit clone -q -b trial-main "$SO/root.git" "$SM" || return 1
+  while read -r name m; do
+    name=${name#submodule.}; name=${name%.path}
+    sha=$(git -C "$MAIN" ls-tree "$SHA" -- "$m" | awk '$1 == "160000" {print $3}')
+    mb=$(git -C "$SM" config -f .gitmodules "submodule.$name.branch" || echo trial-main)
+    sgit clone -q --bare "$MAIN/$m" "$SO/$name.git" && sgit -C "$SO/$name.git" update-ref "refs/heads/$mb" "$sha" || return 1
+    sgit -C "$SM" config "submodule.$name.url" "$SO/$name.git"
+    sgit -C "$SM" submodule update -q --init -- "$m" && sgit -C "$SM/$m" switch -q "$mb" || return 1
+  done < <(git -C "$SM" config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
+}
+# main_run <label> <seconds> <args…> → ./stack <args…> in the scratch main checkout; sets RC and LINE (its last line)
+main_run() {
+  local label=$1 t=$2; shift 2
+  ( cd "$SM" && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+      CF_MAIN_CHECKOUT=$MAIN CF_WORKTREES_DIR=$SW timeout --kill-after=10 "$t" ./stack "$@" ) \
+    >"$LOGS/$label.out" 2>"$LOGS/$label.err" </dev/null
+  RC=$?; LINE=$(grep -v '^[[:space:]]*$' "$LOGS/$label.out" | tail -1)
+}
+main_phase() {
+  local wt n others
+  if ! make_scratch_main 2>"$LOGS/main-phase.err"; then
+    row main-checkout FAIL "the scratch main checkout: $(tail -2 "$LOGS/main-phase.err" | tr '\n' ' ')"; return
+  fi
+  row main-checkout OK "a scratch main checkout at $SHA, its origins scratch"
+  PG_NAME="trial-$(date +%H%M%S)"
+  main_run clone "$T_BOOT" clone "$PG_NAME"
+  wt=$(jq -r '.playground.path // empty' <<< "$LINE" 2>/dev/null); n=$(jq -r '.playground.instance // empty' <<< "$LINE" 2>/dev/null)
+  others=$(for m in $(git -C "$SM" config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
+      [ "$(git -C "$wt/$m" branch --show-current 2>/dev/null)" = "playground/$PG_NAME" ] || echo "$m"; done)
+  if [ "$RC" = 0 ] && [ -n "$wt" ] && [ "$(git -C "$wt" branch --show-current 2>/dev/null)" = "playground/$PG_NAME" ] && [ -z "$others" ]; then
+    PG_N=$n; row clone OK "playground/$PG_NAME in every repo, instance $n"
+  else
+    PG_N=$n; row clone FAIL "exit $RC; line: ${LINE:-none}${others:+; not on the branch: $others} (logs/clone.err)"; return
+  fi
+  sgit -C "$wt" -c user.name=trial -c user.email=trial@invalid commit -q --allow-empty -m "trial: unpushed work"
+  main_run discard-refused "$T_STOP" discard "$PG_NAME"
+  if [ "$RC" = 3 ] && jq -e '.would_lose["."].unpushed == 1' <<< "$LINE" >/dev/null 2>&1; then
+    row discard-refused OK "exit 3, would lose 1 unpushed commit"
+  else row discard-refused FAIL "exit $RC (expected 3); line: ${LINE:-none} (logs/discard-refused.err)"; return; fi
+  main_run discard "$((2 * T_STOP))" discard "$PG_NAME" --confirm
+  if [ "$RC" = 0 ] && jq -e '.discarded' <<< "$LINE" >/dev/null 2>&1 && [ ! -e "$wt" ] \
+      && [ -z "$(git -C "$SM" branch --list "playground/$PG_NAME")" ] && [ ! -e "$(stack_home "$PG_N")/owner" ]; then
+    PG_N=""; row discard OK "the worktree, its branches and its instance's owner file gone"
+  else row discard FAIL "exit $RC; line: ${LINE:-none} (logs/discard.err)"; return; fi
+  sgit clone -q -b trial-main "$SO/root.git" "$RUN_DIR/main-phase/pusher" \
+    && sgit -C "$RUN_DIR/main-phase/pusher" -c user.name=trial -c user.email=trial@invalid commit -q --allow-empty -m "trial: a new commit" \
+    && sgit -C "$RUN_DIR/main-phase/pusher" push -q origin trial-main
+  main_run update "$T_BOOT" update
+  if [ "$RC" = 0 ] && jq -e '.updated.repos["."]' <<< "$LINE" >/dev/null 2>&1; then row update OK "fast-forwarded the new commit"
+  else row update FAIL "exit $RC; line: ${LINE:-none} (logs/update.err)"; return; fi
+  main_run update-again "$T_BOOT" update
+  if [ "$RC" = 0 ] && jq -e '.updated.repos == {}' <<< "$LINE" >/dev/null 2>&1; then row update-again OK "nothing new: nothing pulled"
+  else row update-again FAIL "exit $RC; line: ${LINE:-none} (logs/update-again.err)"; fi
+}
+remove_scratch_main() {
+  [ -z "$PG_NAME" ] || [ ! -d "$SM" ] || main_run cleanup-discard "$((2 * T_STOP))" discard "$PG_NAME" --confirm
+  rm -rf "$RUN_DIR/main-phase"
+}
+
 trap 'row interrupted FAIL "the trial was interrupted"; verb stop cleanup-stop; verb teardown cleanup-teardown; [ "$KEEP" = 1 ] || remove_checkout; exit 1' INT TERM
 
 printf 'Trial of %s at %s as instance %s (%s-i%s)\n\n' "$(basename "$MAIN")" "$SHA" "$N" "$PREFIX" "$N" >&2
@@ -197,6 +278,8 @@ if make_checkout; then
     row cleanup INFO "stop and teardown ran after the failure (logs/cleanup-*.err)"
   fi
   leak_check
+  if [ -z "$FAILED" ]; then main_phase; else row main-checkout INFO "not run: the instance's lifecycle failed first"; fi
+  [ "$KEEP" = 1 ] || remove_scratch_main
 else
   row checkout FAIL "$(tail -3 "$LOGS/checkout.err" | tr '\n' ' ')"
 fi

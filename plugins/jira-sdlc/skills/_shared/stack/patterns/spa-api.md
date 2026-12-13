@@ -30,7 +30,7 @@ second service.
 least 2), and its copies:
 
 ```bash
-FIRST=$((PORT_BASE + (INSTANCE - INSTANCE_MIN) * PORTS_PER_INSTANCE))
+FIRST=$((PORT_BASE + (INSTANCE - 1) * PORTS_PER_INSTANCE))
 WEB_PORT=$FIRST
 API_PORT=$((FIRST + 1))
 COPY_ONCE=(.env.local server/engine-api/engines.local.json)

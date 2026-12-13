@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# controlfreak-stack-contract: 1
+# controlfreak-stack-contract: 2
 # stack: this app's stack (the instances library's Vite SPA example), in the main checkout or as
 # instance N, a running copy of a checkout (an issue worktree).
 #
@@ -7,16 +7,25 @@
 #                                      answers; an instance ends with its URLs as JSON on stdout
 #   ./stack stop      [--instance N]   stop the dev server (files stay)
 #   ./stack teardown  --instance N     remove what instance N made (its logs stay); refuses while
-#                                      the dev server runs
+#                                      the dev server runs. stop and teardown also run in the main
+#                                      checkout, for an orphan's N (its checkout gone), never for
+#                                      another existing checkout's
 #   ./stack status    [--instance N]   whether it runs and answers
-#   ./stack bootstrap [--instance N]   prepare the checkout (node_modules, ignored files) only
+#   ./stack bootstrap [--instance N]   prepare the checkout (node_modules, ignored files) only; an
+#                                      instance first records N as this checkout's (its owner file)
 #
-# The values: stack.d/resources.conf. The helpers: stack.d/lib.sh. Instance N's dev server listens
-# on PORT_BASE + (N - INSTANCE_MIN) x PORTS_PER_INSTANCE; the main checkout's on MAIN_WEB_PORT.
-# Instance N's home (PID files, logs) is CF_INSTANCE_HOME, else ~/.local/state/<NAME_PREFIX>/iN.
-# The main checkout (node_modules, .env.local to copy) is CF_MAIN_CHECKOUT, else the repository's
-# main worktree. Exit 0 done; 1 a step failed; 2 refused before touching anything; 3 teardown
-# while the dev server runs.
+# The main checkout's verbs (stack.d/main.sh, generic: the hooks below are this app's part):
+#   ./stack clone <name> [--base <b>]  a playground: playground/<name>, its worktree, its instance bootstrapped
+#   ./stack discard <name> [--confirm] remove it; refused (exit 3) while it holds unpushed work
+#   ./stack update                     ff-only pull, install what changed, restart what needs it
+#
+# The values: stack.d/resources.conf. The helpers: stack.d/lib.sh. Instance N (in one of the ranges)
+# has its dev server on PORT_BASE + (N - 1) x PORTS_PER_INSTANCE; the main checkout's on MAIN_WEB_PORT.
+# Instance N's home (PID files, logs, its owner file) is CF_INSTANCE_HOME, else
+# ~/.local/state/<NAME_PREFIX>/iN. The main checkout (node_modules, .env.local to copy) is
+# CF_MAIN_CHECKOUT, else the repository's main worktree. Exit 0 done; 1 a step failed; 2 refused
+# before touching anything; 3 teardown while the dev server runs, or a bootstrap's N is another
+# checkout's (stack contract 2).
 
 set -euo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -24,17 +33,19 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 . "$HERE/stack.d/lib.sh"
 read_conf "$HERE/stack.d/resources.conf"
 
-usage() { log "usage: ./stack <start|stop|teardown|status|bootstrap> [--instance N]"; exit 2; }
+usage() { log "usage: ./stack <start|stop|teardown|status|bootstrap> [--instance N] | <clone|discard> <name> | update"; exit 2; }
 VERB=${1:-}
 [ -n "$VERB" ] || usage
 shift
-INSTANCE=""
+INSTANCE="" ARGS=() IN_MAIN=""
 while [ $# -gt 0 ]; do
   case $1 in
     --instance) [ $# -ge 2 ] || usage; INSTANCE=$2; shift 2 ;;
-    *) usage ;;
+    *) ARGS+=("$1"); shift ;;
   esac
 done
+case $VERB in clone | discard | update) ;; *) [ ${#ARGS[@]} = 0 ] || usage ;; esac
+check_ranges
 
 # Node and Yarn from fnm: a caller may run this with a small PATH (NODE_BIN overrides).
 NODE_BIN=${NODE_BIN:-$HOME/.local/share/fnm/aliases/default/bin}
@@ -43,8 +54,10 @@ export PATH="$NODE_BIN:$PATH"
 COPY_ONCE=(.env.local)
 
 if [ -n "$INSTANCE" ]; then
-  [[ $INSTANCE =~ ^[1-9][0-9]*$ ]] && [ "$INSTANCE" -ge "$INSTANCE_MIN" ] && [ "$INSTANCE" -le "$INSTANCE_MAX" ] \
-    || refuse "--instance must be an integer $INSTANCE_MIN-$INSTANCE_MAX (got '$INSTANCE')"
+  # An N outside the ranges whose home still has an owner is kept until its teardown (stack contract 2).
+  [[ $INSTANCE =~ ^[1-9][0-9]{0,3}$ ]] \
+    && { in_ranges "$INSTANCE" || [ -f "${CF_INSTANCE_HOME:-$HOME/.local/state/$NAME_PREFIX/i$INSTANCE}/owner" ]; } \
+    || refuse "--instance must be in ISSUE_RANGE $ISSUE_RANGE, PLAYGROUND_RANGE $PLAYGROUND_RANGE, JOB_RANGE $JOB_RANGE or TRIAL_RANGE $TRIAL_RANGE (got '$INSTANCE')"
   if [ -n "${CF_INSTANCE_HOME+x}" ]; then
     real_dir "$CF_INSTANCE_HOME" || refuse "CF_INSTANCE_HOME is set but missing, empty or a symlink"
     HOME_DIR=$CF_INSTANCE_HOME
@@ -53,8 +66,15 @@ if [ -n "$INSTANCE" ]; then
   fi
   MAIN=${CF_MAIN_CHECKOUT:-$(main_worktree "$HERE")}
   real_dir "$MAIN" || refuse "the main checkout $MAIN is missing"
-  [ "$(readlink -f "$MAIN")" != "$HERE" ] || refuse "this is the main checkout: an instance runs from another checkout"
-  WEB_PORT=$((PORT_BASE + (INSTANCE - INSTANCE_MIN) * PORTS_PER_INSTANCE))
+  # The main checkout runs no instance, but stops and tears down an orphan's (its checkout gone: discard's, or by
+  # hand), never another existing checkout's (refuse_others).
+  if [ "$(readlink -f "$MAIN")" = "$HERE" ]; then
+    case $VERB in
+      stop | teardown) IN_MAIN=1 ;;
+      *) refuse "this is the main checkout: an instance runs from another checkout (stop and teardown of an orphan's excepted)" ;;
+    esac
+  fi
+  WEB_PORT=$((PORT_BASE + (INSTANCE - 1) * PORTS_PER_INSTANCE))
 else
   [ "$VERB" != teardown ] || refuse "teardown is for an instance (--instance N); the main checkout keeps its files"
   HOME_DIR=$HERE/.stack
@@ -114,18 +134,48 @@ refuse_while_running() {
   if alive web; then log "refused: web still runs (pid $(pid_of web)): stop it first"; exit 3; fi
 }
 
-remove_home() { rm -rf -- "$RUN"; log "teardown: done (logs kept in $LOGS)"; }
+# N is freed last: the owner file goes after everything else.
+remove_home() { rm -rf -- "$RUN"; rm -f -- "$HOME_DIR/owner"; log "teardown: done (logs kept in $LOGS)"; }
+
+# Another existing checkout's N is never torn down from here; an orphan's (its checkout gone) is, from anywhere.
+refuse_others() {
+  local owner
+  owner=$(head -1 "$HOME_DIR/owner" 2>/dev/null || true)
+  if [ -n "$owner" ] && [ -d "$owner" ] && [ "$(readlink -f "$owner")" != "$(this_checkout "$HERE")" ]; then
+    refuse "instance $INSTANCE is $owner's (its owner file): tear it down there"
+  fi
+}
+
+# --- update's hooks (stack.d/main.sh asks them): this app's one service, the dev server ---------------------------
+SERVICES="web"
+update_needs() { grep -qE '^(package\.json|yarn\.lock)$' <<<"$2" && echo web; return 0; }   # Vite hot-reloads the rest
+update_install() {
+  grep -qE '^(package\.json|yarn\.lock)$' <<<"$2" || return 0
+  ( cd "$HERE" && yarn install --frozen-lockfile --silent ) && log "  yarn install"
+}
+update_migrate() { return 0; }          # no data of its own
+update_running() { alive "$1"; }
+update_busy() { echo idle; return 0; }  # a dev server holds no work a restart would kill
+update_restart() { stop_svc web && start_web && wait_web; }
 
 # --- the verbs -----------------------------------------------------------------------------------
 
 case $VERB in
+  clone | discard | update)
+    # shellcheck source=stack.d/main.sh
+    . "$HERE/stack.d/main.sh"
+    main_verb "$VERB" "${ARGS[@]}"
+    exit $?
+    ;;
   bootstrap)
+    [ -z "$INSTANCE" ] || own_instance "$HOME_DIR" "$INSTANCE" "$HERE"
     step "Check the host" check_host
     step "Make the home" make_home
     step "Prepare node_modules" node_modules
     step "Copy the ignored files" copy_ignored
     ;;
   start)
+    [ -z "$INSTANCE" ] || own_instance "$HOME_DIR" "$INSTANCE" "$HERE"
     step "Check the host" check_host
     step "Make the home" make_home
     step "Prepare node_modules" node_modules
@@ -135,9 +185,11 @@ case $VERB in
     [ -z "$INSTANCE" ] || printf '{"urls": {"web app": "http://127.0.0.1:%s"}}\n' "$WEB_PORT"
     ;;
   stop)
+    [ -z "$IN_MAIN" ] || refuse_others
     step "Stop the dev server" stop_svc web
     ;;
   teardown)
+    refuse_others
     refuse_while_running
     step "Remove the instance's files" remove_home
     ;;

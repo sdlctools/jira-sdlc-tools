@@ -160,18 +160,21 @@ database is not re-seeded. The two scripts in
 [the Python example](python.md) open by exiting quietly when the worktree
 is already provisioned, which is the cheapest form of this.
 
-**4. Take the instance index from a claim, not from the key alone.**
+**4. Take the instance index from its record, not from the key alone.**
 Anything per-instance — ports, subnets, container names, data
 directories — should be a function of a single **instance index `N`**,
 and the same worktree must keep its `N` on every run. With a stack that
-follows the stack contract, the executor hands the hook `JST_INSTANCE`:
-an `N` that `instance.sh assign` picked and claimed for this worktree,
-under a lock, so two worktrees bootstrapping at once can't take the same
-one. It prefers the key's hash, so an issue nothing collides with keeps
-the number it would always have had, and it moves to the next free `N`
-when another worktree holds that one. Anything that later needs the
-worktree's `N` (a teardown, a status check) reads the claim back
-(`instance.sh lookup`), never the formula.
+follows the stack contract (version 2), the executor hands the hook
+`JST_INSTANCE`: the `N` `instance.sh assign` gave this worktree by the
+contract's rules. Each kind of checkout has its own aligned range in
+`stack.d/resources.conf` (issues `64-127`, playgrounds `128-191`, jobs
+`192-223`, the trial `224-239`); an issue's `N` is the range's first plus
+its key's number mod the range's size, or the next free `N` when another
+worktree holds that one. The record is the `owner` file in `N`'s home,
+created exclusively, so two worktrees bootstrapping at once can't take the
+same one. Anything that later needs the worktree's `N` (a teardown, a
+status check) reads that record back (`instance.sh lookup`), never the
+formula.
 
 Without a contract stack, a hook can still derive `N` from the key, by
 parsing its numeric part or hashing the whole key:
@@ -190,7 +193,7 @@ ports and names it already had, so existing habits and docs that say
 schemes above are modular, so two keys can collide (`PROJ-226` and
 `PROJ-289` both give 38 in the first one). With 250 numbers, two of 7 live
 issues share one about 8 % of the time, and two of 19 about half the time.
-A derived `N` is why the contract stack stopped using one (JSW-31): the
+A derived `N` alone is why the contract stack reads a record (JSW-31): the
 plugin used to hash the key and refuse the second claim (onboarding
 decision D2), and that left the second issue with no instance, while every
 tool that recomputed the hash (a teardown, the web app's Instances tab)

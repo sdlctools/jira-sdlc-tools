@@ -227,15 +227,18 @@
 #             out) is the human's.
 #   playground  playground <name> (JSW-120; _playground.sh): a worktree with no issue, from the main checkout:
 #             <WORKTREES_DIR>/worktree-playground-<name> on playground/<name> cut from origin/<base> (--base, default
-#             DEFAULT_BASE_BRANCH), and in every member playground/<name> from origin/<its own base>, each repo's
-#             parentbranch its base; then its instance (instance.sh assign playground-<name>, when ./stack follows the
-#             stack contract) and the project's .jst/bootstrap.sh (JST_ISSUE_KEY empty; its output on stderr). Nothing
+#             DEFAULT_BASE_BRANCH), and in every member playground/<name> from origin/<its own base>. With a ./stack that
+#             follows the stack contract (2), its `./stack clone <name> --base <base>` makes all that and its instance
+#             (CF_WORKTREES_DIR=WORKTREES_DIR; item 410), its last line read; a project with no ./stack, git here, with no
+#             instance; one whose ./stack predates the contract's clone is refused (re-run jst-stack). Then
+#             jira-sdlc's part: each repo's parentbranch its base, the project's local env, and the project's
+#             .jst/bootstrap.sh (JST_ISSUE_KEY empty, JST_INSTANCE the clone's N; its output on stderr). Nothing
 #             pushed, no PR, no Jira. playground=, branch=, base=, worktree=, members=, instance= (- when none),
-#             bootstrap= (ok, failed, absent, skipped), urls= (the bootstrap's {"urls": …} line, - when none). Exit 0;
-#             3 made, but not ready (reason=: no instance claimed, or the bootstrap failed); 1 refused (error=, nothing
-#             made): an invalid name, the branch or the worktree already there in any repo or on any origin, not the
-#             main checkout. Removing it: git worktree remove --force drops its members' git dirs, which live in the
-#             worktree's own (and with them every playground commit in a member: nothing is pushed).
+#             bootstrap= (ok, failed, absent, skipped: the clone failed), urls= (the bootstrap's {"urls": …} line, -
+#             when none). Exit 0; 3 made, but not ready (reason=: the clone or the bootstrap failed); 1 refused
+#             (error=, nothing made): an invalid name, the worktree already there, an older stack, the clone refused (its reason: the
+#             branch already in a repo or on an origin, no free instance), not the main checkout. Removing it: the
+#             stack's ./stack discard (the app's Discard runs it).
 #   diff      diff [--fetch] [--base <b>]: what this worktree changed, per repo (the root, then each checked-out
 #             member), against origin/<its base> (--base, else its branch's parentbranch, else the set's base).
 #             One block per repo, key=value: repo=, branch=, base=, changed=yes|no, ahead=, behind=, then

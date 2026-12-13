@@ -133,10 +133,12 @@ hash to the same index.
 hook for you: a project `./stack` against the stack contract
 (`stack/contract.md`), and a `bootstrap.sh` that is one line,
 `./stack start --instance "$JST_INSTANCE"`. The executor first assigns N
-(`instance.sh assign`: the issue key's hash when no other worktree holds it, else
-the next free number, claimed under a lock), and the hook starts that worktree's
-own instance. From then on N is read from the claim (`instance.sh lookup`), never
-recomputed from the key: two keys can share a hash.
+(`instance.sh assign`, by the contract's rules: `ISSUE_RANGE`'s first + the key's
+number mod the range's size when no other checkout holds it, else the next free number,
+recorded in N's home's owner file, created exclusively), and the hook starts that
+worktree's own instance. From then on N is read from that record (`instance.sh lookup`),
+never recomputed from the key: two keys a multiple of the range's size apart share a
+number.
 
 The companion section is [Parallel instances](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies):
 its overview is how to *decide* what each worktree's instance shares versus
