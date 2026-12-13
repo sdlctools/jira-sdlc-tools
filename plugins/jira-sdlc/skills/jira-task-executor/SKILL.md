@@ -198,7 +198,8 @@ context.
     `./stack teardown --instance auto`, run from it first). Exit 2 with `full:` in its reason (no
     free N) → relay that line in the final report: the human frees one.
 
-    **No stack, and Discovery's `bootstrap` row read *present*:** run the project's hook,
+    **No contract-3 stack (none, or a project's own `./stack` without the marker), and Discovery's `bootstrap` row
+    read *present*:** run the project's hook,
     passing the `JST_*` contract (`../_shared/project-config.md` § *the optional worktree hook*
     defines every variable):
 
