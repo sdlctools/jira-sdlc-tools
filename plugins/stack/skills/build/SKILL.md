@@ -2,7 +2,7 @@
 name: build
 description: Build a project's `./stack` from its confirmed `stack.d/STACK.md` (written by `/stack:survey`) — the stack contract 3's tool that runs the app in the main checkout and as instance N in any other checkout, handing out its own instance numbers (`--instance auto --kind issue|job`), and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/`, then tries it end to end with the trial (bootstrap, start, its URLs, status, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout), with at most two fix rounds per run. For a project that already has a contract-3 stack, changes only what the document lists. Commits on the local branch `stack/build` in its own worktree; never pushes. Bash only (Windows through WSL).
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- The last line's markers are read by hosts (the jira-sdlc web app runs this skill headless): change them only with
@@ -24,8 +24,9 @@ open an ignored env or secrets file** (their paths are facts, their contents are
 push, never open a PR**: everything is committed on the local branch `stack/build`, and the host
 (or the person) delivers it.
 
-**Options**, from the environment or the skill's arguments (`/stack:build STACK_TRIAL=no`: an
-argument wins); none is needed:
+**Options**, from the environment (read them with
+`printenv STACK_BASE STACK_WORKTREES_DIR STACK_CONFS STACK_PREFIX STACK_TRIAL`) or the skill's
+arguments (`/stack:build STACK_TRIAL=no`: an argument wins); none is needed:
 
 | Option | Means | Unset |
 | -- | -- | -- |
@@ -102,7 +103,8 @@ recommend yes. No answer can come (headless, refused) → take the recommendatio
 
 By `writing-guide.md`: `./stack` (`# stack-contract: 3` on line 2), `stack.d/resources.conf`,
 `stack.d/lib.sh` (the example's: `--instance auto`'s numbers and the members are in it),
-`stack.d/main.sh` (the example's, unchanged; `./stack` supplies `update`'s hooks: what needs a
+`stack.d/main.sh` (the example's, unchanged: copy both with
+`cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/examples/vite-spa/stack.d/<file>" "<W>/stack.d/"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
 restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
 `./stack start --instance auto --kind issue` itself. A stack under an older marker is regenerated,

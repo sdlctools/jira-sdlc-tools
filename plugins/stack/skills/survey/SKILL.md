@@ -2,7 +2,7 @@
 name: survey
 description: Survey a project and write its stack document, `stack.d/STACK.md` — what the project is (repo layout, its member repos, run pattern), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document on the local branch `stack/survey` in its own worktree. Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- The last line's markers are read by hosts (the jira-sdlc web app runs this skill headless): change them only with
@@ -32,7 +32,8 @@ right: describe what **is**, don't design what isn't there.
   Code pre-approves no command whose script is a variable, nor one with a heredoc or a
   redirection into a file.
 
-- **Options** come from the environment, a host's way in, or from the skill's arguments
+- **Options** come from the environment, a host's way in (read them with
+  `printenv STACK_BASE STACK_WORKTREES_DIR STACK_MEMBERS`), or from the skill's arguments
   (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
 
   | Option | Means | Unset |
