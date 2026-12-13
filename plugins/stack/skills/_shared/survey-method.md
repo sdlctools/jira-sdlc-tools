@@ -4,8 +4,8 @@ plus the project type. Owned here; not kept in sync. -->
 
 # The survey's method
 
-How `jst-survey` decides what goes into `.jst/STACK.md`. The document is what a human
-confirms before any stack is written: `jst-stack` builds `./stack` from it and from
+How `/stack:survey` decides what goes into `stack.d/STACK.md`. The document is what a human
+confirms before any stack is written: `/stack:build` builds `./stack` from it and from
 nothing else, so a fact the stack needs and the document lacks becomes a guess later.
 Describe what **is**; don't design what isn't there.
 
@@ -23,28 +23,33 @@ In this order, and stop reading a part once it's clear:
    hosts, ports, URLs, which environment variables matter.
 5. CI files (`.github/workflows/`): which checks run, which services they start for them
    (a check that needs Postgres in CI needs it in a worktree too).
-6. Any existing stack or provisioning script: `./stack` and `stack.d/`, `.jst/bootstrap.sh`
-   and `teardown.sh`, `bin/dev`, `scripts/*`, an `instance.conf`. Their ports, names and
+6. Any existing stack or provisioning script: `./stack` and `stack.d/`, a host's per-checkout
+   hook (jira-sdlc's `.jst/bootstrap.sh` and `teardown.sh`), `bin/dev`, `scripts/*`, an
+   `instance.conf`. Their ports, names and
    quirks are facts to record. See *An existing stack or hook* below.
 7. The git-ignored paths (`git ls-files --others --ignored --exclude-standard --directory`):
    env files, local config, `node_modules`, large data. **Paths only: never open them.**
    An ignored env file is where secrets live; its name and location are what an instance
    needs to know (it gets copied in), its contents are not.
 
-With member repos (the `repo_strategy` row reads `submodules`), read each member the same
-way: a member is a component, or holds several.
+With member repos, read each member the same way: a member is a component, or holds several.
 
 ## The project type: two separate answers
 
-**Repo layout** decides how the jira-sdlc skills branch and land work. Take it from
-statuscheck, not from `.gitmodules`: members are opt-in (`JST_MEMBERS`), and a submodule
-with an outside URL may be a member or a vendored library.
+**Repo layout** decides which repos a checkout's work spans, and so which ones `clone`
+branches, `discard` counts and `update` pulls. **The survey decides the members, once**, and
+records them on the document's `Members:` line, which `/stack:build`, the trial and `./stack`
+read from then on. Start from `.gitmodules`; a host's list (`STACK_MEMBERS`, e.g. jira-sdlc's
+`JST_MEMBERS`) is a suggestion to weigh, never the answer. A submodule is a member when the
+project's work changes it (its code is the app's, or a part of it); one nobody changes here (a
+vendored library, a pinned dependency, docs from elsewhere) is not. Can't tell from the repo
+(commits to it in the workspace's history, its URL, what the README says) → ask.
 
-| Layout | When | Note in the document |
-| -- | -- | -- |
-| `single` | `repo_strategy` reads `single` (a monorepo is `single` too) | the apps or packages, if more than one |
-| `submodules` | `repo_strategy` reads `submodules` | the members, and what each holds |
-| `ignored-members` | top-level folders that are git repos but neither tracked nor submodules | not supported by the skills: recommend converting them to submodules (Open questions) |
+| Layout | When | `Members:` | Note in the document |
+| -- | -- | -- | -- |
+| `single` | no submodule the work changes (a monorepo is `single` too) | `none` | the apps or packages, if more than one |
+| `submodules` | submodules the work changes | their paths, in start order | the members, what each holds, and each submodule left out and why |
+| `ignored-members` | top-level folders that are git repos but neither tracked nor submodules | `none` | not supported: recommend converting them to submodules (Open questions) |
 
 **Run pattern** decides the shape of the stack. Pick the closest; say why in one line; a
 project that mixes two names the main one and the other's part.
@@ -60,22 +65,26 @@ project that mixes two names the main one and the other's part.
 
 ## An existing stack or hook
 
-- **A `./stack` whose line 2 is `# controlfreak-stack-contract: 2`** is the ground truth
-  for an instance: the document describes what it does. What you'd do differently goes
-  under *Changes to the existing stack* once decided (asked, or plainly a bug), never under
-  Open questions: `jst-stack` changes that stack rather than rebuilding it.
+- **A `./stack` whose line 2 is `# stack-contract: 3`** is the ground truth for an instance:
+  the document describes what it does. What you'd do differently goes under *Changes to the
+  existing stack* once decided (asked, or plainly a bug), never under Open questions:
+  `/stack:build` changes that stack rather than rebuilding it.
+- **A `./stack` under an older marker** (`# controlfreak-stack-contract: 2` and before) is
+  regenerated by `/stack:build`: describe what it does as the starting point, and put what
+  contract 3 changes under *Changes to the existing stack* (its hook's N becomes
+  `--instance auto`; the members move to this document).
 - **A stack inside a member** (with member repos): the contract puts `./stack` at the
-  project root, so `jst-stack` adds a root `./stack` that delegates to the member's. Record
+  project root, so `/stack:build` adds a root `./stack` that delegates to the member's. Record
   where it lives and what the member's stack needs from outside (its main checkout path,
   the sibling members).
-- **A worktree hook** (`.jst/bootstrap.sh`, run by the executor in every issue worktree):
-  `jst-stack` turns it into a thin wrapper, `./stack start --instance <N>`. Record
-  everything the hook does today (dependencies, copied files, ports, a database seed), so
-  nothing it does is lost in the move. When the hook and the stack disagree (two port
+- **A per-checkout hook** (a host's, such as jira-sdlc's `.jst/bootstrap.sh`, run in every
+  issue's worktree): a host calls `./stack start --instance auto --kind issue` instead once the
+  stack is this contract's. Record everything the hook does today (dependencies, copied files,
+  ports, a database seed), so `/stack:build` moves it into `./stack` and nothing is lost. When the hook and the stack disagree (two port
   formulas, two writers of one env file), that's a row under *Changes to the existing stack*.
 - **A second kind of instance** (another tool's `--instance N` on its own port block):
-  record it and keep it apart; the document's instance N is the issue worktree's.
-- **The tables describe the decided state**, what an instance gets once `jst-stack` has
+  record it and keep it apart; the document's instance N is the contract's.
+- **The tables describe the decided state**, what an instance gets once `/stack:build` has
   run; today's value, where it differs, is in *Changes to the existing stack*.
 - **Existing practice outranks the usual answers below.** When the repo already chose
   differently (a worktree's database copied from main, not empty), that is the human's
@@ -88,16 +97,15 @@ Every resource is decided for each place a copy of the code runs:
 | Place | What it is | Who uses it |
 | -- | -- | -- |
 | **Main checkout** | the human's checkout of the base branch; `./stack` with no `--instance` | the human, every day |
-| **Issue worktree (instance N)** | `<WORKTREES_DIR>/worktree-<KEY>`: the executor writes code *and* runs instance N here | the executor while it works, then the human testing the issue |
+| **Another checkout (instance N)** | an issue's worktree, a playground, a job's environment: someone writes code *and* runs instance N there | a coding agent while it works, then the human testing its change |
 
-**N is not the survey's to decide.** The stack contract's rules give it (`instance.sh assign`: `ISSUE_RANGE`'s first + the key's number mod its size, else the next free N, its
-home's owner file the record), and everything after reads that record back. Record what the stack needs from
-it: how many instances may run at once, and how many ports each takes. An existing hook
-with its own formula (`issue number mod 100`) is a row under *Changes to the existing
-stack*.
+**N is not the survey's to decide.** `./stack` hands it out (the lowest free N of the kind's
+range, its home's owner file the record). Record what the stack needs from it: how many
+instances may run at once, and how many ports each takes. An existing hook with its own formula
+(`issue number mod 100`) is a row under *Changes to the existing stack*.
 
-The executor uses the worktree in two states: before its instance starts (it writes code,
-runs the checks that need nothing) and with it running.
+A checkout is used in two states: before its instance starts (code is written, the checks that
+need nothing run) and with it running.
 
 For each resource and place, one of:
 
@@ -135,18 +143,19 @@ consequences, offered with the evidence and your recommendation first. Good ones
 - an instance's database: empty + migrated (the default), or a copy of the main one?
 - which shared services the human keeps running in the main checkout;
 - where a secret an instance needs comes from;
-- whether a part of the repo is run at all (a dead service, a demo).
+- whether a part of the repo is run at all (a dead service, a demo);
+- whether a submodule is a member, when the repo can't tell.
 
 Don't ask what a file says, and don't ask the human to read a file aloud. Keep each
 question's evidence to a line or two: the file and the fact.
 
-Four places for what isn't settled; `jst-stack` refuses to start while *Before jst-stack*
+Four places for what isn't settled; `/stack:build` refuses to start while *Before the build*
 or *Open questions* holds an unchecked item:
 
 | It's | Goes under |
 | -- | -- |
 | a decision made (asked, or a plain bug in an existing stack) | the table it belongs to, and *Changes to the existing stack* when it changes one |
-| an action someone must take first (push local commits, start a service once) | *Before jst-stack* |
+| an action someone must take first (push local commits, start a service once) | *Before the build* |
 | a decision still the user's | *Open questions*, with the options and your recommendation |
 | an observation that blocks nothing (stale docs, dead config) | *Notes* |
 

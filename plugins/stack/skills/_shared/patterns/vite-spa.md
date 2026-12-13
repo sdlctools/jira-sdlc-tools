@@ -51,7 +51,7 @@ waiting for HTTP); keep it as it is unless the repo needs more.
 
 - **Playwright and other test runners start their own dev server** on the
   configured port, or reuse whatever already answers there (`reuseExistingServer`). In an
-  issue worktree the executor runs those checks beside a running instance: give the
+  checkout those checks run beside a running instance: give the
   runner's port its own slot in the instance's block (read from the env file), or two
   checkouts test each other's builds.
 - **Kill by PID file, never by name.** `pkill -f vite` kills every

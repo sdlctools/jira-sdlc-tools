@@ -6,7 +6,7 @@ What a repo's instances may need on the machine, how to **check** each
 (read-only, no `sudo`), and the **recipe** the human runs when it's
 missing. Linux (Ubuntu) first.
 
-**Installing is the human's.** `jst-stack` and the stack only check: each
+**Installing is the human's.** `/stack:build` and the stack only check: each
 prerequisite goes into `stack.d/README.md`'s "Host prerequisites" and into the
 stack's first step, "Check the host" (in `bootstrap` and `start`), which prints
 `NOT DONE: <what>: <recipe>` for a missing one and fails the step before anything
@@ -40,7 +40,8 @@ Write the version the repo asks for, not the newest.
   variable (`NODE_BIN`), as the example does.
 - **Shared services are not prerequisites**: a broker or GPU service the
   main checkout runs is checked by the stack's `start` and started by the human
-  in the main checkout (`spec.md`, "Shared services").
+  in the main checkout (`stack.d/README.md`'s "Shared services that must already run",
+  [readme-spec.md](readme-spec.md)).
 - **Downloads at up time** (weights, images): prefer the main checkout's
   copy (hard links on the same file system: `cp -al`, `ln`) or a shared
   cache (the Hugging Face cache, uv's cache). Pull Docker images once

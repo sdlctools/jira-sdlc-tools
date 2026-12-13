@@ -41,15 +41,17 @@ shared Kafka broker with per-instance topics, a shared GPU service, and
 - **Vendored submodules** nobody edits stay uninitialized in checkouts
   (`submodule.<path>.update=none`) unless the stack needs them.
 
-## In issue worktrees and the trial's checkout
+## In other checkouts and the trial's
 
-- **Every member is checked out**: in an issue worktree, the executor's `repos.sh provision`
-  puts the members the issue touches on its branch and leaves the rest at the commit the
-  workspace records; in the trial's checkout, every member is at its recorded commit. Each
+- **Every member is checked out**: in an issue's worktree, the host puts the members the issue
+  touches on its branch (jira-sdlc's `repos.sh provision`) and leaves the rest at the commit the
+  workspace records; in a playground, `clone` puts every member on its branch; in the trial's
+  checkout, every member is at its recorded commit. The members are `stack.d/STACK.md`'s
+  `Members:` line. Each
   is a worktree of the human's own member repo. Vendored members stay empty: a stack that needs
   one checks it out itself (`git -C <member> …` is the stack's business;
   never `git submodule update` from a remote in an instance).
-- **`CF_MAIN_CHECKOUT`** is the workspace's main checkout: link large
+- **`STACK_MAIN_CHECKOUT`** is the workspace's main checkout: link large
   read-only files and copy per-member state from there.
 - **GPU services** a busy machine can't run twice are shared with the main
   checkout (checked by `start`, started by the human), never started per

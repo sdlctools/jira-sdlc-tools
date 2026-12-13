@@ -2,7 +2,7 @@
 
 # What the stack's README records
 
-`jst-stack`'s decisions, written to `stack.d/README.md` and committed with the stack. It is
+`/stack:build`'s decisions, written to `stack.d/README.md` and committed with the stack. It is
 what the human reads before trying it, and what the next person reads before changing the
 stack. Keep every section, write "none" where it applies; one line of *why* per decision.
 The example's ([`examples/vite-spa/stack.d/README.md`](examples/vite-spa/stack.d/README.md))
@@ -12,7 +12,7 @@ is a short, complete one.
 # This app's stack
 
 Pattern: <vite-spa | spa-api | compose-services | python-toolchain | …>, plus <what this repo adds>.
-Written by jst-stack on <date> from `.jst/STACK.md` at <short sha>; the human's answers: <what they answered>.
+Written by /stack:build on <date> from `stack.d/STACK.md` at <short sha>; the human's answers: <what they answered>.
 
 | File | What it holds |
 |---|---|
