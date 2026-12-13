@@ -1336,7 +1336,7 @@ fi   # section 8
 # pointer it moved first (their own stack/build, into their own base), the root last; again: the PRs exist; a diverged
 # origin branch replaced once its PR merged (its tip that PR's head), refused while one is open, or when no merged or
 # closed PR ended on it; a single repo; the refusals (any other branch, nothing to deliver, a non-member's pointer); the
-# merge base, not the base's tip.
+# merge base, not the base's tip; a member set to ignore = all still delivered.
 if runs; then
 echo "repos.sh — deliver (fake gh, real git)"
 ns="dl"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"; SB=stack/build
@@ -1438,6 +1438,23 @@ is "deliver: a non-member's unpushed pointer is refused, nothing delivered" \
   "$(printf "error=server: stack/survey records <sha>, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered\nexit=1")"
 is "  …the root's branch untouched" "$(git -C "$DM" ls-remote origin refs/heads/stack/survey | cut -f1)" "$before"
 git -C "$DM" checkout -q -- .jst/jira-sdlc-tools.env
+# A member git is told to ignore (submodule.app.ignore = all, JSW-132 round 2's finding): its pointer still moved, so
+# it is still delivered, first (the JSW-104 rule: a pointer move is read with --ignore-submodules=none).
+ns="dlig"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"
+withtok "$DM"
+git -C "$DM" submodule update -q --init
+git -C "$DM" worktree add -q -b "$SB" "$DW" development
+rmdir "$DW/app" 2>/dev/null; git -C "$DM/app" worktree add -q -B "$SB" "$DW/app" "$(git -C "$DW" ls-tree HEAD -- app | awk '{print $3}')"
+echo hook > "$DW/app/hook.sh"; git -C "$DW/app" add hook.sh; git -C "$DW/app" commit -qm "stack build: app's hook"
+git -C "$DW" add app; git -C "$DW" commit -qm "stack build: app at its stack/build"
+git -C "$DM" config submodule.app.ignore all
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited" "$FGH/drafts"; echo 50 > "$FGH/next"
+printf 'The stack, built.\n' > "$LAB/$ns/body.md"
+is "deliver: a member set to ignore = all is still delivered, then the root" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | sed -n '4,$p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf 'app\tcreated .\tcreated exit=0')"
+is "  …app's branch on its origin, the local one's commit" \
+  "$(git -C "$DM/app" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM/app" rev-parse "$SB")"
 # A single repo: the root alone.
 echo 22 > "$FGH/next"
 DS="$LAB/dlsolo"; git clone -q git@github.com:acme/solo.git "$DS"; mkdir -p "$DS/.jst"

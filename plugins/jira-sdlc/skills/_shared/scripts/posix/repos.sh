@@ -1371,7 +1371,8 @@ v_deliver() {
     || fail "$OPT_BRANCH and origin/$ROOT_BASE share no history: nothing delivered"
   [ "$fork" != "$(git -C "$ROOT" rev-parse "refs/heads/$OPT_BRANCH")" ] \
     || fail "$OPT_BRANCH has no commit origin/$ROOT_BASE lacks: nothing to deliver"
-  moved=$(git -C "$ROOT" diff-tree -r --no-commit-id "$fork" "refs/heads/$OPT_BRANCH" 2>"$ERRF") \
+  # --ignore-submodules=none: a member set to ignore (submodule.<name>.ignore, diff.ignoreSubmodules) still moved.
+  moved=$(git -C "$ROOT" diff-tree -r --no-commit-id --ignore-submodules=none "$fork" "refs/heads/$OPT_BRANCH" 2>"$ERRF") \
     || fail "can't read what $OPT_BRANCH changed: $(awk 'NF{print; exit}' "$ERRF")"
   # Every submodule the branch moved to a commit its origin lacks is delivered too, and first: a member's own <b>
   # must hold it; a submodule that isn't a member can't be delivered, so it is refused before anything is pushed.
