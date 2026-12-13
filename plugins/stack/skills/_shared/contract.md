@@ -2,6 +2,7 @@
 plugins/controlfreak/skills/space-init/instances/stack-contract.md). Owned here and changed as its callers need:
 version 2 added the main checkout's verbs and the instance ranges; version 3 (JSW-131) gave it neutral names, the
 members in stack.d/STACK.md, and ./stack's own instance numbers. ControlFreak's copy is no constraint. -->
+
 <!-- contract: stack-verbs (contracts/stack-verbs.txt) contract: stack-main-verbs (contracts/stack-main-verbs.txt): in the
 jira-sdlc plugin, the hosts' parsers read the verbs' lines named here (its web app's instance ops and Instances tab, JSW-133);
 change them only with their readers. -->
