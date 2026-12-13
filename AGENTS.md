@@ -15,6 +15,15 @@ outgoing lead's brief into the app for the next one. Full explanation, architect
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
+A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it: `/stack:survey` and
+`/stack:build` give any project a `./stack` (stack contract 3, `plugins/stack/skills/_shared/contract.md`),
+with or without jira-sdlc. It is self-contained (everything it reads is under `plugins/stack/`, since an
+install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
+pushes: each skill commits on a local branch (`stack/survey`, `stack/build`) and names it in its marker.
+Its README is [plugins/stack/README.md](plugins/stack/README.md). Until JSW-130's later features switch
+jira-sdlc over, jira-sdlc's own `jst-survey`, `jst-stack` and `skills/_shared/stack/` (contract 2) stay
+as they are: the stack plugin's library started as a copy of them, and the two are not kept in sync.
+
 ## The one rule that matters most
 
 Every project-specific value (Jira project key, worktrees path, test
@@ -296,6 +305,13 @@ bash scripts/check-repos.sh [--ports]
 # reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
 bash scripts/check-repos.sh --sweep [<verb>…]
 
+# the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
+# free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
+# it), the example's clone and discard, stack-worktree.sh, stack-resources.sh, and the example's whole trial
+# (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~15 s; CI's stack job runs it. Run it after touching
+# anything under plugins/stack/.
+bash scripts/check-stack.sh
+
 # instance.sh's numbers and claims (JSW-31): colliding keys get different Ns,
 # assign is idempotent and atomic under concurrency, lookup and the writing
 # guide's bootstrap/teardown hooks act only on the checkout's own claim, a full
@@ -374,6 +390,7 @@ bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
 python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
 python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
+python3 -m json.tool plugins/stack/.claude-plugin/plugin.json > /dev/null
 
 # markdown canonicalization — exit 1 if any tracked .md is non-canonical
 cedit md canonicalize --check <file>.md  # .md files only

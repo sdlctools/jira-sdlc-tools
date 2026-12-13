@@ -23,12 +23,15 @@ right: describe what **is**, don't design what isn't there.
 
 - Run from the **project root**: the repo people build features in (with member repos, the
   workspace's root, never a member).
+
 - **Bash only.** On Windows outside WSL, stop: `SURVEY NOT WRITTEN: Windows: run it in WSL`.
+
 - **Scripts run by their literal path**,
   `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/<X>.sh" …` (unset → `../_shared/scripts/`
   from this skill's folder), never through a variable; write files with the Write tool. Claude
   Code pre-approves no command whose script is a variable, nor one with a heredoc or a
   redirection into a file.
+
 - **Options** come from the environment, a host's way in, or from the skill's arguments
   (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
 
@@ -40,8 +43,10 @@ right: describe what **is**, don't design what isn't there.
 
 - **Never open an ignored env or secrets file** (`.env`, `*.local.env`, credentials): one `cat`
   puts live tokens into the transcript. Their *paths* are survey facts; their contents are not.
+
 - **Never push, never open a PR.** The document is committed on the local branch `stack/survey`;
   the host (or the person) delivers it.
+
 - **The last line of your final message is the marker**: `SURVEY WRITTEN <branch>`, or
   `SURVEY NOT WRITTEN: <reason>` when you stop early.
 
@@ -72,8 +77,8 @@ Then read its rows:
 | Row | Value | Do |
 | -- | -- | -- |
 | `state` | `new` | a first survey on this base, or the first since the last was delivered |
-| | `continue` | an earlier survey is on `stack/survey`, not delivered yet (`commits=`): **revise it**, and ask what to change unless the user said so |
-| | `reset` | the last survey was delivered: `stack/survey` was cut again from the base |
+|  | `continue` | an earlier survey is on `stack/survey`, not delivered yet (`commits=`): **revise it**, and ask what to change unless the user said so |
+|  | `reset` | the last survey was delivered: `stack/survey` was cut again from the base |
 | `doc` | `present` | the base has a document: **re-survey**, starting from it; keep the human's decisions unless the repo now contradicts them, and add a line under *Changes* |
 | `ahead` | `> 0` | the base was read from the local branch, that many commits ahead of origin: the branch carries them, so its delivery delivers them. Name them in the report and under *Notes* |
 | `stack` | `# stack-contract: 3`, an older marker, or `none` | `survey-method.md` → *An existing stack or hook* |

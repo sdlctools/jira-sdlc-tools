@@ -10,7 +10,7 @@ holds its settings, a secret among them.
 
 ## Project type
 
-| | Value | Evidence |
+|  | Value | Evidence |
 | -- | -- | -- |
 | Repo layout | `single` | no `.gitmodules` |
 | Run pattern | `vite-spa` | one front end with a dev server, no backend of its own |

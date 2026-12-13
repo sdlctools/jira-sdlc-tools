@@ -66,8 +66,7 @@ Exit and rows as in `/stack:survey`'s step 1 (0 ready, `worktree=` is `<W>`; 2 r
 - **An unchecked `- [ ]` under *Before the build* or *Open questions*** of `<W>/stack.d/STACK.md`
   → list them and stop (`STACK NOT WRITTEN: <n> items before the build`): they are the user's to
   settle, in the document.
-- **`state=continue`**: an earlier run's work is on `stack/build` (`commits=`; `git -C "<W>" log
-  --oneline <base_sha>..`). When that run ended on a failed trial (its report, or the user, says
+- **`state=continue`**: an earlier run's work is on `stack/build` (`commits=`; `git -C "<W>" log --oneline <base_sha>..`). When that run ended on a failed trial (its report, or the user, says
   so), go to step 6 with two fresh fix rounds; otherwise ask what to change, unless the user said.
 - **`state=reset`**: the last build was delivered; a change now comes through the document's
   *Changes to the existing stack*.
