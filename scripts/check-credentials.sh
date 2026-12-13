@@ -163,6 +163,17 @@ printf 'not json\n' > "$LAB/own/.claude/settings.json"
 is "  …a settings file that isn't JSON: never overwritten (exit 1)" "$(bash "$P/ask_rule.sh" write "$LAB/own" 2>/dev/null; echo "rc=$?"); $(cat "$LAB/own/.claude/settings.json")" "rc=1; not json"
 contract_run statuscheck ask-unreadable scask "$LAB/own"
 rm -rf "$LAB/own/.claude"
+# Where the worktrees go (JSW-132): the worktrees_dir row, INFO "<dir> (present)" (the web app tells the stack plugin
+# that folder from it, never opening the local env file), WARN when it is missing or WORKTREES_DIR unset.
+scwt() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| worktrees_dir'; return "$rc"; }
+contract_run statuscheck worktrees-unset scwt "$LAB/own"
+cp "$LAB/own/.jst/jira-sdlc-tools.local.env" "$LAB/own-local.env"
+printf 'WORKTREES_DIR=%s\n' "$LAB/own-worktrees" >> "$LAB/own/.jst/jira-sdlc-tools.local.env"
+contract_run statuscheck worktrees-missing scwt "$LAB/own"
+mkdir -p "$LAB/own-worktrees"
+contract_run statuscheck worktrees-present scwt "$LAB/own"
+cp "$LAB/own-local.env" "$LAB/own/.jst/jira-sdlc-tools.local.env"; rm -rf "$LAB/own-local.env" "$LAB/own-worktrees"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"

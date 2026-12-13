@@ -112,12 +112,14 @@ relayed as prose. That failed in practice for a predictable reason: a
 skill treats prose as a recommendation to pass along, not a procedure to
 execute, so worktrees still came up unprovisioned. Hence a script.
 
-**Or let the plugin write it.** `/jira-sdlc:jst-survey` surveys the project and
-writes `.jst/STACK.md` (what's shared, what each worktree gets its own copy of),
-and once you've merged it, `/jira-sdlc:jst-stack` builds a `./stack` against the
-stack contract, makes this hook a one-line wrapper around it, and tries it end to
-end before opening its PR. The executor then claims each worktree's instance
-number from its issue key, and the hook starts that instance.
+**Or let the stack plugin write it.** The marketplace's second plugin, `stack`,
+surveys the project with `/stack:survey`, which writes `stack.d/STACK.md` (its
+members, what's shared, what each worktree gets its own copy of), and once that's
+merged, `/stack:build` builds a `./stack` against the stack contract and tries it
+end to end. Neither pushes: each commits on a local branch (`stack/survey`,
+`stack/build`), and jira-sdlc delivers it as a PR with its own credentials
+(`repos.sh deliver`, or the web app's Stack tab, which runs both skills). The
+executor then gives each worktree its own instance.
 
 Four properties of the contract are worth knowing before you write one.
 

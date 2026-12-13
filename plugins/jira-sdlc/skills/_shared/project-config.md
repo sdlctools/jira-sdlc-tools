@@ -129,8 +129,8 @@ from `JST_ISSUE_KEY` (hash or parse the numeric part into an index; `JST_BRANCH`
 worktree gets the same ports on every run, and check they are free: two keys can
 hash to the same index.
 
-**With a stack.** `/jira-sdlc:jst-survey` and `/jira-sdlc:jst-stack` write this
-hook for you: a project `./stack` against the stack contract
+**With a stack.** The stack plugin's `/stack:survey` and `/stack:build` write the
+stack for you: a project `./stack` against the stack contract
 (`stack/contract.md`), and a `bootstrap.sh` that is one line,
 `./stack start --instance "$JST_INSTANCE"`. The executor first assigns N
 (`instance.sh assign`, by the contract's rules: `ISSUE_RANGE`'s first + the key's

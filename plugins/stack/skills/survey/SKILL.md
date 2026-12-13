@@ -5,7 +5,8 @@ disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
-<!-- The last line's markers are read by hosts (the jira-sdlc web app runs this skill headless): change them only with
+<!-- contract: setup-markers (contracts/setup-markers.txt) — in the jira-sdlc plugin: the last line's markers are read
+by hosts (the jira-sdlc web app runs this skill headless and delivers the branch they name); change them only with
 their readers. -->
 
 You are surveying **the user's project** so its stack can be built: one document,

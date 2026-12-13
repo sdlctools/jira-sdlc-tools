@@ -848,14 +848,14 @@ if (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
     Add-Row bootstrap INFO "no .jst/$BootstrapFile (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
 }
 
-# The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
+# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
 # for a contract stack this script can't read, or an instance number another
 # checkout holds. Never runs ./stack: reading files and the owner record only.
-# A `toolchain` project gets no ./stack by design, only the bootstrap hook.
+# A `toolchain` project gets no ./stack by design (/stack:build's STACK SKIPPED).
 # Twin of the posix block: same rows, same text.
 $sdPattern = ''
-$StackDocPath = Join-Path $CfgRoot '.jst/STACK.md'
+$StackDocPath = Join-Path $CfgRoot 'stack.d/STACK.md'
 if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
     $sdLines = Get-Content -LiteralPath $StackDocPath
     $sdLayout = ''
@@ -864,9 +864,14 @@ if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
     $l = $sdLines | Where-Object { $_ -match '^\| *Run pattern *\|' } | Select-Object -First 1
     if ($l -and $l -match '`([a-z-]+)`') { $sdPattern = $Matches[1] }
     $sdL = if ($sdLayout) { $sdLayout } else { '?' }; $sdP = if ($sdPattern) { $sdPattern } else { '?' }
-    Add-Row stack_doc INFO ".jst/STACK.md (layout $sdL, pattern $sdP)"
+    # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
+    $sdMembers = ''
+    $l = $sdLines | Where-Object { $_ -match '^Members:' } | Select-Object -First 1
+    if ($l) { $sdMembers = (($l -replace '^Members:\s*', '') -replace '[ \t]+', ' ').TrimEnd(' ') }
+    $sdM = if ($sdMembers) { $sdMembers } else { 'not recorded: rerun /stack:survey' }
+    Add-Row stack_doc INFO "stack.d/STACK.md (layout $sdL, pattern $sdP, members $sdM)"
 } else {
-    Add-Row stack_doc INFO "no .jst/STACK.md (optional — /jira-sdlc:jst-survey writes it, then /jira-sdlc:jst-stack builds the stack from it)"
+    Add-Row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
 }
 $StackContract = $false
 $StackPath = Join-Path $CfgRoot 'stack'
@@ -886,20 +891,20 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
             Add-Row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
         } else {
             Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
-                "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $Rerun."
+                "fix stack.d/resources.conf (or rerun /stack:build), then $Rerun."
         }
     } elseif ($stackLine2 -match '^# controlfreak-stack-contract: ([0-9]+)$') {
         Add-Row stack WARN "./stack follows stack contract $($Matches[1]), not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" `
-            "rerun /jira-sdlc:jst-stack to regenerate it, then $Rerun."
+            "rerun /stack:build to regenerate it, then $Rerun."
     } else {
         Add-Row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
     }
 } elseif ($sdPattern -eq 'toolchain' -and (Test-Path -LiteralPath $BootstrapPath -PathType Leaf)) {
     Add-Row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BootstrapFile sets up each worktree)"
 } elseif ($sdPattern -eq 'toolchain') {
-    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — /jira-sdlc:jst-stack writes .jst/bootstrap.sh"
+    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — the project adds one"
 } else {
-    Add-Row stack INFO "no ./stack (optional — /jira-sdlc:jst-stack builds one from .jst/STACK.md)"
+    Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 }
 if ($StackContract -and $IsWt -and $BrKey) {
     if ($OS -eq 'windows') {

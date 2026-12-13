@@ -583,8 +583,8 @@ rule inside `.jst/` in the first place: `git add .jst` then stages
 Copy across only the env file and that worktree ends up holding three Jira role
 tokens and a GitHub PAT with nothing ignoring them.
 
-**4e. Offer each issue its own running instance — `/jira-sdlc:jst-survey`, then
-`/jira-sdlc:jst-stack`.** **Optional**: raise it, don't push it, and never write
+**4e. Offer each issue its own running instance — the stack plugin's `/stack:survey`,
+then `/stack:build`.** **Optional**: raise it, don't push it, and never write
 a stack or hook here — you'd have to guess the project's stack. Name the gap
 rather than the tools: the assigner gives each issue its own worktree, but a
 worktree is a *source tree*, not a *running instance*. Anything the app reaches
@@ -593,15 +593,20 @@ is shared between all of them by default, and two instances on one
 migration-driven database corrupt each other silently.
 
 Ask whether they'll want to run more than one worktree's app at a time. Yes, or
-unsure → the two skills close it: `jst-survey` reads the project and opens a PR
-with `.jst/STACK.md` (what each worktree shares, what it gets its own copy of);
-once that's merged, `jst-stack` builds `./stack` and the `.jst/bootstrap.sh` /
-`teardown.sh` wrappers, tries them, and opens a PR. From then on
-`jira-task-executor` starts each worktree's instance in its step 1, fail-soft;
-`.jst/teardown.sh` is run by hand before `git worktree remove`. A project that
-needs only a toolchain per worktree gets just the hook. With member repos it
-matters more: a worktree's members arrive without their venvs, `node_modules` or
-git-ignored env files. Background:
+unsure → the stack plugin closes it: a second plugin of this marketplace
+(`/plugin install stack@jira-sdlc-tools`), which a project without jira-sdlc can use
+too. `/stack:survey` reads the project and commits `stack.d/STACK.md` (its members, and
+what each worktree shares and what it gets its own copy of) on the local branch
+`stack/survey`; once that's delivered and merged, `/stack:build` builds `./stack`,
+tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
+delivers each branch with its own credentials, from the main checkout,
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file <a file saying what it is>`
+(members first, one PR each), or the web app's Stack tab runs both skills and
+delivers for them. From then on each worktree gets its own instance in
+`jira-task-executor`'s step 1, fail-soft. A project that needs only a toolchain per
+worktree gets just `stack.d/README.md`. With member repos it matters more: a
+worktree's members arrive without their venvs, `node_modules` or git-ignored env
+files. Background:
 https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies.
 Statuscheck's `bootstrap`, `stack_doc` and `stack` rows report either way and
 never block. No → say those rows will read "no …" and that this is fine, so

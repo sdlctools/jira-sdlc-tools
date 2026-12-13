@@ -28,6 +28,7 @@
 #        bash repos.sh playground <name> [--base <b>]                     (from the main checkout)
 #        bash repos.sh diff [--fetch] [--base <b>]
 #        bash repos.sh to-issue <KEY> <slug> [--push]                     (in a playground's worktree)
+#        bash repos.sh deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft]   (from the main checkout)
 #
 # A story (JSW-72) is a Jira Story whose features are its Sub-tasks, ordered by
 # Jira's "Blocks" links (B depends on A: A blocks B). Each feature's branch is
@@ -253,6 +254,22 @@
 #             target exists nowhere (locally or on any origin; exit 4 when an origin can't be read). Never merges or
 #             rebases; the instance's claim stays (it is the checkout's path). from=, branch=, base=, renamed=,
 #             pushed=; a failed push: those, then error= (exit 1).
+#   deliver   deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft] (JSW-132): the stack plugin's
+#             local branch (stack/survey or stack/build, no other: it never pushes, its host delivers), pushed and given
+#             a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
+#             whose pointer the branch moved (since it left origin/<base>: their merge base) to a commit its own <b>
+#             holds and its base lacks (that <b>, into its own base; a commit its origin holds moves the pointer alone;
+#             one neither holds, or a submodule outside JST_MEMBERS whose commit its origin lacks, is refused before
+#             anything is pushed), then the root (into --base, default DEFAULT_BASE_BRANCH; pushed under
+#             push.recurseSubmodules=check). A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
+#             Origin's <b>, when the local one contains it, is fast-forwarded; when they diverged it is replaced
+#             (--force-with-lease) only when no PR from it is open and its tip is a merged or closed PR's head (a past
+#             delivery), else refused: an open PR's commits come first, and a branch pushed any other way is someone's.
+#             An open PR into the base is kept (the push updated it); otherwise one is opened, a draft with --draft.
+#             branch=, base=, then TSV repo slug pr action url (action created|exists), members first, the root last.
+#             Exit 0; 1 refused or failed (error=, after the rows of the repos already delivered: the failing one and
+#             the rest untouched); 4 a repo's PRs unknown (error=, nothing of it pushed); 2 a usage error (any other
+#             branch: an issue's is push and open-prs').
 #
 # The strategy comes from JST_MEMBERS in .jst/jira-sdlc-tools.env: the
 # submodule paths that take part in issues. Unset or empty → single, whether or
@@ -288,6 +305,7 @@
 # contract: repos-sync (contracts/repos-sync.txt): sync, push: read by jira-sdlc-web core/merge_screen.py (parse_values, _sync, save).
 # contract: repos-playground (contracts/repos-playground.txt): playground: read by jira-sdlc-web core/playgrounds.py (parse_playground; New playground's make, core/instance_ops.py make_playground, JSW-122).
 # contract: repos-diff (contracts/repos-diff.txt): diff: read by jira-sdlc-web core/playgrounds.py (parse_diff, changes: a playground's page and its Discard's confirm, JSW-122).
+# contract: repos-deliver (contracts/repos-deliver.txt): deliver: read by jira-sdlc-web core/setup_runs.py (parse_deliver, deliver: a stack skill's branch at its run's end, JSW-132).
 # contract: repos-to-issue (contracts/repos-to-issue.txt): to-issue: the assigner's playground mode runs it (JSW-121), and the web app's Convert to issue does, through that mode (JSW-123).
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
@@ -297,21 +315,22 @@ SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die_usage() { printf '%s\n' "repos: $1" >&2; exit 2; }
 
-VERBS="strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue"
+VERBS="strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue, deliver"
 VERB="${1:-}"
 case "$VERB" in
-  strategy|list|prs|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink|playground|diff|to-issue) shift ;;
+  strategy|list|prs|conflicts|resolutions|since|land|provision|sync|push|open-prs|remove-check|cut|next|story|advance|lease|record|refresh|dismiss|fixes|release-hold|merge|relink|playground|diff|to-issue|deliver) shift ;;
   "") die_usage "a verb is required — one of: $VERBS" ;;
   *)  die_usage "unknown verb '$VERB' — one of: $VERBS" ;;
 esac
 OPT_BRANCH="" OPT_STATE=all OPT_BASE="" OPT_CHECK="" OPT_ADD="" OPT_TITLE="" OPT_BODY="" OPT_AGAINST="" OPT_REPO="" OPT_COMMIT=""
 OPT_ROLE="" OPT_KEY="" OPT_HOLDER="" OPT_RECORD="" OPT_VERDICT="" OPT_AT=""
 OPT_PLAN="" OPT_REASON="" OPT_TEXT="" OPT_FINDING="" OPT_FINDINGS="" OPT_LEAVE="" OPT_PART="" OPT_QA="" OPT_SEEN=" "
-OPT_DROP="" OPT_LANDFLAG="" OPT_SLUG="" OPT_FETCH="" OPT_PUSH=""
+OPT_DROP="" OPT_LANDFLAG="" OPT_SLUG="" OPT_FETCH="" OPT_PUSH="" OPT_DRAFT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --fetch)     [ "$VERB" = diff ] || die_usage "--fetch is for diff only"; OPT_FETCH=1; shift ;;
     --push)      [ "$VERB" = to-issue ] || die_usage "--push is for to-issue only"; OPT_PUSH=1; shift ;;
+    --draft)     [ "$VERB" = deliver ] || die_usage "--draft is for deliver only"; OPT_DRAFT=1; shift ;;
     --branch)    OPT_BRANCH="${2:-}"; shift 2 ;;
     --branch=*)  OPT_BRANCH="${1#--branch=}"; shift ;;
     --against)   OPT_AGAINST="$OPT_AGAINST ${2:-}"; shift 2 ;;
@@ -1274,6 +1293,127 @@ EOF
     cmp -s "$ERRF.cur" "$ERRF.new" || $TMOUT_CMD bash "$GH_SH" pr edit "$n" -R "$slug" --body-file "$ERRF.new" >/dev/null 2>&1
   done
   rm -f "$ERRF.cur" "$ERRF.new"
+  exit 0
+}
+
+# --- deliver (JSW-132) ----------------------------------------------------------------
+
+# deliver_one <dir> <repo> <slug> <base> — push the branch in <dir> and see to its PR: its row on stdout. Refused or
+# failed: error= (exit 1; 4 when its PRs are unknown), nothing of this repo pushed or opened but what it says.
+deliver_one() {
+  local dir="$1" repo="$2" slug="$3" base="$4" lsha rsha rows open nopen url how="" pr heads
+  local -a cfg=()
+  [ "$repo" = . ] && cfg=(-c push.recurseSubmodules=check)
+  [ "$slug" != - ] || fail "$repo: origin isn't a github.com remote, so its PR can't be opened: nothing of it pushed"
+  lsha=$(git -C "$dir" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}") || fail "$repo: no local $OPT_BRANCH here"
+  rsha=$(git -C "$dir" ls-remote origin "refs/heads/$OPT_BRANCH" 2>"$ERRF") \
+    || fail "$repo: can't read origin's $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF")"
+  rsha=$(printf '%s\n' "$rsha" | awk 'NR == 1 { print $1 }')
+  if ! rows=$(pr_rows "$slug" "$OPT_BRANCH"); then
+    printf 'error=%s: its PRs are unknown (%s): nothing of it pushed\n' "$slug" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4
+  fi
+  open=$(printf '%s\n' "$rows" | awk -F'\t' '$2 == "OPEN"')
+  nopen=$(printf '%s' "$open" | grep -c . || true)
+  [ "$nopen" -le 1 ] || fail "$slug: $nopen open PRs from $OPT_BRANCH: close all but one, nothing of it pushed"
+  pr=$(printf '%s\n' "$open" | cut -f1)
+  if [ -n "$open" ] && [ "$(printf '%s\n' "$open" | cut -f3)" != "$base" ]; then
+    fail "$slug: the open PR #$pr from $OPT_BRANCH targets $(printf '%s\n' "$open" | cut -f3), not $base: retarget or close it, nothing of it pushed"
+  fi
+  if [ -n "$rsha" ] && [ "$rsha" != "$lsha" ]; then
+    git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" 2>"$ERRF" \
+      || fail "$repo: can't fetch origin's $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF")"
+    if git -C "$dir" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then how=""
+    elif [ -n "$open" ]; then
+      fail "$repo: origin's $OPT_BRANCH has commits the local one lacks, on its open PR #$pr: bring them in first (git merge origin/$OPT_BRANCH on $OPT_BRANCH), nothing of it pushed"
+    else
+      # Replaced only when origin's tip is a past delivery's (the head of a PR from it, merged or closed, none open):
+      # a branch pushed some other way, or moved after its PR ended, is someone's work, never overwritten.
+      heads=$($TMOUT_CMD bash "$GH_SH" pr list -R "$slug" --head "$OPT_BRANCH" --state all --json headRefOid \
+              --jq '.[].headRefOid' 2>"$ERRF") \
+        || { printf 'error=%s: its PRs are unknown (%s): nothing of it pushed\n' "$slug" "$(awk 'NF{print; exit}' "$ERRF")"; exit 4; }
+      printf '%s\n' "$heads" | grep -qxF "$rsha" \
+        || fail "$repo: origin's $OPT_BRANCH has commits the local one lacks, and isn't a merged or closed PR's head: replace or delete it by hand, nothing of it pushed"
+      how="--force-with-lease=refs/heads/$OPT_BRANCH:$rsha"
+    fi
+  fi
+  if [ "$rsha" != "$lsha" ]; then
+    git -C "$dir" "${cfg[@]}" push -q ${how:+"$how"} -u origin "refs/heads/$OPT_BRANCH:refs/heads/$OPT_BRANCH" 2>"$ERRF" \
+      || fail "$repo: push failed: $(awk 'NF{print; exit}' "$ERRF")"
+  fi
+  if [ -n "$open" ]; then
+    printf '%s\t%s\t%s\texists\t%s\n' "$repo" "$slug" "$pr" "$(printf '%s\n' "$open" | cut -f4)"; return 0
+  fi
+  url=$($TMOUT_CMD bash "$GH_SH" pr create -R "$slug" --base "$base" --head "$OPT_BRANCH" --title "$OPT_TITLE" \
+        --body-file "$OPT_BODY" ${OPT_DRAFT:+--draft} 2>"$ERRF" | tail -1)
+  [ -n "$url" ] || fail "$slug: pushed, but gh pr create failed: $(awk 'NF{print; exit}' "$ERRF")"
+  printf '%s\t%s\t%s\tcreated\t%s\n' "$repo" "$slug" "${url##*/}" "$url"
+}
+
+v_deliver() {
+  local set mem repo slug base role rec targets="" root_row held fork moved row
+  [ -n "$OPT_BRANCH" ] || die_usage "deliver needs --branch <the local branch to deliver>"
+  [ -n "$OPT_TITLE" ] || die_usage "deliver needs --title"
+  [ -f "$OPT_BODY" ] || die_usage "deliver needs --body-file <an existing file>"
+  # Only the stack plugin's branches: deliver may replace origin's copy of the branch, so it never takes any other
+  # (an issue's is push and open-prs'; a base, or whatever a model's last line names, is nobody's to replace).
+  case "$OPT_BRANCH" in
+    stack/survey|stack/build) ;;
+    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build), not $OPT_BRANCH" ;;
+  esac
+  git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}" >/dev/null || fail "no local branch $OPT_BRANCH in the root: nothing to deliver"
+  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
+  mem=$(members_of "$set")
+  git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
+    || fail "can't fetch origin/$ROOT_BASE: $(awk 'NF{print; exit}' "$ERRF")"
+  # What the branch changed is measured from where it left the base (the merge base), not the base's tip: a pointer
+  # the base moved meanwhile isn't the branch's.
+  fork=$(git -C "$ROOT" merge-base "refs/heads/$OPT_BRANCH" "refs/remotes/origin/$ROOT_BASE" 2>"$ERRF") \
+    || fail "$OPT_BRANCH and origin/$ROOT_BASE share no history: nothing delivered"
+  [ "$fork" != "$(git -C "$ROOT" rev-parse "refs/heads/$OPT_BRANCH")" ] \
+    || fail "$OPT_BRANCH has no commit origin/$ROOT_BASE lacks: nothing to deliver"
+  # --ignore-submodules=none: a member set to ignore (submodule.<name>.ignore, diff.ignoreSubmodules) still moved.
+  moved=$(git -C "$ROOT" diff-tree -r --no-commit-id --ignore-submodules=none "$fork" "refs/heads/$OPT_BRANCH" 2>"$ERRF") \
+    || fail "can't read what $OPT_BRANCH changed: $(awk 'NF{print; exit}' "$ERRF")"
+  # Every submodule the branch moved to a commit its origin lacks is delivered too, and first: a member's own <b>
+  # must hold it; a submodule that isn't a member can't be delivered, so it is refused before anything is pushed.
+  while IFS=$'\t' read -r rec repo; do
+    [ -n "$repo" ] || continue
+    set -- $rec; [ "$2" = 160000 ] || continue   # :oldmode newmode oldsha newsha status: a gitlink there now
+    rec=$4
+    row=$(printf '%s\n' "$mem" | awk -F'\t' -v p="$repo" '$1 == p')
+    [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] \
+      || fail "$repo: $OPT_BRANCH moves its pointer, but it isn't checked out here: nothing delivered"
+    if [ -n "$row" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$rec" "refs/heads/$OPT_BRANCH" 2>/dev/null; then
+      IFS=$'\t' read -r repo slug base role <<<"$row"
+      git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
+        || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
+      # Its own <b> holds the commit: it takes part (pushed, its PR opened or kept), unless its base has it all.
+      if ! git -C "$ROOT/$repo" merge-base --is-ancestor "refs/heads/$OPT_BRANCH" "refs/remotes/origin/$base" 2>/dev/null; then
+        targets="$targets$row
+"
+        continue
+      fi
+    fi
+    git -C "$ROOT/$repo" fetch -q origin 2>"$ERRF" || fail "$repo: can't fetch its origin: $(awk 'NF{print; exit}' "$ERRF")"
+    held=$(git -C "$ROOT/$repo" for-each-ref --contains "$rec" --format='%(refname)' refs/remotes/origin 2>"$ERRF") \
+      || fail "$repo: $OPT_BRANCH records $rec, which isn't here: nothing delivered"
+    if [ -z "$held" ] && [ -z "$row" ]; then
+      fail "$repo: $OPT_BRANCH records $rec, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered"
+    fi
+    [ -n "$held" ] || fail "$repo: $OPT_BRANCH records $rec, which its own $OPT_BRANCH doesn't hold and its origin lacks: nothing delivered"
+    # on its origin already: only the root's pointer moves
+  done <<EOF
+$(printf '%s\n' "$moved")
+EOF
+  root_row=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
+  printf 'branch=%s\nbase=%s\n' "$OPT_BRANCH" "$ROOT_BASE"
+  printf 'repo\tslug\tpr\taction\turl\n'
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    if [ "$repo" = . ]; then deliver_one "$ROOT" . "$slug" "$base"; else deliver_one "$ROOT/$repo" "$repo" "$slug" "$base"; fi
+  done <<EOF
+$targets$root_row
+EOF
   exit 0
 }
 

@@ -63,6 +63,9 @@ hdr() { sed -n "s/^# $2: //p" "$CONTRACTS_DIR/$1.txt"; }   # hdr <contract> <key
 cases() { sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/$1.txt"; }
 attr() { sed -n "s/^=== $2 .*$3=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/$1.txt"; }   # attr <contract> <case> <key>
 src() { printf '%s\n' "${1%% (*}"; }   # a source's path without its "(verbs)"
+# spath <source> — where a source is: one under plugins/ is the repo's (the stack plugin's skills, JSW-132), any other
+# jira-sdlc's
+spath() { case "$1" in plugins/*) printf '%s/%s\n' "$ROOT" "$1" ;; *) printf '%s/%s\n' "$PLUGIN" "$1" ;; esac; }
 
 # --- 1. well formed ----------------------------------------------------------------
 echo "1. the contract files are well formed"
@@ -80,11 +83,11 @@ for f in "$CONTRACTS_DIR"/*.txt; do
     [ -n "$s" ] || continue
     s=$(src "$s")
     if planned "$n"; then   # its source comes with the step that builds it, and only then carries the line
-      if [ -f "$PLUGIN/$s" ] && grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then
+      if [ -f "$(spath "$s")" ] && grep -qF "contract: $n (contracts/$n.txt)" "$(spath "$s")"; then
         no "$n: planned, but $s carries its contract: line (drop '# planned:': its cases are checked from now on)"
       else ok "$n: planned, source $s to come"; fi
-    elif [ ! -f "$PLUGIN/$s" ]; then no "$n: source $s doesn't exist"
-    elif grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then ok "$n: $s carries its contract: line"
+    elif [ ! -f "$(spath "$s")" ]; then no "$n: source $s doesn't exist"
+    elif grep -qF "contract: $n (contracts/$n.txt)" "$(spath "$s")"; then ok "$n: $s carries its contract: line"
     else no "$n: $s has no 'contract: $n (contracts/$n.txt)' line"; fi
   done <<< "$(hdr "$n" source)"
   if [ "$kind" != marker ]; then
@@ -120,7 +123,7 @@ done
 # The other way round: a `contract:` line names a file that exists.
 while IFS=: read -r file _ name; do
   [ -f "$CONTRACTS_DIR/$name.txt" ] || no "${file#"$ROOT"/}: 'contract: $name' names no contract file"
-done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" --exclude-dir=contracts | sed -E 's/^([^:]*):[0-9]+:contract: ([a-z0-9-]+) .*/\1::\2/')
+done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" "$ROOT/plugins/stack" --exclude-dir=contracts | sed -E 's/^([^:]*):[0-9]+:contract: ([a-z0-9-]+) .*/\1::\2/')
 
 # --- 2. markers ------------------------------------------------------------------------
 echo "2. markers: literals in their sources, cases against their shapes"
@@ -128,7 +131,7 @@ bare() { sed -E 's/^[[:space:]]*([-*+>][[:space:]]+|[0-9]+[.)][[:space:]]+)?//; 
 for n in "${NAMES[@]}"; do
   kind=$(hdr "$n" kind)
   [ "$kind" = marker ] || [ "$kind" = record ] || continue
-  srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$PLUGIN/$(src "$s")"); done <<< "$(hdr "$n" source)"
+  srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$(spath "$(src "$s")")"); done <<< "$(hdr "$n" source)"
   while IFS= read -r lit; do
     [ -n "$lit" ] || continue
     planned "$n" && { ok "$n: planned, literal '$lit' to come"; continue; }

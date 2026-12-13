@@ -897,20 +897,23 @@ else
   row bootstrap INFO "no .jst/$BOOTSTRAP_FILE (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
 fi
 
-# The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
+# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
 # for a contract stack this script can't read, or an instance number another
 # checkout holds. Never runs ./stack: reading files and the owner record only.
 # A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
-# ./stack by design, only the bootstrap hook (jst-stack's STACK SKIPPED), so its
-# row says so instead of pointing at jst-stack.
+# ./stack by design (/stack:build's STACK SKIPPED), so its row says so instead of
+# pointing at /stack:build.
 SD_PATTERN=""
-if [ -f "$CFG_ROOT/.jst/STACK.md" ]; then
-  SD_LAYOUT=$(grep -m1 -E '^\| *Repo layout *\|' "$CFG_ROOT/.jst/STACK.md" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
-  SD_PATTERN=$(grep -m1 -E '^\| *Run pattern *\|' "$CFG_ROOT/.jst/STACK.md" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
-  row stack_doc INFO ".jst/STACK.md (layout ${SD_LAYOUT:-?}, pattern ${SD_PATTERN:-?})"
+SD_DOC="$CFG_ROOT/stack.d/STACK.md"
+if [ -f "$SD_DOC" ]; then
+  SD_LAYOUT=$(grep -m1 -E '^\| *Repo layout *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
+  SD_PATTERN=$(grep -m1 -E '^\| *Run pattern *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
+  # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
+  SD_MEMBERS=$(sed -n 's/^Members:[[:space:]]*//p' "$SD_DOC" | head -1 | tr -s ' \t' ' ' | sed 's/ *$//')
+  row stack_doc INFO "stack.d/STACK.md (layout ${SD_LAYOUT:-?}, pattern ${SD_PATTERN:-?}, members ${SD_MEMBERS:-not recorded: rerun /stack:survey})"
 else
-  row stack_doc INFO "no .jst/STACK.md (optional — /jira-sdlc:jst-survey writes it, then /jira-sdlc:jst-stack builds the stack from it)"
+  row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
 fi
 STACK_CONTRACT=""
 if [ -f "$CFG_ROOT/stack" ]; then
@@ -927,20 +930,20 @@ if [ -f "$CFG_ROOT/stack" ]; then
       row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
     else
       row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
-        "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $RERUN."
+        "fix stack.d/resources.conf (or rerun /stack:build), then $RERUN."
     fi
   elif [[ $SC_LINE2 =~ ^\#\ controlfreak-stack-contract:\ ([0-9]+)$ ]]; then
     row stack WARN "./stack follows stack contract ${BASH_REMATCH[1]}, not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" \
-      "rerun /jira-sdlc:jst-stack to regenerate it, then $RERUN."
+      "rerun /stack:build to regenerate it, then $RERUN."
   else
     row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
   fi
 elif [ "$SD_PATTERN" = toolchain ] && [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
   row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BOOTSTRAP_FILE sets up each worktree)"
 elif [ "$SD_PATTERN" = toolchain ]; then
-  row stack INFO "none needed (pattern toolchain), but no .jst/$BOOTSTRAP_FILE yet — /jira-sdlc:jst-stack writes .jst/bootstrap.sh"
+  row stack INFO "none needed (pattern toolchain), but no .jst/$BOOTSTRAP_FILE yet — the project adds one"
 else
-  row stack INFO "no ./stack (optional — /jira-sdlc:jst-stack builds one from .jst/STACK.md)"
+  row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 fi
 if [ -n "$STACK_CONTRACT" ] && [ -n "$IS_WORKTREE" ] && [ -n "$BR_KEY" ]; then
   if [ "$OS" = windows ]; then

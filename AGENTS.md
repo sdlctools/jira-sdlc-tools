@@ -20,9 +20,13 @@ A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it: `/stac
 with or without jira-sdlc. It is self-contained (everything it reads is under `plugins/stack/`, since an
 install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
 pushes: each skill commits on a local branch (`stack/survey`, `stack/build`) and names it in its marker.
-Its README is [plugins/stack/README.md](plugins/stack/README.md). Until JSW-130's later features switch
-jira-sdlc over, jira-sdlc's own `jst-survey`, `jst-stack` and `skills/_shared/stack/` (contract 2) stay
-as they are: the stack plugin's library started as a copy of them, and the two are not kept in sync.
+Its README is [plugins/stack/README.md](plugins/stack/README.md). jira-sdlc's own survey and stack skills are gone
+(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey` and `/stack:build` directly, and a
+stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its PRs opened with jira-sdlc's
+credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
+stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). Until JSW-133
+switches the instances over, `skills/_shared/stack/` (contract 2) stays for jira-sdlc's instance tooling: the stack
+plugin's library started as a copy of it, and the two are not kept in sync.
 
 ## The one rule that matters most
 
@@ -276,7 +280,7 @@ bash scripts/check-credentials.sh [--ports]
 # base commit's for a project without members, plus exactly one INFO
 # repo_strategy row); repos.sh against golden output (prs, land's refusals,
 # provision, sync, push, open-prs, remove-check, conflicts, resolutions, since,
-# the story base, and the playground verbs: playground, diff, to-issue); and the repo_strategy / member_repo rows, driven by a fake
+# the story base, the playground verbs: playground, diff, to-issue, and deliver); and the repo_strategy / member_repo rows, driven by a fake
 # gh, with the story_machine row statuscheck prints on Windows. Run it after
 # touching _jst_root, repos.sh or its strategies/, or statuscheck. --ports adds
 # the win/ ports: Get-JstRoot and statuscheck.ps1 (repos.sh has none, JSW-93).
