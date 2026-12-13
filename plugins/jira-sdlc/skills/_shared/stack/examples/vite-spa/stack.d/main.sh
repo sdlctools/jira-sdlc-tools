@@ -87,6 +87,7 @@ main_remote_has() {
 main_make() {
   local base=$1 branch=$2 wt=$3 m mb
   git -C "$HERE" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || return 1
+  MAIN_ADDED=1   # from here a failure has things of this clone's own to take back (main_unmake)
   git -C "$HERE" worktree add -q --no-track -b "$branch" "$wt" "refs/remotes/origin/$base" || return 1
   git -C "$wt" submodule update -q --init --recursive || return 1
   for m in $(main_members); do
@@ -97,7 +98,7 @@ main_make() {
 }
 
 main_clone() {
-  local name="" base="" wtdir wt branch m n rc after
+  local name="" base="" wtdir wt branch m n rc after p
   while [ $# -gt 0 ]; do
     case $1 in
       --base) [ $# -ge 2 ] || refuse "--base needs a branch"; base=$2; shift 2 ;;
@@ -113,6 +114,11 @@ main_clone() {
   [ -d "$wtdir" ] || refuse "the worktrees folder $wtdir doesn't exist: create it, or set CF_WORKTREES_DIR (or WORKTREES_DIR in stack.d/resources.conf)"
   wt="$wtdir/worktree-playground-$name"
   [ ! -e "$wt" ] || refuse "$wt already exists: pick another name, or discard that playground"
+  # A path git still lists (an older worktree whose folder was deleted: a converted playground, an issue's) is refused
+  # before anything is made: git would refuse the add anyway, after making the branch, and the worktree there, with
+  # its members' git dirs and their commits, isn't this clone's to remove.
+  p=$(main_listed_at "$wt") || refuse "can't read git's worktree list: nothing made"
+  [ -z "$p" ] || refuse "git still lists a worktree at $wt ($(sed -n 1p <<<"$p"), its folder gone): it isn't this clone's; pick another name, or remove that worktree first (git worktree list)"
   for m in . $(main_members); do
     [ "$m" = . ] || main_checked_out "$m" || refuse "$m isn't checked out in the main checkout (git submodule update --init $m)"
     ! git -C "$HERE/$m" show-ref -q --verify "refs/heads/$branch" || refuse "the branch $branch already exists in $m"
@@ -123,6 +129,7 @@ main_clone() {
 
   # The worktree, then each member on the branch from origin/<its .gitmodules branch>; a failure takes it all back.
   mark "Make the worktree"
+  MAIN_ADDED=""
   if ! main_make "$base" "$branch" "$wt" >&2; then
     main_unmake "$wt" "$branch"; mark_failed "Make the worktree" 1; return 1
   fi
@@ -147,14 +154,23 @@ main_clone() {
   [ "$rc" = 0 ] || return 1
 }
 
-# main_unmake <worktree> <branch>: take back a clone that made nothing else yet (nothing was pushed): the worktree, with
-# its members' git dirs, and the branch. Never a blanket `git worktree prune` (see discard).
+# main_unmake <worktree> <branch>: take back what this clone's own `git worktree add` made, nothing else (nothing was
+# pushed): the worktree there, with its members' git dirs, and the branch. A clone that failed before the add (its
+# fetch) made nothing. Its entry is its own: main_clone refused a path git already listed, and a folder there. Never a
+# blanket `git worktree prune` (see discard).
+MAIN_ADDED=""
 main_unmake() {
-  local admin
-  if ! git -C "$HERE" worktree remove --force "$1" >/dev/null 2>&1; then
-    admin=$(main_admin_of "$1"); rm -rf -- "$1"; [ -z "$admin" ] || rm -rf -- "$admin"
+  local admin p
+  [ -n "$MAIN_ADDED" ] || return 0
+  p=$(main_listed_at "$1") || return 0   # can't tell what is there: touch nothing
+  if [ -n "$p" ]; then
+    if ! git -C "$HERE" worktree remove --force "$1" >/dev/null 2>&1; then
+      admin=$(main_admin_of "$(sed -n 1p <<<"$p")"); rm -rf -- "$1"; [ -z "$admin" ] || rm -rf -- "$admin"
+    fi
+  else
+    rm -rf -- "$1"   # what a failed add left without an entry (the path was free before it)
   fi
-  git -C "$HERE" branch -q -D "$2" >/dev/null 2>&1 || true
+  git -C "$HERE" branch -q -D "$2" >/dev/null 2>&1 || true   # the add makes it, refused or not; one already there was refused
 }
 
 # main_held_by_other <N> <worktree>: N's owner file exists and names another checkout than <worktree>.
@@ -234,6 +250,29 @@ main_gone_lost() {
 
 # main_admin_of <worktree path>: the main checkout's admin dir of that worktree (.git/worktrees/<id>, where its
 # members' git dirs live under modules/), found by its gitdir file; nothing when git no longer has one.
+# main_norm <path>: <path> with its folder's symlinks and .. resolved (cd -P), its last part as named; as given when its
+# folder doesn't exist. Paths compare normalised: WORKTREES_DIR may be written with .. or through a symlink.
+main_norm() {
+  local d
+  if d=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd); then printf '%s/%s' "${d%/}" "$(basename -- "$1")"
+  else printf '%s' "$1"; fi
+}
+
+# main_listed_at <path>: the worktree git lists at <path> (both normalised) as git names it, and on a second line
+# "detached" when it's on no branch; nothing when git lists none there. 1 when git's list can't be read.
+main_listed_at() {
+  local want list line w="" det=""
+  want=$(main_norm "$1")
+  list=$(git -C "$HERE" worktree list --porcelain) || return 1
+  while IFS= read -r line; do
+    case $line in
+      "worktree "*) [ -z "$w" ] || break; [ "$(main_norm "${line#worktree }")" != "$want" ] || w=${line#worktree } ;;
+      detached) [ -z "$w" ] || det=detached ;;
+    esac
+  done <<<"$list"
+  [ -z "$w" ] || printf '%s\n%s\n' "$w" "$det"
+}
+
 main_admin_of() {
   local common d
   common=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
@@ -263,8 +302,10 @@ main_discard() {
   # The root left on a detached HEAD, its folder deleted: git lists it at its path, on no branch. Its own entry is
   # removed too (its HEAD's commits counted first); one on another branch is no longer only a playground (below).
   if [ -z "$wt$gone" ]; then
-    gone=$(git -C "$HERE" worktree list --porcelain | awk -v w="$expect" '/^worktree /{p=substr($0,10)} $0=="detached" && p==w {print p; exit}')
-    if [ -n "$gone" ] && [ ! -d "$gone" ]; then admin=$(main_admin_of "$gone"); else gone=""; fi
+    p=$(main_listed_at "$expect") || refuse "can't read git's worktree list: nothing discarded"
+    if [ "$(sed -n 2p <<<"$p")" = detached ] && [ ! -d "$(sed -n 1p <<<"$p")" ]; then
+      gone=$(sed -n 1p <<<"$p"); admin=$(main_admin_of "$gone")
+    fi
   fi
   [ -n "$wt" ] || [ ! -d "$expect" ] \
     || refuse "$expect is on $(git -C "$expect" branch --show-current 2>/dev/null || echo '?'), not $branch: no longer only a playground"

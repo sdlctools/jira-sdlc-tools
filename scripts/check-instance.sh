@@ -22,8 +22,9 @@
 #      and prints a valid line; N held meanwhile takes the next; every N taken meanwhile refuses, nothing made; a
 #      playground whose folder is gone is discarded from the main checkout, its unpushed commits counted first (the
 #      root's, and each member's HEAD, branches and stash, never its tags, in its git dir found by its submodule name:
-#      review runs 694 and 696); a root left detached has its own entry removed; a git dir matching no member, or a
-#      failed read, refuses.
+#      review runs 694 and 696); a root left detached has its own entry removed, its path matched normalised (..);
+#      a git dir matching no member, or a failed read, refuses. A failed clone removes only what its own worktree add
+#      made: a path git still lists (an older worktree, its folder deleted) is refused before anything (review run 698).
 #
 # Runs against a scratch HOME (the homes live under ~/.local/state/<NAME_PREFIX>/), so it never touches real ones.
 #
@@ -241,7 +242,7 @@ fake_stack() { # fake_stack <branch> <the line deciding the race>
 }
 fake_stack racy 'if [ ! -e "$h/../raced" ]; then touch "$h/../raced"; echo "$OTHER" > "$h/owner"; exit 3; fi'
 fake_stack allraced 'echo "$OTHER" > "$h/owner"; exit 3'
-xs() { (cd "$X/main" && NODE_BIN="$X/bin" CF_WORKTREES_DIR="$X/wts" ./stack "$@" 2>"$LAB/xs.err"); }
+xs() { (cd "$X/main" && NODE_BIN="$X/bin" CF_WORKTREES_DIR="${XWTS:-$X/wts}" ./stack "$@" 2>"$LAB/xs.err"); }
 owners() { grep -lx "$1" "$XS"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/owner|\1|' | paste -sd' ' -; }
 json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "invalid: $1"; }
 
@@ -327,6 +328,31 @@ is "the root detached, its folder gone: its commit counted (exit 3)" "$rc:$out" 
 out=$(xs discard fifteen --confirm); rc=$?
 is "  …--confirm removes its own git entry" \
   "$rc:$(git -C "$X/main" worktree list | grep -c playground-fifteen):$(ls "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees" | grep -c fifteen)" 0:0:0
+# Review run 698: a path git still lists (an older worktree, its folder deleted: here a playground converted to an
+# issue, its branches renamed, with an unpushed member commit) is never a clone's to remove.
+WC="$X/wts/worktree-playground-conv"; xs clone conv >/dev/null
+git -C "$WC/lib" commit -q --allow-empty -m issue-work; SHA=$(git -C "$WC/lib" rev-parse HEAD)
+git -C "$WC/lib" branch -q -m playground/conv feature/XX-1-conv; git -C "$WC" branch -q -m playground/conv feature/XX-1-conv
+ADM="$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree-playground-conv"
+rm -rf "$WC"
+kept() { echo "$(git -C "$X/main" worktree list | grep -c 'playground-conv .*feature/XX-1-conv'):$(git --git-dir="$ADM/modules/libname" --work-tree="$ADM/modules/libname" cat-file -t "$SHA" 2>&1)"; }
+out=$(xs clone conv); rc=$?
+is "the path still listed: clone refuses (exit 2) before making anything, naming it, printing no line" \
+  "$rc:$out:$(grep -c "git still lists a worktree at $WC" "$LAB/xs.err")" "2::1"
+is "  …the older worktree's entry and its member's commit kept" "$(kept)" 1:commit
+is "  …no playground/conv branch made" "$(git -C "$X/main" branch --list playground/conv)" ""
+out=$(xs clone conv --base nope); rc=$?
+is "  …and one whose fetch would fail: refused the same, the entry and the commit kept" "$rc:$(kept)" 2:1:commit
+out=$(xs clone fetchfail --base nope); rc=$?
+is "a failed fetch, nothing listed there: exit 1, nothing made" \
+  "$rc:$([ -e "$X/wts/worktree-playground-fetchfail" ] && echo wt):$(git -C "$X/main" branch --list playground/fetchfail):$(git -C "$X/main" worktree list | grep -c fetchfail)" "1:::0"
+# WORKTREES_DIR written with ..: a detached root, its folder deleted, is still matched by its path
+WD="$X/wts/worktree-playground-dotdot"; xs clone dotdot >/dev/null
+git -C "$WD" switch -q --detach; git -C "$WD" commit -q --allow-empty -m detached-root; rm -rf "$WD"
+out=$(XWTS="$X/wts/../wts" xs discard dotdot); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
+is "WORKTREES_DIR with ..: the detached root found, its commit counted (exit 3)" "$rc:$out" '3:{"would_lose": {".": {"uncommitted": 0, "unpushed": 1}}}'
+out=$(XWTS="$X/wts/../wts" xs discard dotdot --confirm); rc=$?
+is "  …--confirm removes its own git entry" "$rc:$(git -C "$X/main" worktree list | grep -c playground-dotdot)" 0:0
 gone ten 'true'
 git init -q --bare "$(git -C "$X/main" rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree-playground-ten/modules/stray"
 out=$(xs discard ten --confirm); rc=$?
