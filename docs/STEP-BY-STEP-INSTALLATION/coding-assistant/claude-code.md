@@ -38,7 +38,7 @@ about getting it loaded.
 1. Register the marketplace and install the plugin:
    ```
    /plugin marketplace add kantorv/jira-sdlc-tools
-   /plugin install jira-sdlc@jira-sdlc-tools
+   /plugin install jira-sdlc@sdlctools
    ```
    `/plugin` on its own opens the browser UI — the **Discover** tab lists
    `jira-sdlc` if you'd rather click than type the install line.
@@ -52,12 +52,18 @@ about getting it loaded.
 4. The three skills are available as `/jira-sdlc:jira-task-assigner`,
    `/jira-sdlc:jira-task-executor`, `/jira-sdlc:jira-task-reviewer`.
 
+> **Added the marketplace before the rename?** It was called
+> `jira-sdlc-tools` and is now `sdlctools`, so an install made under the
+> old name doesn't follow it. Remove the old one with
+> `/plugin marketplace remove jira-sdlc-tools` (which uninstalls its
+> plugins), then run step 1's two lines again.
+
 > **Working from a fork, clone, or mirror?** Every command on this page
 > names the canonical upstream, `kantorv/jira-sdlc-tools`. If you pushed
 > your own copy, substitute *your* `<GITHUB_OWNER>/<GITHUB_REPO>` in the
 > `marketplace add` lines — and note the install line's suffix is the
 > **marketplace name**, not the repo name: it comes from the `name` field
-> in your `.claude-plugin/marketplace.json` (`jira-sdlc-tools` upstream).
+> in your `.claude-plugin/marketplace.json` (`sdlctools` upstream).
 > Rename that field in your fork and the line becomes
 > `/plugin install jira-sdlc@<MARKETPLACE_NAME>`. The plugin name
 > (`jira-sdlc`, from `plugins/jira-sdlc/.claude-plugin/plugin.json`) is
@@ -151,7 +157,7 @@ reinstall:
 
 ```
 /plugin marketplace add kantorv/jira-sdlc-tools@lab
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin install jira-sdlc@sdlctools
 ```
 
 **Method 2 / 3 (local clone)** — switch the clone to the branch, then re-run

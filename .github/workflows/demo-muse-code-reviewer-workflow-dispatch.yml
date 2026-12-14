@@ -275,8 +275,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          muse plugins marketplace add jira-sdlc-tools https://github.com/kantorv/jira-sdlc-tools.git
-          muse plugins install jira-sdlc@jira-sdlc-tools
+          muse plugins marketplace add sdlctools https://github.com/kantorv/jira-sdlc-tools.git
+          muse plugins install jira-sdlc@sdlctools
 
       - name: Enable the reviewer skill for headless invocation (runner only)
         # Flips plugin:jira-sdlc:jira-task-reviewer to model-invocable in the

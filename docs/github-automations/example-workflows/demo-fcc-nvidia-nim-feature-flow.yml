@@ -357,9 +357,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
+          # name (`sdlctools`, from its manifest) either way.
           claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -810,9 +810,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
+          # name (`sdlctools`, from its manifest) either way.
           claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -1162,9 +1162,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
+          # name (`sdlctools`, from its manifest) either way.
           claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh

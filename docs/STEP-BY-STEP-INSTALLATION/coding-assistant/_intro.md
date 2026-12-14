@@ -6,14 +6,14 @@
 
 ```bash
 claude plugin marketplace add kantorv/jira-sdlc-tools
-claude plugin install jira-sdlc@jira-sdlc-tools
+claude plugin install jira-sdlc@sdlctools
 ```
 
 #### from within claude code
 
 ```text
 /plugin marketplace add kantorv/jira-sdlc-tools
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin install jira-sdlc@sdlctools
 ```
 
 ### Local — clone, then load with `--plugin-dir`
