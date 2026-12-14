@@ -42,7 +42,7 @@ right: describe what **is**, don't design what isn't there.
   | `STACK_BASE` | the branch to describe, and to cut `stack/survey` from | the branch the main checkout is on |
   | `STACK_WORKTREES_DIR` | the folder the survey's worktree goes in | `<main checkout>-worktrees` |
   | `STACK_MEMBERS` | a host's list of member repos (jira-sdlc passes its `JST_MEMBERS`): a suggestion | none |
-  | `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack; recorded as `Host hooks: delete …`, so the build deletes them | `Host hooks: keep`: left as the project has them |
+  | `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack; recorded as `Host hooks: delete …`, so the build deletes them; a `toolchain` project keeps them (`--toolchain` below) | `Host hooks: keep`: left as the project has them |
 
 - **Never open an ignored env or secrets file** (`.env`, `*.local.env`, credentials): one `cat`
   puts live tokens into the transcript. Their *paths* are survey facts; their contents are not.
@@ -135,7 +135,9 @@ In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it a
 header names the base and its short sha (`base=`, `base_sha=`). **The `Members:` line**, exactly
 one, under *Project type*: the members' paths, space-separated, or `none`. **The `Host hooks:`
 line**, exactly one, under *Changes to the existing stack*, as this prints it (add `--hooks "<paths>"`
-only for a `STACK_HOST_HOOKS` the user gave as an argument; the script reads the environment's):
+only for a `STACK_HOST_HOOKS` the user gave as an argument; the script reads the environment's; add
+`--toolchain` for a `toolchain` run pattern: it gets no `./stack`, so the host still runs its hooks and the
+line is `Host hooks: keep`, whatever the option says):
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" line "<W>"

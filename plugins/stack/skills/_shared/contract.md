@@ -157,9 +157,11 @@ build keeps `PORT_BASE` when the larger block still fits there, else proposes a 
 
 `/stack:build` writes every value from the survey's decisions (`stack.d/STACK.md`: the ranges and the
 long-running services), and proposes the port block and subnet clear of the machine's other stacks;
-the user may change any of them by hand. A stack under an older contract is regenerated from scratch:
-of its file, only the main checkout's own ports are kept (`MAIN_*`, or the project's names for them,
-and `SHARED_PORTS`).
+the user may change any of them by hand. A contract-3 stack keeps its file unless the document's
+*Changes to the existing stack* changes its ranges or services (a document from before *Instances and
+ports* changes neither). A stack under an older contract is regenerated from scratch: of its file, only
+`NAME_PREFIX` (it names what the instances already made: containers, homes) and the main checkout's own
+ports are kept (`MAIN_*`, or the project's names for them, and `SHARED_PORTS`).
 
 The project's own keys (the main checkout's ports, anything else the stack reads) sit beside
 them; callers ignore those.
@@ -248,7 +250,10 @@ and `/stack:build`:
   files that line names, and `STACK_HOST_HOOKS`'s) in its own commit, rather than keeping or
   wrapping them.
 
-Unset, and no such line, a host's files are left as the project has them.
+Unset, and no such line, a host's files are left as the project has them. **A `toolchain` project keeps
+them**: it gets no `./stack`, so the host still runs them. The survey writes `Host hooks: keep` for it
+(`stack-hooks.sh line --toolchain`), and `stack-hooks.sh delete` deletes nothing unless `./stack` carries
+this contract's marker. Each path is a file's name, taken literally (never a glob).
 
 ## Rules
 

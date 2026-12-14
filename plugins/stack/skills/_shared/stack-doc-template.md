@@ -16,7 +16,7 @@ member (a vendored library nobody changes) isn't on it.
 
 **The `Host hooks:` line** is read by `/stack:build` (`stack-hooks.sh delete`): exactly one, under
 *Changes to the existing stack*, written as `stack-hooks.sh line` prints it: `Host hooks: delete <path> …` (the host's per-checkout hook files, which the build deletes) or `Host hooks: keep`
-(nothing to delete). A document without it reads as `keep`.
+(nothing to delete; always for a `toolchain` project, which gets no `./stack`). A document without it reads as `keep`.
 
 ````markdown
 # Stack: <repo name>
@@ -97,9 +97,9 @@ needs its database).
 Only when the repo already has a stack or a per-checkout setup script (`./stack`, a host's hook
 such as `.jst/bootstrap.sh`): what it does today that this document decides differently, one row
 each, so `/stack:build` changes it rather than rebuilding it. "none" otherwise, but the
-`Host hooks:` line stays.
+`Host hooks:` line stays (`Host hooks: keep` when nothing is deleted).
 
-Host hooks: keep
+Host hooks: delete .jst/bootstrap.sh
 
 | Today | Decided | Why |
 | -- | -- | -- |

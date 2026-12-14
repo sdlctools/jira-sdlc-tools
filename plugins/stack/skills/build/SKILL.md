@@ -36,7 +36,7 @@ arguments (`/stack:build STACK_TRIAL=no`: an argument wins); none is needed:
 | `STACK_CONFS` | other projects' `resources.conf` files, colon-separated (jira-sdlc passes its registry's) | found by path (step 3) |
 | `STACK_PREFIX` | the `NAME_PREFIX` to propose for a new stack | the repo's name, lower case |
 | `STACK_TRIAL` | `yes` or `no`: run the trial without asking | asked (step 3) |
-| `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack: deleted in the build's commit (step 5), as the document's `Host hooks: delete …` line's are | only the document's line: `keep`, or none, leaves them as the project has them |
+| `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack: deleted in the build's commit (step 5), as the document's `Host hooks: delete …` line's are; never for a `toolchain` project, which gets no `./stack` and still needs them | only the document's line: `keep`, or none, leaves them as the project has them |
 
 **The last line of your final message is the marker**, `<branch>` being `stack/build`:
 
@@ -94,8 +94,8 @@ Then settle:
 | -- | -- |
 | **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 3`. A `toolchain` project: only `stack.d/README.md` |
 | **Where** | the root, by the contract. Changes inside a member go on `stack/build` in that member too (step 5) |
-| **The values** | from the document's *Instances and ports* (a document from before it: the default ranges, and the *Components* that listen as the long-running services): `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). An existing file (`writing-guide.md` → *The values*): a contract-3 stack whose document leaves its ranges and ports per instance as they are keeps the file; one that changes them adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there); one under an older contract adds `--current <W>/stack.d/resources.conf` alone and keeps only the main checkout's own ports (`MAIN_*`, or the project's names for them: `API_PORT`, `DB_PORT`; and `SHARED_PORTS`) |
-| **The host's hooks** | the document's `Host hooks:` line and `STACK_HOST_HOOKS`: files to delete in step 5 once `./stack` does what they did; neither → leave them |
+| **The values** | from the document's *Instances and ports*: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). A document from before that section: the default ranges, and the *Components* that listen as the long-running services, for a new stack or a regeneration only. An existing file (`writing-guide.md` → *The values*): **a contract-3 stack keeps its `resources.conf`** unless a change row of the document changes its ranges or services (a document with no *Instances and ports* changes neither: its stack keeps 64-127 if that is what it has); a change row adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there). A stack under an older contract adds `--current <W>/stack.d/resources.conf` alone, and keeps its `NAME_PREFIX` (it names what its instances already made: containers, homes) and the main checkout's own ports (`MAIN_*`, or the project's names for them: `API_PORT`, `DB_PORT`; and `SHARED_PORTS`), nothing else |
+| **The host's hooks** | the document's `Host hooks:` line and `STACK_HOST_HOOKS`: files to delete in step 5 once `./stack` does what they did; neither, or a `toolchain` project (no `./stack`: the host still runs them) → leave them |
 
 Other projects' files: the script reads `STACK_CONFS` itself; without it, find them, paths only:
 `find ~ -maxdepth 5 -path '*/stack.d/resources.conf' -not -path '*/node_modules/*' 2>/dev/null`.
@@ -116,7 +116,7 @@ restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
 `./stack start --instance auto --kind issue` itself; what a host's hook did moves into `./stack`. A
 stack under an older marker is regenerated from scratch, not patched (of its `resources.conf`, only
-the main checkout's own ports are kept). Start from the closest example; for a
+its `NAME_PREFIX` and the main checkout's own ports are kept). Start from the closest example; for a
 contract-3 stack, change exactly the document's change rows and nothing else.
 
 Rules that bite (the guide says why): names and ports only from `resources.conf` and N; never the
@@ -147,7 +147,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" delete "<W>"
 ```
 
 It stages their removal (`deleted=`; empty: nothing to delete) for the commit below; never keep or
-wrap them. Then commit in `<W>` only the stack's files (`stack`, `stack.d/`, the hook files' removal,
+wrap them. It deletes only once `<W>/stack` carries `# stack-contract: 3` (step 4 wrote it): a `toolchain`
+project gets no `./stack`, so its hooks stay (`kept=`): the host still runs them. Then commit in `<W>` only the stack's files (`stack`, `stack.d/`, the hook files' removal,
 and the app change the guide allows) with
 `stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
 

@@ -47,13 +47,15 @@ Most projects are a mix: take the closest page and add what the document says be
   changed for them.
 - **A `./stack` with an older marker** (contract 2's or before, under its old name): regenerate it
   as this contract's from scratch, keeping everything the project's own verbs do. Of its
-  `resources.conf`, keep only the main checkout's own ports (`MAIN_*`, or the project's names for
-  them, such as `API_PORT`, and `SHARED_PORTS`): the ranges, `PORTS_PER_INSTANCE`
+  `resources.conf`, keep only `NAME_PREFIX` (it names what its instances already made: containers,
+  homes) and the main checkout's own ports (`MAIN_*`, or the project's names for them, such as
+  `API_PORT`, and `SHARED_PORTS`): the ranges, `PORTS_PER_INSTANCE`
   and the block come from the survey's decisions and `stack-resources.sh propose` (*The values*). A
   hook that computed N for it (from an issue key, `cksum`) is gone: `--instance auto` replaces it.
 - **A `./stack` with this marker**: it is already this contract's. Change only what
   `stack.d/STACK.md`'s *Changes to the existing stack* lists, one row at a time, and nothing else;
-  the person uses it today.
+  the person uses it today. Its `resources.conf` too: a document from before *Instances and ports*
+  changes no range, so the file stays as it is.
 - **A per-checkout setup script** (a host's hook, such as jira-sdlc's `.jst/bootstrap.sh` and
   `.jst/teardown.sh`): everything it did that the document keeps moves into `./stack`'s
   `bootstrap`/`start`/`teardown`, so nothing is lost; the stack has no hooks. Then what happens to the
@@ -61,7 +63,9 @@ Most projects are a mix: take the closest page and add what the document says be
   hooks*): when `stack.d/STACK.md` has `Host hooks: delete <path> …`, or `STACK_HOST_HOOKS` names
   them, delete them in the build's commit with `stack-hooks.sh delete` (never keep or wrap them: the
   host stops calling them once the stack is this contract's). Otherwise (`Host hooks: keep`, or no
-  line, and the option unset) leave them as the project has them.
+  line, and the option unset) leave them as the project has them. A `toolchain` project gets no
+  `./stack`, so it keeps them whatever the option says (`stack-hooks.sh delete` deletes nothing
+  without the marker).
 - **A hard-coded port or URL in the app** an instance can't run with: the smallest change that
   reads it from the environment and keeps the default, in the same commit; say so in the README
   and the report.
@@ -143,7 +147,8 @@ stack-resources.sh propose --prefix <prefix> --services <the long-running servic
   Within the headroom (a service added, `PORTS_PER_INSTANCE` unchanged) nothing in the file changes:
   the new service takes the next free offset.
 - **A stack under an older contract**: `--current …` (its running instances' ports are its own, not a
-  clash) without `--keep-base`; of the old file keep only the main checkout's own ports.
+  clash) without `--keep-base`; of the old file keep only `NAME_PREFIX` (pass it as `--prefix`) and
+  the main checkout's own ports.
 
 | Key | What |
 | -- | -- |

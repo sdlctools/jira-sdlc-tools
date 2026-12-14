@@ -167,14 +167,20 @@ case $VERB in
     own=${CONF[NAME_PREFIX]:-}
     for x in "${other_prefixes[@]}"; do [ "$x" = "$own" ] && row name_prefix FAIL "$own is also another project's"; done
     if [ -n "${CONF[PORT_BASE]:-}" ]; then
-      first=${CONF[PORT_BASE]} per=${CONF[PORTS_PER_INSTANCE]:-1}
-      need=$(( RANGE_TOP * per ))   # instance N's ports start at PORT_BASE + (N - 1) × per
-      last=$((first + ${CONF[PORT_COUNT]:-$need} - 1))
-      if ! [[ $per =~ ^[1-9][0-9]*$ ]] || [ $((per & (per - 1))) != 0 ]; then
+      first=${CONF[PORT_BASE]} per=${CONF[PORTS_PER_INSTANCE]:-1} count=${CONF[PORT_COUNT]:-}
+      # Each value is checked before any arithmetic: bash reads 'abc' as a variable and 08 as bad octal, and ends check.
+      dec='^[1-9][0-9]{0,8}$'
+      if ! [[ $first =~ $dec ]]; then row port_block FAIL "PORT_BASE ($first) is not a positive decimal integer"
+      elif ! [[ $per =~ $dec ]] || [ $((per & (per - 1))) != 0 ]; then
         row port_block FAIL "PORTS_PER_INSTANCE ($per) is not a power of two: the long-running services rounded up (1, 2, 4, 8, …)"
-      elif [ "$need" -gt $((last - first + 1)) ]; then row port_block FAIL "$need ports needed, PORT_COUNT gives $((last - first + 1))"
-      elif [ "$last" -ge "$ephemeral_low" ]; then row port_block FAIL "$first-$last reaches the ephemeral range ($ephemeral_low+)"
-      else c=$(block_clash "$first" "$last" "$own"); if [ -n "$c" ]; then row port_block FAIL "$first-$last overlaps $c"; else row port_block OK "$first-$last"; fi; fi
+      elif [ -n "$count" ] && ! [[ $count =~ $dec ]]; then row port_block FAIL "PORT_COUNT ($count) is not a positive decimal integer"
+      else
+        need=$(( RANGE_TOP * per ))   # instance N's ports start at PORT_BASE + (N - 1) × per
+        last=$((first + ${count:-$need} - 1))
+        if [ "$need" -gt $((last - first + 1)) ]; then row port_block FAIL "$need ports needed, PORT_COUNT gives $((last - first + 1))"
+        elif [ "$last" -ge "$ephemeral_low" ]; then row port_block FAIL "$first-$last reaches the ephemeral range ($ephemeral_low+)"
+        else c=$(block_clash "$first" "$last" "$own"); if [ -n "$c" ]; then row port_block FAIL "$first-$last overlaps $c"; else row port_block OK "$first-$last"; fi; fi
+      fi
     else
       row port_block INFO "no port block (instances on a subnet, or none)"
     fi

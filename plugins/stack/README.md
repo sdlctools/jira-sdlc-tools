@@ -46,7 +46,7 @@ is needed:
 | `STACK_CONFS` | build | other projects' `stack.d/resources.conf`, colon-separated | `find ~ -maxdepth 5 -path '*/stack.d/resources.conf'` |
 | `STACK_PREFIX` | build | the `NAME_PREFIX` to propose | the repo's name, lower case |
 | `STACK_TRIAL` | build | `yes` or `no`: run the trial without asking | asked |
-| `STACK_HOST_HOOKS` | both | the host hook option: a host's per-checkout hook files (space-separated paths from the project root, e.g. jira-sdlc's `.jst/bootstrap.sh .jst/teardown.sh`), which the host stops calling on a contract-3 stack: the survey records them (`Host hooks: delete …`), the build deletes them in its commit | left as the project has them |
+| `STACK_HOST_HOOKS` | both | the host hook option: a host's per-checkout hook files (space-separated paths from the project root, e.g. jira-sdlc's `.jst/bootstrap.sh .jst/teardown.sh`), which the host stops calling on a contract-3 stack: the survey records them (`Host hooks: delete …`), the build deletes them in its commit; a `toolchain` project (no `./stack`) keeps them | left as the project has them |
 
 ## What `./stack` does (stack contract 3)
 
