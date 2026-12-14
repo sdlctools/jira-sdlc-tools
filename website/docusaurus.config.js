@@ -4,7 +4,7 @@
 //
 // Three settings below are a contract, not a preference:
 //   * url + baseUrl + docs.routeBasePath must keep producing
-//     https://kantorv.github.io/jira-sdlc-tools/docs — that string is
+//     https://sdlctools.github.io/plugins/docs — that string is
 //     scripts/docs-url-map.json's `site_docs_base`, and JST-287 baked URLs built
 //     from it into plugin files that ship to users' plugin caches. Change any of
 //     the three and every one of those links 404s for anyone who installed
@@ -29,14 +29,14 @@ const latestRelease = releasedVersions[0];
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-  title: 'jira-sdlc-tools',
+  title: 'sdlctools plugins',
   tagline: 'Plan, implement and review Jira issues with Claude Code skills',
   favicon: 'img/favicon.svg',
 
-  url: 'https://kantorv.github.io',
-  baseUrl: '/jira-sdlc-tools/',
-  organizationName: 'kantorv',
-  projectName: 'jira-sdlc-tools',
+  url: 'https://sdlctools.github.io',
+  baseUrl: '/plugins/',
+  organizationName: 'sdlctools',
+  projectName: 'plugins',
 
   // A missed reference is otherwise a silent 404 on a published page, found only
   // when a reader reports it — no test in this repo can see a broken doc link.
@@ -80,7 +80,7 @@ const config = {
           path: '../docs',
           routeBasePath: 'docs',
           sidebarPath: './sidebars.js',
-          editUrl: 'https://github.com/kantorv/jira-sdlc-tools/tree/main/',
+          editUrl: 'https://github.com/sdlctools/plugins/tree/main/',
           // Reads git history: needs fetch-depth: 0 in CI (JST-289). On a shallow
           // clone it degrades to "cannot infer the update date" warnings.
           showLastUpdateTime: true,
@@ -122,7 +122,7 @@ const config = {
       // picked per colour mode so diagrams stay readable in both.
       mermaid: {theme: {light: 'neutral', dark: 'dark'}},
       navbar: {
-        title: 'jira-sdlc-tools',
+        title: 'sdlctools plugins',
         items: [
           {
             type: 'docSidebar',
@@ -139,7 +139,7 @@ const config = {
             position: 'right',
           },
           {
-            href: 'https://github.com/kantorv/jira-sdlc-tools',
+            href: 'https://github.com/sdlctools/plugins',
             label: 'GitHub',
             position: 'right',
           },
@@ -160,11 +160,11 @@ const config = {
             items: [
               {
                 label: 'GitHub',
-                href: 'https://github.com/kantorv/jira-sdlc-tools',
+                href: 'https://github.com/sdlctools/plugins',
               },
               {
                 label: 'Releases',
-                href: 'https://github.com/kantorv/jira-sdlc-tools/releases',
+                href: 'https://github.com/sdlctools/plugins/releases',
               },
             ],
           },

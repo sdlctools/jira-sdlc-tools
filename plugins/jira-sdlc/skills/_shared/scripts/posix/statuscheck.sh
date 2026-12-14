@@ -27,10 +27,11 @@
 #   nor jira-task-reviewer pass a key — both take no issue-key argument,
 #   so the branch is their sole source of truth for the key.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH itself from
-# .jst/jira-sdlc-tools.env + .jst/jira-sdlc-tools.local.env under the repo root
-# (local overrides team; see ../project-config.md). The files use
-# `NAME = value` lines, so they are parsed, not sourced.
+# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH itself from the project's
+# .jst/ env files (local overrides team; see ../project-config.md) through
+# _jst_config.sh, the one reader, which also decides where the credentials come
+# from: the project's own .jst/, or a credential profile (the `credentials` row).
+# The files use `NAME = value` lines, so they are parsed, not sourced.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
 #            2 = usage error (bad/missing --role) — printed on stderr, no table.
@@ -56,6 +57,9 @@
 #   row <name> <OK|FAIL|WARN|INFO> <detail> [remedy-shown-on-FAIL]
 # Remedies default to re-running the executor; other skills can override
 # the rerun hint via the STATUSCHECK_RERUN env var.
+#
+# contract: statuscheck (contracts/statuscheck.txt): read by jira-sdlc-web core/statuscheck.py (parse_output, TITLE_RE, ROW_RE, REMEDY_RE, credential_source).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 
@@ -86,6 +90,7 @@ ROLE_UC=$(printf '%s' "$ROLE" | tr '[:lower:]' '[:upper:]')
 # first, because BASH_SOURCE may be a path relative to where it was started.
 SC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || printf '%s' "$PWD")
 . "$SC_DIR/_jst_root.sh"
+. "$SC_DIR/_jst_config.sh"
 WT_ROOT=$(jst_root || true)
 [ -n "$WT_ROOT" ] && cd "$WT_ROOT"
 
@@ -167,16 +172,18 @@ else
     row jst_dir OK "$WT_ROOT/.jst"
   else
     row jst_dir FAIL "settings folder $WT_ROOT/.jst not found — the skills read their config only from there" \
-      "create .jst/ in the project root holding jira-sdlc-tools.env (team-shared, tracked) and jira-sdlc-tools.local.env (machine-specific, gitignored) — see skills/_shared/project-config.md — then $RERUN."
+      "create .jst/ in the project root holding $JST_TEAM_ENV_NAME (team-shared, tracked) and, unless a credential profile supplies the credentials, $JST_LOCAL_ENV_NAME (machine-specific, gitignored) — see skills/_shared/project-config.md — then $RERUN."
     print_report
     exit 1
   fi
 fi
 
-# --- mandatory .jst/jira-sdlc-tools.local.env gate (before any other check) -
-# .jst/jira-sdlc-tools.local.env is mandatory in every checkout — it holds the
-# Jira account URL/email + token the skills depend on. It's gitignored, so
-# a linked worktree (which shares tracked files only) is born without it.
+# --- the local env gate (before any other check) ----------------------------
+# The local env file (.jst/$JST_LOCAL_ENV_NAME) holds the project's own
+# credentials, when it has any, and machine-specific keys. It's gitignored, so
+# a linked worktree (which shares tracked files only) is born without it. With
+# a credential profile it is optional (JSW-37), and a worktree's copy carries
+# no credential.
 # The copy logic itself lives in exactly one place, ensure_local_env.sh —
 # every skill already calls it before its first jira.sh call, so by the time
 # statuscheck.sh runs here it's normally a no-op; delegate to it (rather
@@ -188,7 +195,7 @@ ENV_LOCAL_COPIED=""
 ENV_LOCAL_COPIED_FROM=""
 if [ -n "$WT_ROOT" ]; then
   PRE_EXISTED=""
-  [ -f "$WT_ROOT/.jst/jira-sdlc-tools.local.env" ] && PRE_EXISTED=1
+  [ -f "$WT_ROOT/.jst/$JST_LOCAL_ENV_NAME" ] && PRE_EXISTED=1
   SCRIPT_DIR=$SC_DIR
   # Relay its stderr as the remedy rather than asserting a cause. It now fails
   # for three different reasons — nothing to copy, the path isn't ignored here,
@@ -197,12 +204,12 @@ if [ -n "$WT_ROOT" ]; then
   ELE_ERR=$(bash "$SCRIPT_DIR/ensure_local_env.sh" 2>&1 >/dev/null); ELE_RC=$?
   if [ "$ELE_RC" -ne 0 ]; then
     ELE_ERR=$(printf '%s' "$ELE_ERR" | tr '\n' ' ')
-    row env_local FAIL "ensure_local_env could not provision .jst/jira-sdlc-tools.local.env here" \
-      "${ELE_ERR:-create .jst/jira-sdlc-tools.local.env in the main checkout first (Jira URL/email/token — see skills/_shared/project-config.md), then $RERUN.}"
+    row env_local FAIL "ensure_local_env could not provision .jst/$JST_LOCAL_ENV_NAME here" \
+      "${ELE_ERR:-create .jst/$JST_LOCAL_ENV_NAME in the main checkout first (the credentials, or a credential profile named by JST_CREDENTIALS — see skills/_shared/project-config.md), then $RERUN.}"
     print_report
     exit 1
   fi
-  if [ -z "$PRE_EXISTED" ] && [ -n "$IS_WORKTREE" ] && [ -f "$WT_ROOT/.jst/jira-sdlc-tools.local.env" ]; then
+  if [ -z "$PRE_EXISTED" ] && [ -n "$IS_WORKTREE" ] && [ -f "$WT_ROOT/.jst/$JST_LOCAL_ENV_NAME" ]; then
     ENV_LOCAL_COPIED=1
     ENV_LOCAL_COPIED_FROM=$(jst_main_checkout "$WT_ROOT")
   fi
@@ -284,27 +291,44 @@ else
   row platform INFO "os=$OS$OS_FORCED — POSIX path: skills run the bash scripts in _shared/scripts/posix/"
 fi
 
+# --- the story machine's requirements (stories-spec.md §13) ----------------------
+# git >= 2.38 (merge-tree --write-tree: repos.sh's conflicts, and the machine's dry runs) and jq (jira.sh,
+# repos.sh, the machine's decide), each its own row. The machine is POSIX only for now (Q6): on Windows the rows
+# say so and check nothing, and story_machine says what that leaves out (repos.sh has no win/ twin: JSW-93,
+# Windows support is backlog item 160).
+if [ "$OS" = windows ]; then
+  row git_version INFO "not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)"
+  row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
+  row story_machine INFO "not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue"
+else
+  GIT_V=$(git version 2>/dev/null | awk '{ print $3 }')
+  GIT_MAJ=${GIT_V%%.*}; GIT_MIN=${GIT_V#*.}; GIT_MIN=${GIT_MIN%%.*}
+  case "$GIT_MAJ$GIT_MIN" in ''|*[!0-9]*) GIT_MAJ=0; GIT_MIN=0 ;; esac
+  if [ "$GIT_MAJ" -gt 2 ] || { [ "$GIT_MAJ" -eq 2 ] && [ "$GIT_MIN" -ge 38 ]; }; then
+    row git_version OK "git $GIT_V (2.38 or later: merge-tree --write-tree, for conflicts and the story machine)"
+  else
+    row git_version WARN "git ${GIT_V:-unknown} is older than 2.38: repos.sh conflicts and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
+  fi
+  if command -v jq >/dev/null 2>&1; then
+    row jq OK "$(jq --version 2>/dev/null) (jira.sh, repos.sh and the story machine parse JSON with it)"
+  else
+    row jq FAIL "jq is not installed: jira.sh, repos.sh and the story machine parse JSON with it" "install jq (https://jqlang.org), then $RERUN."
+  fi
+fi
+
 # --- project config ------------------------------------------------------
 # Both settings files live in <repo-root>/.jst/ — the only location read.
 CFG_ROOT="${WT_ROOT:-$PWD}"
 CFG_DIR="$CFG_ROOT/.jst"
-cfg() { # cfg <NAME-PATTERN> -> value; jira-sdlc-tools.local.env overrides .env
-  local f v
-  for f in jira-sdlc-tools.local.env jira-sdlc-tools.env; do
-    [ -f "$CFG_DIR/$f" ] || continue
-    v=$(grep -E "^[[:space:]]*($1)[[:space:]]*=" "$CFG_DIR/$f" 2>/dev/null \
-        | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//')
-    if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
-  done
-  return 1
-}
+jst_config_init "$CFG_ROOT"
+cfg() { jst_cfg "$@"; }   # cfg <NAME-PATTERN> -> value (the local env overrides the team's)
 
 # both spellings occur in the wild: PROJECT_KEY (shell-sourceable env
 # files) and PROJECT-KEY (the token name in project-config.md's tables)
 PROJECT_KEY=$(cfg 'PROJECT[-_]KEY' || true)
 BASE_BRANCH=$(cfg DEFAULT_BASE_BRANCH || true)
 PRODUCTION_BRANCH=$(cfg PRODUCTION_BRANCH || true)
-if [ ! -f "$CFG_DIR/jira-sdlc-tools.env" ]; then
+if [ ! -f "$CFG_DIR/$JST_TEAM_ENV_NAME" ]; then
   # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
   # here clears the row while leaving a second file that drifts from the main
   # checkout's (JST-301). ensure_local_env.sh already syncs this file across,
@@ -324,35 +348,51 @@ else
   row env_config OK "PROJECT-KEY=$PROJECT_KEY"
 fi
 
-# .jst/jira-sdlc-tools.local.env — machine-specific, holds the Jira account
-# URL/email + token the skills depend on. It is mandatory in every
-# checkout and gitignored (it points at secrets). Gitignored files aren't
-# shared with linked worktrees, so the gate above auto-copies it into a
-# worktree from the main checkout when missing — by the time we reach here
-# the file is present (or the gate has already halted on a worktree that
-# can't recover it). The main-checkout-missing path below still FAILs and
-# continues to the rest of the checks, unchanged from before the gate.
-if [ -f "$CFG_DIR/jira-sdlc-tools.local.env" ]; then
+# The local env — machine-specific, gitignored: the project's own credentials
+# when it has them, and keys such as WORKTREES_DIR. Gitignored files aren't
+# shared with linked worktrees, so the gate above copies it into a worktree from
+# the main checkout when missing (without the credential group when the project
+# uses a profile). Absent, it FAILs unless a credential profile supplies the
+# credentials (JSW-37): then it is optional. Whenever it exists, git must ignore it.
+LE=".jst/$JST_LOCAL_ENV_NAME"
+CRED_KIND=$(jst_cred_kind)
+if [ -f "$CFG_DIR/$JST_LOCAL_ENV_NAME" ]; then
   if [ -n "$ENV_LOCAL_COPIED" ]; then
     row env_local OK "auto-copied from main repo ($ENV_LOCAL_COPIED_FROM)"
   else
-    row env_local OK ".jst/jira-sdlc-tools.local.env present"
+    row env_local OK "$LE present"
   fi
   # Run git from the repo root and name the path under .jst/ — git resolves a
   # relative pathspec against its working directory, so the two must agree.
-  if git -C "$CFG_ROOT" ls-files --error-unmatch .jst/jira-sdlc-tools.local.env >/dev/null 2>&1; then
-    row env_local_ignored FAIL ".jst/jira-sdlc-tools.local.env is TRACKED by git — the account email and credential path are in shared history" \
-      "git rm --cached .jst/jira-sdlc-tools.local.env, add a line 'jira-sdlc-tools.local.env' to .jst/.gitignore, and rotate the leaked Jira token before anything else."
-  elif git -C "$CFG_ROOT" check-ignore -q .jst/jira-sdlc-tools.local.env 2>/dev/null; then
+  if git -C "$CFG_ROOT" ls-files --error-unmatch "$LE" >/dev/null 2>&1; then
+    row env_local_ignored FAIL "$LE is TRACKED by git — the account email and credential path are in shared history" \
+      "git rm --cached $LE, add a line '$JST_LOCAL_ENV_NAME' to .jst/.gitignore, and rotate the leaked Jira token before anything else."
+  elif git -C "$CFG_ROOT" check-ignore -q "$LE" 2>/dev/null; then
     row env_local_ignored OK "gitignored (never committed)"
   else
-    row env_local_ignored FAIL ".jst/jira-sdlc-tools.local.env is NOT gitignored — committing it would leak the account email and credential path" \
-      "add a line 'jira-sdlc-tools.local.env' to .jst/.gitignore — the rule belongs inside .jst/, where jst-install puts it, so that copying the folder carries the protection with it — then $RERUN."
+    row env_local_ignored FAIL "$LE is NOT gitignored — committing it would leak the account email and credential path" \
+      "add a line '$JST_LOCAL_ENV_NAME' to .jst/.gitignore — the rule belongs inside .jst/, where jst-install puts it, so that copying the folder carries the protection with it — then $RERUN."
   fi
-else
-  row env_local FAIL "jira-sdlc-tools.local.env not found in $CFG_DIR" \
-    "create it in the project's .jst/ folder (Jira URL/email/token — see skills/_shared/project-config.md); don't copy a teammate's, it holds their token and account."
+elif [ "$CRED_KIND" = profile ]; then
+  row env_local INFO "$JST_LOCAL_ENV_NAME absent — optional: the credentials come from a profile (see credentials)"
   row env_local_ignored INFO "skipped (file absent)"
+else
+  row env_local FAIL "$JST_LOCAL_ENV_NAME not found in $CFG_DIR" \
+    "create it in the project's .jst/ folder with the credentials (see skills/_shared/project-config.md) — don't copy a teammate's, it holds their token and account — or name a credential profile with JST_CREDENTIALS in .jst/$JST_TEAM_ENV_NAME."
+  row env_local_ignored INFO "skipped (file absent)"
+fi
+
+# Where the credential group comes from (_jst_config.sh): the project's own
+# .jst/, or a profile — named by JST_CREDENTIALS, or the machine default — that
+# passed the match check. The source only, never a value. FAIL on a partial
+# set, a missing or open profile, an owner mismatch, or no credentials at all:
+# every script refuses those too, so nothing would work past this row.
+CRED_OK=""
+if jst_cred_resolve; then
+  CRED_OK=1
+  row credentials OK "$(jst_cred_describe)"
+else
+  row credentials FAIL "$JST_CRED_ERR" "$JST_CRED_FIX, then $RERUN."
 fi
 
 # --- current branch (BR/BR_TAIL/BR_KEY parsed at the top) ------------------
@@ -405,76 +445,54 @@ else
   row issue_key WARN "no issue key derivable from branch '${BR:-none}' (see the branch row)${KEY_ARG_IGNORED:+ (ignored non-key argument '$KEY_ARG_IGNORED' — the role goes in --role, and the key comes from the branch)}"
 fi
 
-# --- gh auth (needed by 'gh pr create') ----------------------------------
-# Log gh in from a persistent PAT session at the very start of the run — logout
-# FIRST, then login — so the whole conversation holds a KNOWN-GOOD session. The
-# logout is load-bearing: a bare `gh auth login` does not reliably replace an
-# already-stored keyring token, so a stale PR-read-only PAT from the developer's
-# own session could otherwise survive and 403 at `gh pr create` mid-run, after
-# the work is done (JST-143). gh uses ONE shared PAT (not a per-role Jira
-# identity), so this
-# role-agnostic healthcheck — which every skill already runs before any work — is
-# the right home for it: no per-skill wiring needed. GITHUB_PAT_TOKEN is a secret,
-# machine-specific value → gitignored .jst/jira-sdlc-tools.local.env only (never
-# the tracked .jst/jira-sdlc-tools.env), same treatment as the Jira role tokens. Missing token →
-# FAIL with a remedy, and the skill stops like any other FAIL row. A login that
-# runs but FAILs (non-zero exit — an expired or revoked PAT, etc.) also FAILs,
-# relaying gh's first stderr line (token redacted) rather than falling through to
-# a generic "no session" — so the actual auth error is named (JST-145 AC#3).
-# Accepted tradeoff: this writes ~/.config/gh/hosts.yml, global to the OS user,
-# so it overwrites the developer's own gh session and is not restored afterward —
-# see docs/github/ (JST-126/145). Because that file is OS-user-global rather than
-# per-repo, the unconditional logout is also what stops a token from a PARALLEL
-# session on another repository being silently reused here — which is the second
-# reason not to make it conditional. Do NOT "improve" this by probing the token
-# first and skipping the logout when the probe fails: that hands the stale
-# cross-repo session exactly the survival path both rules exist to close. A
-# failed login therefore leaves no session at all, by design; the FAIL remedy
-# below says so, since re-running is the recovery (JST-290).
+# --- gh auth (needed by every gh call the skills make) ---------------------
+# Per-request, like jira_auth (JST-331): gh.sh hands GITHUB_PAT_TOKEN to gh as
+# GH_TOKEN for one process, and this row proves the token with GET /user. There
+# is no `gh auth login` or `logout` anywhere: the old session login (JST-143/
+# 145/290) wrote ~/.config/gh and the keyring — global to the OS user — so the
+# developer's own gh ended up holding the last project's PAT, two projects run
+# at once raced for the one session, and a failed login left gh logged out.
+# Every gh call in the skills and in repos.sh goes through gh.sh, so nothing
+# depends on a stored session, and a scheduled statuscheck changes nothing.
+# GITHUB_PAT_TOKEN is a secret, machine-specific value → a key of the credential
+# group, read through _jst_config.sh like the Jira role tokens.
+# A missing token or a rejected one FAILs, relaying the wrapper's or gh's first
+# stderr line (token redacted) so the actual error is named (JST-145 AC#3).
+GH_SH="$SC_DIR/gh.sh"
 GH_OK=""
 if ! command -v gh >/dev/null 2>&1; then
   row gh_auth FAIL "gh (GitHub CLI) is not installed" \
     "install it (https://cli.github.com), then $RERUN."
 else
-  GH_PAT=$(cfg GITHUB_PAT_TOKEN || true)
-  # cfg parses rather than sources the env file, so a quoted value keeps its
-  # quotes — strip one surrounding pair before handing the token to gh.
-  GH_PAT=${GH_PAT#\"}; GH_PAT=${GH_PAT%\"}
-  GH_PAT=${GH_PAT#\'}; GH_PAT=${GH_PAT%\'}
-  if [ -z "$GH_PAT" ]; then
-    row gh_auth FAIL "GITHUB_PAT_TOKEN is unset — gh can't be logged in for this session" \
-      "add GITHUB_PAT_TOKEN to .jst/jira-sdlc-tools.local.env (a fine-grained GitHub PAT; see .jst/jira-sdlc-tools.local.env.example and https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login), then $RERUN."
+  GH_ERRF=$(mktemp)
+  if GH_LOGIN=$($TMOUT_CMD bash "$GH_SH" api user --jq .login 2>"$GH_ERRF") && [ -n "$GH_LOGIN" ]; then
+    GH_OK=1
+    row gh_auth OK "GITHUB_PAT_TOKEN authenticates as $GH_LOGIN (GET /user, per request — gh's own login is never read or changed)"
   else
-    # logout FIRST — see header; non-fatal if there's nothing to log out.
-    $TMOUT_CMD gh auth logout --hostname github.com >/dev/null 2>&1 || true
-    # Login: capture gh's stderr separately. gh never echoes the token on error,
-    # but we redact it anyway (issue NOTES) before relaying. A FAILED login now
-    # FAILs the row with gh's own first error line instead of falling through to
-    # the generic "no session" FAIL — so a real auth failure (expired/revoked
-    # PAT, etc.) is named, not buried (JST-145 AC#3). Success exits 0 with no
-    # stderr; only then do we run 'gh auth status' for the account line.
-    if LOGIN_ERR=$(printf '%s\n' "$GH_PAT" | $TMOUT_CMD gh auth login --with-token 2>&1 >/dev/null); then
-      GH_LINE=$($TMOUT_CMD gh auth status 2>&1 | grep -m1 'Logged in to' | sed 's/^[^L]*//' || true)
-      if [ -n "$GH_LINE" ]; then
-        GH_OK=1
-        row gh_auth OK "$GH_LINE (PAT session login)"
+    GH_RC=$?
+    # The value gh.sh passed (the reader has taken off any quotes), redacted.
+    GH_PAT=$(cfg GITHUB_PAT_TOKEN || true)
+    ERR=$(cat "$GH_ERRF")
+    [ -n "$GH_PAT" ] && ERR=${ERR//"$GH_PAT"/[REDACTED]}
+    ERR=$(printf '%s' "$ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
+    if [ "$GH_RC" -eq 4 ] && [ "${ERR#jst-gh: }" != "$ERR" ]; then
+      if [ -n "$CRED_OK" ]; then
+        row gh_auth FAIL "${ERR#jst-gh: }" \
+          "add GITHUB_PAT_TOKEN to $JST_CRED_WHERE (a fine-grained GitHub PAT; see .jst/$JST_LOCAL_ENV_NAME.example and https://sdlctools.github.io/plugins/docs/gh-pat-session-login), then $RERUN."
       else
-        row gh_auth FAIL "gh auth login succeeded but 'gh auth status' reports no logged-in account" \
-          "gh reported a successful login but no active session — inspect 'gh auth status' by hand, then $RERUN."
+        row gh_auth FAIL "${ERR#jst-gh: }" "fix the credentials row first, then $RERUN."
       fi
     else
-      ERR=$(printf '%s' "${LOGIN_ERR//"$GH_PAT"/[REDACTED]}" \
-        | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
-      [ "${ERR:-}" ] || ERR='(no stderr from gh)'
-      row gh_auth FAIL "gh auth login --with-token failed: $ERR" \
-        "gh is left logged out — the logout above is deliberate (it stops a token from a parallel session on another repo being reused here), so re-running re-logs it in. A connection or network error is usually transient: $RERUN. Otherwise check that GITHUB_PAT_TOKEN in .jst/jira-sdlc-tools.local.env is a valid, non-expired GitHub PAT."
+      row gh_auth FAIL "GET /user with GITHUB_PAT_TOKEN failed: ${ERR:-(no stderr from gh)}" \
+        "a connection or network error is usually transient: $RERUN. Otherwise check that GITHUB_PAT_TOKEN in ${JST_CRED_WHERE:-the credentials} is a valid, non-expired GitHub PAT."
     fi
   fi
+  rm -f "$GH_ERRF"
 fi
 
 # --- gh repo access (needed by 'gh pr create', not proved by gh_auth) ------
-# gh_auth proves a LOGIN succeeded and nothing more. A fine-grained PAT scoped
-# to "only selected repositories" logs in happily, reads the org and 20 other
+# gh_auth proves the TOKEN authenticates and nothing more. A fine-grained PAT scoped
+# to "only selected repositories" authenticates happily, reads the org and 20 other
 # repos, and still cannot see this one — GitHub answers 404, not 403, so it
 # looks like a typo rather than a permission (JST-251). With an SSH origin every
 # git operation keeps working, and the first thing to break is `gh pr create`
@@ -496,22 +514,26 @@ elif ! ORIGIN_URL=$(git -C "$WT_ROOT" remote get-url origin 2>/dev/null) || [ -z
   row gh_repo_access FAIL "this repository has no 'origin' remote — the skills push issue branches to it and open PRs against it" \
     "create the GitHub repository (or find the existing one) and attach it: git remote add origin git@github.com:<OWNER>/<REPO>.git — the skills don't create repositories — then $RERUN."
 elif [ -z "$GH_OK" ]; then
-  row gh_repo_access WARN "skipped (gh_auth failed — the repo probe needs a logged-in gh; see rows above)"
+  row gh_repo_access WARN "skipped (gh_auth failed — the repo probe needs a working GITHUB_PAT_TOKEN; see rows above)"
 elif ! GH_SLUG=$(gh_slug "$ORIGIN_URL"); then
   row gh_repo_access WARN "origin is not a github.com remote ($ORIGIN_URL) — can't probe it with gh, and 'gh pr create' won't work against it"
-elif GH_API_ERR=$($TMOUT_CMD gh api "repos/$GH_SLUG" 2>&1 >/dev/null); then
+elif GH_API_ERR=$($TMOUT_CMD bash "$GH_SH" api "repos/$GH_SLUG" 2>&1 >/dev/null); then
   row gh_repo_access OK "$GH_SLUG reachable with this PAT (GET /repos/$GH_SLUG)"
 else
   case "$GH_API_ERR" in
     *404*|*"Not Found"*|*"Could not resolve"*)
       row gh_repo_access FAIL "the PAT authenticates but 404s on $GH_SLUG — usually the fine-grained token's 'only selected repositories' list doesn't include this one (GitHub answers 404, not 403, for a repo a token can't see); a renamed or deleted repository looks identical from here" \
-        "add $GH_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write and Pull requests: read/write) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $RERUN." ;;
+        "add $GH_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write, Pull requests: read/write, Commit statuses: read/write and Actions: read) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $RERUN." ;;
     *)
       ERR=$(printf '%s' "$GH_API_ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
       row gh_repo_access FAIL "GET /repos/$GH_SLUG failed: ${ERR:-(no error output from gh)}" \
         "resolve the error above (permissions, SSO authorization, or a transient network/API problem), then $RERUN." ;;
   esac
 fi
+# The PAT's permissions (JSW-117): GitHub has no read of a fine-grained token's grants, and the only probe of a write
+# grant is a write, which statuscheck never makes (read-only, JST-331). So it names them: a missing Commit statuses
+# write fails first at the reviewer's record review, the lander or record qa (executor run 585, JSW-93).
+row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://sdlctools.github.io/plugins/docs/gh-pat-session-login"
 
 # --- repo strategy and member repos (repos.sh) --------------------------------
 # Which strategy applies: single, or a parent holding member repos as git
@@ -520,7 +542,16 @@ fi
 # (which paths are members, each one's base); these rows only judge its output.
 # The branch probe goes through gh like gh_repo_access, not `git ls-remote`, so
 # it uses the same PAT and can't stall on an SSH prompt.
-if [ -n "$WT_ROOT" ]; then
+# On Windows repos.sh doesn't run (no win/ twin, JSW-93: see story_machine): JST_MEMBERS alone says which strategy
+# the project declares; empty is single, which needs no repos.sh, and set is a WARN that nothing is checked.
+if [ -n "$WT_ROOT" ] && [ "$OS" = windows ]; then
+  RS_MEMBERS=$(cfg JST_MEMBERS || true); RS_MEMBERS=$(printf '%s' "$RS_MEMBERS" | xargs 2>/dev/null || true)
+  if [ -z "$RS_MEMBERS" ]; then
+    row repo_strategy INFO "single"
+  else
+    row repo_strategy WARN "submodules (JST_MEMBERS: $RS_MEMBERS) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
+  fi
+elif [ -n "$WT_ROOT" ]; then
   RS_OUT=$(bash "$SC_DIR/repos.sh" strategy 2>/dev/null); RS_RC=$?
   rs() { printf '%s\n' "$RS_OUT" | sed -n "s/^$1=//p"; }
   RS_ERR=$(rs error); RS_MEMBERS=$(rs members); RS_PINNED=$(rs pinned)
@@ -549,18 +580,18 @@ if [ -n "$WT_ROOT" ]; then
       elif [ "$M_SLUG" = - ]; then
         row "$M_ROW" WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
       elif [ -z "$GH_OK" ]; then
-        row "$M_ROW" WARN "skipped (gh_auth failed — the member probe needs a logged-in gh; see rows above)"
-      elif ! M_ERR=$($TMOUT_CMD gh api "repos/$M_SLUG" 2>&1 >/dev/null); then
+        row "$M_ROW" WARN "skipped (gh_auth failed — the member probe needs a working GITHUB_PAT_TOKEN; see rows above)"
+      elif ! M_ERR=$($TMOUT_CMD bash "$GH_SH" api "repos/$M_SLUG" 2>&1 >/dev/null); then
         case "$M_ERR" in
           *404*|*"Not Found"*|*"Could not resolve"*)
             row "$M_ROW" FAIL "the PAT authenticates but 404s on $M_SLUG — the fine-grained token's 'only selected repositories' list probably doesn't include this member" \
-              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write), or remove $M_PATH from JST_MEMBERS if it isn't a member — then $RERUN." ;;
+              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $M_PATH from JST_MEMBERS if it isn't a member — then $RERUN." ;;
           *)
             M_ERR=$(printf '%s' "$M_ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
             row "$M_ROW" FAIL "GET /repos/$M_SLUG failed: ${M_ERR:-(no error output from gh)}" \
               "resolve the error above (permissions, SSO authorization, or a transient network/API problem), then $RERUN." ;;
         esac
-      elif ! M_BRANCHES=$($TMOUT_CMD gh api --paginate "repos/$M_SLUG/branches" --jq '.[].name' 2>/dev/null); then
+      elif ! M_BRANCHES=$($TMOUT_CMD bash "$GH_SH" api --paginate "repos/$M_SLUG/branches" --jq '.[].name' 2>/dev/null); then
         row "$M_ROW" WARN "$M_SLUG reachable, but listing its branches failed — base '$M_BASE' unchecked"
       elif ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$M_BASE"; then
         row "$M_ROW" FAIL "base branch '$M_BASE' isn't on $M_SLUG — issue branches are cut from it and PRs target it" \
@@ -572,6 +603,72 @@ if [ -n "$WT_ROOT" ]; then
       fi
     done < <(bash "$SC_DIR/repos.sh" list 2>/dev/null | tail -n +2)
   fi
+fi
+
+# --- the CI a gate waits for (stories-spec.md §10, D13) -------------------------
+# JST_CI_REQUIRED (every PR into the base) and JST_CI_REQUIRED_FEATURES (every
+# feature PR into a story's branch): `<repo>:<workflow>` items, a bare one the
+# root's. A gate waits for a listed workflow until it has run, so each must be a
+# workflow of that repo, read from its checkout here (a file under
+# .github/workflows/, or a workflow's name:): a misspelled one would hold every
+# merge. Empty: no gate there. No network.
+ci_has() { # ci_has <repo-dir> <workflow> — a workflow file of that name, or a workflow named so
+  [ -f "$1/.github/workflows/$2" ] && return 0
+  grep -qxE "name:[[:space:]]*['\"]?$2['\"]?[[:space:]]*" "$1"/.github/workflows/*.yml "$1"/.github/workflows/*.yaml 2>/dev/null
+}
+if [ -n "$WT_ROOT" ]; then
+  for CI_KEY in JST_CI_REQUIRED JST_CI_REQUIRED_FEATURES; do
+    CI_ROW=$(printf '%s' "${CI_KEY#JST_}" | tr 'A-Z' 'a-z')
+    CI_LIST=$(cfg "$CI_KEY" || true); CI_LIST=$(printf '%s' "$CI_LIST" | xargs 2>/dev/null || true)
+    if [ -z "$CI_LIST" ]; then
+      if [ "$CI_KEY" = JST_CI_REQUIRED ]; then row "$CI_ROW" INFO "none: no CI gate on PRs into ${BASE_BRANCH:-the base}"
+      else row "$CI_ROW" INFO "none: no CI gate on feature PRs into a story's branch"; fi
+      continue
+    fi
+    CI_BAD="" CI_SKIP=""
+    for CI_ITEM in $CI_LIST; do
+      case "$CI_ITEM" in *:*) CI_REPO=${CI_ITEM%%:*}; CI_WF=${CI_ITEM#*:} ;; *) CI_REPO=.; CI_WF=$CI_ITEM ;; esac
+      CI_DIR="$WT_ROOT"; [ "$CI_REPO" = . ] || CI_DIR="$WT_ROOT/$CI_REPO"
+      if [ ! -e "$CI_DIR/.git" ]; then CI_SKIP="$CI_SKIP $CI_ITEM"; continue; fi
+      ci_has "$CI_DIR" "$CI_WF" || CI_BAD="$CI_BAD $CI_ITEM"
+    done
+    if [ -n "$CI_BAD" ]; then
+      row "$CI_ROW" WARN "no such workflow:$CI_BAD (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass"
+    elif [ -n "$CI_SKIP" ]; then
+      row "$CI_ROW" WARN "$CI_LIST — not checked out here, so unchecked:$CI_SKIP"
+    else
+      row "$CI_ROW" OK "$CI_LIST"
+    fi
+  done
+fi
+
+# --- story QA's settings (stories-spec.md §10, JSW-90) ---------------------------
+# JST_QA (off | reported | required, default reported), JST_STORY_QA_ON_REFRESH
+# (keep-if-clean | hold | ask, default keep-if-clean) and JST_STORY_QA_ROUNDS (a
+# number, default 3): what the story machine reads. A value that is none of these
+# is read as the strictest (required, ask) or the default (rounds): WARN, never FAIL.
+if [ -n "$WT_ROOT" ]; then
+  QA_V=$(cfg JST_QA || true); QA_R=$(cfg JST_STORY_QA_ON_REFRESH || true); QA_N=$(cfg JST_STORY_QA_ROUNDS || true)
+  QA_BAD=""; QA_D=""
+  case "$QA_V" in off|reported|required) QA_D="JST_QA=$QA_V" ;; '') QA_D="JST_QA=reported (default)" ;;
+    *) QA_D="JST_QA=required"; QA_BAD="$QA_BAD JST_QA='$QA_V' isn't off, reported or required (read as required);" ;; esac
+  case "$QA_R" in keep-if-clean|hold|ask) QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=$QA_R" ;; '') QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=keep-if-clean (default)" ;;
+    *) QA_D="$QA_D · JST_STORY_QA_ON_REFRESH=ask"; QA_BAD="$QA_BAD JST_STORY_QA_ON_REFRESH='$QA_R' isn't keep-if-clean, hold or ask (read as ask);" ;; esac
+  case "$QA_N" in ''|0|*[!0-9]*) [ -z "$QA_N" ] || QA_BAD="$QA_BAD JST_STORY_QA_ROUNDS='$QA_N' isn't a number from 1 (read as 3);"
+       QA_D="$QA_D · JST_STORY_QA_ROUNDS=3$( [ -n "$QA_N" ] || echo ' (default)')" ;;
+    *) QA_D="$QA_D · JST_STORY_QA_ROUNDS=$QA_N" ;; esac
+  if [ -n "$QA_BAD" ]; then row story_qa WARN "${QA_BAD# } reading $QA_D"
+  else row story_qa INFO "$QA_D"; fi
+fi
+
+# --- the user's commands' ask rule (stories-spec.md §11, D16; JSW-91) ---------
+# user.sh (merge, land, the user's story decisions) is never pre-approved by a skill; jst-install writes one "always
+# ask" rule for it into the project's Claude settings (ask_rule.sh write). OK when it is there, WARN when it isn't (or
+# the settings can't be read), saying why; never FAIL: no skill needs it to run, it is the user's gate.
+if [ -n "$WT_ROOT" ]; then
+  UA=$(bash "$SC_DIR/ask_rule.sh" check "$WT_ROOT" 2>/dev/null)
+  case "$UA" in OK*|WARN*) row user_ask "${UA%%	*}" "${UA#*	}" ;;
+    *) row user_ask WARN "ask_rule.sh check gave no answer: the Bash(*user.sh*) ask rule is unchecked" ;; esac
 fi
 
 # --- the current branch's PR(s) ----------------------------------------------
@@ -588,7 +685,7 @@ PARENT=$(git config "branch.$BR.parentbranch" 2>/dev/null || true)
 CP_SLUG=""
 [ -n "${ORIGIN_URL:-}" ] && CP_SLUG=$(gh_slug "$ORIGIN_URL" || true)
 if [ -z "$GH_OK" ]; then
-  row current_pr WARN "skipped (gh_auth failed — the PR lookup needs a logged-in gh; see rows above)"
+  row current_pr WARN "skipped (gh_auth failed — the PR lookup needs a working GITHUB_PAT_TOKEN; see rows above)"
 elif [ -z "${ORIGIN_URL:-}" ]; then
   row current_pr WARN "skipped (no 'origin' remote to look PRs up on — see gh_repo_access)"
 elif [ -z "$CP_SLUG" ]; then
@@ -601,7 +698,7 @@ elif [ -z "$BRANCH_OK" ]; then
   row current_pr WARN "skipped ($BR is not a feature/hotfix issue branch)"
 else
   CP_ERRF=$(mktemp)
-  if CP_OUT=$($TMOUT_CMD gh pr list --repo "$CP_SLUG" --head "$BR" --state all \
+  if CP_OUT=$($TMOUT_CMD bash "$GH_SH" pr list --repo "$CP_SLUG" --head "$BR" --state all \
         --json number,state,baseRefName,url \
         --jq '.[] | "\(.number)\t\(.state)\t\(.baseRefName)\t\(.url)"' 2>"$CP_ERRF"); then
     if [ -z "$CP_OUT" ]; then
@@ -651,7 +748,7 @@ elif WHOAMI_JSON=$($TMOUT_CMD bash "$JIRA_SH" --role "$ROLE" whoami 2>/dev/null)
   row jira_auth OK "$ROLE authenticated as ${WHO:-unknown} (GET /myself)"
 else
   row jira_auth FAIL "the $ROLE Jira credential doesn't authenticate — 'jira --role $ROLE whoami' failed (unset/stale/invalid pair, or unreachable site)" \
-    "set a working JIRA_${ROLE_UC}_EMAIL + JIRA_${ROLE_UC}_TOKEN pair in .jst/jira-sdlc-tools.local.env — see skills/_shared/jira-api-reference.md — then $RERUN."
+    "$(if [ -n "$CRED_OK" ]; then printf 'set a working JIRA_%s_EMAIL + JIRA_%s_TOKEN pair in %s — see skills/_shared/jira-api-reference.md — then %s.' "$ROLE_UC" "$ROLE_UC" "$JST_CRED_WHERE" "$RERUN"; else printf 'fix the credentials row first, then %s.' "$RERUN"; fi)"
 fi
 
 # --- Jira project reachable ('jira.sh project exists' → GET /project/search) -
@@ -688,8 +785,9 @@ else
 fi
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
-# It lives only in the gitignored .jst/jira-sdlc-tools.local.env — the same file
-# as the three role tokens and the GitHub PAT — so a skill that needed it had no
+# It belongs to the project (JSW-37: the tracked team env, which the local env
+# may override), but it long lived only beside the role tokens and the GitHub
+# PAT in the local env — so a skill that needed it had no
 # row to read and reached for the file instead, putting live credentials in the
 # transcript (JST-224). Printing the one non-secret value here removes the
 # reason to open that file at all. Value only: cfg() returns a single key, never
@@ -747,12 +845,12 @@ fi
 if [ -z "$WORKTREES_DIR" ]; then
   row worktrees_dir WARN "WORKTREES_DIR unset in .jst/jira-sdlc-tools(.local).env"
 elif [ "$WD_MSYS" = yes ]; then
-  row worktrees_dir WARN "$WORKTREES_DIR is MSYS-style — Git Bash resolves it, but Windows git and the PowerShell port don't; set the drive-letter form ($(msys_to_drive "$WORKTREES_DIR")) in .jst/jira-sdlc-tools.local.env so both dispatch paths agree"
+  row worktrees_dir WARN "$WORKTREES_DIR is MSYS-style — Git Bash resolves it, but Windows git and the PowerShell port don't; set the drive-letter form ($(msys_to_drive "$WORKTREES_DIR")) in .jst/$JST_LOCAL_ENV_NAME so both dispatch paths agree"
 elif [ "$WD_ABSOLUTE" = yes ]; then
   if [ -d "$WORKTREES_DIR" ]; then
     row worktrees_dir INFO "$WORKTREES_DIR (present)"
   else
-    row worktrees_dir WARN "$WORKTREES_DIR missing — the assigner won't create it; check WORKTREES_DIR in .jst/jira-sdlc-tools.local.env if the convention changed"
+    row worktrees_dir WARN "$WORKTREES_DIR missing — the assigner won't create it; check WORKTREES_DIR in .jst/$JST_LOCAL_ENV_NAME if the convention changed"
   fi
 else
   WD_ABS=$(CDPATH= cd -- "$WORKTREES_DIR" 2>/dev/null && pwd)
@@ -778,25 +876,77 @@ else
     fi
   fi
   row worktrees_dir FAIL "WORKTREES_DIR=$WORKTREES_DIR is a relative path — it must be absolute (it resolves differently from a linked worktree than from the main checkout)" \
-    "$(if [ -n "$WD_ABS" ]; then printf 'set WORKTREES_DIR=%s in .jst/jira-sdlc-tools.local.env' "$WD_ABS"; else printf 'set WORKTREES_DIR in .jst/jira-sdlc-tools.local.env to the absolute path of that directory (e.g. %s)' "$WD_EXAMPLE"; fi), then $RERUN."
+    "$(if [ -n "$WD_ABS" ]; then printf 'set WORKTREES_DIR=%s in .jst/$JST_LOCAL_ENV_NAME' "$WD_ABS"; else printf 'set WORKTREES_DIR in .jst/$JST_LOCAL_ENV_NAME to the absolute path of that directory (e.g. %s)' "$WD_EXAMPLE"; fi), then $RERUN."
 fi
 
+# The stack contract's marker (line 2 of ./stack): a project with a contract-3 stack has no per-checkout hook, and the
+# executor, the reviewer's cleanup, the QA skill and the app run ./stack themselves (JSW-133). Older markers are
+# refused: no compatibility, /stack:build regenerates them.
+SC_LINE2=""
+[ -f "$CFG_ROOT/stack" ] && SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
-# tracked hook a project writes to turn a fresh worktree into a *runnable*
-# instance: clone the database, pick per-instance ports, install deps. See
-# project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
-# (which carries three worked examples). Optional by design, so
-# it is INFO either way — never WARN or FAIL, because most projects won't have
-# one. This script only REPORTS it: jira-task-executor step 1 is what runs it,
-# which keeps a broken hook visible in that run's transcript instead of
-# swallowed in here, and keeps this script side-effect-free and role-agnostic.
+# tracked hook a project with no stack writes to turn a fresh worktree into a
+# *runnable* instance: clone the database, pick per-instance ports, install deps.
+# See project-config.md and https://sdlctools.github.io/plugins/docs/running-multiple-copies.
+# Optional by design, so it is INFO either way. This script only REPORTS it:
+# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CFG_DIR (this
 # checkout's .jst/), not the main checkout.
 if [ "$OS" = windows ]; then BOOTSTRAP_FILE=bootstrap.ps1; else BOOTSTRAP_FILE=bootstrap.sh; fi
-if [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
+if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
+  :
+elif [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
   row bootstrap INFO "$CFG_DIR/$BOOTSTRAP_FILE (present — jira-task-executor runs it in step 1)"
 else
   row bootstrap INFO "no .jst/$BOOTSTRAP_FILE (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
+fi
+
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
+# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
+# for a contract stack this script can't read, or one under an older marker.
+# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
+# own (./stack status --instance auto), so there is no instance row (JSW-133).
+# A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
+# ./stack by design (/stack:build's STACK SKIPPED), so its row says so instead of
+# pointing at /stack:build.
+SD_PATTERN=""
+SD_DOC="$CFG_ROOT/stack.d/STACK.md"
+if [ -f "$SD_DOC" ]; then
+  SD_LAYOUT=$(grep -m1 -E '^\| *Repo layout *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
+  SD_PATTERN=$(grep -m1 -E '^\| *Run pattern *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
+  # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
+  SD_MEMBERS=$(sed -n 's/^Members:[[:space:]]*//p' "$SD_DOC" | head -1 | tr -s ' \t' ' ' | sed 's/ *$//')
+  row stack_doc INFO "stack.d/STACK.md (layout ${SD_LAYOUT:-?}, pattern ${SD_PATTERN:-?}, members ${SD_MEMBERS:-not recorded: rerun /stack:survey})"
+else
+  row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+fi
+if [ -f "$CFG_ROOT/stack" ]; then
+  if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
+    SC_CONF="$CFG_ROOT/stack.d/resources.conf"
+    SC_PREFIX=$(sed -n 's/^NAME_PREFIX=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_PGS=$(sed -n 's/^PLAYGROUND_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    SC_TRIALS=$(sed -n 's/^TRIAL_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
+    if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ] && [ -n "$SC_TRIALS" ]; then
+      row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
+    else
+      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
+        "fix stack.d/resources.conf (or rerun /stack:build), then $RERUN."
+    fi
+  elif [[ $SC_LINE2 =~ ^\#\ ([a-z]+-)?stack-contract:\ ([0-9]+)$ ]]; then   # an older marker, under any name
+    row stack WARN "./stack follows the old stack contract ${BASH_REMATCH[2]}, not 3: no instance is started with it (no compatibility)" \
+      "regenerate it with the stack plugin's /stack:build, then $RERUN."
+  else
+    row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
+  fi
+elif [ "$SD_PATTERN" = toolchain ] && [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
+  row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BOOTSTRAP_FILE sets up each worktree)"
+elif [ "$SD_PATTERN" = toolchain ]; then
+  row stack INFO "none needed (pattern toolchain), but no .jst/$BOOTSTRAP_FILE yet — the project adds one"
+else
+  row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 fi
 
 row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"

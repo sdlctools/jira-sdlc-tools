@@ -5,8 +5,8 @@
   "author": {
     "name": "Valentin Kantor"
   },
-  "repository": "https://github.com/kantorv/jira-sdlc-tools",
-  "license": "MIT",
+  "repository": "https://github.com/sdlctools/plugins",
+  "license": "Apache-2.0",
   "keywords": [
     "jira",
     "git-worktree",

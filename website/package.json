@@ -1,8 +1,9 @@
 {
-  "name": "jira-sdlc-tools-website",
+  "name": "plugins-website",
   "version": "0.0.0",
   "private": true,
-  "description": "Docusaurus site for the jira-sdlc-tools documentation (built from ../docs).",
+  "license": "Apache-2.0",
+  "description": "Docusaurus site for the sdlctools plugins documentation (built from ../docs).",
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start",

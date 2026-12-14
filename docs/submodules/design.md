@@ -12,7 +12,7 @@ deliberate, and most were settled by a test; [How it was validated](#how-it-was-
 ## The shape: one flow over a set of repos
 
 The skills have no per-layout sections. They say "each repo in the set", and a single repo is a set of one. Everything
-layout-specific lives behind one front door, `repos.sh` (twin: `win/repos.ps1`), which picks a strategy and dispatches
+layout-specific lives behind one front door, `repos.sh` (Linux and macOS: its PowerShell twin was retired in JSW-93), which picks a strategy and dispatches
 each verb to it:
 
 ```text
@@ -33,8 +33,8 @@ _shared/scripts/posix/repos.sh  → strategies/single.sh      today's behaviour
 - **Scripts stop, the model recovers.** A verb never resolves a conflict, guesses a base or retries a failed push: it
   prints the row and exits non-zero.
 - **A command the model must run sits where it's used.** In testing, a reviewer twice took the PR from statuscheck's
-  `current_pr` row instead of running `gate`, two sections down; it only ran `gate` once the command was inside each
-  phase check.
+  `current_pr` row instead of running `gate` (the PR set's phase then; the story machine's `next` since JSW-93), two
+  sections down; it only ran `gate` once the command was inside each phase check.
 
 ## The model
 
@@ -81,10 +81,11 @@ _shared/scripts/posix/repos.sh  → strategies/single.sh      today's behaviour
 - **Members commit and push on the issue branch.** The workspace gets commits during the work only for its own files.
   It never moves a gitlink before landing.
 - **`push.recurseSubmodules=check`** makes git refuse a workspace push that points at a member commit no remote has.
-- **One PR per member with commits; none for the workspace before landing.** Its own commits ride the landing PR. Every
+- **One PR per repo with commits, the workspace's included** (JSW-88). The workspace's own PR is part of the set,
+  reviewed with it, and merges last: the lander puts the members' pointers on it, and it becomes the landing PR. Every
   PR's body carries a marked **PR set** section, kept current by `open-prs`. When no member takes part (no
   commits ahead of its base, no PR on the branch: a workspace-only issue, or members in scope that stayed empty) there
-  is nothing to land, so the workspace gets its own PR, as a single repo does.
+  is nothing to land, and the workspace's PR is the only one, as a single repo's.
 
 ### Landing, and why squash merges matter
 
@@ -94,13 +95,20 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 - **The workspace's gitlinks only ever point at commits on each member's base**, never at issue-branch commits. This
   makes the squash problem impossible, whatever merge method the members use.
-- **Landing** (`land`): for each member PR, take its merge commit, check it's on `origin/<base>`, move the gitlink
-  there, commit, push, and open the landing PR. Everything is checked before anything changes.
-- **The reviewer's gate on the landing PR** (`land --check`): every gitlink is on its member's base, and
-  `.gitmodules` is unchanged.
+- **The lander** (`repos.sh land <KEY>`, JSW-88): once every member PR has merged, it moves each pointer to its PR's
+  merge commit, in plumbing (no worktree), as one commit on the workspace's issue branch, posts `jsw/land` on it, and
+  opens the landing PR (the workspace's own, when it has one). Behind its base with a pointer another landing moved, it
+  merges the base in, each pointer the commit that contains both. One landing at a time per project; a push refused
+  means read again and land again. No reviewer run lands (JSW-87).
+- **The rule** (`land --check --commit <sha>`): a lander commit moves nothing but member pointers, each forward to
+  the merge commit of one of its key's merged PRs (or, merging the base in, to the base's pointer). That's why it
+  needs no review, and why a landing PR's merge is covered by the review of the commit under it.
 - **Done is the landing PR's merge**, which is why merge → Done automation must be scoped to the workspace repo.
 - **A squash-merged branch is still safe to remove**: `remove-check` accepts a commit on no remote when it's the head
   of a merged PR, or an ancestor of that head.
+- **Only the branches a removal loses count** (JSW-14): a member checked out only in this worktree loses every
+  branch with it, so all of them are checked; the root shares its git dir with the main checkout, whose branches
+  outlive the worktree, so only the worktree's own branch is.
 
 ### The reviewer and the executor
 
@@ -112,9 +120,10 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 ## Limits and what's next
 
-- **Multistep issues across members** need per-member parent branches and PRs before landing, a third level. Every
-  skill stops on that combination instead of guessing. Workspace-only multistep works: with no member taking part,
-  the sub-tasks and the parent are single-repo PRs in the workspace.
+- **Stories across members** (JSW-72) replaced the old parent-and-sub-tasks track, which every skill used to refuse
+  with members: the story's branch exists in the workspace and in each member it touches, and the base rule in
+  [`repos.sh`](./repos-sh.md#the-story-machine-next-story-advance-cut) makes a feature's member PRs target it, so a feature lands into the story's
+  branch exactly as an issue lands into `development`, and the story lands into `development` once.
 - **Hotfixes across members** need each member's production branch as the PR base, which isn't modelled (members
   have a base only).
 - **Other layouts** (git-ignored clones, manifests) would each be one more `strategies/` file
@@ -140,7 +149,9 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 
 - the project-root rule from 11 locations
 - the single-repo regression against the base commit
-- every `repos.sh` verb, against a fake `gh` and real local git (including a real squash merge then `land`)
+- every `repos.sh` verb, against a fake `gh` and real local git; the lander's scenarios (a crash finished by
+  `advance`, half merged, two landings on one pointer, a refused push, `land --check`) in `scripts/check-machine.sh`,
+  against stateful fakes of GitHub and Jira
 - the healthcheck rows
 
 `scripts/check-ensure-local-env.sh --ports` covers credentials never landing in a member.
@@ -153,4 +164,5 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
 - a rejected issue fixed by the executor, then approved and landed
 - a plain task description taken through assigner → executor → reviewer → landing → Done with no hand steps but the
   merges
-- single-repo single-step and multistep runs, unchanged
+- single-repo runs of a single issue and of the old parent-and-sub-tasks track, unchanged (that track is now a story:
+  `check-repos.sh` section 7 covered stories with and without members, `check-machine.sh` covers the story machine)

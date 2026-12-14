@@ -1,0 +1,47 @@
+# contract: setup-markers
+# kind: marker
+# source: plugins/stack/skills/survey/SKILL.md
+# source: plugins/stack/skills/build/SKILL.md
+# parser: core/setup_runs.py (MARKER_RE, OUTCOME_OF, marker_of, trial_step)
+# literal: SURVEY WRITTEN <branch>
+# literal: SURVEY NOT WRITTEN: <reason>
+# literal: STACK WRITTEN <branch>
+# literal: STACK WRITTEN, TRIAL NOT RUN: <reason> <branch>
+# literal: STACK WRITTEN, TRIAL FAILED: <step> <branch>
+# literal: STACK SKIPPED <branch>
+# literal: STACK NOT WRITTEN: <reason>
+# shape: ^(SURVEY WRITTEN|STACK WRITTEN|STACK SKIPPED) [^[:space:]]+$
+# shape: ^STACK WRITTEN, TRIAL (NOT RUN|FAILED): .* [^[:space:]]+$
+# shape: ^(SURVEY NOT WRITTEN|STACK NOT WRITTEN): [^[:space:]].*$
+# what: the Stack tab's runs (JSW-132), headless `claude -p` of the stack plugin's /stack:survey and /stack:build: the
+# skill's last line is its marker, which gives the run's outcome (written, untried, trial_failed, skipped, not_written)
+# and the local branch it committed on (its last word; none on a NOT WRITTEN). The skills never push: the app delivers
+# that branch (repos.sh deliver, contracts/repos-deliver.txt) and its PRs are the run's. A source path starting with
+# plugins/ is the repo's (the stack plugin), any other jira-sdlc's.
+
+=== survey-written reads=written
+SURVEY WRITTEN stack/survey
+
+=== survey-not-written reads=not_written
+SURVEY NOT WRITTEN: Windows: run it in WSL
+
+=== written reads=written
+STACK WRITTEN stack/build
+
+=== untried reads=untried
+STACK WRITTEN, TRIAL NOT RUN: postgres isn't running stack/build
+
+=== trial-failed reads=trial_failed
+STACK WRITTEN, TRIAL FAILED: start stack/build
+
+=== trial-failed-step-words reads=trial_failed
+STACK WRITTEN, TRIAL FAILED: clone (scratch main checkout) stack/build
+
+=== skipped reads=skipped
+STACK SKIPPED stack/build
+
+=== not-written reads=not_written
+STACK NOT WRITTEN: no stack.d/STACK.md on development
+
+=== in-a-sentence reads=-
+The survey is done: SURVEY WRITTEN stack/survey, once it is delivered.

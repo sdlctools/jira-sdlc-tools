@@ -25,7 +25,8 @@ jst_root() {
   while [ -n "$d" ] && [ "$n" -lt 32 ]; do   # the cap only guards against a loop
     outer=$d
     [ -d "$d/.jst" ] && found=$d
-    sup=$(git -C "$d" rev-parse --show-superproject-working-tree 2>/dev/null || true)
+    # Empty when there is none; a git that fails is no answer, never "none" (JSW-104).
+    sup=$(git -C "$d" rev-parse --show-superproject-working-tree 2>/dev/null) || return 1
     d=$sup
     n=$((n + 1))
   done

@@ -34,7 +34,7 @@ Map the four settings onto names that actually exist on that board:
 | `STATUS_TODO` | `To Do` | status where new issues land; the optional branch-create Action advances from it |
 | `STATUS_IN_PROGRESS` | `In Progress` | executor starts work here |
 | `STATUS_IN_REVIEW` | `In Review` | executor moves the issue here when its PR opens |
-| `STATUS_DONE` | `Done` | reviewer may close it; merge automation or a human may also do so |
+| `STATUS_DONE` | `Done` | you, or merge automation: no skill moves it; the machine says when it is ready for Done |
 
 These are **hints**, not required literal names. Boards commonly differ. In
 particular, `STATUS_TODO` should be the status where newly created work actually

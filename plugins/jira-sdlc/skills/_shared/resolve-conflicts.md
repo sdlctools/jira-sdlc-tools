@@ -1,0 +1,233 @@
+# Resolve mode: the executor resolves a paused merge conflict
+
+<!-- contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
+
+`jira-task-executor` loads this file only when its notes' first line is exactly
+`mode=resolve-conflicts`. Every other run keeps step 2's rule: never resolve a
+merge conflict on its own.
+
+A merge conflict pauses the issue: `repos.sh next` reads `state=conflict`
+(the branch conflicts with its base in a repo whose merge is still ahead), and
+nothing reviews, lands or merges it until it is resolved and the resolution
+is reviewed. This run is one way out. It merges the base, resolves the files
+the machine named using both sides' intent, adds tests for any overlap, runs the
+gates, and pushes **one merge commit per repo**. The reviewer's *resolution
+review* checks it next. The run is asked for by a human, or started by a
+standing grant (the web app's). Claude Code's own permission asks inside it
+stay the human's either way.
+
+Discovery and the credential block run as usual, and so does step 1, except
+the bootstrap hook. `repos.sh provision` and the issue fetch run. The hook
+doesn't: a resolution needs no running instance, and starting one claims an
+instance number and copies a database for nothing. Step 3's status transition
+doesn't run either: the issue keeps its status. Then follow R1 to R8 below in place of steps 2 to 12. Run each
+script by its literal path, as written below, never through a variable: the
+skill's allowed-tools pre-approve no other form. Everything below is POSIX
+only: the story machine has no Windows port yet.
+
+**Stop and ask** (AskUserQuestion), and end with the not-resolved marker if
+the answer doesn't settle it, on anything outside this mode's scope:
+
+- a conflicted file the pause didn't name;
+- a sensitive file (below) without the `sensitive=yes` line;
+- a gate that fails and can't be fixed within the resolution;
+- a conflict whose two intents you can't both read.
+
+A guess at a resolution is worse than a pause, because the next step merges
+it.
+
+**A refresh feature** (JSW-89, `stories-spec.md` §8) is the one other shape: a
+story's sub-task "Refresh: development into the story", which `repos.sh refresh`
+creates when the story conflicts with `<DEFAULT_BASE_BRANCH>`. Its branch is cut
+from the story's, so it has no conflict against its own base: its
+conflict is with `<DEFAULT_BASE_BRANCH>`. `repos.sh next <KEY> --role executor`
+reads `kind=refresh` and `state=conflict`, its `reason=` naming each repo and its
+files. For it, read R1 to R7 with these changes:
+
+- **R1**: the work is `repos.sh conflicts --branch <its branch> --against <DEFAULT_BASE_BRANCH>`'s
+  rows against `<DEFAULT_BASE_BRANCH>`, not the base's.
+- **R3**: merge what development's *workspace* records, never a member's own
+  tip, into every member whose branch lacks it (a conflict row or not: the
+  root's pointer needs a commit that contains both sides),
+  `git -C <member> merge --no-ff --no-commit "$(git rev-parse origin/<DEFAULT_BASE_BRANCH>:<member>)"`;
+  the root, `git merge --no-ff --no-commit origin/<DEFAULT_BASE_BRANCH>`, each
+  member pointer then set to that member's merge commit (R4's `gitlink` recipe).
+- **R7**: `repos.sh next <KEY>` must read anything but `conflict`. Then open
+  its PRs into the story's branch (step 10's `open-prs`) and move it to
+  `<STATUS_IN_REVIEW>` (step 11): nothing else will, and it is reviewed and
+  merged like any feature. It blocks the story's QA and its Land until it
+  merges, never new cuts.
+
+## R1. Read the pause
+
+`<BRANCH>` is the branch this run stands on (`git branch --show-current`,
+run on its own first):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role executor
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" conflicts --branch "<BRANCH>"
+```
+
+- `state=` anything but `conflict` → nothing to resolve. End with
+  `CONFLICT NOT RESOLVED: the machine reads <state>, not conflict`
+  (`unknown`, exit 4: read once more first).
+- The `conflicts` rows **against the base** (`against` = `origin/<base>`)
+  with `result=conflict` are the work: per repo, its `files`, then
+  `sensitive` and `recipe`. Rows against another issue's branch are warnings
+  only: leave them.
+- **Sensitive** files (`.jst/`, `stack`, `stack.d/`, `.github/workflows/`,
+  migrations, `.gitmodules`, credentials; the `sensitive` column is the plugin's reading, so don't keep
+  your own list) are a human's to resolve. Resolve one only when the notes
+  hold the line `sensitive=yes`, which means a human chose the agent for it.
+  Otherwise end with
+  `CONFLICT NOT RESOLVED: sensitive path <repo>:<file> needs a human`.
+- **Recipe** files (`gitlink:<path>`, `migration-number:<path>`) are
+  mechanical. R4 says how, and the report says a recipe was used.
+
+## R2. Read both intents
+
+- **This side**: the issue's summary and description (step 1b), and this
+  branch's own changes to each conflicted file: `git -C <repo> merge-base HEAD origin/<base>`,
+  then `git -C <repo> diff <merge-base> HEAD -- <files>`.
+- **The other side**: the issue whose landing moved the base. Its commits are
+  `git -C <repo> log --format='%H %s' <merge-base>..origin/<base>`. A landing
+  commit names its key (`<KEY>: land …`, or a merge of
+  `feature/<KEY>-…`). Fetch that issue with
+  `jira.sh --role executor issue view <OTHER-KEY> --fields 'summary,description'`,
+  and read its diff of the same files:
+  `git -C <repo> diff <merge-base> origin/<base> -- <files>`.
+
+Several issues landed since the merge base → read each one that touched a
+conflicted file. A change that names no issue, or one Jira doesn't have (a
+commit pushed to the base by hand): its commit messages and its PR, if any,
+are its intent. A change whose intent you can't find in any of them → stop
+and ask.
+
+## R3. Merge the base
+
+- **Members** (each with a base `conflict` row):
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" sync`.
+  It merges `origin/<base>` into each member on the issue branch and stops at
+  the first conflict (`conflict=<repo>`, `files=`), leaving that merge in
+  progress for you. Resolve it (R4), commit (R6), then run `sync` again until
+  it reports no conflict.
+- **The root** (a `.` row): `git fetch origin`, then
+  `git merge --no-ff --no-commit origin/<base>`.
+
+Before resolving, compare git's conflicted files
+(`git -C <repo> diff --name-only --diff-filter=U`) with the `conflicts` rows'. Any file
+they didn't name → `git -C <repo> merge --abort` and stop: the base moved
+again since the pause, so the pause and this run disagree. Refresh in the app
+reads it again.
+
+## R4. Resolve each hunk
+
+For every conflicted hunk, keep **both intents**: what this issue's change is
+for, and what the other issue's change is for. Usually that means combining
+them, not choosing one. Choose one side only when the other side's change is
+already contained in it, and say so. Write down per hunk what you kept from
+each side, for R7's report.
+
+The recipes, applied first and named in the report:
+
+- **`gitlink:<path>`**: a member pointer both sides moved, where one commit
+  contains the other. Take the containing commit
+  (`git -C <repo> update-index --cacheinfo 160000,<sha>,<path>`, and
+  `git -C <repo>/<path> checkout --detach <sha>`), as the lander
+  (`repos.sh land`) does when it merges the base in.
+- **`migration-number:<path>`**: this branch's numbered migration `<path>`
+  shares its number with one the other side added in the same folder: at the
+  same path (git conflicts on it), or under another name (`files` lists both,
+  and git merges them clean, leaving two leaves `migrate` refuses). Either
+  way, renumber this branch's migration onto the base's latest leaf:
+  rename it to the next free number, point its `dependencies` at that leaf,
+  and update any later migration of this branch that depends on it. If its
+  number has already been applied somewhere shared (another instance's
+  database, a deployed one), add a merge migration instead (the framework's
+  own: Django's `makemigrations --merge`). Then check the merged tree for two
+  leaves with the same number in one app. Once the base is merged, the machine
+  reads the second shape as clean whether you renumbered or not, so R7's
+  lifted pause doesn't prove this recipe. When the shape is a member's only
+  conflict, `sync` has already committed its merge: renumber, then
+  `git commit --amend` it with R6's message, so the repo keeps one merge
+  commit carrying the trailer.
+
+## R5. Test the overlap, run the gates
+
+- Where both sides changed the same behaviour (not just neighbouring lines),
+  add a test that exercises both intents on the merged code, so a later
+  change can't drop one silently. Example: one side added a marker line and
+  the other rewrote the file it sits in, so the test checks that the marker
+  survives the rewrite.
+- Run the project's gates on the merge result, as step 7 finds them: every
+  repo that has a conflict, its full suite, plus lint and build where the
+  project runs them. A failure caused by the merge is fixed within the
+  conflicted files and the new tests. Anything wider means `merge --abort`,
+  then stop and ask.
+
+## R6. One merge commit per repo
+
+Stage only the resolved files and the new tests, then commit the merge with a
+message the resolution review recognises. Write it with the Write tool to
+`/tmp/<KEY>-merge-msg.txt` (a heredoc would stop for a prompt):
+
+```text
+<KEY> merge <base>: resolve <n> conflicted file(s)
+
+<one line per hunk: file, what was kept from each side>
+
+Conflict-Resolved: <file> <file> …
+Conflict-Recipe: <recipe>:<path> …        (only when a recipe was used)
+Resolved-By: jira-task-executor (resolve mode)
+```
+
+```bash
+git -C <repo> commit -F /tmp/<KEY>-merge-msg.txt
+```
+
+The `Conflict-Resolved:` trailer is what `repos.sh resolutions` reads as
+`by=agent`. Then push every repo:
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" push` (members first,
+the root last). Never stage a member's folder in the root by hand. The
+gitlink recipe's pointer is the one exception, and only in the root's own
+merge.
+
+## R7. Check the pause lifted, then report
+
+- `repos.sh next <KEY> --role executor` again. It should read something other
+  than `conflict` (normally `in-review`). Still `conflict` → end with
+  `CONFLICT NOT RESOLVED: the machine still reads conflict: <reason>`.
+
+- Post one comment per PR whose repo you resolved
+  (`gh.sh pr comment <pr> -R <slug> --body-file …`): the merge commit and the
+  per-hunk table. The resolution review reads it.
+
+- Post the run report as the issue's Jira comment (step 12's mechanics), and
+  say it in chat. It covers:
+
+  - the conflict as the machine named it;
+  - each hunk, with what it kept from each side;
+  - the recipes used;
+  - the tests added and the gates' results;
+  - each repo's merge commit;
+  - what happens next: the resolution review;
+  - last, the "Found outside this issue" section (`found-outside.md`), just
+    above R8's marker.
+
+  Don't move the issue's status, and open no PR.
+
+## R8. The marker: always the last line
+
+The web app reads the run's outcome from its last line, so it must be exactly
+one of these, alone on the line, after everything else (the report's
+"Found outside this issue" section included):
+
+```
+CONFLICT RESOLVED <repo>@<sha> [<repo>@<sha> …]
+CONFLICT NOT RESOLVED: <reason>
+```
+
+`<repo>` is `.` for the root, else the member's path. `<sha>` is that repo's
+pushed merge commit. Every stop above ends with the not-resolved marker and
+its reason, after `git merge --abort` in any repo still mid-merge, so the
+worktree is left as it was found.

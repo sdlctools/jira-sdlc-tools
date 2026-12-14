@@ -12,7 +12,7 @@ sidebar_label: acli → REST migration
 > nowhere else: the per-command mapping, and the HTTP status codes verified
 > live against a real Jira Cloud site. Read it as history, not as
 > instructions — the live operational reference is
-> [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md).
+> [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md).
 > One detail has since changed: the `$JIRA_ACCOUNT_EMAIL:$JIRA_TOKEN` pair the
 > `curl` samples below use no longer exists. Auth is now role-scoped — read
 > those samples as `$JIRA_<ROLE>_EMAIL:$JIRA_<ROLE>_TOKEN`.
@@ -29,7 +29,7 @@ This is the *bridge* doc. The two references it sits between:
   exists**: it was retired with the cutover. The `§N` citations to it below
   are kept so the mapping still reads, each with its current
   `jira-api-reference.md` equivalent alongside.
-- [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+- [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
   — the verified REST call shapes: cloud-id resolution, the auth helper,
   token types/scopes, people fields, bulk updates (the **to** side).
   This migration doc does **not** restate those; it references them and
@@ -46,7 +46,7 @@ ______________________________________________________________________
 ## 0. The two constants: host + auth
 
 Set these once; every call below assumes them. This is the §0–§2 setup from
-[`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) condensed —
+[`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) condensed —
 read that for the *why* (scoped vs. classic tokens, why the gateway and not
 the site domain).
 
@@ -73,7 +73,7 @@ The single biggest change isn't any one command — it's that **REST auth is
 per-request, so there is no stored credential and no global auth state**.
 That erases a whole machinery the skills carried before the cutover (the
 retired `jira-acli-reference.md` §0, and `jira_acli_login.sh`); what stands
-in its place is [`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+in its place is [`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 §9, per-request `--role` auth:
 
 | acli behaviour (gone under REST) | Why it existed | REST replacement |
@@ -124,7 +124,7 @@ verified REST analogue. Sub-sections below give the full curl for each.
 Reference-only `acli` commands **no skill invokes** — `workitem search --jql`, `workitem edit`, `workitem link *`, `workitem worklog add`,
 `comment update`/`delete`/`visibility`, `board`/`sprint`/`field`/`filter list` — are out of scope here. `search` (`POST /search/jql` with
 `nextPageToken` paging) and `edit`/reporter (`PUT /issue/<KEY>`) are already
-covered in [`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+covered in [`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 §7 and §6.
 
 ______________________________________________________________________
@@ -228,7 +228,7 @@ under REST.
   create time (same as `acli`) — so create as the right role and they're
   correct for free. `creator` can never be changed after; `reporter` is
   `PUT /issue/<KEY>` with Modify Reporter permission
-  ([`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §6).
+  ([`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §6).
 
 ### 3.5 Add a comment
 
@@ -247,7 +247,7 @@ curl -sS -u "$JIRA_ACCOUNT_EMAIL:$JIRA_TOKEN" \
 
 The `--body-file -`/stdin breakage and the backtick-in-quoted-`--body`
 shell hazard (retired jira-acli-reference §6; the comment mechanics that
-survived are [`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+survived are [`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 §11) both **vanish** — the body is JSON in
 `--data`, not a shell-parsed string, and text goes in via `--data @file`.
 The machine-recoverable markers (`PR target branch: …`, `Task memory (jira-task-executor)`) are just text inside the ADF `text` node, so the
@@ -290,7 +290,7 @@ also be set inline on create, §3.4, or via `PUT /issue/<KEY>`.)
 
 Two calls, because REST transitions by **id**, and the available ids depend
 on the *current* status — never hard-code them. This is the exact flow in
-[`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §4:
+[`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §4:
 
 ```bash
 TID=$(api "$BASE/issue/<KEY>/transitions" \
@@ -313,7 +313,7 @@ curl -sS -u "$JIRA_ACCOUNT_EMAIL:$JIRA_TOKEN" -X DELETE "$BASE/issue/<KEY>"     
 
 The agent rule from the retired `jira-acli-reference.md` §8 carries over
 unchanged (now
-[`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9): **never
+[`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9): **never
 delete unless the user asked for that exact key in this message.** To delete
 a parent that still has sub-tasks, either delete the sub-tasks first (as
 verified here) or add `?deleteSubtasks=true`.
@@ -355,7 +355,7 @@ ______________________________________________________________________
 | `POST /issue`, `POST …/comment` | `201` | `400` — most often non-ADF body (N1) or an unknown `issuetype`/field |
 | `PUT …/assignee`, `POST …/transitions`, `DELETE /issue` | `204` (empty body) | `400` invalid transition id / `403` permission |
 | scoped-token call on the **site domain** instead of the gateway | — | `401 AUTHENTICATED_FAILED` — switch to the gateway (§0) |
-| scoped token missing a scope | — | `401 "scope does not match"` — not a credential problem ([`jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §5) |
+| scoped token missing a scope | — | `401 "scope does not match"` — not a credential problem ([`jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §5) |
 
 Success on the write calls (`204`) has **no body** — confirm by re-reading
 (`GET /issue/<KEY>?fields=status`), never by parsing the response.

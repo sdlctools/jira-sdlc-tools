@@ -1,0 +1,52 @@
+# contract: qa-markers
+# kind: marker
+# source: skills/jira-task-qa/SKILL.md
+# source: skills/_shared/qa-plan.md
+# parser: core/qa.py (MARKER_RE, OUTCOME_OF, marker_of, note_for, ended, evidence_files, evidence_file), core/setup_runs.py (command, prompt)
+# literal: QA PASSED <n>/<n>
+# literal: QA FAILED <failed>/<n>: <first failure>
+# literal: QA INCOMPLETE <done>/<n>: <reason>
+# literal: QA NOT NEEDED: <reason>
+# literal: plan=
+# literal: evidence=
+# literal: previous=
+# literal: since=
+# shape: ^QA PASSED ([0-9]+)/\1$
+# shape: ^QA (FAILED|INCOMPLETE) [0-9]+/[0-9]+: [^[:space:]].*$
+# shape: ^QA NOT NEEDED: [^[:space:]].*$
+# shape: ^(plan|evidence|previous|since)=[^[:space:]]+$
+# what: the qa run (JSW-51): headless `/jira-sdlc:jira-task-qa` (`claude -p --chrome`, mcp__claude-in-chrome__*
+# allowed, Edit disallowed) with a note of key=value lines: `plan=<path from the worktree root>`, `evidence=<absolute
+# dir>` (its run's data/runs/setup-<id>/qa/; a resume or follow-up keeps its first run's), and on a rerun
+# `previous=<the previous QA run's evidence dir>` and `since=<the sha it checked>`. Its last line is its marker,
+# exactly `QA PASSED <n>/<n>` (every step), `QA FAILED <f>/<n>: <first failure>`, `QA INCOMPLETE <d>/<n>: <reason>`
+# or `QA NOT NEEDED: <reason>`; a near-miss is no marker. Outcome qa_passed / qa_failed / qa_incomplete /
+# qa_not_needed; its report is its final message and <evidence>/report.md (the app writes the final message there
+# when the skill didn't). Its end keeps each repo's origin/<branch> tip (Run.heads). One QA run at a time per station
+# (Dagster's jsw/browser tag, limit 1) and per worktree with the executor and the reviewer. The evidence folder is
+# served (images and text only, path-checked) on the run panel.
+
+=== note reads=note
+plan=jira-sdlc-web/docs/qa/XX-7.md
+evidence=/home/you/jira-sdlc-web/data/runs/setup-41/qa
+previous=/home/you/jira-sdlc-web/data/runs/setup-38/qa
+since=0123456789abcdef0123456789abcdef01234567
+
+=== passed reads=qa_passed
+Every step passed.
+QA PASSED 7/7
+
+=== failed reads=qa_failed
+QA FAILED 2/7: step 3 shows "Merged" where the plan expects "Paused"
+
+=== incomplete reads=qa_incomplete
+QA INCOMPLETE 0/0: Claude in Chrome isn't connected
+
+=== not-needed reads=qa_not_needed
+QA NOT NEEDED: the change is backend only
+
+=== near-miss-count reads=-
+QA PASSED 5/7
+
+=== near-miss-no-reason reads=-
+QA FAILED 2/7

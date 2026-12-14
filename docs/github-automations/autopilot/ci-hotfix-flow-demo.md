@@ -37,8 +37,9 @@ branch handed forward through job outputs:
    executor.
 2. **executor** — rebuilds a linked worktree for that branch, implements the
    fix, pushes, and opens a PR targeting `<PRODUCTION_BRANCH>`.
-3. **reviewer** — rebuilds the worktree again, reviews the PR, and posts its
-   verdict to both GitHub and Jira.
+3. **reviewer** — rebuilds the worktree again, reviews the PR, records its
+   verdict as the `jsw/review` commit status on the PR's head, and posts its
+   report to both GitHub and Jira.
 
 Each job also comments its skill's report back on the triggering GitHub issue,
 so the whole run is visible where the fix was requested.
@@ -246,8 +247,8 @@ installs the plugin the way a consumer would, which is what makes these
 workflows copy-pasteable into a repo that doesn't contain the plugin:
 
 ```bash
-claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-claude plugin install jira-sdlc@jira-sdlc-tools
+claude plugin marketplace add https://github.com/sdlctools/plugins.git
+claude plugin install jira-sdlc@sdlctools
 # external consumers: swap the URL for your own fork or clone
 ```
 
@@ -262,31 +263,34 @@ Left unset, a headless run would take whatever the CLI's default happens to be
 that week, and the three roles are not equally model-hungry — the assigner and
 executor write; the reviewer reads a diff.
 
-**Never export `GH_TOKEN`/`GITHUB_TOKEN` into a step that runs a skill.**
-Every skill starts with statuscheck, which logs `gh` in from the
-`GITHUB_PAT_TOKEN` *inside the env file* via
-`gh auth logout && gh auth login --with-token` — and `gh` refuses that login
-while either token variable is exported, which fails the healthcheck before
-any work happens. The demo's skill-running steps therefore export only
-`CLAUDE_CODE_OAUTH_TOKEN`. The steps that do need `GH_TOKEN` (job 2's
+**Keep `GH_TOKEN`/`GITHUB_TOKEN` out of a step that runs a skill.** A
+skill's GitHub identity is `GITHUB_PAT_TOKEN` in the env *file*: every `gh`
+call goes through the plugin's `gh.sh`, which reads it from there and sets
+`GH_TOKEN` for that one command (JST-331), so an exported token no longer
+decides anything. Plugin 0.9.4 and earlier still need the rule (the
+marketplace installs the default branch, so check which one you get): their
+statuscheck runs `gh auth logout && gh auth login --with-token`, which `gh`
+refuses while either token variable is exported, failing the healthcheck
+before any work happens. The demo's skill-running steps therefore export
+only `CLAUDE_CODE_OAUTH_TOKEN`. The steps that do need `GH_TOKEN` (job 2's
 "Confirm a PR was opened" and the three comment-posting steps) run *after*
 the skill and set it inline on the one command.
 
 **Self-review is by design.** Job 3's `gh` session is the same account that
 opened the PR in job 2, and GitHub blocks approving your own PR. The reviewer
-skill already accounts for this: both verdicts land as PR **comments** with a
-machine-detectable `APPROVED — …` / `CHANGES REQUESTED — …` prefix, and the
-Jira transition is the actual workflow gate.
+skill already accounts for this: the verdict is the `jsw/review` commit
+status it posts on the PR's head (`repos.sh record review`, which needs the
+PAT's *Commit statuses: write*), the report a PR **comment**, and neither
+needs an approval GitHub would refuse.
 
 **Headless means no questions.** The skills run with `-p` and
 `--dangerously-skip-permissions` (acceptable on a throwaway non-root runner
 VM, and nowhere else). There is no interactive turn, so a run where the
 assigner stops to ask a clarifying question produces no branch — and job 1's
 capture step fails loud (`expected exactly 1 new hotfix/* branch`) rather
-than letting the chain continue on a guess. Likewise the reviewer's closing
-"move these to Done?" question goes unanswered, so a completed demo leaves
-the Jira issue in `<STATUS_IN_REVIEW>` — the merge automation (or a human)
-takes it to `<STATUS_DONE>` after the PR merges.
+than letting the chain continue on a guess. No skill moves an issue to Done,
+so a completed demo leaves the Jira issue in `<STATUS_IN_REVIEW>` — the merge
+automation (or a human) takes it to `<STATUS_DONE>` after the PR merges.
 
 **Deliberate duplication.** The bootstrap steps (env file, config resolve,
 base-branch switch, CLI install) are near-identical across the three jobs
@@ -393,7 +397,8 @@ there either way.
    *Steering one run from the comment*).
 4. Follow the run through each job's report comment on the issue — the jobs
    don't pause between them.
-5. When job 3 finishes, read the review verdict on the PR. Merging it (and
+5. When job 3 finishes, read the review on the PR (the report comment, and the
+   `jsw/review` status on its head). Merging it (and
    the patch release that follows) is yours.
 
 Runs are serialized by a `concurrency` group — two at once would race on the
@@ -406,8 +411,8 @@ A production incident response. A real hotfix in this repo is a human
 decision end to end ([SDLC.md §4](../../process/SDLC.md)): a human cuts or requests the
 branch, reviews the fix, and merges it. What the demo borrows from that flow
 is only the *branch semantics* — assigner step 5C's
-`hotfix/<KEY>-<slug>` cut from `origin/<PRODUCTION_BRANCH>`, single-step
-scope forced, PR aimed at production — which are real and identical to what
+`hotfix/<KEY>-<slug>` cut from `origin/<PRODUCTION_BRANCH>`, a single issue
+forced (never a story), PR aimed at production — which are real and identical to what
 the skills do on a developer machine. The wiring around them (the comment
 trigger and its gate, job chaining, output handoff, reporting back to the issue) is the CI pattern this document exists to
 explain.

@@ -1,0 +1,44 @@
+# contract: stack-verbs
+# kind: marker
+# source: plugins/stack/skills/_shared/contract.md
+# parser: core/instances.py (read_instance, parse_status_instance), core/instance_ops.py (STEP_FAILED_RE, failed_step, parse_urls, parse_start_instance)
+# literal: `::step-failed::<name> (exit <code>)`
+# literal: `{"instance": N, "urls": {"<label>": "<url>", …}}`
+# literal: refuses (exit 3) while a service still runs
+# literal: 0 only when every service answers
+# literal: its **first stdout line** is `instance: N`
+# literal: `instance: none` (exit 1)
+# shape: ^\{"instance": [0-9]+, "urls": \{.*\}\}$
+# shape: ^::step-failed::[^[:space:]].* \(exit [0-9]+\)$
+# shape: ^instance: ([0-9]+|main|none)( .*)?$
+# what: a project's `./stack` (stack contract 3, the stack plugin's), not a plugin script: the stack plugin defines the
+# contract, and ./stack hands out its own instance numbers (JSW-133: jira-sdlc's instance helper and its contract went). The Instances
+# tab and the app's ops run `./stack start --instance auto --kind issue|job` (a checkout that holds no N takes the
+# lowest free one of its kind's range; exit 2 refused, `full:` in its reason when the range has none),
+# `./stack start|stop|teardown --instance N` (exit 0 done, 2 refused, 3 a teardown refused while a service runs, or a
+# start whose N is another checkout's), and `./stack status --instance N|auto`: its exit code (0 = every service
+# answers, 1 not, 2 refused) and its first line, `instance: N` (what follows N is the stack's, e.g. `(owner: <path>)`),
+# `instance: main`, or `instance: none` (exit 1: the checkout holds no N). The last `::step-failed::<step> (exit N)`
+# line names the step a failed op stopped at; a start's last `{"instance": N, "urls": {…}}` line its N and its URLs.
+
+=== urls reads=urls
+::step::Wait for the services
+{"instance": 69, "urls": {"web app": "http://i69.localhost:23206", "API docs": "http://i69.localhost:23204/api/docs/"}}
+
+=== step-failed reads=migrate
+::step::migrate
+::step-failed::migrate (exit 3)
+
+=== status-instance reads=69
+instance: 69 (owner: /home/u/proj-worktrees/worktree-JSW-133)
+Stack: jira-sdlc-web, instance 69 (jsw-i69)
+
+=== status-none reads=none
+instance: none
+
+=== status-main reads=main
+instance: main
+Stack: jira-sdlc-web, the main checkout
+
+=== near-miss-old-urls reads=-
+{"urls": {"web app": "http://i16.localhost:23047"}}

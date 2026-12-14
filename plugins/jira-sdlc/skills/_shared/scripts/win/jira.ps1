@@ -3,8 +3,8 @@
 # Contract pair with ../posix/jira.sh: same arguments, same stdout, same exit
 # codes, same "jira: …" stderr. Edit one port, edit the other (AGENTS.md).
 #
-# Design & rationale:  https://kantorv.github.io/jira-sdlc-tools/docs/rest-client-design
-# Live-verified call shapes + status codes:  https://kantorv.github.io/jira-sdlc-tools/docs/acli-to-rest-api-migration
+# Design & rationale:  https://sdlctools.github.io/plugins/docs/rest-client-design
+# Live-verified call shapes + status codes:  https://sdlctools.github.io/plugins/docs/acli-to-rest-api-migration
 #
 # Four layers (see the design doc):
 #   L1 config    — env files, --role→credential, cloud-id (cached), ADF encode, email→accountId
@@ -23,13 +23,16 @@
 # print nothing on success (REST returns 204, empty). Errors → stderr.
 # Exit codes:  0 ok · 1 transport · 2 usage · 3 auth(401) · 4 not-found/perm(404)
 #              · 5 validation(400) · 6 forbidden(403) · 7 unexpected · 8 no such transition
+#              · 9 incomplete: a paged read (issue search, comment list) that Jira didn't
+#                answer to its end by its own sign (stories-spec.md §3 principle 9, §12):
+#                never read as "that's all"
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
 
 $EX_OK = 0; $EX_ERR = 1; $EX_USAGE = 2; $EX_AUTH = 3; $EX_NOTFOUND = 4
-$EX_VALIDATION = 5; $EX_FORBIDDEN = 6; $EX_UNEXPECTED = 7; $EX_NOTRANSITION = 8
+$EX_VALIDATION = 5; $EX_FORBIDDEN = 6; $EX_UNEXPECTED = 7; $EX_NOTRANSITION = 8; $EX_INCOMPLETE = 9
 
 # Globals populated by Invoke-Ready (L1).
 $script:ROLE  = $env:JIRA_ROLE
@@ -48,14 +51,23 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
+                  [--create-key K]               idempotent: the issue labelled jsw-key-K, when one
+                                                 exists, is printed instead of making another
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
+                  [--parent K | --no-parent]             set or clear its parent (an Epic, for a
+                                                         Story/Task/Bug: its epic)
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
-  issue comment list <KEY>                       raw JSON on stdout
+  issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
+                  every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when none)
+  issue link list   <KEY>                {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]        escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 
 --desc-file/--body-file take PLAIN TEXT (one ADF paragraph per non-blank line).
@@ -67,22 +79,10 @@ usage: jira.sh --role assigner|executor|reviewer <command>
 # ─── Layer 1: config resolution ─────────────────────────────────────────────
 
 . (Join-Path $PSScriptRoot '_jst_root.ps1')   # Get-JstRoot: the project root, even from inside a member submodule
+. (Join-Path $PSScriptRoot '_jst_config.ps1') # Get-JstCfg / Get-JstCred: the one config + credentials reader
 
-# Same `NAME = value` parser + local-overrides-team precedence as jira.sh's _cfg
-# (and statuscheck.ps1). Last match in a file wins.
-function Get-Cfg {
-    param([string]$Name)
-    foreach ($f in @('jira-sdlc-tools.local.env', 'jira-sdlc-tools.env')) {
-        $path = Join-Path $script:CFGDIR $f
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        $val = $null
-        foreach ($line in Get-Content -LiteralPath $path) {
-            if ($line -match "^\s*($Name)\s*=(.*)$") { $val = $Matches[2].Trim() }
-        }
-        if ($val) { return $val }
-    }
-    return $null
-}
+# Config and credentials come from _jst_config.ps1, the one reader (as jira.sh).
+function Get-Cfg { param([string]$Name) Get-JstCfg $Name }
 
 function UrlEnc { param([string]$V) [uri]::EscapeDataString($V) }
 function JsonStr { param([string]$V) ConvertTo-Json -InputObject ([string]$V) -Compress }
@@ -101,9 +101,10 @@ function Resolve-Cred {
         'reviewer' { $prefix = 'JIRA_REVIEWER' }
         default    { Die $EX_USAGE "role must be executor|assigner|reviewer (got '$($script:ROLE)')" }
     }
-    $email = Get-Cfg "${prefix}_EMAIL"; $token = Get-Cfg "${prefix}_TOKEN"
-    if (-not $email) { Die $EX_ERR "no email for role '$($script:ROLE)' — set ${prefix}_EMAIL in .jst/jira-sdlc-tools.local.env." }
-    if (-not $token) { Die $EX_ERR "no token for role '$($script:ROLE)' — set ${prefix}_TOKEN in .jst/jira-sdlc-tools.local.env (raw API token value, not a path)." }
+    if (-not (Resolve-JstCred)) { Die $EX_ERR "$($script:JstCred.Err) — $($script:JstCred.Fix)." }
+    $email = Get-JstCred "${prefix}_EMAIL"; $token = Get-JstCred "${prefix}_TOKEN"
+    if (-not $email) { Die $EX_ERR "no email for role '$($script:ROLE)' — set ${prefix}_EMAIL in $($script:JstCred.Where)." }
+    if (-not $token) { Die $EX_ERR "no token for role '$($script:ROLE)' — set ${prefix}_TOKEN in $($script:JstCred.Where) (raw API token value, not a path)." }
     $script:CRED = "${email}:${token}"
 }
 
@@ -131,12 +132,10 @@ function Resolve-CloudId {
 }
 
 function Invoke-Ready {
-    $script:CFGDIR = Get-JstRoot
-    if (-not $script:CFGDIR) { $script:CFGDIR = (Get-Location).Path }
-    $script:CFGDIR = Join-Path $script:CFGDIR '.jst'
+    Initialize-JstConfig
     $u = Get-Cfg 'JIRA_ACCOUNT_URL'
     if ($u) { $script:SITE = $u -replace '^[^/]*//', '' } else { $script:SITE = '' }
-    if (-not $script:SITE) { Die $EX_ERR 'JIRA_ACCOUNT_URL is unset in .jst/jira-sdlc-tools.local.env.' }
+    if (-not $script:SITE) { Die $EX_ERR "JIRA_ACCOUNT_URL is unset — set it in .jst/$($script:JstTeamEnvName) (the project's site; .jst/$($script:JstLocalEnvName) may override it)." }
     Resolve-Cred
     Resolve-CloudId
     $script:BASE = "https://api.atlassian.com/ex/jira/$($script:CLOUD)/rest/api/3"
@@ -337,10 +336,66 @@ function Op-IssueAttach {
 
 function Op-CommentAdd  { param([string]$Key, [string]$Body) return (Invoke-Request POST "/issue/$Key/comment" $Body) }  # {"body":…ADF…}
 
+# comment list — every comment, or exit 9 (as jira.sh): one page holding `total` comments prints as Jira
+# sent it; more pages (startAt) are joined into the first page's object; no total, or a page that adds
+# nothing before the total is reached, is incomplete.
 function Op-CommentList {
     param([string]$Key)
     $rc = Invoke-Request GET "/issue/$Key/comment"; if ($rc -ne 0) { return $rc }
-    Write-Resp; return $EX_OK
+    $first = $script:RESP | ConvertFrom-Json
+    $total = $null
+    if ($first.PSObject.Properties['total'] -and ([string]$first.total) -match '^[0-9]+$') { $total = [int]$first.total }
+    if ($null -eq $total) { [Console]::Error.WriteLine("jira: incomplete: the comment list of $Key has no total"); return $EX_INCOMPLETE }
+    $all = New-Object System.Collections.ArrayList
+    foreach ($c in @($first.comments)) { [void]$all.Add($c) }
+    if ($all.Count -ge $total) { Write-Resp; return $EX_OK }
+    $page = 0
+    while ($all.Count -lt $total) {
+        $page++; if ($page -gt 50) { break }
+        $rc = Invoke-Request GET "/issue/$Key/comment?startAt=$($all.Count)&maxResults=100"; if ($rc -ne 0) { return $rc }
+        $more = @(($script:RESP | ConvertFrom-Json).comments)
+        if ($more.Count -eq 0) { break }
+        foreach ($c in $more) { [void]$all.Add($c) }
+    }
+    if ($all.Count -lt $total) { [Console]::Error.WriteLine("jira: incomplete: $($all.Count) of $total comments on $Key came back"); return $EX_INCOMPLETE }
+    $first.comments = @($all)
+    if ($first.PSObject.Properties['startAt']) { $first.startAt = 0 } else { $first | Add-Member startAt 0 }
+    if ($first.PSObject.Properties['maxResults']) { $first.maxResults = $all.Count } else { $first | Add-Member maxResults $all.Count }
+    [Console]::Out.WriteLine(($first | ConvertTo-Json -Compress -Depth 100)); return $EX_OK
+}
+
+# issue search — /search/jql, every page to isLast (as jira.sh): {"issues":[…],"isLast":true}; a page
+# without isLast, or one saying more follow with no nextPageToken, is incomplete (exit 9).
+function Search-Issues {
+    param([string]$Jql, [string]$Fields, [string]$Reconcile)
+    $q = "jql=$(UrlEnc $Jql)&maxResults=100"
+    if ($Fields) { $q += "&fields=$(UrlEnc $Fields)" }
+    foreach ($id in @(($Reconcile -replace ',', ' ').Split(' ') | Where-Object { $_ })) { $q += "&reconcileIssues=$(UrlEnc $id)" }
+    $script:FOUND = New-Object System.Collections.ArrayList
+    $token = ''; $page = 0
+    while ($true) {
+        $page++
+        if ($page -gt 50) { [Console]::Error.WriteLine('jira: incomplete: the search ran past 50 pages'); return $EX_INCOMPLETE }
+        $path = "/search/jql?$q"; if ($token) { $path += "&nextPageToken=$(UrlEnc $token)" }
+        $rc = Invoke-Request GET $path; if ($rc -ne 0) { return $rc }
+        $o = $script:RESP | ConvertFrom-Json
+        if ($o.PSObject.Properties['issues']) { foreach ($i in @($o.issues)) { [void]$script:FOUND.Add($i) } }
+        $token = if ($o.PSObject.Properties['nextPageToken'] -and $o.nextPageToken) { [string]$o.nextPageToken } else { '' }
+        $last = if ($o.PSObject.Properties['isLast']) { $o.isLast } else { $null }
+        if ($last -eq $true) { break }
+        if ($last -eq $false) {
+            if (-not $token) { [Console]::Error.WriteLine('jira: incomplete: a page says more follow, with no nextPageToken'); return $EX_INCOMPLETE }
+            continue
+        }
+        [Console]::Error.WriteLine('jira: incomplete: the search returned no final isLast page'); return $EX_INCOMPLETE
+    }
+    return $EX_OK
+}
+function Op-IssueSearch {
+    param([string]$Jql, [string]$Fields, [string]$Reconcile)
+    $rc = Search-Issues $Jql $Fields $Reconcile; if ($rc -ne 0) { return $rc }
+    $doc = [pscustomobject]@{ issues = @($script:FOUND); isLast = $true }
+    [Console]::Out.WriteLine(($doc | ConvertTo-Json -Compress -Depth 100)); return $EX_OK
 }
 
 function Op-IssueDelete {
@@ -348,6 +403,52 @@ function Op-IssueDelete {
     $path = "/issue/$Key"
     if ($WithSubtasks) { $path += '?deleteSubtasks=true' }
     return (Invoke-Request DELETE $path)
+}
+
+# Links (JSW-72): a story's "depends on" edges are Jira's "Blocks" links (as jira.sh:
+# /issueLink names the blocker inwardIssue and the blocked issue outwardIssue).
+$LINK_TYPE = 'Blocks'
+
+function Get-IssueLinks {  # the issue's "Blocks" links, or $null with the request's exit code in $script:LINKRC
+    param([string]$Key)
+    $script:LINKRC = Invoke-Request GET "/issue/$Key`?fields=issuelinks"
+    if ($script:LINKRC -ne 0) { return $null }
+    $links = @()
+    try { $links = @(($script:RESP | ConvertFrom-Json).fields.issuelinks) } catch { }
+    return @($links | Where-Object { $_ -and $_.type.name -eq $LINK_TYPE })
+}
+
+function Get-BlocksLinkId {  # BLOCKER BLOCKED — the link's id, '' when none
+    param([string]$Blocker, [string]$Blocked)
+    $l = Get-IssueLinks $Blocked
+    if ($script:LINKRC -ne 0) { return '' }
+    $hit = @($l | Where-Object { $_.PSObject.Properties['inwardIssue'] -and $_.inwardIssue.key -eq $Blocker } | Select-Object -First 1)
+    if ($hit.Count -gt 0) { return [string]$hit[0].id }
+    return ''
+}
+
+function Op-LinkAdd {
+    param([string]$Blocker, [string]$Blocked)
+    $id = Get-BlocksLinkId $Blocker $Blocked; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    if ($id) { return $EX_OK }
+    return (Invoke-Request POST '/issueLink' ('{"type":{"name":' + (JsonStr $LINK_TYPE) + '},"inwardIssue":{"key":' + (JsonStr $Blocker) + '},"outwardIssue":{"key":' + (JsonStr $Blocked) + '}}'))
+}
+
+function Op-LinkRemove {
+    param([string]$Blocker, [string]$Blocked)
+    $id = Get-BlocksLinkId $Blocker $Blocked; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    if (-not $id) { [Console]::Error.WriteLine("jira: no `"$LINK_TYPE`" link: $Blocker doesn't block $Blocked"); return $EX_NOTFOUND }
+    return (Invoke-Request DELETE "/issueLink/$id")
+}
+
+function Op-LinkList {
+    param([string]$Key)
+    $l = Get-IssueLinks $Key; if ($script:LINKRC -ne 0) { return $script:LINKRC }
+    $blocks = @($l | Where-Object { $_.PSObject.Properties['outwardIssue'] } | ForEach-Object { [string]$_.outwardIssue.key } | Sort-Object -CaseSensitive)
+    $by     = @($l | Where-Object { $_.PSObject.Properties['inwardIssue'] }  | ForEach-Object { [string]$_.inwardIssue.key }  | Sort-Object -CaseSensitive)
+    $arr = { param($xs) '[' + (@($xs | ForEach-Object { JsonStr $_ }) -join ',') + ']' }
+    [Console]::Out.WriteLine('{"key":' + (JsonStr $Key) + ',"blocks":' + (& $arr $blocks) + ',"blocked_by":' + (& $arr $by) + '}')
+    return $EX_OK
 }
 
 function Op-Raw {
@@ -437,10 +538,11 @@ switch ($group) {
                 Invoke-Ready; exit (Op-IssueDelete $key $subs)
             }
             'create' {
-                $project = ''; $type = ''; $summary = ''; $parent = ''; $assignee = ''; $descFile = ''; $adfFile = ''
+                $project = ''; $type = ''; $summary = ''; $parent = ''; $assignee = ''; $descFile = ''; $adfFile = ''; $ckey = ''
                 $k = 0
                 while ($k -lt $rest2.Count) {
                     switch ($rest2[$k]) {
+                        '--create-key' { $ckey   = $rest2[$k + 1]; $k += 2 }
                         '--project'   { $project  = $rest2[$k + 1]; $k += 2 }
                         '--type'      { $type     = $rest2[$k + 1]; $k += 2 }
                         '--summary'   { $summary  = $rest2[$k + 1]; $k += 2 }
@@ -453,8 +555,15 @@ switch ($group) {
                 }
                 if (-not ($project -and $type -and $summary)) { Usage }
                 if ($descFile -and $adfFile) { Die $EX_USAGE 'give --desc-file OR --adf-file, not both.' }
+                if ($ckey -and $ckey -cnotmatch '^[A-Za-z0-9._-]{1,200}$') { Die $EX_USAGE "--create-key takes letters, digits, '.', '_' and '-' (got '$ckey')." }
                 Invoke-Ready
+                # A key on every create (stories-spec.md §12): a re-run finds the issue the first run made.
+                if ($ckey) {
+                    $rc = Search-Issues "labels = `"jsw-key-$ckey`" ORDER BY created ASC" 'key' ''; if ($rc -ne 0) { exit $rc }
+                    if ($script:FOUND.Count -gt 0) { [Console]::Out.WriteLine([string]$script:FOUND[0].key); exit 0 }
+                }
                 $fields = '{"project":{"key":' + (JsonStr $project) + '},"issuetype":{"name":' + (JsonStr $type) + '},"summary":' + (JsonStr $summary)
+                if ($ckey) { $fields += ',"labels":[' + (JsonStr "jsw-key-$ckey") + ']' }
                 if ($parent) { $fields += ',"parent":{"key":' + (JsonStr $parent) + '}' }
                 if ($assignee) {
                     $rc = Resolve-AccountId $assignee; if ($rc -ne 0) { exit $rc }
@@ -468,18 +577,21 @@ switch ($group) {
             'edit' {
                 # Only the fields you pass are sent, so the rest of the issue is untouched.
                 if ($rest2.Count -lt 1) { Usage }
-                $key = $rest2[0]; $summary = ''; $descFile = ''; $adfFile = ''; $k = 1
+                $key = $rest2[0]; $summary = ''; $descFile = ''; $adfFile = ''; $parent = ''; $noParent = $false; $k = 1
                 while ($k -lt $rest2.Count) {
-                    if ($k + 1 -ge $rest2.Count) { Usage }   # every flag here takes a value
+                    if ($rest2[$k] -eq '--no-parent') { $noParent = $true; $k += 1; continue }
+                    if ($k + 1 -ge $rest2.Count) { Usage }   # every other flag takes a value
                     switch ($rest2[$k]) {
                         '--summary'   { $summary  = $rest2[$k + 1]; $k += 2 }
                         '--desc-file' { $descFile = $rest2[$k + 1]; $k += 2 }
                         '--adf-file'  { $adfFile  = $rest2[$k + 1]; $k += 2 }
+                        '--parent'    { $parent   = $rest2[$k + 1]; $k += 2 }
                         default       { Usage }
                     }
                 }
-                if (-not ($summary -or $descFile -or $adfFile)) { Usage }
+                if (-not ($summary -or $descFile -or $adfFile -or $parent -or $noParent)) { Usage }
                 if ($descFile -and $adfFile) { Die $EX_USAGE 'give --desc-file OR --adf-file, not both.' }
+                if ($parent -and $noParent) { Die $EX_USAGE 'give --parent OR --no-parent, not both.' }
                 foreach ($f in @($descFile, $adfFile)) {
                     if ($f -and -not (Test-Path -LiteralPath $f -PathType Leaf)) { Die $EX_ERR "file not found: $f" }
                 }
@@ -493,9 +605,26 @@ switch ($group) {
                 Invoke-Ready
                 $parts = @()
                 if ($summary) { $parts += '"summary":' + (JsonStr $summary) }
+                # An issue's epic (JSW-75): Jira's parent field. null clears it (live-verified on Jira Cloud).
+                if ($parent)   { $parts += '"parent":{"key":' + (JsonStr $parent) + '}' }
+                if ($noParent) { $parts += '"parent":null' }
                 if     ($descFile) { $parts += '"description":' + (ConvertTo-AdfDoc $descFile) }
                 elseif ($adfFile)  { $parts += '"description":' + $adf }
                 exit (Op-IssueEdit $key ('{"fields":{' + ($parts -join ',') + '}}'))
+            }
+            'search' {
+                $jql = ''; $fields = ''; $reconcile = ''; $k = 0
+                while ($k -lt $rest2.Count) {
+                    if ($k + 1 -ge $rest2.Count) { Usage }
+                    switch ($rest2[$k]) {
+                        '--jql'       { $jql = $rest2[$k + 1]; $k += 2 }
+                        '--fields'    { $fields = $rest2[$k + 1]; $k += 2 }
+                        '--reconcile' { $reconcile = $rest2[$k + 1]; $k += 2 }
+                        default       { Usage }
+                    }
+                }
+                if (-not $jql) { Usage }
+                Invoke-Ready; exit (Op-IssueSearch $jql $fields $reconcile)
             }
             'comment' {
                 $sub   = if ($rest2.Count -ge 1) { $rest2[0] } else { '' }
@@ -524,6 +653,26 @@ switch ($group) {
             'attach' {
                 if ($rest2.Count -ne 2) { Usage }
                 Invoke-Ready; exit (Op-IssueAttach $rest2[0] $rest2[1])
+            }
+            'link' {
+                $sub   = if ($rest2.Count -ge 1) { $rest2[0] } else { '' }
+                $rest3 = @(if ($rest2.Count -gt 1) { $rest2[1..($rest2.Count - 1)] } else { @() })
+                switch ($sub) {
+                    'list' { if ($rest3.Count -ne 1) { Usage }; Invoke-Ready; exit (Op-LinkList $rest3[0]) }
+                    { $_ -in @('add', 'remove') } {
+                        if ($rest3.Count -ne 3) { Usage }
+                        $key = $rest3[0]
+                        switch ($rest3[1]) {
+                            '--blocks'     { $blocker = $key; $blocked = $rest3[2] }
+                            '--blocked-by' { $blocker = $rest3[2]; $blocked = $key }
+                            default        { Usage }
+                        }
+                        if ($blocker -eq $blocked) { Die $EX_USAGE "an issue can't block itself ($key)." }
+                        Invoke-Ready
+                        if ($sub -eq 'add') { exit (Op-LinkAdd $blocker $blocked) } else { exit (Op-LinkRemove $blocker $blocked) }
+                    }
+                    default { Usage }
+                }
             }
             default { Usage }
         }

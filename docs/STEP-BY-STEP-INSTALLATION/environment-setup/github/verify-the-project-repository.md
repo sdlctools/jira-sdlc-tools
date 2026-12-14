@@ -7,7 +7,7 @@ sidebar_label: Verify the project repository
 # Verify the project repository
 
 Run these checks from the **project root of the repository where you will build
-features** — not from a clone of `jira-sdlc-tools` itself:
+features** — not from a clone of `sdlctools/plugins` itself:
 
 ```bash
 git rev-parse --show-toplevel && git remote get-url origin

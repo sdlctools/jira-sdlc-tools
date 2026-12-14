@@ -1,0 +1,41 @@
+# contract: convert-markers
+# kind: marker
+# source: skills/_shared/playground-to-issue.md
+# source: skills/jira-task-assigner/SKILL.md
+# parser: core/convert.py (MODE_LINE, note_for: the note it sends; convert_marker: the marker it reads; Convert to issue, JSW-123)
+# literal: mode=playground-to-issue
+# literal: CONVERTED <KEY> <PR url> [<PR url> …]
+# literal: NOT CONVERTED: <reason>
+# shape: ^mode=playground-to-issue$
+# shape: ^CONVERTED [A-Z][A-Z0-9]*-[0-9]+( https://github\.com/[^[:space:]]+/pull/[0-9]+)+$
+# shape: ^NOT CONVERTED: [^[:space:]].*$
+# what: the assigner's playground mode (JSW-121, the story JSW-119): /jira-sdlc:jira-task-assigner run in a playground's
+# worktree (on playground/<name>; or its note's first line `mode=playground-to-issue`, the rest of the note the
+# session's requests, context only) converts the finished work to one Jira issue, its branches renamed and pushed, its
+# PRs open. Its last line is its marker: `CONVERTED <KEY> <PR url> [<PR url>…]` (the PRs in merge order: members
+# first, the root's last; at least one) or `NOT CONVERTED: <reason>` (naming whatever was created before it stopped).
+# A near-miss is no marker. The outcome is converted / not_converted: the web app's Convert to issue (JSW-123) sends the
+# note and reads the marker; on converted, the playground's row becomes the issue's.
+
+=== note reads=convert
+mode=playground-to-issue
+asked: tabs on the issue page instead of one long column; also changed: the header's spacing
+
+=== converted reads=converted
+Converted the playground tab-layout to XX-9: one Task, its branches renamed and pushed.
+CONVERTED XX-9 https://github.com/acme/app/pull/31 https://github.com/acme/server/pull/12
+
+=== converted-single reads=converted
+CONVERTED XX-10 https://github.com/acme/solo/pull/4
+
+=== not-converted reads=not_converted
+NOT CONVERTED: the playground has no changes against origin/development; nothing created
+
+=== near-miss-no-pr reads=-
+CONVERTED XX-9
+
+=== near-miss-lower-key reads=-
+CONVERTED xx-9 https://github.com/acme/app/pull/31
+
+=== near-miss-no-reason reads=-
+NOT CONVERTED:

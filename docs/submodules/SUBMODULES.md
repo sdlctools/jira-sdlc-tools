@@ -20,8 +20,9 @@ assigner  → the issue, plus the issue branch in the workspace and in every mem
 executor  → one commit and one PR per member it changed (each PR lists the whole set)
 reviewer  → reviews each member PR, checks the interfaces between them, states the merge order
 you       → merge the member PRs, in that order
-reviewer  → "lands" them: one workspace PR moving each member's pointer to its merged commit
-you       → merge the landing PR — the issue is done
+lander    → "lands" them: moves each member's pointer in the workspace to its merged commit, on the
+            workspace's landing PR (repos.sh land: the web app's landing queue, or repos.sh advance)
+you       → merge the landing PR, last
 ```
 
 The branch name is the same everywhere: `feature/PROJ-42-…` in the app and in the server are one issue's two halves.
@@ -45,10 +46,10 @@ worktree.
 
 | Works | Doesn't yet |
 | -- | -- |
-| Single-step, planned issues that change any members, the workspace, or both | **Multistep** issues (Jira sub-tasks) across members: the assigner, executor and reviewer stop with a clear message |
-| Any merge method on member PRs (squash, rebase, merge commit) | **Hotfixes** across members: each member's production branch isn't modelled yet |
-| Issues that touch only the workspace, multistep and hotfix included | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
-| Single-repo projects, exactly as before | A run on **real Windows** (the PowerShell port is tested under PowerShell on Linux) |
+| Planned issues that change any members, the workspace, or both | **Hotfixes** across members: each member's production branch isn't modelled yet |
+| **Stories** across members (JSW-72): features in their order, each landing into the story's branch, the story into `development` once | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
+| Any merge method on member PRs (squash, rebase, merge commit) | **Windows**: `repos.sh` (the story machine, and the PR-set verbs) runs on Linux and macOS only, and the executor and the reviewer run it for every issue, a single repo's too: run them under WSL; statuscheck on Windows says so |
+| Issues that touch only the workspace, hotfix included; single-repo projects, exactly as before |  |
 
 All of it was proven on a demo workspace with two members (an app and its server): a cross-repo issue went from a
 plain task description through all three skills to a landed, merged change. Details are in

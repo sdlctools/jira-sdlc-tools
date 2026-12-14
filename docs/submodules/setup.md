@@ -54,7 +54,8 @@ later. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members th
 
 ## 5. Scope merge → Done automation to the workspace
 
-An issue is done when its **landing PR**, in the workspace, merges, not when its first member PR does. If GitHub for
+An issue is done when its **landing PR**, in the workspace, merges (the lander's commit on the workspace's own PR,
+merged last), not when its first member PR does. If GitHub for
 Jira or a Jira automation rule moves issues to Done on merge, limit it to the workspace repo. Otherwise the first
 member merge closes the issue while the rest of the set is still open.
 

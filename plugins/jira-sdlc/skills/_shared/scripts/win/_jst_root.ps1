@@ -24,8 +24,9 @@ function Get-JstRoot {
         $sup = $null
         try {
             $t = (& git -C $d rev-parse --show-superproject-working-tree 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $t) { $sup = ([string]$t).Trim() }
-        } catch { }
+            if ($LASTEXITCODE -ne 0) { return $null }   # a git that fails is no answer, never "none" (JSW-104)
+            if ($t) { $sup = ([string]$t).Trim() }
+        } catch { return $null }
         $d = $sup
         $n++
     }

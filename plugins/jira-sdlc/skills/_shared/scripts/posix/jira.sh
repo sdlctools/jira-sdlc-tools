@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # jira.sh — direct Jira Cloud REST v3 client.
 #
-# Design & rationale:  https://kantorv.github.io/jira-sdlc-tools/docs/rest-client-design
-# Live-verified call shapes + status codes:  https://kantorv.github.io/jira-sdlc-tools/docs/acli-to-rest-api-migration
+# Design & rationale:  https://sdlctools.github.io/plugins/docs/rest-client-design
+# Live-verified call shapes + status codes:  https://sdlctools.github.io/plugins/docs/acli-to-rest-api-migration
 #
 # Four layers (see the design doc):
 #   L1 config    — env files, --role→credential, cloud-id (cached), ADF encode, email→accountId
@@ -21,15 +21,23 @@
 # print nothing on success (REST returns 204, empty). Errors → stderr.
 # Exit codes:  0 ok · 1 transport · 2 usage · 3 auth(401) · 4 not-found/perm(404)
 #              · 5 validation(400) · 6 forbidden(403) · 7 unexpected · 8 no such transition
+#              · 9 incomplete: a paged read (issue search, comment list) that Jira didn't
+#                answer to its end by its own sign (stories-spec.md §3 principle 9, §12):
+#                never read as "that's all"
 #
 # PowerShell twin: ../win/jira.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Live smoke tests: jira.test.sh / ../win/jira.test.ps1.
+#
+# contract: jira-links (contracts/jira-links.txt): issue link add|remove|list: a story's "depends on" edges (JSW-72), read by jira-sdlc-web core/stories.py (parse_links).
+# contract: jira (contracts/jira.txt): read by jira-sdlc-web core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve).
+# A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"   # jst_root: the project root, even from inside a member submodule
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh" # jst_cfg / jst_cred: the one config + credentials reader
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4
-EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8
+EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8; EX_INCOMPLETE=9
 
 # Globals populated by _ready (L1).
 _ROLE="${JIRA_ROLE:-}"; _CRED=""; _SITE=""; _CLOUD_ID=""; _BASE=""; RESP_FILE=""
@@ -46,14 +54,23 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key
+                  [--create-key K]               idempotent: the issue labelled jsw-key-K, when one
+                                                 exists, is printed instead of making another
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description
+                  [--parent K | --no-parent]             set or clear its parent (an Epic, for a
+                                                         Story/Task/Bug: its epic)
   issue transition <KEY> --to "In Review"        transition by target status name
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
-  issue comment list <KEY>                       raw JSON on stdout
+  issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
+                  every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link; nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when none)
+  issue link list   <KEY>                {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]        escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 
 --desc-file/--body-file take PLAIN TEXT (one ADF paragraph per non-blank line).
@@ -64,19 +81,9 @@ EOF
 
 # ─── Layer 1: config resolution ─────────────────────────────────────────────
 
-# Same `NAME = value` parser + local-overrides-team precedence as
-# statuscheck.sh. Keep in sync; don't invent a second one.
-_cfg_dir=""
-_cfg() {
-  local f v
-  for f in jira-sdlc-tools.local.env jira-sdlc-tools.env; do
-    [ -f "$_cfg_dir/$f" ] || continue
-    v=$(grep -E "^[[:space:]]*($1)[[:space:]]*=" "$_cfg_dir/$f" 2>/dev/null \
-        | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//')
-    if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
-  done
-  return 1
-}
+# Config and credentials come from _jst_config.sh, the one reader: plain keys
+# local-over-team, the credential group from one source (the project's own
+# .jst/, or a credential profile), never mixed per key.
 
 _urlenc() { jq -rn --arg v "$1" '$v|@uri'; }
 
@@ -91,10 +98,11 @@ _resolve_cred() {
     "")  die "$EX_USAGE" "--role is required — one of assigner|executor|reviewer" ;;
     *) die "$EX_USAGE" "role must be executor|assigner|reviewer (got '$_ROLE')" ;;
   esac
-  email=$(_cfg "${prefix}_EMAIL" || true)
-  token=$(_cfg "${prefix}_TOKEN" || true)
-  [ -n "$email" ] || die "$EX_ERR" "no email for role '$_ROLE' — set ${prefix}_EMAIL in .jst/jira-sdlc-tools.local.env."
-  [ -n "$token" ] || die "$EX_ERR" "no token for role '$_ROLE' — set ${prefix}_TOKEN in .jst/jira-sdlc-tools.local.env (raw API token value, not a path)."
+  jst_cred_resolve || die "$EX_ERR" "$JST_CRED_ERR — $JST_CRED_FIX."
+  email=$(jst_cred "${prefix}_EMAIL" || true)
+  token=$(jst_cred "${prefix}_TOKEN" || true)
+  [ -n "$email" ] || die "$EX_ERR" "no email for role '$_ROLE' — set ${prefix}_EMAIL in $JST_CRED_WHERE."
+  [ -n "$token" ] || die "$EX_ERR" "no token for role '$_ROLE' — set ${prefix}_TOKEN in $JST_CRED_WHERE (raw API token value, not a path)."
   _CRED="$email:$token"
 }
 
@@ -113,9 +121,9 @@ _resolve_cloud_id() {
 _ready() {
   command -v curl >/dev/null 2>&1 || die "$EX_ERR" "curl is required but not installed."
   command -v jq   >/dev/null 2>&1 || die "$EX_ERR" "jq is required but not installed."
-  _cfg_dir=$(jst_root || true); _cfg_dir="${_cfg_dir:-$PWD}/.jst"
-  _SITE=$(_cfg JIRA_ACCOUNT_URL || true); _SITE="${_SITE#*://}"
-  [ -n "$_SITE" ] || die "$EX_ERR" "JIRA_ACCOUNT_URL is unset in .jst/jira-sdlc-tools.local.env."
+  jst_config_init
+  _SITE=$(jst_cfg JIRA_ACCOUNT_URL || true); _SITE="${_SITE#*://}"
+  [ -n "$_SITE" ] || die "$EX_ERR" "JIRA_ACCOUNT_URL is unset — set it in .jst/$JST_TEAM_ENV_NAME (the project's site; .jst/$JST_LOCAL_ENV_NAME may override it)."
   _resolve_cred
   _resolve_cloud_id
   _BASE="https://api.atlassian.com/ex/jira/$_CLOUD_ID/rest/api/3"
@@ -142,10 +150,20 @@ _account_id_for() {
 
 # ─── Layer 2: transport core (the single curl choke point) ──────────────────
 
+# _curl_auth <curl arguments…> — curl with the role's credential, which goes in
+# on stdin as a curl config (-K -) and never on curl's command line: an argv is
+# readable by every local process (/proc/<pid>/cmdline), the web app's Jira sync
+# included (JSW-71). printf is a builtin, so the value is in no argv here either.
+# Both transport calls (_request, op_issue_attach) go through it; no -u anywhere.
+_curl_auth() {
+  local c=${_CRED//\\/\\\\}; c=${c//\"/\\\"}
+  printf 'user = "%s"\n' "$c" | curl -K - "$@"
+}
+
 # _request METHOD PATH [JSON_BODY]   body → $RESP_FILE; returns a semantic exit code.
 _request() {
   local method=$1 path=$2 body=${3-} code
-  local -a c=(curl -sS --max-time 60 -u "$_CRED" -H "Accept: application/json"
+  local -a c=(_curl_auth -sS --max-time 60 -H "Accept: application/json"
               -X "$method" -o "$RESP_FILE" -w '%{http_code}')
   [ -n "$body" ] && c+=(-H "Content-Type: application/json" --data "$body")
   code=$("${c[@]}" "$_BASE$path") || { echo "jira: transport error (curl failed) on $method $path" >&2; return "$EX_ERR"; }
@@ -204,7 +222,62 @@ op_assign() {   # KEY <email|@me|--remove>
 }
 
 op_comment_add()  { _request POST "/issue/$1/comment" "$2"; }   # $2 = {"body":…ADF…}
-op_comment_list() { _request GET  "/issue/$1/comment" && cat "$RESP_FILE"; }
+
+# comment list — every comment, or exit 9. One page that holds `total` comments prints as Jira sent
+# it; more pages are read (startAt) and their comments joined into the first page's object. A page
+# that adds nothing, or no `total` at all, is incomplete: never "that's all" (stories-spec.md §12).
+op_comment_list() {
+  local all got total page=0
+  _request GET "/issue/$1/comment" || return
+  total=$(jq -r '.total // empty' "$RESP_FILE")
+  case "$total" in ''|*[!0-9]*) printf 'jira: incomplete: the comment list of %s has no total\n' "$1" >&2; return "$EX_INCOMPLETE" ;; esac
+  got=$(jq '.comments | length' "$RESP_FILE")
+  [ "$got" -lt "$total" ] || { cat "$RESP_FILE"; return 0; }
+  all=$(cat "$RESP_FILE")
+  while [ "$got" -lt "$total" ]; do
+    page=$((page + 1)); [ "$page" -le 50 ] || break
+    _request GET "/issue/$1/comment?startAt=$got&maxResults=100" || return
+    [ "$(jq '.comments | length' "$RESP_FILE")" -gt 0 ] || break
+    all=$(jq -c --slurpfile p "$RESP_FILE" '.comments += $p[0].comments' <<<"$all")
+    got=$(jq '.comments | length' <<<"$all")
+  done
+  [ "$got" -ge "$total" ] || { printf 'jira: incomplete: %s of %s comments on %s came back\n' "$got" "$total" "$1" >&2; return "$EX_INCOMPLETE"; }
+  jq -c '.startAt = 0 | .maxResults = (.comments | length)' <<<"$all"
+}
+
+# issue search — /search/jql, every page to isLast (stories-spec.md §12): the issues joined into
+# {"issues":[…],"isLast":true}. Jira's own sign is the only end: a page without isLast, or one that
+# says more follow but names no nextPageToken, is incomplete (exit 9), and a short page is not the
+# end. --reconcile passes issue ids written just before, so the search reflects them (Jira's search
+# is eventually consistent; reconcileIssues is its read-after-write).
+op_issue_search() {   # JQL FIELDS RECONCILE
+  local q all="[]" token="" last page=0 id
+  q="jql=$(_urlenc "$1")&maxResults=100"
+  [ -z "$2" ] || q="$q&fields=$(_urlenc "$2")"
+  for id in $(printf '%s' "$3" | tr ',' ' '); do q="$q&reconcileIssues=$(_urlenc "$id")"; done
+  while :; do
+    page=$((page + 1))
+    [ "$page" -le 50 ] || { printf 'jira: incomplete: the search ran past 50 pages\n' >&2; return "$EX_INCOMPLETE"; }
+    _request GET "/search/jql?$q${token:+&nextPageToken=$(_urlenc "$token")}" || return
+    all=$(jq -c --slurpfile p "$RESP_FILE" '. + ($p[0].issues // [])' <<<"$all")
+    last=$(jq -r 'if .isLast == true then "yes" elif .isLast == false then "no" else "" end' "$RESP_FILE")
+    token=$(jq -r '.nextPageToken // empty' "$RESP_FILE")
+    case "$last" in
+      yes) break ;;
+      no)  [ -n "$token" ] || { printf 'jira: incomplete: a page says more follow, with no nextPageToken\n' >&2; return "$EX_INCOMPLETE"; } ;;
+      *)   printf 'jira: incomplete: the search returned no final isLast page\n' >&2; return "$EX_INCOMPLETE" ;;
+    esac
+  done
+  jq -c '{issues: ., isLast: true}' <<<"$all"
+}
+
+# _create_key_issue K — the key of the issue an earlier create with --create-key K made, empty when
+# none: the label jsw-key-K, read with a complete search (an incomplete one fails the create).
+_create_key_issue() {
+  local out
+  out=$(op_issue_search "labels = \"jsw-key-$1\" ORDER BY created ASC" key "") || return
+  jq -r '.issues[0].key // empty' <<<"$out"
+}
 
 # issue attach — multipart file upload. This is a deliberate, narrow exception to
 # the single _request choke point (rest-client-design.md §3): _request is JSON-only,
@@ -213,7 +286,7 @@ op_comment_list() { _request GET  "/issue/$1/comment" && cat "$RESP_FILE"; }
 op_issue_attach() {
   local key="$1" file="$2" code
   [ -f "$file" ] || die "$EX_ERR" "file not found: $file"
-  code=$(curl -sS --max-time 120 -u "$_CRED" -H "Accept: application/json" \
+  code=$(_curl_auth -sS --max-time 120 -H "Accept: application/json" \
     -H "X-Atlassian-Token: no-check" -X POST \
     -o "$RESP_FILE" -w '%{http_code}' -F "file=@$file" \
     "$_BASE/issue/$key/attachments") || {
@@ -233,6 +306,39 @@ op_issue_attach() {
 op_issue_delete() {   # KEY [with_subtasks]
   local path="/issue/$1"; [ "${2-}" = "1" ] && path="$path?deleteSubtasks=true"
   _request DELETE "$path"
+}
+
+# Links (JSW-72): a story's "depends on" edges are Jira's "Blocks" links between its
+# features. Jira's /issueLink names the blocker inwardIssue and the blocked issue
+# outwardIssue (it reads "<inward> blocks <outward>"); on an issue's issuelinks, an
+# entry holding outwardIssue is one it blocks, inwardIssue one that blocks it. Only the
+# link type named "Blocks" counts, the type every Jira site ships.
+LINK_TYPE="Blocks"
+
+# _blocks_link_id BLOCKER BLOCKED — the id of the "Blocks" link, empty when none.
+_blocks_link_id() {
+  _request GET "/issue/$2?fields=issuelinks" || return
+  jq -r --arg t "$LINK_TYPE" --arg b "$1" \
+    'first(.fields.issuelinks[]? | select(.type.name == $t and .inwardIssue.key == $b) | .id) // empty' "$RESP_FILE"
+}
+
+op_link_add() {   # BLOCKER BLOCKED
+  local id; id=$(_blocks_link_id "$1" "$2") || return
+  [ -n "$id" ] && return 0
+  _request POST "/issueLink" "$(jq -nc --arg t "$LINK_TYPE" --arg b "$1" --arg d "$2" \
+    '{type: {name: $t}, inwardIssue: {key: $b}, outwardIssue: {key: $d}}')"
+}
+
+op_link_remove() {   # BLOCKER BLOCKED
+  local id; id=$(_blocks_link_id "$1" "$2") || return
+  [ -n "$id" ] || { printf 'jira: no "%s" link: %s doesn'"'"'t block %s\n' "$LINK_TYPE" "$1" "$2" >&2; return "$EX_NOTFOUND"; }
+  _request DELETE "/issueLink/$id"
+}
+
+op_link_list() {   # KEY — what it blocks and what blocks it, each sorted
+  _request GET "/issue/$1?fields=issuelinks" || return
+  jq -c --arg t "$LINK_TYPE" --arg k "$1" '[.fields.issuelinks[]? | select(.type.name == $t)] as $l
+    | {key: $k, blocks: ([$l[] | .outwardIssue.key // empty] | sort), blocked_by: ([$l[] | .inwardIssue.key // empty] | sort)}' "$RESP_FILE"
 }
 
 op_raw() {   # METHOD PATH [BODY]
@@ -310,9 +416,10 @@ case "$group" in
         _ready; op_issue_delete "$key" "$subs" ;;
 
       create)
-        project=""; type=""; summary=""; parent=""; assignee=""; desc_file=""; adf_file=""
+        project=""; type=""; summary=""; parent=""; assignee=""; desc_file=""; adf_file=""; ckey=""
         while [ $# -gt 0 ]; do
           case "$1" in
+            --create-key) ckey="$2"; shift 2 ;;
             --project)  project="$2";  shift 2 ;;
             --type)     type="$2";     shift 2 ;;
             --summary)  summary="$2";  shift 2 ;;
@@ -325,9 +432,17 @@ case "$group" in
         done
         { [ -n "$project" ] && [ -n "$type" ] && [ -n "$summary" ]; } || usage
         [ -n "$desc_file" ] && [ -n "$adf_file" ] && die "$EX_USAGE" "give --desc-file OR --adf-file, not both."
+        [ -z "$ckey" ] || printf '%s' "$ckey" | grep -Eqx '[A-Za-z0-9._-]{1,200}' \
+          || die "$EX_USAGE" "--create-key takes letters, digits, '.', '_' and '-' (got '$ckey')."
         _ready
+        # A key on every create (stories-spec.md §12): a re-run finds the issue the first run made.
+        if [ -n "$ckey" ]; then
+          found=$(_create_key_issue "$ckey") || exit $?
+          [ -z "$found" ] || { printf '%s\n' "$found"; exit 0; }
+        fi
         fields=$(jq -n --arg p "$project" --arg t "$type" --arg s "$summary" \
                    '{project:{key:$p},issuetype:{name:$t},summary:$s}')
+        [ -z "$ckey" ] || fields=$(jq --arg l "jsw-key-$ckey" '. + {labels:[$l]}' <<<"$fields")
         [ -n "$parent" ] && fields=$(jq --arg k "$parent" '. + {parent:{key:$k}}' <<<"$fields")
         if [ -n "$assignee" ]; then
           acct=$(_account_id_for "$assignee") || exit $?
@@ -343,18 +458,21 @@ case "$group" in
 
       edit)
         # Only the fields you pass are sent, so the rest of the issue is untouched.
-        [ $# -ge 1 ] || usage; key="$1"; shift; summary=""; desc_file=""; adf_file=""
+        [ $# -ge 1 ] || usage; key="$1"; shift; summary=""; desc_file=""; adf_file=""; parent=""; no_parent=0
         while [ $# -gt 0 ]; do
-          [ $# -ge 2 ] || usage   # every flag here takes a value
+          case "$1" in --no-parent) no_parent=1; shift; continue ;; esac
+          [ $# -ge 2 ] || usage   # every other flag takes a value
           case "$1" in
             --summary)   summary="$2";   shift 2 ;;
             --desc-file) desc_file="$2"; shift 2 ;;
             --adf-file)  adf_file="$2";  shift 2 ;;
+            --parent)    parent="$2";    shift 2 ;;
             *) usage ;;
           esac
         done
-        { [ -n "$summary" ] || [ -n "$desc_file" ] || [ -n "$adf_file" ]; } || usage
+        { [ -n "$summary" ] || [ -n "$desc_file" ] || [ -n "$adf_file" ] || [ -n "$parent" ] || [ "$no_parent" = 1 ]; } || usage
         [ -n "$desc_file" ] && [ -n "$adf_file" ] && die "$EX_USAGE" "give --desc-file OR --adf-file, not both."
+        [ -n "$parent" ] && [ "$no_parent" = 1 ] && die "$EX_USAGE" "give --parent OR --no-parent, not both."
         for f in "$desc_file" "$adf_file"; do [ -z "$f" ] || [ -f "$f" ] || die "$EX_ERR" "file not found: $f"; done
         # -s: an empty file is "no output", which plain `jq -e` passes as success.
         [ -z "$adf_file" ] || jq -se 'length == 1 and (.[0] | type == "object")' "$adf_file" >/dev/null 2>&1 \
@@ -362,6 +480,9 @@ case "$group" in
         _ready
         fields='{}'
         [ -n "$summary" ] && fields=$(jq --arg s "$summary" '. + {summary:$s}' <<<"$fields")
+        # An issue's epic (JSW-75): Jira's parent field. null clears it (live-verified on Jira Cloud).
+        [ -n "$parent" ] && fields=$(jq --arg k "$parent" '. + {parent:{key:$k}}' <<<"$fields")
+        [ "$no_parent" = 1 ] && fields=$(jq '. + {parent:null}' <<<"$fields")
         if [ -n "$desc_file" ]; then
           doc=$(_text_to_adf_doc "$desc_file")
           fields=$(jq --argjson d "$doc" '. + {description:$d}' <<<"$fields")
@@ -369,6 +490,20 @@ case "$group" in
           fields=$(jq --slurpfile d "$adf_file" '. + {description:$d[0]}' <<<"$fields")
         fi
         op_issue_edit "$key" "$(jq -n --argjson f "$fields" '{fields:$f}')" ;;
+
+      search)
+        jql=""; fields=""; reconcile=""
+        while [ $# -gt 0 ]; do
+          [ $# -ge 2 ] || usage
+          case "$1" in
+            --jql) jql="$2"; shift 2 ;;
+            --fields) fields="$2"; shift 2 ;;
+            --reconcile) reconcile="$2"; shift 2 ;;
+            *) usage ;;
+          esac
+        done
+        [ -n "$jql" ] || usage
+        _ready; op_issue_search "$jql" "$fields" "$reconcile" ;;
 
       comment)
         sub="${1-}"; shift || true
@@ -394,6 +529,23 @@ case "$group" in
       attach)
         [ $# -eq 2 ] || usage
         _ready; op_issue_attach "$1" "$2" ;;
+
+      link)
+        sub="${1-}"; shift || true
+        case "$sub" in
+          list) [ $# -eq 1 ] || usage; _ready; op_link_list "$1" ;;
+          add|remove)
+            [ $# -eq 3 ] || usage; key="$1"
+            case "$2" in
+              --blocks)     blocker="$key"; blocked="$3" ;;
+              --blocked-by) blocker="$3"; blocked="$key" ;;
+              *) usage ;;
+            esac
+            [ "$blocker" != "$blocked" ] || die "$EX_USAGE" "an issue can't block itself ($key)."
+            _ready
+            if [ "$sub" = add ]; then op_link_add "$blocker" "$blocked"; else op_link_remove "$blocker" "$blocked"; fi ;;
+          *) usage ;;
+        esac ;;
 
       *) usage ;;
     esac ;;

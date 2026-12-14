@@ -1,0 +1,33 @@
+# contract: lead-start
+# kind: marker
+# source: skills/lead/SKILL.md
+# source: skills/handover/SKILL.md
+# parser: core/lead_start.py (LEAD_SKILL, HANDOVER_SKILL, start_line, line_for, brief_text, without_line), core/setup_runs.py (_queue_handover, command, prompt)
+# literal: name: lead
+# literal: name: handover
+# literal: $ARGUMENTS
+# literal: mode=late
+# shape: ^/jira-sdlc:lead [^[:space:]]+$
+# shape: ^/jira-sdlc:handover( mode=late)?$
+# what: the lead conversation (JSW-55, JSW-56, JSW-59). The app's start line is `claude --plugin-dir '<plugin>'
+# --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the predecessor's
+# brief>'`, each argument in single quotes (each ' as '\''), newlines kept; no instructions → no
+# --append-system-prompt. The brief is the predecessor's latest version when the code is made, after a header line
+# `Handover brief of <label> (v<N>, <how>):` and a blank line; never in the system prompt. No predecessor → nothing
+# after the code; started without a brief by the user's choice → one line, `The user chose to start without
+# <label>'s handover brief: it has none. Its facts:` and the recap's command, `jsw recap --session <id>`, in
+# backticks. The skills' names are the contract: /jira-sdlc:lead reads its arguments' first word as the code and the
+# rest as the brief (naming $ARGUMENTS once), /jira-sdlc:handover is what a handover run starts (stdin
+# `/jira-sdlc:handover mode=late` for a late one, its final message the brief, 8,000 characters at most).
+
+=== start reads=lead
+/jira-sdlc:lead ABCD-1234
+Handover brief of lead-2 (v3, lead):
+
+What the next lead needs.
+
+=== start-first reads=lead
+/jira-sdlc:lead ABCD-1234
+
+=== handover-late reads=handover
+/jira-sdlc:handover mode=late

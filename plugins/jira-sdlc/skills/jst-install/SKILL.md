@@ -1,12 +1,12 @@
 ---
 name: jst-install
-description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
+description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://sdlctools.github.io/plugins/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jst-credentials.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ask_rule.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(cp *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(gh --version), Bash(jq --version), Bash(python3 --version), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(cut *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 You are walking a new user through first-time setup of this plugin **in their
-own project**. Everything below follows https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation — same four
+own project**. Everything below follows https://sdlctools.github.io/plugins/docs/step-by-step-installation — same four
 sections, same order — with a verification gate between each, which is the
 whole point: the prose docs let someone work the whole list and only discover at
 the first real run that the board has no `In Review` column.
@@ -22,7 +22,8 @@ create-if-missing or an overwrite of a value the user just confirmed, and
 - Run from the **project root of the repo the user will build features in** —
   not a clone of this toolkit itself, which is the easy mistake: the skills read
   config from *your project's* root. If `git remote get-url origin` names
-  `jira-sdlc-tools`, you're in the toolkit clone — stop and ask. If that command
+  `sdlctools/plugins` (or `jira-sdlc-tools`, its name before the rename), you're
+  in the toolkit clone — stop and ask. If that command
   *errors* instead, there is no origin at all: that's 1a's gate, not this one.
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root; every script path below hangs
   off it. If it isn't set (a non-Claude client), resolve the root yourself, in
@@ -39,11 +40,12 @@ create-if-missing or an overwrite of a value the user just confirmed, and
   ships twice: POSIX `…/scripts/posix/X.sh` and the Windows twin
   `…/scripts/win/X.ps1` (identical args, output, exit codes). Pick the branch
   from your own runtime now — you know your OS without running anything — and
-  use it throughout. The blocks below are the POSIX form.
+  use it throughout. The blocks below are the POSIX form. On Windows, run each as
+  `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 - **`<TOKEN>`s** (`<PROJECT-KEY>`, `<DEFAULT_BASE_BRANCH>`, `<STATUS_*>`, …)
   are what you are *collecting* here; they don't exist yet. Every one of them
   is described in `../_shared/project-config.md`.
-- **Doc references are published-site URLs** under `https://kantorv.github.io/jira-sdlc-tools/docs/`, never plugin-relative
+- **Doc references are published-site URLs** under `https://sdlctools.github.io/plugins/docs/`, never plugin-relative
   paths: the docs live at the repo root and a marketplace install copies only the
   plugin, so nothing here can reach them on disk. They're reading material rather
   than inputs — cite the URL and carry on.
@@ -56,8 +58,9 @@ create-if-missing or an overwrite of a value the user just confirmed, and
 
 | file | what's in it | what you may do |
 | -- | -- | -- |
-| `.jst/jira-sdlc-tools.env` | project key, branch names, the four status names — **committed, secret-free** | **Write it directly.** Create it, edit it, read it back freely |
-| `.jst/jira-sdlc-tools.local.env` | `WORKTREES_DIR`, `JIRA_ACCOUNT_URL`, **plus three Jira role tokens and a GitHub PAT** | **Never open it and never edit it.** Copy the `.example` into place when it's absent, then hand the user the key list and wait |
+| `.jst/jira-sdlc-tools.env` | project key, Jira site, branch names, the four status names, `JST_CREDENTIALS` — **committed, secret-free** | **Write it directly.** Create it, edit it, read it back freely |
+| `.jst/jira-sdlc-tools.local.env` | `WORKTREES_DIR`, **plus three Jira role tokens and a GitHub PAT** unless a profile supplies them | **Never open it and never edit it.** Copy the `.example` into place when it's absent, then hand the user the key list and wait |
+| a credential profile, `~/.config/jira-sdlc/profiles/<name>.env` | the same seven keys, shared by this machine's projects of one GitHub owner | **Never open it.** List the folder's file names, nothing more |
 
 One `cat` of the second file writes four live credentials into the transcript,
 and a redaction filter doesn't save you — `sed 's/=.*TOKEN.*/…/'` matches
@@ -71,8 +74,7 @@ the path, the key list, and the docs link. `../_shared/project-config.md`
 Each section ends by running the same script the three skills run:
 
 ```bash
-STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' \
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
 ```
 
 Call that **the gate command**; the sections below say "run the gate" rather
@@ -95,14 +97,15 @@ purpose, and saying so keeps the user from chasing them:
 
 | section | rows this section settles (OK, or INFO where the row has no OK form) | rows still expected to fail |
 | -- | -- | -- |
-| 1 · tooling & scaffold | `jst_dir`, `env_local`, `env_local_ignored`, `platform` (OK on Windows, INFO on POSIX) | `env_config`, `gh_auth`, `gh_repo_access`, `jira_*` |
+| 1 · tooling & scaffold | `jst_dir`, `env_local` (INFO when a profile replaces it), `env_local_ignored`, `credentials`, `platform` (OK on Windows, INFO on POSIX) | `env_config`, `gh_auth`, `gh_repo_access`, `jira_*` |
 | 2 · GitHub | `gh_auth`, `gh_repo_access`, `git_repo`, `base_branch`, `branch_pair`, `worktrees_dir`, `repo_strategy` (INFO for a single repo), `member_repo[…]` (one per `JST_MEMBERS` path; none for a single repo) | `jira_auth`, `jira_project` |
 | 3 · Jira | `env_config`, `jira_auth`, `jira_project` | — |
 | 4 · healthcheck | every row, for all three roles | — |
 
 `worktree`, `branch`, `branch_project`, `issue_key`, `parent_branch`,
-`current_pr` (it WARNs `skipped` off an issue branch), `working_tree` and
-`bootstrap` are about *running an issue*, not installing.
+`current_pr` (it WARNs `skipped` off an issue branch), `working_tree`,
+`bootstrap`, `stack_doc`, `stack` and `instance` are about *running an issue*,
+not installing (4e only offers the last three's skills).
 Ignore them here — a main checkout on the base branch with no issue key is
 exactly right for this skill.
 
@@ -126,7 +129,7 @@ git --version; gh --version; $PSVersionTable.PSVersion
 
 `&&` stops at the first missing tool and names it; PowerShell's `;` runs all of
 them, so scan for the one that errored. Report what's missing with its install
-URL (https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/full-setup-checklist § *Your PC* has them) and stop until
+URL (https://sdlctools.github.io/plugins/docs/step-by-step-installation/full-setup-checklist § *Your PC* has them) and stop until
 the user has it — the later sections all shell out to these.
 
 Then check the prerequisite this skill **cannot create for them** — a git repo
@@ -147,11 +150,15 @@ existing repo and an existing Jira board together; it makes neither.
 
 ```bash
 mkdir -p .jst
-grep -qxF 'jira-sdlc-tools.local.env' .jst/.gitignore 2>/dev/null \
-  || echo 'jira-sdlc-tools.local.env' >> .jst/.gitignore
-[ -f .jst/jira-sdlc-tools.local.env ] \
-  || cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/jira-sdlc-tools.local.env.example" \
-        .jst/jira-sdlc-tools.local.env
+```
+
+Then `.jst/.gitignore` must hold the line `jira-sdlc-tools.local.env`: Write it
+with that line when the file is missing, Edit it to append the line when the
+file lacks it, leave it when it has it. Only then the local env, from the
+template, and only when there's none yet:
+
+```bash
+test -f .jst/jira-sdlc-tools.local.env || cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/jira-sdlc-tools.local.env.example" .jst/jira-sdlc-tools.local.env
 ```
 
 Gitignore *first*, then create the file: the order matters because a file
@@ -166,14 +173,41 @@ remember, and a `.gitignore` the team already curates is left alone. Statuscheck
 the rule came from. Appending rather than overwriting keeps a rule the user
 added there themselves.
 
-That `[ -f ]` guard is load-bearing — **an existing local.env is never
+That `test -f` guard is load-bearing — **an existing local.env is never
 overwritten**, since replacing a filled-in one costs the user four live
 credentials. The template it copies is placeholders only, which is what makes
 this the one safe write into that file; it ships inside `_shared/` rather than
 being read from the toolkit repo's own `.jst/` precisely so the path survives
 both install modes.
 
-**1c. Hand the file over.** Tell the user to open
+**Credentials: a profile, or the project's own.** List the machine's profiles
+by name (`ls ~/.config/jira-sdlc/profiles/`: names only, never contents). If
+one is for this repo's GitHub owner, offer it (AskUserQuestion); chosen, write
+`JST_CREDENTIALS=<name>` to `.jst/jira-sdlc-tools.env`; the copied local.env
+ships the seven credential keys commented out, so leave them so (any one set
+makes the project its own source). No profile yet: offer to start one, the user copying
+`${CLAUDE_PLUGIN_ROOT}/skills/_shared/templates/credential-profile.env.example`
+to `~/.config/jira-sdlc/profiles/<name>.env`, `chmod 600`, filled in by hand;
+the owner's next projects then need no tokens. The gate's `credentials` row
+names the source it reads, or why it refused one.
+
+**The user's commands ask, always.** `user.sh` (merge, land, the user's
+story decisions) is the user's: no skill pre-approves it, and one "always ask"
+rule in the project's committed Claude settings makes every call a permission
+the user grants, whatever else allows Bash (stories-spec.md §11, D16):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ask_rule.sh" write   # win/ask_rule.ps1 on Windows
+```
+
+It adds `Bash(*user.sh*)` to `.claude/settings.json`'s `permissions.ask` once
+(`ask_rule=written`, or `present` on a re-run), every other key kept; a
+settings file that isn't JSON is left alone (exit 1: relay it). Commit it
+with `.jst/` (4d). Statuscheck's `user_ask` row checks it.
+
+**1c. Hand the file over.** Ask for their Cloud site (`your-site.atlassian.net`,
+no scheme) and write it to `.jst/jira-sdlc-tools.env` as `JIRA_ACCOUNT_URL`:
+the site is the project's, not a credential. Then tell the user to open
 `.jst/jira-sdlc-tools.local.env` in their editor and fill in, by hand:
 
 - `WORKTREES_DIR` — an **absolute** path, e.g. `/home/you/src/myapp-worktrees`,
@@ -183,10 +217,11 @@ both install modes.
   skill runs from, so the gate FAILs on one. On Windows, don't paste what Git
   Bash's `pwd` prints (`/c/Users/…`) — Windows git and the `win/` PowerShell
   ports can't resolve that form, and the gate WARNs on it
-- `JIRA_ACCOUNT_URL` — their Cloud site, `your-site.atlassian.net`, no scheme
-- `GITHUB_PAT_TOKEN` — a fine-grained PAT with **Contents: read/write** and
-  **Pull requests: read/write** on this repo. Where to click:
-  https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
+- `GITHUB_PAT_TOKEN` — a fine-grained PAT with **Contents: read/write**,
+  **Pull requests: read/write**, **Commit statuses: read/write** (the skills'
+  `jsw/review`, `jsw/land` and `jsw/qa` records) and **Actions: read** (CI) on
+  this repo. Where to click:
+  https://sdlctools.github.io/plugins/docs/gh-pat-session-login
 - the six per-role Jira variables —
   `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN}`, tokens created at
   [id.atlassian.com → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
@@ -194,23 +229,24 @@ both install modes.
   are required and there is no default account behind them; pointing all three
   roles at one Atlassian account is fine, just say so in all three pairs. Three
   separate accounts is what makes the board show who did what.
+- those seven are commented out in the template: uncomment all seven to fill
+  them in; on a profile, none of them, they are the profile's
 
 Then **wait** for them to say it's filled in, and don't run the gate before they
-do. The template ships a *non-empty placeholder* PAT, and statuscheck logs `gh`
-out before logging in with whatever it finds — so gating early doesn't merely
-fail a row, it costs the user the `gh` session they already had, with nothing
-restored afterwards. You can't inspect their work either (this is the file you
-don't open), which is why the `gh_auth` and `jira_auth` rows in the next two
-sections are the real verification.
+do — it would only fail on the template's placeholders. You can't inspect their
+work either (this is the file you don't open), which is why the `gh_auth` and
+`jira_auth` rows in the next two sections are the real verification. The PAT is
+never a `gh` login: the skills pass it per command through `gh.sh`, so the
+user's own `gh` session is left as it was.
 
-**1d. Gate.** Run the gate. Expect `jst_dir`, `platform`, `env_local` and
-`env_local_ignored` OK; everything else red for now.
+**1d. Gate.** Run the gate. Expect `jst_dir`, `platform`, `env_local`,
+`env_local_ignored` and `credentials` OK; everything else red for now.
 
 ______________________________________________________________________
 
 ## Section 2 · GitHub repository preparation
 
-The skills assume Gitflow (https://kantorv.github.io/jira-sdlc-tools/docs/sdlc): they never invent branch
+The skills assume Gitflow (https://sdlctools.github.io/plugins/docs/sdlc): they never invent branch
 names, they follow the policy. Two **distinct** long-lived branches are yours to
 create — `PRODUCTION_BRANCH` (releases land here, default `main`) and
 `DEFAULT_BASE_BRANCH` (feature work branches from and merges back into it,
@@ -222,7 +258,7 @@ offer one: collapse the pair and the assigner's planned path and its hotfix path
 (step 5C) resolve to the same branch — every feature PR targets production, and
 the emergency route stops being distinguishable from ordinary work — while the
 release workflows, which key the version off `release/sprint-<X.Y.Z>` and
-`hotfix/*` branch names (https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §5), have nothing left to key on.
+`hotfix/*` branch names (https://sdlctools.github.io/plugins/docs/sdlc §5), have nothing left to key on.
 When a repo has only `main`, the open question is what the *second* branch is
 called, never whether to have one. Ask-don't-assume still holds for the names —
 `development` is the documented default, `develop`/`staging`/anything else is
@@ -260,8 +296,8 @@ directory must exist before the assigner runs — it refuses to create one, so a
 missing directory is a first-run failure rather than a self-repair.
 
 **2d. Record both branches** in the team-shared file — this one you write
-yourself, so create `.jst/jira-sdlc-tools.env` now with the two confirmed
-names (section 3 adds the Jira half):
+yourself, so add the two confirmed names to `.jst/jira-sdlc-tools.env` (1c
+created it; section 3 adds the rest of the Jira half):
 
 ```
 DEFAULT_BASE_BRANCH=development
@@ -272,7 +308,7 @@ PRODUCTION_BRANCH=main
 submodules** (a `.gitmodules` at the root; skip this step otherwise). A
 member is a submodule whose code issues change: the skills then give it the
 issue branch, a PR of its own, and land it in this repo afterwards
-(https://kantorv.github.io/jira-sdlc-tools/docs/submodules/setup). A
+(https://sdlctools.github.io/plugins/docs/submodules/setup). A
 vendored library stays pinned and must **not** be a member. List the
 top-level submodules, then ask which take part (`AskUserQuestion`,
 multi-select; offer them all as candidates, since only the user knows which are
@@ -305,10 +341,10 @@ submodules. Then tell them two things the gate can't check:
   `origin`, since member PRs target the member's own base.
 
 **2f. Gate.** Run the gate. Two rows cover the PAT from 1c and they prove
-different things: `gh_auth` only proves a **login** succeeded, while
-`gh_repo_access` calls `gh api repos/<OWNER>/<REPO>` and is the one that proves
+different things: `gh_auth` only proves the token **authenticates**, while
+`gh_repo_access` calls `gh.sh api repos/<OWNER>/<REPO>` and is the one that proves
 the PAT can do the executor's job. A fine-grained token scoped to *selected
-repositories* logs in green, reads the org, and still 404s on this repo — 404,
+repositories* authenticates green, reads the org, and still 404s on this repo — 404,
 not 403, so it reads like a typo — and with an SSH `origin` nothing breaks until
 `gh pr create` fails mid-task. On a FAIL there, relay the row's remedy: add the
 repo at github.com/settings/personal-access-tokens, keeping Contents and Pull
@@ -344,11 +380,10 @@ class of wrong value instead of warning about it.
 Four steps, **in this order** — the statuses call is per-project, so it cannot
 happen until the key is settled.
 
-**STEP 1 — fetch the projects this credential can see.**
+**STEP 1 — fetch the projects this credential can see** (`win/jira.ps1` on Windows).
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-bash "$S/jira.sh" --role executor raw GET /project/search \
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor raw GET /project/search \
   | jq -r '.values[] | "\(.key)\t\(.name)\t\(.projectTypeKey)/\(.style)"'
 ```
 
@@ -366,7 +401,7 @@ one → confirm it rather than assuming it.
 its issue types:
 
 ```bash
-bash "$S/jira.sh" --role executor raw GET /project/<CHOSEN-KEY>/statuses \
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor raw GET /project/<CHOSEN-KEY>/statuses \
   | jq -r '[.[].statuses[].name] | unique | .[]'
 ```
 
@@ -383,7 +418,7 @@ hint — never as the answer:
 | `STATUS_TODO` | `To Do` | no skill does — it names where new issues land, and it's the only status the optional branch-create Action will advance *from* |
 | `STATUS_IN_PROGRESS` | `In Progress` | `jira-task-executor`, when it starts |
 | `STATUS_IN_REVIEW` | `In Review` | `jira-task-executor`, when its PR opens |
-| `STATUS_DONE` | `Done` | the reviewer's closing offer, GitHub-for-Jira on merge, or by hand |
+| `STATUS_DONE` | `Done` | you, by hand, or your project's automation: no skill moves it (a "ready for Done" notice instead) |
 
 A board with no match for a default is a **normal case**, not an error — so
 present what the choice costs rather than just listing names. On that first run
@@ -439,17 +474,22 @@ On a yes, walk the **configured** names from 3c — not the documented defaults;
 the point is to test the config, not the documentation:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-KEY=$(bash "$S/jira.sh" --role assigner issue create --project <PROJECT-KEY> \
-        --type Task --summary 'jst-install smoke test — safe to delete')
-for s in "<STATUS_TODO>" "<STATUS_IN_PROGRESS>" "<STATUS_IN_REVIEW>" "<STATUS_DONE>"; do
-  if bash "$S/jira.sh" --role executor issue transition "$KEY" --to "$s"
-    then echo "allowed: $s"; else echo "not offered from the current status: $s"; fi
-done
-bash "$S/jira.sh" --role assigner issue delete "$KEY" --with-subtasks
-bash "$S/jira.sh" --role executor issue view "$KEY" --fields summary
-echo "deleted if that exited 4 (HTTP 404): $?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue create --project <PROJECT-KEY> --type Task --summary 'jst-install smoke test — safe to delete'
 ```
+
+It prints the new issue's key (`<KEY>` below; `win/jira.ps1` on Windows). Then
+the transition once per configured name, `<name>` each of `<STATUS_TODO>`,
+`<STATUS_IN_PROGRESS>`, `<STATUS_IN_REVIEW>` and `<STATUS_DONE>`, in that order (one
+call each), and the cleanup:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue transition <KEY> --to "<name>"; echo "<name> exit: $?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue delete <KEY> --with-subtasks
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue view <KEY> --fields summary; echo "deleted if that exited 4 (HTTP 404): $?"
+```
+
+Exit 0 on a transition → the workflow allows it; non-zero → not offered from the
+current status.
 
 (Use an issue type the project actually has if it has no `Task`.) That proves
 the four names, every transition the workflow really permits, the assigner
@@ -458,7 +498,7 @@ credential via create/delete and the executor credential via transition.
 Two things to get right when reading the output:
 
 - **A refused transition is a fact about the board, not a setup error.** Report
-  which ones the workflow allows and move on. The first name in the loop is
+  which ones the workflow allows and move on. The first name tried is
   often the status the issue was created in already, and workflows legitimately
   restrict which statuses reach which.
 - **Verify the delete instead of trusting it.** `delete` prints nothing on
@@ -481,10 +521,9 @@ passed proves anything about it. A pair that's missing its email half, or a
 token pasted into the wrong variable, shows up here and nowhere earlier:
 
 ```bash
-for r in assigner executor reviewer; do
-  STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' \
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role "$r"
-done
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role executor
+STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role reviewer
 ```
 
 **4b. Read the result.** Every row should be OK or INFO. The install-irrelevant
@@ -508,7 +547,8 @@ the two branch names in the env file are the branches the user actually meant.
 
 **4d. Name what's still uncommitted — and offer it as the first task.** The
 whole `.jst/` folder is untracked: `jira-sdlc-tools.env` (2d and 3c wrote it —
-team-shared, meant to be committed) and the `.gitignore` 1b put beside it. This
+team-shared, meant to be committed) and the `.gitignore` 1b put beside it, and
+`.claude/settings.json` when 1b's ask rule made it new. This
 skill leaves them on purpose; they're the payload of the first task below. Say
 so, because the consequence isn't one the user will predict — **a worktree cut
 from `<DEFAULT_BASE_BRANCH>` is born without `.jst/` at all**, since a linked
@@ -544,35 +584,36 @@ rule inside `.jst/` in the first place: `git add .jst` then stages
 Copy across only the env file and that worktree ends up holding three Jira role
 tokens and a GitHub PAT with nothing ignoring them.
 
-**4e. Offer the optional worktree hook — `.jst/bootstrap.sh` and
-`.jst/teardown.sh`.** **Optional, and most projects don't need one**: raise it,
-don't push it, and never write one here — you'd have to guess the project's
-stack. The gap it closes is one nobody predicts, so name the gap rather than the
-file: the assigner gives each issue its own worktree, but a worktree is a
-*source tree*, not a *running instance*. Anything the app reaches outside its
-own directory — a database, a cache, an uploads tree, a fixed port — is shared
-between all of them by default, and two instances on one migration-driven
-database corrupt each other silently.
+**4e. Offer each issue its own running instance — the stack plugin's `/stack:survey`,
+then `/stack:build`.** **Optional**: raise it, don't push it, and never write
+a stack or hook here — you'd have to guess the project's stack. Name the gap
+rather than the tools: the assigner gives each issue its own worktree, but a
+worktree is a *source tree*, not a *running instance*. Anything the app reaches
+outside its own directory — a database, a cache, an uploads tree, a fixed port —
+is shared between all of them by default, and two instances on one
+migration-driven database corrupt each other silently.
 
 Ask whether they'll want to run more than one worktree's app at a time. Yes, or
-unsure → point them at https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies:
-the share-vs-isolate decision framework, the `JST_*` contract the executor
-exports, and three worked examples to copy the shape from (a Python toolchain,
-a React/Vite SPA, a multi-service docker-compose stack). `jira-task-executor`
-runs `.jst/bootstrap.sh` (`bootstrap.ps1` on Windows) in its step 1, once per
-worktree, fail-soft; `.jst/teardown.sh` is its by-hand counterpart, run before
-`git worktree remove` — no skill invokes it. With member repos the hook matters
-more, not less: a worktree's members arrive without their venvs,
-`node_modules` or git-ignored env files, and without a hook the executor
-improvises them to run its tests. The hook gets the members in `JST_MEMBERS`,
-already checked out. Before removing such a worktree, `repos.sh remove-check`
-says whether it's safe (a squash-merged branch reads safe), and the removal
-then needs `git worktree remove --force`. Statuscheck's `bootstrap` row
-reports either way and never blocks, so leaving this until they actually hit the
-collision costs nothing. No → say the row will read "no `.jst/bootstrap.sh`" and
-that this is fine, so nobody reads it as an unfinished step.
+unsure → the stack plugin closes it: a second plugin of this marketplace
+(`/plugin install stack@sdlctools`), which a project without jira-sdlc can use
+too. `/stack:survey` reads the project and commits `stack.d/STACK.md` (its members, and
+what each worktree shares and what it gets its own copy of) on the local branch
+`stack/survey`; once that's delivered and merged, `/stack:build` builds `./stack`,
+tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
+delivers each branch with its own credentials, from the main checkout,
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file <a file saying what it is>`
+(members first, one PR each), or the web app's Stack tab runs both skills and
+delivers for them. From then on each worktree gets its own instance in
+`jira-task-executor`'s step 1, fail-soft. A project that needs only a toolchain per
+worktree gets just `stack.d/README.md`. With member repos it matters more: a
+worktree's members arrive without their venvs, `node_modules` or git-ignored env
+files. Background:
+https://sdlctools.github.io/plugins/docs/running-multiple-copies.
+Statuscheck's `bootstrap`, `stack_doc` and `stack` rows report either way and
+never block. No → say those rows will read "no …" and that this is fine, so
+nobody reads them as an unfinished step.
 
-Reference: https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation (the walkthrough this skill
-follows), https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/full-setup-checklist (the same
+Reference: https://sdlctools.github.io/plugins/docs/step-by-step-installation (the walkthrough this skill
+follows), https://sdlctools.github.io/plugins/docs/step-by-step-installation/full-setup-checklist (the same
 ground as a tickable list, with each item's "how to check it"), `../_shared/project-config.md`
-(every variable in both env files), https://kantorv.github.io/jira-sdlc-tools/docs/sdlc (the branching policy).
+(every variable in both env files), https://sdlctools.github.io/plugins/docs/sdlc (the branching policy).

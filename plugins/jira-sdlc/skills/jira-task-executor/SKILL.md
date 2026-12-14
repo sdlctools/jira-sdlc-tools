@@ -2,8 +2,10 @@
 name: jira-task-executor
 description: Implements the Jira issue whose worktree you are standing in — branch, status transition, investigation, implementation, tests, commit, push, PR — and reports the PR link and new status. Run it bare from inside the issue's own worktree (created by jira-task-assigner); the issue key comes from the branch name, never from an argument. Re-run it the same way after a review rejects the PR — it reads the reviewer's findings from the issue and updates the existing PR instead of opening a second one. Any argument you pass is treated as free-form notes for this run.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Edit, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* bash .jst/bootstrap.sh), Bash(./stack start --instance auto --kind issue), Bash(./stack status --instance auto), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(pwsh -NoProfile -File .jst\bootstrap.ps1), Bash(powershell -NoProfile -File .jst\bootstrap.ps1), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Edit, Write, AskUserQuestion, TaskStop
 ---
+
+<!-- contract: qa-plan-line (contracts/qa-plan-line.txt) contract: resolve-markers (contracts/resolve-markers.txt): the jira-sdlc web app parses it -->
 
 You are acting as the engineer picking up a single Jira issue end-to-end.
 Run this from inside the issue's own worktree — no issue-key argument;
@@ -17,21 +19,39 @@ the issue key is derived from the current branch (see Discovery below).
   (constraints, focus areas, context) — never parsed as an issue key.
   Fold it into steps 4–6 alongside the issue description, which it
   supplements rather than replaces.
+- **Resolve mode** — when the notes' first line is exactly
+  `mode=resolve-conflicts`, this run resolves the merge conflict that
+  paused the issue (the machine's `state=conflict`) instead of implementing it:
+  after Discovery and step 1 (provision and the fetch; not the bootstrap
+  hook), read `../_shared/resolve-conflicts.md` and
+  follow it in place of steps 2–12. Only that line asks for it; every other
+  run keeps step 2's rule and never resolves a conflict.
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root, and every script path below
   hangs off it. Unset (a non-Claude client) → resolve it from this skill's own
   directory instead, which puts the scripts at `../_shared/scripts/posix/`
   relative to it on every platform. If even that isn't derivable, the
   platform-by-platform skills locations are in
-  [INTEGRATIONS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md)
+  [INTEGRATIONS.md](https://github.com/sdlctools/plugins/blob/main/INTEGRATIONS.md)
   → "Locating the shared scripts".
-- **Jira access is the `jira.sh` / `jira.ps1` client, not a global CLI.** It
-  lives at `$S/jira.sh` (POSIX) / the `win/jira.ps1` port (Windows), where `S`
-  is the scripts dir set in the credential block below. The steps write Jira
-  calls as `jira.sh <cmd>` for brevity — actually invoke it as
-  `bash "$S/jira.sh" <cmd>` (POSIX) / `pwsh …/win/jira.ps1 <cmd>` (Windows),
-  re-setting `S` at the top of each shell block that needs it — an unset `S`
-  silently becomes `bash "/jira.sh"`. It authenticates **per-request as
-  `--role executor`** (`../_shared/jira-api-reference.md` §9).
+- **Scripts run by their literal path, never through a variable**:
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`, as the
+  blocks below write them (Windows: `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …`
+  (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves).
+  Claude Code pre-approves no command whose script is a variable (`bash "$S/…"`),
+  nor one that uses a variable set in the same command, a heredoc or a
+  redirection into a file: each stops for a prompt. Carry a value from one
+  call to the next by reading it off the output and writing it into the next
+  command (`<PR_BASE>` below); write files with the Write tool.
+- **Jira access is the `jira.sh` / `jira.ps1` client, not a global CLI.** The
+  steps write Jira calls as `jira.sh <cmd>` for brevity — actually invoke it as
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" <cmd>`
+  (POSIX) / the `win/jira.ps1` port (Windows). It authenticates
+  **per-request as `--role executor`** (`../_shared/jira-api-reference.md` §9).
+- **GitHub access is `gh.sh` / `gh.ps1`, never a bare `gh`.** It takes any `gh`
+  arguments and runs gh with this project's `GITHUB_PAT_TOKEN` for that one
+  command; gh itself holds no login for this project, so a bare `gh` would act
+  as whoever logged it in last. Written `gh.sh <cmd>` below, invoked like
+  `jira.sh`. `repos.sh` already uses it.
 - **Jira comment mechanics**: comments are written to a temp file and posted
   with `jira.sh --role executor issue comment add <KEY> --body-file <file>`.
   There is no inline-body form — the body always comes from a file, so backticks
@@ -53,8 +73,8 @@ the issue key is derived from the current branch (see Discovery below).
   committed, secret-free file, and the only one those names live in; it
   carries this project's confirmed status names. Every
   other `<TOKEN>` comes off the Discovery healthcheck's rows. **Never dump
-  `.jst/jira-sdlc-tools.local.env`**: it holds all three role Jira API
-  tokens and the GitHub PAT (`../_shared/project-config.md` § *Reading
+  `.jst/jira-sdlc-tools.local.env`**, nor open a credential profile: they hold
+  all three role Jira API tokens and the GitHub PAT (`../_shared/project-config.md` § *Reading
   config safely*).
 
 **Script dispatch — settle this before running any script below.** Every
@@ -64,7 +84,10 @@ exit codes). Pick the branch from your own runtime *before the first call* —
 you know your OS without running anything — and use it for every script
 here, credential block included; the blocks below are the POSIX form.
 Statuscheck's `platform` row only *confirms* that choice afterwards, so it
-can't decide how statuscheck itself is run.
+can't decide how statuscheck itself is run. **One exception, `repos.sh`, has no
+Windows twin yet** (backlog item 160), and this skill runs it for every issue
+(steps 1a, 2, 9 and 10), a single repo's too: on Windows it doesn't work for any
+issue yet (statuscheck's `story_machine` row says so), so run it under WSL.
 
 **Get local credentials and confirm you own the issue — run these FIRST,
 before the healthcheck.** Both are idempotent and take no decisions of their
@@ -75,10 +98,11 @@ no "become the executor" login step: `jira.sh` authenticates per-request as
 a global account.
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"
-bash "$S/ensure_local_env.sh"                || exit 1   # 1. worktree gets its .jst/, local.env ignored
-bash "$S/check_assignee.sh" --role executor  || exit 1   # 2. <KEY> must be assigned to the executor
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"                 # 1. worktree gets its .jst/, local.env ignored
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" --role executor   # 2. <KEY> must be assigned to the executor
 ```
+
+Run them as two calls, the second only when the first exited 0.
 
 (`check_assignee.sh` resolves the executor identity via
 `jira.sh --role executor whoami` and takes the key from the branch, as the
@@ -87,7 +111,7 @@ healthcheck does.)
 **Discovery and healthcheck — run before step 1.** The rest of this skill
 transitions Jira status, commits, pushes and opens a PR, all of which assume
 the right starting point and working credentials; finding a busted
-environment mid-flow (a logged-out `gh` failing at step 10, *after* the
+environment mid-flow (a rejected GitHub PAT failing at step 10, *after* the
 implementation is written and pushed) wastes the run and can leave commits on
 the wrong branch. One script bundles every check. Send it as the only tool
 call in its message, because its rows decide whether the next step happens at
@@ -121,14 +145,15 @@ note below**:
 | `worktree` | INFO: *linked worktree* (`.git` is a file) vs. *main checkout* (`.git` is a directory). **Anything but a linked worktree → stop**: this skill runs only from an issue's own worktree. `cd` into the one `jira-task-assigner` created (`worktree-<KEY>`) and rerun |
 | `branch` | INFO: base branch vs. `feature/*`/`hotfix/*` issue branch (`../_shared/jira-api-reference.md` §12) vs. neither. **Anything but an issue branch → stop** (same remedy) — sitting on `<DEFAULT_BASE_BRANCH>` means you're not in an issue's worktree |
 | `issue_key` | the key derived from the branch name — becomes `<KEY>` for the rest of the run |
-| `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — consumed by step 2's stale-branch merge (step 10's resolver reads it for itself) |
+| `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
 | `production_branch` | INFO: `<PRODUCTION_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
-| `bootstrap` | INFO either way: whether this project ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
+| `stack` | INFO (WARN for an older contract): whether `./stack` follows the stack contract. `stack contract 3` → step 1a starts this worktree's instance with `./stack` itself; anything else → no instance from a stack |
+| `bootstrap` | INFO, printed only for a project with no contract-3 stack: whether it ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
 | `jira_account_url` | INFO: `<JIRA_ACCOUNT_URL>` — step 10 builds the PR body's issue link from it, so it never has to open the credential-bearing `.jst/jira-sdlc-tools.local.env` |
 | `repo_strategy` | `single`, or `submodules` with its member repos — the issue's work can then span several repos, one PR per member it touches. Steps 1, 2 and 6–12 cover them through `repos.sh`, which does nothing extra for a single repo |
 
 Two of those other rows matter later: `gh_auth` and `gh_repo_access` together
-are what step 10's `gh pr create` depends on (a login *and* a PAT that can see
+are what step 10's PRs depend on (a PAT that authenticates *and* can see
 this repo), so a FAIL there is not a problem to discover at step 10.
 
 Reading the result: **Any FAIL row** → stop, relay the script's remedy
@@ -142,47 +167,63 @@ above read (a message batched with the healthcheck can't: the values don't
 exist yet). Then continue to step 1, carrying the INFO rows forward as
 context.
 
-01. **Run the project's bootstrap hook, then fetch the issue.**
+01. **Start the worktree's instance, then fetch the issue.**
 
-    **1a. Put the member repos on the issue branch, then bootstrap.** First,
+    **1a. Put the member repos on the issue branch, then start the instance.** First,
     always — for a single repo it prints `provisioned=` and does nothing:
 
     ```bash
-    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-    bash "$S/repos.sh" provision
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision   # POSIX only: repos.sh has no Windows twin (statuscheck's story_machine row)
     ```
 
     `provisioned=` lists the members whose issue branch exists — they take part
     in this issue, and are now checked out on it; `pinned=` lists the rest,
     left at their recorded commits. `error=` → relay it and stop.
 
-    Then bootstrap — only if Discovery's `bootstrap` row read *present*. A worktree is a source tree, not a running instance; this hook is
-    how a project closes that gap (clone the database, pick per-instance ports,
-    install deps). Run it from the worktree root, **automatically — no
-    confirmation prompt** — passing the `JST_*` contract
-    (`../_shared/project-config.md` § *the optional worktree hook* defines every
-    variable):
+    A worktree is a source tree, not a running instance. Close that gap from the worktree root,
+    **automatically — no confirmation prompt**, by the first of these that applies:
+
+    **A contract stack** (Discovery's `stack` row read `stack contract 3`): `./stack` gives
+    this worktree its instance itself, with no hook (a `.jst/bootstrap.sh` there is never run):
 
     ```bash
-    cd "$(git rev-parse --show-toplevel)"
-    JST_ISSUE_KEY=<KEY> JST_WORKTREE_DIR="$PWD" JST_BRANCH="$(git branch --show-current)" \
+    cd "<the worktree root>"
+    ./stack start --instance auto --kind issue; echo "start exit: $?"
+    ```
+
+    `auto` takes the lowest free N of the stack's issue range and records it (on a re-run, the N
+    this worktree already holds); never compute N from the key. Its last stdout line is
+    `{"instance": N, "urls": {…}}`: put N and those URLs in the final report, with
+    `./stack status --instance auto` (and, for whoever removes the worktree,
+    `./stack teardown --instance auto`, run from it first). Exit 2 with `full:` in its reason (no
+    free N) → relay that line in the final report: the human frees one.
+
+    **No contract-3 stack (none, or a project's own `./stack` without the marker), and Discovery's `bootstrap` row
+    read *present*:** run the project's hook,
+    passing the `JST_*` contract (`../_shared/project-config.md` § *the optional worktree hook*
+    defines every variable):
+
+    ```bash
+    cd "<the worktree root>"
+    JST_ISSUE_KEY=<KEY> JST_WORKTREE_DIR="<the worktree root>" JST_BRANCH="<the branch row>" \
     JST_PARENT_BRANCH="<parent_branch row, empty when unset>" JST_PROJECT_KEY="<PROJECT-KEY>" \
     JST_MEMBERS="<provision's provisioned= value>" \
       bash .jst/bootstrap.sh; echo "bootstrap exit: $?"
     ```
 
-    (Windows: set the same six as `$env:JST_*`, then
+    (Windows: no contract stack runs there, so set the same six as `$env:JST_*`, then
     `pwsh -NoProfile -File .jst\bootstrap.ps1`.)
-    **Fail-soft, always**: report a non-zero exit and its output in your final
-    report, then carry on with the issue — a broken hook is the project's
+    **Fail-soft, always**: report a non-zero exit and its output (the stack's last
+    `::step-failed::<step>` line names where it stopped) in your final
+    report, then carry on with the issue — a broken instance is the project's
     environment problem, not a reason to abandon work the executor can still do.
-    Absent row → say nothing and go straight to 1b. Re-runs re-invoke the hook
-    by design; tolerating that is the script's job, not yours.
+    Neither applies → say nothing and go straight to 1b. Re-runs start it again
+    by design; tolerating that is the stack's (or the hook's) job, not yours.
 
     **1b. Fetch the issue** —
 
     ```bash
-    jira.sh --role executor issue view <KEY> \
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue view <KEY> \
       --fields 'summary,description,issuetype,status,parent,subtasks,comment'
     ```
 
@@ -190,77 +231,65 @@ context.
     `../_shared/jira-api-reference.md` §10 — resolve there rather than here if
     the two ever disagree — and it's sized to everything this skill reads,
     including `comment` (scanned in step 4). Pull out: summary, description,
-    current status (steps 3 and 11 branch on it) and `fields.parent.key` if
-    present — store it as `PARENT_KEY`, which step 10's base resolver and step
-    11's routing both read.
+    current status (steps 3 and 11 branch on it) and `fields.parent.key` when
+    `fields.issuetype.subtask` is `true` — store it as `PARENT_KEY`, which step
+    10's base resolver and step 11's routing both read. A Story, Task or Bug's
+    parent is its epic: `PARENT_KEY` stays empty, the issue runs top-level (§10).
 
     - Also check `fields.subtasks` (§10's canonical list names it explicitly,
       so the narrowed payload keeps it):
-      - **Non-empty** → `<KEY>` is a parent: a merge target for its
-        sub-tasks' PRs, not an implementation surface. Implementing here
-        shadows the separate PRs those sub-tasks target at this same branch
-        and breaks the "every leaf gets its own PR" invariant. Confirm with
-        the user before continuing — not on a "this one's small" call.
-      - **Empty** → `<KEY>` is a leaf: a sub-task, or a single-step top-level
-        issue the assigner provisioned for direct implementation. Proceed —
-        except a **sub-task whose 1a `provisioned=` lists a member**: its
-        member PRs would have to target the parent branch in each member,
-        which isn't supported yet. Stop and say so. A workspace-only sub-task
-        (`provisioned=` empty) proceeds like a single repo's.
+      - **Non-empty** → `<KEY>` is a story: its features are the
+        implementation surface, each in its own worktree, and this worktree
+        exists for the story's final QA and landing. Implementing here
+        bypasses the features' PRs and their order. Confirm with the user
+        before continuing — not on a "this one's small" call.
+      - **Empty** → `<KEY>` is a leaf: a single top-level issue, or — with a
+        `PARENT_KEY` — a feature of a story, whose base is the story's branch.
+        Proceed; a feature first runs
+        `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" next <KEY> --role executor`:
+        **exit 3 (`state=blocked`) → stop**, quoting its `blocked_by=` and
+        `reason=` (building on code that lacks a blocker is what the order
+        prevents); exit 4 (unknown) → run it once more, still unknown → stop.
 
-02. **Bring the worktree branch current.** Discovery already guaranteed you're
-    on `<KEY>`'s own issue branch inside its own linked worktree, so there is
-    nothing to locate or create here. (An issue with no branch/worktree yet is
-    provisioned *before* this skill runs, by `../_shared/jira-api-reference.md`
-    §12's no-assigner recipe.)
-    What the branch *can* be is **stale**: the branch it was created from may
-    have moved since — most commonly a sibling sub-task's PR merging into the
-    shared parent. Read the parent from Discovery's `parent_branch` row rather
-    than re-running the `git config` lookup.
+02. **Refresh first (R3), then bring the worktree current.** Discovery already
+    guaranteed you're on `<KEY>`'s own issue branch inside its own linked
+    worktree (an issue with no branch/worktree yet is provisioned *before* this
+    skill runs, by `../_shared/jira-api-reference.md` §12's no-assigner recipe).
+    What the branch *can* be is **stale**: the branch it was cut from may have
+    moved since, most commonly another feature merging into the story's branch.
+    Bringing it in is the machine's refresh (`../_shared/stories-spec.md` §7),
+    never a hand merge:
 
-    - **Set** → merge the parent's *remote* state — merging the local ref
-      would silently miss anything that landed on origin after this
-      worktree was created. A never-pushed parent has no remote ref, and
-      `git merge origin/…` then fails with an unknown-revision error that
-      reads like a broken repo, so decide which ref to merge rather than
-      guessing:
+    ```bash
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" refresh --at R3 --role executor; echo "refresh exit: $?"   # POSIX only: the story machine (stories-spec.md §13)
+    ```
 
-      ```bash
-      git fetch origin
-      if git rev-parse --verify --quiet origin/<parent-branch> >/dev/null; then
-        git merge origin/<parent-branch> --no-edit
-      else
-        git merge <parent-branch> --no-edit   # never pushed — no remote ref to merge
-      fi
-      ```
+    A **feature** gets its story's branch merged in (members first, in plumbing,
+    pushed); a single issue or a story is refreshed at gates, so R3 skips it.
+    (POSIX only, as every `repos.sh` verb: see *Script dispatch*.) Act on `result=`:
 
-      If the merge conflicts, stop and ask the user to resolve — don't
-      attempt to resolve merge conflicts automatically.
+    - `refreshed`, `current`, `skipped`, `waits` → go on.
+    - `conflict` (`files=`, `sensitive=`) → stop and ask: resolving a conflict
+      is resolve mode's job, and only when a run asks for it.
+    - `held` (exit 1) → another run holds this worktree: stop and say so.
+    - `unknown` (exit 4) → run it once more; still unknown → stop and relay
+      its `reason=`.
 
-      One abort is **not** a conflict and is safe to clear yourself: git
-      refuses to overwrite *untracked* files, so the first merge after this
-      project commits its `.jst/` folder (jst-install 4d's recommended first
-      task) dies with `error: The following untracked working tree files would be overwritten by merge`
-      naming paths under `.jst/`. Those are `ensure_local_env`'s provisioning
-      copies — it materialises `.jst/.gitignore` and `.jst/jira-sdlc-tools.env`
-      untracked in a worktree cut before that commit, and git now wants the
-      same paths for the committed originals. It can't drop them itself: it
-      runs at step 1, where statuscheck still has to read them. So delete
-      exactly the paths git named and merge again — git then places the
-      tracked copies, and step 1's script restores anything still missing on
-      the next run. **Only when every named path is under `.jst/`**; a named
-      path anywhere else is real work, so stop and ask.
+    Then catch the worktree up with origin, in the root and in each member
+    step 1a provisioned (`git -C <member> …`): `git fetch origin`, then
+    `git merge --ff-only origin/<branch>`. Not a fast-forward (commits of
+    yours not pushed yet) → `git merge origin/<branch> --no-edit`; a conflict
+    there → stop and ask. A branch never pushed (no `origin/<branch>`: the
+    no-assigner recipe doesn't push) has nothing to catch up with: skip it.
 
-    - **Unset** (the branch predates the parentbranch convention, or
-      wasn't created by the assigner) → skip the merge, but flag in the
-      final report that you proceeded on a possibly-stale worktree branch.
-      Don't stop to ask which branch the PR should target — step 10's
-      resolver handles an unset parentbranch (Jira comment, then env
-      default).
-
-    Then bring the member repos current with their own bases — nothing to do
-    for a single repo: `bash "$S/repos.sh" sync`. `conflict=` names the repo
-    and `files=`: stop and ask, the same rule as the root's.
+    One abort is **not** a conflict and is safe to clear yourself: git refuses
+    to overwrite *untracked* files, so the first merge after this project
+    commits its `.jst/` folder dies with
+    `error: The following untracked working tree files would be overwritten by merge`
+    naming paths under `.jst/`: `ensure_local_env`'s provisioning copies, which
+    it can't drop itself (statuscheck still reads them at step 1). Delete
+    exactly the paths git named and merge again. **Only when every named path is
+    under `.jst/`**; a named path anywhere else is real work, so stop and ask.
 
 03. **Transition the issue to `<STATUS_IN_PROGRESS>`** — unless step 1b's
     `status` already reads it, which is the normal state on a re-run after a
@@ -280,12 +309,13 @@ context.
     `fields.comment.comments` — so you inherit earlier context instead of
     rediscovering it cold, in this order of authority:
 
-    - **A reviewer verdict whose body starts `CHANGES REQUESTED — `**, if
-      present. On the re-run after a reject (step 11) it outranks everything
-      else here: its per-dimension `file:line` findings *are* the
-      specification for this pass, and a run that ignores them gets rejected
-      again. That prefix is the reviewer's own detection contract, kept
-      verbatim, so matching on it is stable.
+    - **The reviewer's latest report, when it requested changes** (its
+      `jsw/review` record is a failure: `repos.sh next`'s repo rows read
+      `review` `failure`; the report is the reviewer's latest Jira comment,
+      `## Review Status: …`, and its PR comments). On the re-run after a
+      reject (step 11) it outranks everything else here: its per-dimension
+      `file:line` findings *are* the specification for this pass, and a run
+      that ignores them gets rejected again.
     - **The assigner's `Assignment report`** — how this issue was scoped.
     - **Any `Task memory (jira-task-executor)` notes** an earlier session
       left — on a re-run, how you avoid repeating its dead ends.
@@ -302,9 +332,10 @@ context.
 
 06. **Implement** the change. With member repos, each member's files are
     changed in its folder, on the issue branch. A **pinned** member isn't part
-    of the issue yet: run `bash "$S/repos.sh" provision --add <path>` before
-    changing it (that creates its issue branch), and say so in the report —
-    except on a sub-task, where that is 1b's unsupported case: stop and ask.
+    of the issue yet: run `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision --add <path>` before
+    changing it (that creates its issue branch, from the story's branch on a
+    feature, which it first cuts in that member when missing), and say so in
+    the report.
 
     - **Record task memory as you go — but only when it's worth preserving.**
       Post a `Task memory (jira-task-executor)` comment (per the Task-memory
@@ -315,7 +346,37 @@ context.
       self-evident, and one note at the end is enough if it captures
       everything worth keeping. The first can surface as early as step 4.
 
-07. **Test before committing:**
+07. **Test before committing**, within the run's time:
+
+    - **The run's budget.** A run the web app started is told its time limit
+      (`../_shared/jira-api-reference.md` §14, *A run's environment*):
+
+      ```bash
+      printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
+      ```
+
+      `JSW_RUN_DEADLINE` (ISO 8601, UTC) is when the app stops the run, as at
+      its start. Waiting on a card moves the real one later, never earlier, so
+      it is a safe lower bound: plan against it, never treat it as exact. Read
+      it again (the same command) before each long check. Both unset (a run
+      outside the app) → skip the arithmetic; the other rules below still hold,
+      because a run killed mid-check loses whatever wasn't pushed.
+
+      - **Commit and push before any long check** (a full suite, a failure
+        sweep, anything that takes minutes): a `<KEY> wip: <what>` commit,
+        staged as step 8 says, pushed with step 9's `repos.sh push`.
+      - **Never block on a long check**: run it in the background or by shard,
+        and read its result when it ends.
+      - **Run only the checks your change touched** (the sweeps of the verbs,
+        parts or areas you changed, as the project's docs name them); the full
+        sweep set is CI's, read on the PR.
+      - **The time left can't cover what remains** → don't start a check you
+        can't finish: push, open or update the PRs (step 10), skip step 11's
+        transition (the issue stays `<STATUS_IN_PROGRESS>`), and report
+        (step 12) what's done, what's left and which checks didn't run. Its QA
+        line is step 12's: work a browser would show with no plan written yet
+        (7d), or a revision's plan not yet updated for this run's change →
+        `QA: owed`; `QA: none` only when nothing would show in a browser.
 
     - **7a. Find this project's test commands.** Which runner a project
       uses, how it selects a single test, and how it runs the whole suite
@@ -340,8 +401,8 @@ context.
         - Yes → once it's in, fold the "run one test" / "run full suite"
           commands into `CLAUDE.md` / `AGENTS.md` so the next session doesn't
           re-derive them.
-        - No → skip the rest of this step, note in the final report that
-          testing was skipped and why, and continue to step 8 (commit).
+        - No → skip 7b–7c, note in the final report that testing was
+          skipped and why, and continue to 7d (the QA plan still applies).
 
     - **7b. Run tests for this change.** If test coverage exists already,
       identify the affected tests; if it doesn't, add the new test(s) to
@@ -361,26 +422,38 @@ context.
       - If they pass individually → treat the suite as passing overall.
         Don't re-run the whole suite a second time.
       - If an individually re-run test fails again → stop. Report the
-        failure and wait for instructions — don't commit, push, or open a
-        PR, and don't keep retrying on your own.
+        failure and wait for instructions — don't commit or push anything
+        past your `wip` commits, don't open a PR, and don't keep retrying on
+        your own. The report still carries step 12's QA line: `QA: owed`
+        when the work has anything a browser would show.
+
+    - **7d. Write the QA plan** — the steps `/jira-sdlc:jira-task-qa` follows
+      in a browser, on a cheaper model that has never seen the code. Read
+      `../_shared/qa-plan.md` and write `docs/qa/<KEY>.md` (in the member whose
+      UI it checks) to its format: the instance's URLs, the data each step needs
+      set up, exact clicks and expected text, and a coverage row for every
+      "Done when" criterion. A re-run whose fix changes the UI updates the plan
+      in the same commits. Nothing a browser shows (backend only, docs,
+      scripts) → no plan; step 12 says why.
 
 08. **Commit** — stage the files this change touched explicitly
     (`git add <file>…`, not `-A`, which can sweep in strays), then
     `git commit -m "<KEY> <short message>"`. Split into multiple commits
     if the change has logically separate pieces; one is fine for a small
-    change. With member repos, commit in each member you changed
+    change. Step 7's `wip` commits stay as they are: this commits the rest. With member repos, commit in each member you changed
     (`git -C <member> …`), and **never stage a member's folder in the root**:
     that records a move of its gitlink, which is landing's job, after the
     member PRs merge.
 
 09. **Push** — every repo with work, members before the root:
-    `bash "$S/repos.sh" push`. `error=` → relay it and stop.
+    `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" push`. `error=` → relay it and stop.
 
 10. **Open the PRs — or update the ones already open.** A single repo has
-    one; with member repos, each member you committed in has its own (the
-    root gets none: its commits, if any, ride the landing PR) — unless no
-    member takes part (no commits ahead of its base, no PR), when the root
-    gets its own PR, as a single repo does. `open-prs` decides which.
+    one; with member repos, each member you committed in has its own, and so
+    does the root when it has commits of its own (that PR merges last, after
+    the lander has put the members' pointers on it) — and when no member takes
+    part (no commits ahead of its base, no PR), the root's PR is the only one,
+    as a single repo's. `open-prs` decides which.
 
     - **Check for existing PRs first.** After a reject (step 11) this skill
       re-runs on branches that already have PRs, step 9's push has already
@@ -391,16 +464,15 @@ context.
       head, an added `--base`) reads an open PR as none (JST-310):
 
       ```bash
-      S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/repos.ps1 on Windows
-      bash "$S/repos.sh" prs --branch "<branch-name>"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" prs --branch "<branch-name>"   # POSIX only
       ```
 
       A row in state `error` is unknown, never none: stop and say which repo.
 
       - **Each OPEN row** → that PR now carries this run's commits. Write what
         changed in its repo to `/tmp/<KEY>-fix-summary.md`
-        (`cat > … <<'EOF'`) and post it with
-        `gh pr comment <pr> -R <slug> --body-file …`, so the reviewer's next
+        (with the Write tool) and post it with
+        `gh.sh pr comment <pr> -R <slug> --body-file …`, so the reviewer's next
         pass sees the fix instead of re-reading the whole diff.
       - **Then run `open-prs` (below) every time**, even when every PR is
         already open: it creates the missing ones, leaves the OPEN ones alone,
@@ -413,14 +485,11 @@ context.
       is what keeps a sub-task from defaulting to the env base:
 
       ```bash
-      S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/pr_base.ps1 on Windows
-      OUT=$(bash "$S/pr_base.sh" --role executor \
-              --parent-key "<PARENT_KEY, empty for a top-level issue>"); RC=$?
-      PR_BASE=$(printf '%s\n' "$OUT" | sed -n 's/^base=//p')
-      printf '%s (rc=%s)\n' "$OUT" "$RC"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" --role executor \
+        --parent-key "<PARENT_KEY, empty for a top-level issue>"; echo "rc=$?"   # win/pr_base.ps1 on Windows
       ```
 
-      It prints `base=` and `source=` and exits non-zero when unresolved. Act
+      It prints `base=` (`<PR_BASE>` below) and `source=` and exits non-zero when unresolved. Act
       on that before running `open-prs`:
 
       - **`source=unresolved`** (exit 1) — a sub-task whose parent-branch
@@ -434,7 +503,7 @@ context.
       - **`source=env-default`** — top-level issues only. Proceed, and say so
         explicitly in the final report.
       - **Prefix and base disagree** (top-level issues only — the §13 sanity
-        check): you're on `hotfix/…` but `PR_BASE` isn't `<PRODUCTION_BRANCH>`
+        check): you're on `hotfix/…` but `<PR_BASE>` isn't `<PRODUCTION_BRANCH>`
         (Discovery's `production_branch` row), or on `feature/…` but it is.
         §12 ties the prefix to the base, so one of
         the two is wrong — **stop and ask.** A hotfix that fell through to
@@ -448,24 +517,21 @@ context.
       not the git remote you just read for the PR
       (`../_shared/project-config.md` § *Issue browse links*).
 
-    - Write the PR body to a temp file — same reason as Jira comments — and
-      open the PRs. `--base` is the root's (`$PR_BASE`); a member's PR targets
+    - Write the PR body to `/tmp/<KEY>-pr-body.md` with the Write tool — same
+      reason as Jira comments — and open the PRs. `--base` is the root's (`<PR_BASE>`); a member's PR targets
       that member's own base. With member repos, say in the body which repo
       merges first and why (what depends on what); the script appends the
       PR-set section listing every PR, and keeps it current in all of them:
 
       ```bash
-      cat > /tmp/<KEY>-pr-body.md <<'EOF'
-      <what changed + link to the issue>
-      EOF
-      bash "$S/repos.sh" open-prs --title "<KEY>: <summary>" \
-        --body-file /tmp/<KEY>-pr-body.md --base "$PR_BASE"
+      bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" open-prs --title "<KEY>: <summary>" \
+        --body-file /tmp/<KEY>-pr-body.md --base "<PR_BASE>"
       ```
 
       One row per PR: `created` or `exists`, with its URL — carry them into
       steps 11 and 12.
 
-    - Discovery already confirmed `gh` is installed and authenticated, so an
+    - Discovery already confirmed `gh` is installed and its PAT works, so an
       `error=` here is something else (a repo-permission problem, a transient
       network issue). Don't fail silently — report it and still hand back the
       compare URL per repo, so the user can open the PR by hand:
@@ -480,27 +546,44 @@ context.
     work is committed and pushed, so a hard stop here would be the worst place
     to take one):
     `jira.sh --role executor issue transition <KEY> --to "<STATUS_IN_REVIEW>"`.
-    How it later reaches `<STATUS_DONE>` depends on whether `<KEY>` has
-    a parent (check `fields.parent` from step 1):
+    How it later reaches `<STATUS_DONE>` depends on whether step 1 set
+    `PARENT_KEY`:
 
-    - **Has a parent (multistep sub-task)** → Once the reviewer
-      approves the PR, the human merges it into the parent branch.
-      GitHub-for-Jira automation (if connected) transitions the
-      sub-task to `<STATUS_DONE>` on merge. If the reviewer rejects
-      it, the sub-task moves to `<STATUS_IN_PROGRESS>` and the
-      executor must re-run `/jira-sdlc:jira-task-executor` (bare, from
-      this same worktree) to fix it — that re-run reads the reviewer's
-      findings at step 4 and updates this same PR at step 10.
-    - **No parent (single-step top-level issue)** → the reviewer
-      (when run on that issue) will review this PR targeting the
-      base branch. `<STATUS_DONE>` is handled when the human merges the
-      PR into the base branch — via GitHub-for-Jira's merge automation
-      if connected, or a manual `jira.sh --role executor issue transition <KEY> --to "<STATUS_DONE>"`
-      otherwise. Don't transition to Done here.
+    - **Set (a story's feature)** → the reviewer, run from this
+      worktree, reviews its PRs into the story's branch; the human merges
+      them there (with member repos the lander then moves the pointers,
+      and the landing PR merges last), and the reviewer cuts the features
+      that become ready. If the reviewer
+      rejects it, the feature moves to `<STATUS_IN_PROGRESS>` and the
+      executor must re-run `/jira-sdlc:jira-task-executor` (bare, from this
+      same worktree) to fix it — that re-run reads the reviewer's findings
+      at step 4 and updates the same PRs at step 10.
+    - **Empty (a top-level issue, an epic's or not)** → the reviewer, when run
+      on that issue, will review this PR targeting the
+      base branch, and merging is the human's. `<STATUS_DONE>` is never
+      this skill's: once merged, the machine says the issue is ready for
+      Done, and the human moves it (or their project's automation).
 
-12. **Report back** — branch name, what was implemented, test results,
+12. **Report back.** First end every background task this run started (a CI
+    watcher, a check, a follow): stop it with TaskStop, or wait for it to end.
+    One still running delivers its notice as a new turn after the report, and a
+    reply to it becomes the run's last message, which a caller may take for the
+    report (JSW-116: run 258's report was lost that way). Then the report:
+    branch name, what was implemented, test results,
     commit(s), the PR link — with member repos, each repo's PR and the merge
-    order — and the issue's new status. Post this same report
+    order — the issue's new status, and on a line of its own exactly one of
+    `QA plan: <path from the worktree root>` (7d; a caller queues the QA run
+    from it), `QA: none, because <reason>` (nothing a browser would show) or
+    `QA: owed, because <reason>`. `QA: owed` is for a run that stopped
+    before its plan covers its work (out of time, 7c's failing tests) on work
+    a browser would show: no plan written yet, or a revision that changed the
+    UI and stopped before updating an earlier round's plan (a `QA plan:` line
+    would queue QA on the stale plan, whose pass would clear unfinished work).
+    The app reads `QA: none` as QA cleared, which would let unfinished work
+    past "QA required", and `QA: owed` as still owed (no run queued). It ends with the
+    "Found outside this issue" section (`../_shared/found-outside.md`: what
+    you noticed beyond the issue, never fixed in the diff; `None` when empty).
+    Post this same report
     to the user in chat **and** as a single Jira comment: it is the one
     comprehensive **run report**, so don't fragment it (no separate trivial
     "PR opened" comment earlier). Step 10's fix-summary on a re-run isn't a
@@ -508,11 +591,10 @@ context.
     report with the temp-file + `--body-file` convention:
 
     ```bash
-    S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"   # win/jira.ps1 on Windows
-    bash "$S/jira.sh" --role executor issue comment add <KEY> --body-file /tmp/<KEY>-report.md
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue comment add <KEY> --body-file /tmp/<KEY>-report.md   # win/jira.ps1 on Windows
     ```
 
-    (Write it to `/tmp/<KEY>-report.md` first with a `cat > … <<'EOF'` heredoc.)
+    (Write it to `/tmp/<KEY>-report.md` first, with the Write tool.)
 
 Reference: `../_shared/jira-api-reference.md` — the `jira.sh` command surface,
 field lists, comment mechanics and git/branch conventions this skill depends

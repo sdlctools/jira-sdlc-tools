@@ -1,0 +1,40 @@
+# contract: stack-resources
+# kind: script
+# source: plugins/stack/skills/_shared/scripts/stack-resources.sh (check)
+# parser: core/resources.py (run_check, ROW_RE)
+# checked-by: scripts/check-contracts.sh
+# what: the Resources page (slice 5c): the stack plugin's `stack-resources.sh check <resources.conf>` (JSW-133: jira-sdlc's
+# copy went), the other projects' confs in STACK_CONFS (colon-separated). statuscheck's table (`check | status | detail`): `keys` names the prefix and the four instance ranges (stack contract
+# 3; a missing, misaligned or overlapping range is its FAIL), `port_block` the block the highest N needs, `other_conf`
+# (item 504, one row per file) another project's conf whose PORT_BASE or PORT_COUNT isn't a number, naming it; a FAIL row
+# is a clash, or a block that can't be compared (exit 1);
+# exit 2 on a bad conf, its reason on stderr.
+
+=== ok
+| check | status | detail |
+| -- | -- | -- |
+| keys | OK | NAME_PREFIX=jstcontractc, issues 2-3, playgrounds 4-7, jobs 8-9, trials 10-10 |
+| port_block | OK | 29300-29399 |
+| others | INFO | 1 other project(s) compared: jstcontracta |
+exit=0
+
+=== clash
+| check | status | detail |
+| -- | -- | -- |
+| keys | OK | NAME_PREFIX=jstcontracta, issues 2-3, playgrounds 4-7, jobs 8-9, trials 10-10 |
+| port_block | FAIL | 29100-29199 overlaps jstcontractb (29150-29249) |
+| others | INFO | 1 other project(s) compared: jstcontractb |
+exit=1
+
+=== bad-conf
+stderr: stack: <LAB>/bad.conf:1 is not KEY=value: NAME_PREFIX=bad prefix
+exit=2
+
+=== bad-other
+| check | status | detail |
+| -- | -- | -- |
+| keys | OK | NAME_PREFIX=jstcontractc, issues 2-3, playgrounds 4-7, jobs 8-9, trials 10-10 |
+| port_block | OK | 29300-29399 |
+| other_conf | FAIL | <LAB>/d.conf: PORT_BASE (abc) is not a positive decimal integer: its block can't be compared |
+| others | INFO | 1 other project(s) compared: jstcontractd |
+exit=1

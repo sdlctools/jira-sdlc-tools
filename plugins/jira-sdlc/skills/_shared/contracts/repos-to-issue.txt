@@ -1,0 +1,29 @@
+# contract: repos-to-issue
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (to-issue; its code in _playground.sh)
+# parser: none yet: the assigner's playground mode runs it (JSW-121, _shared/playground-to-issue.md); the web app's Convert to issue (JSW-123) runs that mode and reads its marker (convert-markers), never this
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh to-issue <KEY> <slug> [--push]`, in a playground's worktree (JSW-120): playground/<name> renamed in
+# place to feature/<KEY>-<slug> in every repo (members first, the root last; `git branch -m` keeps its parentbranch),
+# then with --push each pushed with -u, in the same order. Never merges or rebases; the instance's claim stays.
+# `from=`, `branch=`, `base=` (the root's parentbranch), `renamed=` and `pushed=` (repos, `.` the root). Exit 0; 1
+# refused, `error=` alone, nothing renamed (the root or a member not on the same playground/* branch, a repo with
+# uncommitted or untracked changes, the target already in a repo or on its origin, a KEY of another project); 1 after a
+# failed push, `from=` … `pushed=` (what was pushed) then `error=`; 4 an origin that couldn't be read (`error=`,
+# nothing renamed); 2 a usage error.
+
+=== pushed
+from=playground/tab-layout
+branch=feature/XX-1-x
+base=development
+renamed=app server .
+pushed=app server .
+exit=0
+
+=== dirty
+error=app has uncommitted or untracked changes (1 path(s)): commit them first; nothing renamed
+exit=1
+
+=== exists
+error=feature/XX-1-x already exists in server: nothing renamed
+exit=1

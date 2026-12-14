@@ -1,5 +1,5 @@
 # Builds the Docusaurus site in website/ and publishes it to GitHub Pages at
-# https://kantorv.github.io/jira-sdlc-tools/docs — the URL scheme baked into
+# https://sdlctools.github.io/plugins/docs — the URL scheme baked into
 # scripts/docs-url-map.json and, through it, into plugin files that ship to
 # users' plugin caches (AGENTS.md -> "The published docs URL scheme").
 #

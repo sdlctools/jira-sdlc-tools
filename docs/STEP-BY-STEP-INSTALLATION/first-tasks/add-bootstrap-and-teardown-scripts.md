@@ -14,6 +14,11 @@ worktree until something provisions a per-worktree copy. That something is
 what to isolate: [Optional: parallel worktrees](../configuration/optional-parallel-worktrees.md)
 and [Parallel instances](../../parallel-instances/RUNNING-MULTIPLE-COPIES.md).
 
+**A project with a stack skips this page.** When the stack plugin's `/stack:build` has given the
+project a `./stack` under the stack contract 3, the executor runs `./stack start --instance auto --kind issue`
+itself and the stack hands out the instance numbers: there is no hook to write, and a
+`.jst/bootstrap.sh` there is never run.
+
 What the scripts contain depends entirely on the kind of project, so this page
 doesn't give you a script. It gives you the contract, the example closest to
 your stack, and a task prompt that points the skills back at this page.
@@ -43,7 +48,7 @@ the docker-compose case. Take the shape from these, not the values.
 
 ## The contract, in brief
 
-The executor exports five variables before it runs the hook:
+The executor exports six variables before it runs the hook:
 
 | variable | value |
 | -- | -- |
@@ -52,6 +57,7 @@ The executor exports five variables before it runs the hook:
 | `JST_BRANCH` | the current branch, e.g. `feature/PROJ-402-some-slug` |
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
 | `JST_PROJECT_KEY` | `PROJECT_KEY` from `.jst/jira-sdlc-tools.env` |
+| `JST_MEMBERS` | the member repos on the issue branch, space-separated, already checked out; empty for a single repo |
 
 Four rules make a hook that holds up:
 
@@ -75,7 +81,7 @@ made from — copy that guard.
 Full details:
 [Setting it up — the worktree hook](../../parallel-instances/RUNNING-MULTIPLE-COPIES.md#setting-it-up--the-worktree-hook)
 and
-[`project-config.md` → the optional worktree hook](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook).
+[`project-config.md` → the optional worktree hook](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook).
 
 ## Done when
 
@@ -96,7 +102,7 @@ so the executor works from the contract rather than rediscovering it:
 ```text
 /jira-sdlc:jira-task-assigner "Add .jst/bootstrap.sh and .jst/teardown.sh so
 several worktrees of this project can run at the same time. Follow
-https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/add-bootstrap-and-teardown-scripts
+https://sdlctools.github.io/plugins/docs/step-by-step-installation/add-bootstrap-and-teardown-scripts
 — the JST_* environment contract, fail-soft and idempotent, a deterministic
 instance index from JST_ISSUE_KEY with 0 reserved for the main checkout — and
 start from the worked example closest to this stack. Decide which state to

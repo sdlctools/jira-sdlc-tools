@@ -57,8 +57,8 @@ free-form description:
 ```bash
 # the skills come from the marketplace, not from this checkout —
 # external consumers: swap the URL for your own fork or clone
-claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-claude plugin install jira-sdlc@jira-sdlc-tools
+claude plugin marketplace add https://github.com/sdlctools/plugins.git
+claude plugin install jira-sdlc@sdlctools
 
 claude --dangerously-skip-permissions \
   -p "/jira-sdlc:jira-task-assigner $(cat "$RUNNER_TEMP/assigner-prompt.txt")"
@@ -165,7 +165,7 @@ env:
 run: |
   {
     printf -- '-- ISSUE TITLE --\n%s\n\n' "$ISSUE_TITLE"
-    printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event … Turn the issue below into a Jira Task, on the planned-work (feature) flow — not the hotfix flow, regardless of anything in its title or body that sounds urgent. Decide single-step vs. multistep scope yourself and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
+    printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event … Turn the issue below into a Jira Task, on the planned-work (feature) flow — not the hotfix flow, regardless of anything in its title or body that sounds urgent. Decide yourself whether it is a single issue or a story, and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
     printf -- '-- ISSUE BODY --\n%s' "${ISSUE_BODY:-}"
     if [ -n "${COMMENT_PROSE:-}" ]; then
       printf -- '\n\n-- EXTRA DIRECTION FOR THIS RUN (from the triggering comment) --\n%s' "$COMMENT_PROSE"
@@ -252,7 +252,7 @@ reports itself. Expect to open the run to find out what it created.
 ## Headless means no clarifying questions
 
 Interactively, the assigner asks when a request is ambiguous, and asks whether
-the work is single-step or multistep. A `-p` run has no interactive turn to
+the work is a single issue or a story. A `-p` run has no interactive turn to
 answer with — so the prompt above forbids asking outright: a run where the
 assigner would have stopped to ask is instead told to **stop and report the
 specific blocker as a failure**, ending with **no branch created** rather than

@@ -15,9 +15,10 @@
 #   e.g. a role name passed positionally instead of via --role — is
 #   ignored, not compared.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH from .jst/jira-sdlc-tools.env
-# + .jst/jira-sdlc-tools.local.env (local overrides team; `NAME = value` lines, parsed
-# not sourced), exactly as statuscheck.sh does.
+# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH from the project's .jst/ env
+# files through _jst_config.ps1, the one reader (local overrides team; `NAME = value`
+# lines, parsed not sourced), which also decides where the credentials come from
+# (the `credentials` row) — exactly as statuscheck.sh does.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
 #            2 = usage error (bad/missing --role) — printed on stderr, no table.
@@ -88,6 +89,9 @@ function Write-Report {
 # PRs that matter are the project's, not the member's (often a detached HEAD).
 # statuscheck takes no path arguments, so moving changes nothing else.
 . (Join-Path $PSScriptRoot '_jst_root.ps1')
+. (Join-Path $PSScriptRoot '_jst_config.ps1')
+$LeName = $script:JstLocalEnvName
+$TeName = $script:JstTeamEnvName
 $WtRoot = Get-JstRoot
 if ($WtRoot) { Set-Location -LiteralPath $WtRoot }
 
@@ -128,20 +132,21 @@ if (-not $WtRoot) {
         Add-Row jst_dir OK "$JstDir"
     } else {
         Add-Row jst_dir FAIL "settings folder $JstDir not found — the skills read their config only from there" `
-            "create .jst/ in the project root holding jira-sdlc-tools.env (team-shared, tracked) and jira-sdlc-tools.local.env (machine-specific, gitignored) — see skills/_shared/project-config.md — then $Rerun."
+            "create .jst/ in the project root holding $TeName (team-shared, tracked) and, unless a credential profile supplies the credentials, $LeName (machine-specific, gitignored) — see skills/_shared/project-config.md — then $Rerun."
         Write-Report
         exit 1
     }
 }
 
-# --- mandatory .jst/jira-sdlc-tools.local.env gate (before any other check) --
-# A linked worktree is born without the gitignored local.env; the copy logic
+# --- the local env gate (before any other check) ------------------------------
+# A linked worktree is born without the gitignored local env (optional with a
+# credential profile, JSW-37); the copy logic
 # lives only in ensure_local_env.ps1, so delegate to it (run as a child PowerShell so
 # its `exit` can't terminate us) rather than duplicating the copy.
 $EnvLocalCopied     = $false
 $EnvLocalCopiedFrom = ''
 if ($WtRoot) {
-    $preExisted = Test-Path -LiteralPath (Join-Path $WtRoot '.jst/jira-sdlc-tools.local.env')
+    $preExisted = Test-Path -LiteralPath (Join-Path $WtRoot ".jst/$LeName")
     $selfExe = if (Test-Path "$PSHOME\pwsh.exe" -PathType Leaf) { "$PSHOME\pwsh.exe" } else { "$PSHOME\powershell.exe" }
     # Relay its stderr as the remedy rather than asserting a cause. It now fails
     # for three different reasons — nothing to copy, the path isn't ignored here,
@@ -156,14 +161,14 @@ if ($WtRoot) {
     Remove-Item -LiteralPath $eleErrFile -Force -ErrorAction SilentlyContinue
     if ($eleRc -ne 0) {
         if (-not $eleErr) {
-            $eleErr = "create .jst/jira-sdlc-tools.local.env in the main checkout first (Jira URL/email/token — see skills/_shared/project-config.md), then $Rerun."
+            $eleErr = "create .jst/$LeName in the main checkout first (the credentials, or a credential profile named by JST_CREDENTIALS — see skills/_shared/project-config.md), then $Rerun."
         }
-        Add-Row env_local FAIL "ensure_local_env could not provision .jst/jira-sdlc-tools.local.env here" `
+        Add-Row env_local FAIL "ensure_local_env could not provision .jst/$LeName here" `
             $eleErr
         Write-Report
         exit 1
     }
-    if ((-not $preExisted) -and $IsWt -and (Test-Path -LiteralPath (Join-Path $WtRoot '.jst/jira-sdlc-tools.local.env'))) {
+    if ((-not $preExisted) -and $IsWt -and (Test-Path -LiteralPath (Join-Path $WtRoot ".jst/$LeName"))) {
         $EnvLocalCopied = $true
         $EnvLocalCopiedFrom = [string](Get-JstMainCheckout $WtRoot)
     }
@@ -225,28 +230,39 @@ if ($OS -eq 'windows') {
     Add-Row platform INFO "os=$OS$OsForced — POSIX path: skills run the bash scripts in _shared/scripts/posix/"
 }
 
+# --- the story machine's requirements (stories-spec.md §13), as statuscheck.sh ---------------
+if ($OS -eq 'windows') {
+    Add-Row git_version INFO 'not checked: the story machine (repos.sh next, story, advance) is POSIX only for now (stories-spec.md §13)'
+    Add-Row jq INFO "not checked: the win/ ports don't use it, and the story machine is POSIX only for now"
+    Add-Row story_machine INFO "not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue"
+} else {
+    $gitV = ''
+    try { $gitV = ((& git version 2>$null) -split ' ')[2] } catch { }
+    $gm = [regex]::Match([string]$gitV, '^(\d+)\.(\d+)')
+    $gitOk = $gm.Success -and (([int]$gm.Groups[1].Value -gt 2) -or ([int]$gm.Groups[1].Value -eq 2 -and [int]$gm.Groups[2].Value -ge 38))
+    if ($gitOk) { Add-Row git_version OK "git $gitV (2.38 or later: merge-tree --write-tree, for conflicts and the story machine)" }
+    else {
+        $gv = if ($gitV) { $gitV } else { 'unknown' }
+        Add-Row git_version WARN "git $gv is older than 2.38: repos.sh conflicts and the story machine (next, story, advance) need merge-tree --write-tree — upgrade git"
+    }
+    if (Get-Command jq -ErrorAction SilentlyContinue) {
+        Add-Row jq OK "$((& jq --version 2>$null)) (jira.sh, repos.sh and the story machine parse JSON with it)"
+    } else {
+        Add-Row jq FAIL 'jq is not installed: jira.sh, repos.sh and the story machine parse JSON with it' "install jq (https://jqlang.org), then $Rerun."
+    }
+}
+
 # --- project config ----------------------------------------------------------
 # Both settings files live in <repo-root>/.jst/ — the only location read.
 $CfgRoot = if ($WtRoot) { $WtRoot } else { (Get-Location).Path }
 $CfgDir  = Join-Path $CfgRoot '.jst'
-function Get-Cfg {  # Get-Cfg <NAME-PATTERN> -> value; local.env overrides .env
-    param([string]$Pattern)
-    foreach ($f in @('jira-sdlc-tools.local.env', 'jira-sdlc-tools.env')) {
-        $path = Join-Path $CfgDir $f
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        $val = $null
-        foreach ($line in Get-Content -LiteralPath $path) {
-            if ($line -match "^\s*($Pattern)\s*=(.*)$") { $val = $Matches[2].Trim() }
-        }
-        if ($val) { return $val }
-    }
-    return $null
-}
+Initialize-JstConfig $CfgRoot
+function Get-Cfg { param([string]$Pattern) Get-JstCfg $Pattern }  # Get-Cfg <NAME-PATTERN> -> value (the local env overrides the team's)
 
 $ProjectKey       = Get-Cfg 'PROJECT[-_]KEY'
 $BaseBranch       = Get-Cfg 'DEFAULT_BASE_BRANCH'
 $ProductionBranch = Get-Cfg 'PRODUCTION_BRANCH'
-if (-not (Test-Path -LiteralPath (Join-Path $CfgDir 'jira-sdlc-tools.env'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $CfgDir $TeName))) {
     # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
     # here clears the row while leaving a second file that drifts from the main
     # checkout's (JST-301). ensure_local_env already syncs this file across, so
@@ -266,32 +282,48 @@ if (-not (Test-Path -LiteralPath (Join-Path $CfgDir 'jira-sdlc-tools.env'))) {
     Add-Row env_config OK "PROJECT-KEY=$ProjectKey"
 }
 
-# --- .jst/jira-sdlc-tools.local.env ------------------------------------------
-if (Test-Path -LiteralPath (Join-Path $CfgDir 'jira-sdlc-tools.local.env')) {
+# --- the local env, and where the credentials come from ---------------------
+# As statuscheck.sh: absent, it FAILs unless a credential profile supplies the
+# credentials (then optional); whenever it exists, git must ignore it.
+$Le = ".jst/$LeName"
+$CredKind = Get-JstCredKind
+if (Test-Path -LiteralPath (Join-Path $CfgDir $LeName)) {
     if ($EnvLocalCopied) {
         Add-Row env_local OK "auto-copied from main repo ($EnvLocalCopiedFrom)"
     } else {
-        Add-Row env_local OK ".jst/jira-sdlc-tools.local.env present"
+        Add-Row env_local OK "$Le present"
     }
     # Run git from the repo root and name the path under .jst/ — git resolves a
     # relative pathspec against its working directory, so the two must agree.
-    & git -C $CfgRoot ls-files --error-unmatch .jst/jira-sdlc-tools.local.env *> $null
+    & git -C $CfgRoot ls-files --error-unmatch $Le *> $null
     $tracked = ($LASTEXITCODE -eq 0)
-    & git -C $CfgRoot check-ignore -q .jst/jira-sdlc-tools.local.env *> $null
+    & git -C $CfgRoot check-ignore -q $Le *> $null
     $ignored = ($LASTEXITCODE -eq 0)
     if ($tracked) {
-        Add-Row env_local_ignored FAIL ".jst/jira-sdlc-tools.local.env is TRACKED by git — the account email and credential path are in shared history" `
-            "git rm --cached .jst/jira-sdlc-tools.local.env, add a line 'jira-sdlc-tools.local.env' to .jst/.gitignore, and rotate the leaked Jira token before anything else."
+        Add-Row env_local_ignored FAIL "$Le is TRACKED by git — the account email and credential path are in shared history" `
+            "git rm --cached $Le, add a line '$LeName' to .jst/.gitignore, and rotate the leaked Jira token before anything else."
     } elseif ($ignored) {
         Add-Row env_local_ignored OK "gitignored (never committed)"
     } else {
-        Add-Row env_local_ignored FAIL ".jst/jira-sdlc-tools.local.env is NOT gitignored — committing it would leak the account email and credential path" `
-            "add a line 'jira-sdlc-tools.local.env' to .jst/.gitignore — the rule belongs inside .jst/, where jst-install puts it, so that copying the folder carries the protection with it — then $Rerun."
+        Add-Row env_local_ignored FAIL "$Le is NOT gitignored — committing it would leak the account email and credential path" `
+            "add a line '$LeName' to .jst/.gitignore — the rule belongs inside .jst/, where jst-install puts it, so that copying the folder carries the protection with it — then $Rerun."
     }
-} else {
-    Add-Row env_local FAIL "jira-sdlc-tools.local.env not found in $CfgDir" `
-        "create it in the project's .jst/ folder (Jira URL/email/token — see skills/_shared/project-config.md); don't copy a teammate's, it holds their token and account."
+} elseif ($CredKind -eq 'profile') {
+    Add-Row env_local INFO "$LeName absent — optional: the credentials come from a profile (see credentials)"
     Add-Row env_local_ignored INFO "skipped (file absent)"
+} else {
+    Add-Row env_local FAIL "$LeName not found in $CfgDir" `
+        "create it in the project's .jst/ folder with the credentials (see skills/_shared/project-config.md) — don't copy a teammate's, it holds their token and account — or name a credential profile with JST_CREDENTIALS in .jst/$TeName."
+    Add-Row env_local_ignored INFO "skipped (file absent)"
+}
+
+# The credential group's one source (_jst_config.ps1), never a value.
+$CredOk = $false
+if (Resolve-JstCred) {
+    $CredOk = $true
+    Add-Row credentials OK (Get-JstCredDescribe)
+} else {
+    Add-Row credentials FAIL $script:JstCred.Err "$($script:JstCred.Fix), then $Rerun."
 }
 
 # --- current branch ----------------------------------------------------------
@@ -336,103 +368,59 @@ if ($KeyArg) {
     Add-Row issue_key WARN "no issue key derivable from branch '$brShown' (see the branch row)$note"
 }
 
-# --- gh auth (needed by 'gh pr create') --------------------------------------
-# Log gh in from a persistent PAT session at the very start of the run — logout
-# FIRST, then login (see statuscheck.sh for the full rationale): a bare
-# `gh auth login` does not reliably replace an already-stored keyring token, so
-# without the logout a stale PR-read-only PAT could survive and 403 at
-# `gh pr create` mid-run (JST-143). gh uses ONE shared PAT (not a per-role Jira
-# identity), so this role-agnostic healthcheck — run by every skill
-# before any work — is the right home for it, no per-skill wiring needed.
-# GITHUB_PAT_TOKEN is a secret, machine-specific value → gitignored
-# .jst/jira-sdlc-tools.local.env only. Missing token → FAIL with a remedy, and the
-# skill stops like any other FAIL row. A login that runs but FAILs (non-zero
-# exit — an expired or revoked PAT, etc.) also FAILs, relaying gh's first stderr
-# line (token redacted) rather than falling through to a generic "no session" —
-# so the actual auth error is named (JST-145 AC#3). Accepted tradeoff: this
-# writes the OS-user-global gh config, overwriting the developer's own gh session
-# and not restoring it afterward — see docs/github/ (JST-126/145). Because that
-# config is OS-user-global rather than per-repo, the unconditional logout is also
-# what stops a token from a PARALLEL session on another repository being silently
-# reused here — the second reason not to make it conditional. Do NOT "improve"
-# this by probing the token first and skipping the logout when the probe fails:
-# that hands the stale cross-repo session exactly the survival path both rules
-# exist to close. A failed login therefore leaves no session at all, by design;
-# the FAIL remedy below says so, since re-running is the recovery (JST-290).
+# --- gh auth (needed by every gh call the skills make) -----------------------
+# Per-request, like jira_auth (JST-331; statuscheck.sh has the full rationale):
+# gh.ps1 hands GITHUB_PAT_TOKEN to gh as GH_TOKEN for one command, and this row
+# proves the token with GET /user. No `gh auth login` or `logout` anywhere, so
+# ~/.config/gh, the keyring and the developer's own gh session are never
+# touched — and the JST-171 BOM workaround the login needed (a token piped into
+# a native command on Windows PowerShell 5.1) went with it: GH_TOKEN is an
+# environment variable, never a pipe. Every gh call below runs through
+# Invoke-JstGh, dot-sourced from gh.ps1.
+. (Join-Path $PSScriptRoot 'gh.ps1')
 $GhOk = $false
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     Add-Row gh_auth FAIL "gh (GitHub CLI) is not installed" `
         "install it (https://cli.github.com), then $Rerun."
 } else {
-    # Get-Cfg parses rather than sources the env file, so a quoted value keeps
-    # its quotes — strip one surrounding pair before handing the token to gh.
-    $ghPat = Get-Cfg 'GITHUB_PAT_TOKEN'
-    if ($ghPat) { $ghPat = $ghPat.Trim().Trim('"').Trim("'") }
-    if (-not $ghPat) {
-        Add-Row gh_auth FAIL "GITHUB_PAT_TOKEN is unset — gh can't be logged in for this session" `
-            "add GITHUB_PAT_TOKEN to .jst/jira-sdlc-tools.local.env (a fine-grained GitHub PAT; see .jst/jira-sdlc-tools.local.env.example and https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login), then $Rerun."
-    } else {
-        # logout FIRST — see header; non-fatal if there's nothing to log out.
-        & gh auth logout --hostname github.com 2>&1 | Out-Null
-        # Login: capture gh's stderr. gh never echoes the token on error, but we
-        # redact it anyway (issue NOTES) before relaying. A FAILED login now FAILs
-        # the row with gh's own first error line instead of falling through to the
-        # generic "no session" FAIL — so a real auth failure (expired/revoked PAT,
-        # etc.) is named, not buried (JST-145 AC#3). Success exits 0 with no
-        # stderr; only then do we run 'gh auth status' for the account line.
-        # Do NOT "simplify" this back to `$ghPat | gh auth login` (JST-171): Windows
-        # PowerShell 5.1 prepends a UTF-8 BOM (EF BB BF) when piping a string into a
-        # native command, so gh sends BOM+token and GitHub returns a genuine 401 for
-        # a perfectly valid PAT — and the remedy line then blames the token, sending
-        # people off to regenerate a working one. Nothing settable fixes the pipe on
-        # 5.1 ($OutputEncoding and [Console]::OutputEncoding are both ignored; .NET
-        # Framework builds StandardInput from [Console]::OutputEncoding and emits its
-        # preamble, and the StandardInputEncoding that would override that is .NET
-        # Core only). Hence: write the token BOM-free and let cmd redirect stdin from
-        # the file — PowerShell has no stdin redirection operator for native commands.
-        # Unchanged on pwsh 7. GH_TOKEN is not a substitute either — it affects only
-        # this process, while the persisted session is what the executor's later
-        # `gh pr create` (a separate process) depends on.
-        $tmpTok = Join-Path $env:TEMP ("ghtok-" + [guid]::NewGuid().ToString('N') + ".txt")
-        $loginErr = ''; $loginCode = 1
-        try {
-            [System.IO.File]::WriteAllText($tmpTok, $ghPat + "`n", (New-Object System.Text.UTF8Encoding $false))
-            $ghExe = (Get-Command gh).Source
-            $loginErr = (& cmd /c "`"$ghExe`" auth login --with-token < `"$tmpTok`" 2>&1") | Out-String
-            $loginCode = $LASTEXITCODE
-        } finally {
-            # The PAT sits on disk in plain text until this runs — clear it even when
-            # the login failed. If the delete is blocked, blank the contents first so
-            # no token-bearing file can survive, then try once more.
-            if (Test-Path -LiteralPath $tmpTok) { Remove-Item -LiteralPath $tmpTok -Force -ErrorAction SilentlyContinue }
-            if (Test-Path -LiteralPath $tmpTok) {
-                [System.IO.File]::WriteAllText($tmpTok, '', (New-Object System.Text.UTF8Encoding $false))
-                Remove-Item -LiteralPath $tmpTok -Force -ErrorAction SilentlyContinue
-            }
-        }
-        if ($loginCode -eq 0) {
-            $ghLine = ((& gh auth status 2>&1) | Where-Object { $_ -match 'Logged in to' } |
-                Select-Object -First 1) -replace '^[^L]*', ''
-            if ($ghLine) {
-                $GhOk = $true
-                Add-Row gh_auth OK "$ghLine (PAT session login)"
-            } else {
-                Add-Row gh_auth FAIL "gh auth login succeeded but 'gh auth status' reports no logged-in account" `
-                    "gh reported a successful login but no active session — inspect 'gh auth status' by hand, then $Rerun."
-            }
+    $ghErrFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $ghLogin = (Invoke-JstGh api user --jq .login 2> $ghErrFile)
+        $ghRc = $LASTEXITCODE
+        $ghLogin = if ($ghLogin) { ([string]($ghLogin | Select-Object -First 1)).Trim() } else { '' }
+        if ($ghRc -eq 0 -and $ghLogin) {
+            $GhOk = $true
+            Add-Row gh_auth OK "GITHUB_PAT_TOKEN authenticates as $ghLogin (GET /user, per request — gh's own login is never read or changed)"
         } else {
-            $redacted = if ($ghPat) { $loginErr -replace [regex]::Escape($ghPat), '[REDACTED]' } else { $loginErr }
-            $err = (($redacted -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1).Trim()
-            if (-not $err) { $err = '(no stderr from gh)' }
-            Add-Row gh_auth FAIL "gh auth login --with-token failed: $err" `
-                "gh is left logged out — the logout above is deliberate (it stops a token from a parallel session on another repo being reused here), so re-running re-logs it in. A connection or network error is usually transient: $Rerun. Otherwise check that GITHUB_PAT_TOKEN in .jst/jira-sdlc-tools.local.env is a valid, non-expired GitHub PAT."
+            # The value gh.ps1 passed (the reader has taken off any quotes), redacted.
+            $ghPat = Get-Cfg 'GITHUB_PAT_TOKEN'
+            $ghErr = (Get-Content -LiteralPath $ghErrFile -Raw)
+            if (-not $ghErr) { $ghErr = '' }
+            if ($ghPat) { $ghErr = $ghErr -replace [regex]::Escape($ghPat), '[REDACTED]' }
+            $err = (($ghErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+            $err = if ($err) { $err.Trim() } else { '' }
+            if ($ghRc -eq 4 -and $err.StartsWith('jst-gh: ')) {
+                if ($CredOk) {
+                    Add-Row gh_auth FAIL $err.Substring(8) `
+                        "add GITHUB_PAT_TOKEN to $($script:JstCred.Where) (a fine-grained GitHub PAT; see .jst/$LeName.example and https://sdlctools.github.io/plugins/docs/gh-pat-session-login), then $Rerun."
+                } else {
+                    Add-Row gh_auth FAIL $err.Substring(8) "fix the credentials row first, then $Rerun."
+                }
+            } else {
+                if (-not $err) { $err = '(no stderr from gh)' }
+                $credWhere = if ($script:JstCred.Where) { $script:JstCred.Where } else { 'the credentials' }
+                Add-Row gh_auth FAIL "GET /user with GITHUB_PAT_TOKEN failed: $err" `
+                    "a connection or network error is usually transient: $Rerun. Otherwise check that GITHUB_PAT_TOKEN in $credWhere is a valid, non-expired GitHub PAT."
+            }
         }
+    } finally {
+        Remove-Item -LiteralPath $ghErrFile -Force -ErrorAction SilentlyContinue
     }
 }
 
 # --- gh repo access (needed by 'gh pr create', not proved by gh_auth) --------
-# gh_auth proves a LOGIN succeeded and nothing more. A fine-grained PAT scoped
-# to "only selected repositories" logs in happily, reads the org and 20 other
+# gh_auth proves the TOKEN authenticates and nothing more. A fine-grained PAT scoped
+# to "only selected repositories" authenticates happily, reads the org and 20 other
 # repos, and still cannot see this one — GitHub answers 404, not 403, so it
 # looks like a typo rather than a permission (JST-251). With an SSH origin every
 # git operation keeps working, and the first thing to break is `gh pr create`
@@ -461,16 +449,16 @@ if (-not $WtRoot) {
         Add-Row gh_repo_access FAIL "this repository has no 'origin' remote — the skills push issue branches to it and open PRs against it" `
             "create the GitHub repository (or find the existing one) and attach it: git remote add origin git@github.com:<OWNER>/<REPO>.git — the skills don't create repositories — then $Rerun."
     } elseif (-not $GhOk) {
-        Add-Row gh_repo_access WARN "skipped (gh_auth failed — the repo probe needs a logged-in gh; see rows above)"
+        Add-Row gh_repo_access WARN "skipped (gh_auth failed — the repo probe needs a working GITHUB_PAT_TOKEN; see rows above)"
     } elseif (-not $ghSlug) {
         Add-Row gh_repo_access WARN "origin is not a github.com remote ($originUrl) — can't probe it with gh, and 'gh pr create' won't work against it"
     } else {
-        $ghApiErr = ((& gh api "repos/$ghSlug" 2>&1) | Out-String)
+        $ghApiErr = ((Invoke-JstGh api "repos/$ghSlug" 2>&1) | Out-String)
         if ($LASTEXITCODE -eq 0) {
             Add-Row gh_repo_access OK "$ghSlug reachable with this PAT (GET /repos/$ghSlug)"
         } elseif ($ghApiErr -match '404|Not Found|Could not resolve') {
             Add-Row gh_repo_access FAIL "the PAT authenticates but 404s on $ghSlug — usually the fine-grained token's 'only selected repositories' list doesn't include this one (GitHub answers 404, not 403, for a repo a token can't see); a renamed or deleted repository looks identical from here" `
-                "add $ghSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write and Pull requests: read/write) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $Rerun."
+                "add $ghSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (keep Contents: read/write, Pull requests: read/write, Commit statuses: read/write and Actions: read) — an org-owned repo may also need an org admin to approve the token — or fix the origin URL if the repository really moved. Then $Rerun."
         } else {
             $err = (($ghApiErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
             $err = if ($err) { $err.Trim() } else { '(no error output from gh)' }
@@ -479,14 +467,27 @@ if (-not $WtRoot) {
         }
     }
 }
+# Twin of statuscheck.sh's gh_permissions row (JSW-117): the PAT's permissions named, never probed (a write grant's
+# only probe is a write).
+Add-Row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://sdlctools.github.io/plugins/docs/gh-pat-session-login"
 
-# --- repo strategy and member repos (repos.ps1) -------------------------------
+# --- repo strategy and member repos (repos.sh) --------------------------------
 # Twin of statuscheck.sh's block: the strategy row, then one row per submodules
-# member. repos.ps1 owns the rules; these rows only judge its output. It writes
-# with Write-Output, so `&` captures it in-process.
-if ($WtRoot) {
-    $reposPs = Join-Path $PSScriptRoot 'repos.ps1'
-    $rsOut = @(& $reposPs strategy 2>$null)
+# member. repos.sh owns the rules; these rows only judge its output. It has no
+# win/ twin (JSW-93, backlog item 160: see story_machine), so on Windows
+# JST_MEMBERS alone says which strategy the project declares (empty: single;
+# set: a WARN that nothing is checked); elsewhere (pwsh on Linux or macOS) bash
+# is there, and the rows come from posix/repos.sh, as instance's do.
+if ($WtRoot -and $OS -eq 'windows') {
+    $rsMembers = (@(([string](Get-Cfg 'JST_MEMBERS')) -split '\s+' | Where-Object { $_ }) -join ' ')
+    if (-not $rsMembers) {
+        Add-Row repo_strategy INFO 'single'
+    } else {
+        Add-Row repo_strategy WARN "submodules (JST_MEMBERS: $rsMembers) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
+    }
+} elseif ($WtRoot) {
+    $reposSh = Join-Path $PSScriptRoot '../posix/repos.sh'
+    $rsOut = @(& bash $reposSh strategy 2>$null)
     $rsRc = $LASTEXITCODE
     function Get-RsValue { param([string]$Key)
         $rsL = @($rsOut | Where-Object { ([string]$_).StartsWith("$Key=") }) | Select-Object -First 1
@@ -507,7 +508,7 @@ if ($WtRoot) {
     } else {
         $rsPinNote = if ($rsPinned) { " · pinned: $rsPinned" } else { '' }
         Add-Row repo_strategy OK "submodules — members: $rsMembers$rsPinNote"
-        $rsLines = @(& $reposPs list 2>$null | Select-Object -Skip 1)
+        $rsLines = @(& bash $reposSh list 2>$null | Select-Object -Skip 1)
         foreach ($rsLine in $rsLines) {
             $rsF = ([string]$rsLine) -split "`t"
             if ($rsF.Count -lt 8 -or $rsF[1] -ne 'member') { continue }
@@ -521,13 +522,13 @@ if ($WtRoot) {
             } elseif ($mSlug -eq '-') {
                 Add-Row $mRow WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
             } elseif (-not $GhOk) {
-                Add-Row $mRow WARN 'skipped (gh_auth failed — the member probe needs a logged-in gh; see rows above)'
+                Add-Row $mRow WARN 'skipped (gh_auth failed — the member probe needs a working GITHUB_PAT_TOKEN; see rows above)'
             } else {
-                $mErr = ((& gh api "repos/$mSlug" 2>&1) | Out-String)
+                $mErr = ((Invoke-JstGh api "repos/$mSlug" 2>&1) | Out-String)
                 if ($LASTEXITCODE -ne 0) {
                     if ($mErr -match '404|Not Found|Could not resolve') {
                         Add-Row $mRow FAIL "the PAT authenticates but 404s on $mSlug — the fine-grained token's 'only selected repositories' list probably doesn't include this member" `
-                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write), or remove $mPath from JST_MEMBERS if it isn't a member — then $Rerun."
+                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $mPath from JST_MEMBERS if it isn't a member — then $Rerun."
                     } else {
                         $mE = (($mErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
                         $mE = if ($mE) { $mE.Trim() } else { '(no error output from gh)' }
@@ -535,7 +536,7 @@ if ($WtRoot) {
                             "resolve the error above (permissions, SSO authorization, or a transient network/API problem), then $Rerun."
                     }
                 } else {
-                    $mBranches = @(& gh api --paginate "repos/$mSlug/branches" --jq '.[].name' 2>$null)
+                    $mBranches = @(Invoke-JstGh api --paginate "repos/$mSlug/branches" --jq '.[].name' 2>$null)
                     if ($LASTEXITCODE -ne 0) {
                         Add-Row $mRow WARN "$mSlug reachable, but listing its branches failed — base '$mBase' unchecked"
                     } elseif (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $mBase) {
@@ -552,6 +553,78 @@ if ($WtRoot) {
     }
 }
 
+# --- the CI a gate waits for (stories-spec.md §10, D13) -------------------------
+# Twin of statuscheck.sh's block: JST_CI_REQUIRED and JST_CI_REQUIRED_FEATURES,
+# `<repo>:<workflow>` items (a bare one the root's), each a workflow of that
+# repo's checkout here (a file under .github/workflows/, or a workflow's name:).
+function Test-CiWorkflow { param([string]$Dir, [string]$Wf)
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $Dir '.github/workflows') $Wf) -PathType Leaf) { return $true }
+    $wfDir = Join-Path $Dir '.github/workflows'
+    if (-not (Test-Path -LiteralPath $wfDir)) { return $false }
+    $pat = '^name:\s*[''"]?' + [regex]::Escape($Wf) + '[''"]?\s*$'
+    foreach ($f in @(Get-ChildItem -LiteralPath $wfDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.ya?ml$' })) {
+        if (Select-String -LiteralPath $f.FullName -Pattern $pat -CaseSensitive -Quiet) { return $true }
+    }
+    return $false }
+if ($WtRoot) {
+    foreach ($ciKey in @('JST_CI_REQUIRED', 'JST_CI_REQUIRED_FEATURES')) {
+        $ciRow = $ciKey.Substring(4).ToLower()
+        $ciList = (@(([string](Get-Cfg $ciKey)) -split '\s+' | Where-Object { $_ }) -join ' ')
+        if (-not $ciList) {
+            if ($ciKey -eq 'JST_CI_REQUIRED') {
+                $ciBase = if ($BaseBranch) { $BaseBranch } else { 'the base' }
+                Add-Row $ciRow INFO "none: no CI gate on PRs into $ciBase"
+            } else { Add-Row $ciRow INFO "none: no CI gate on feature PRs into a story's branch" }
+            continue
+        }
+        $ciBad = ''; $ciSkip = ''
+        foreach ($ciItem in ($ciList -split ' ')) {
+            if ($ciItem.Contains(':')) { $ciRepo = $ciItem.Substring(0, $ciItem.IndexOf(':')); $ciWf = $ciItem.Substring($ciItem.IndexOf(':') + 1) }
+            else { $ciRepo = '.'; $ciWf = $ciItem }
+            $ciDir = if ($ciRepo -eq '.') { $WtRoot } else { Join-Path $WtRoot $ciRepo }
+            if (-not (Test-Path -LiteralPath (Join-Path $ciDir '.git'))) { $ciSkip += " $ciItem"; continue }
+            if (-not (Test-CiWorkflow $ciDir $ciWf)) { $ciBad += " $ciItem" }
+        }
+        if ($ciBad) {
+            Add-Row $ciRow WARN "no such workflow:$ciBad (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass"
+        } elseif ($ciSkip) {
+            Add-Row $ciRow WARN "$ciList — not checked out here, so unchecked:$ciSkip"
+        } else {
+            Add-Row $ciRow OK $ciList
+        }
+    }
+}
+
+# --- story QA's settings (stories-spec.md §10, JSW-90) -------------------------
+# Twin of statuscheck.sh's block: JST_QA, JST_STORY_QA_ON_REFRESH and
+# JST_STORY_QA_ROUNDS as the story machine reads them; a bad value WARNs.
+if ($WtRoot) {
+    $qaV = [string](Get-Cfg 'JST_QA'); $qaR = [string](Get-Cfg 'JST_STORY_QA_ON_REFRESH'); $qaN = [string](Get-Cfg 'JST_STORY_QA_ROUNDS')
+    $qaBad = ''; $qaD = ''
+    if ($qaV -in @('off', 'reported', 'required')) { $qaD = "JST_QA=$qaV" }
+    elseif (-not $qaV) { $qaD = 'JST_QA=reported (default)' }
+    else { $qaD = 'JST_QA=required'; $qaBad += " JST_QA='$qaV' isn't off, reported or required (read as required);" }
+    if ($qaR -in @('keep-if-clean', 'hold', 'ask')) { $qaD += " · JST_STORY_QA_ON_REFRESH=$qaR" }
+    elseif (-not $qaR) { $qaD += ' · JST_STORY_QA_ON_REFRESH=keep-if-clean (default)' }
+    else { $qaD += ' · JST_STORY_QA_ON_REFRESH=ask'; $qaBad += " JST_STORY_QA_ON_REFRESH='$qaR' isn't keep-if-clean, hold or ask (read as ask);" }
+    if ($qaN -match '^[0-9]+$' -and $qaN -ne '0' -and $qaN -notmatch '^0+$') { $qaD += " · JST_STORY_QA_ROUNDS=$qaN" }
+    else {
+        if ($qaN) { $qaBad += " JST_STORY_QA_ROUNDS='$qaN' isn't a number from 1 (read as 3);" }
+        $qaD += ' · JST_STORY_QA_ROUNDS=3' + $(if (-not $qaN) { ' (default)' } else { '' })
+    }
+    if ($qaBad) { Add-Row story_qa WARN "$($qaBad.Substring(1)) reading $qaD" }
+    else { Add-Row story_qa INFO $qaD }
+}
+
+# --- the user's commands' ask rule (stories-spec.md §11, D16; JSW-91) ---------
+# Twin of statuscheck.sh's block: ask_rule.ps1 check, in its own process (it exits).
+if ($WtRoot) {
+    $uaExe = if (Test-Path "$PSHOME\pwsh.exe" -PathType Leaf) { "$PSHOME\pwsh.exe" } elseif (Test-Path "$PSHOME/pwsh" -PathType Leaf) { "$PSHOME/pwsh" } else { "$PSHOME\powershell.exe" }
+    $ua = [string](@(& $uaExe -NoProfile -File (Join-Path $PSScriptRoot 'ask_rule.ps1') check $WtRoot 2>$null) | Select-Object -First 1)
+    if ($ua -match "^(OK|WARN)`t(.*)$") { Add-Row user_ask $Matches[1] $Matches[2] }
+    else { Add-Row user_ask WARN 'ask_rule.sh check gave no answer: the Bash(*user.sh*) ask rule is unchecked' }
+}
+
 # --- the current branch's PR(s) ------------------------------------------------
 # Answers "which PR does the branch I'm standing on have" once, the same way on
 # every run, so no skill hand-types that lookup (JST-310). gh answers a filter
@@ -565,7 +638,7 @@ if ($WtRoot) {
 $Parent = (& git config "branch.$Br.parentbranch" 2>$null)
 $Parent = if ($Parent) { ([string]$Parent).Trim() } else { '' }
 if (-not $GhOk) {
-    Add-Row current_pr WARN "skipped (gh_auth failed — the PR lookup needs a logged-in gh; see rows above)"
+    Add-Row current_pr WARN "skipped (gh_auth failed — the PR lookup needs a working GITHUB_PAT_TOKEN; see rows above)"
 } elseif (-not $originUrl) {
     Add-Row current_pr WARN "skipped (no 'origin' remote to look PRs up on — see gh_repo_access)"
 } elseif (-not $ghSlug) {
@@ -580,7 +653,7 @@ if (-not $GhOk) {
     # No --jq here, unlike the bash twin: PowerShell 5.1 strips the embedded
     # double quotes a jq string needs when passing args to a native command, so
     # parse gh's JSON instead. 2>&1 then split by type: ErrorRecords are stderr.
-    $cpRaw = @(& gh pr list --repo $ghSlug --head $Br --state all `
+    $cpRaw = @(Invoke-JstGh pr list --repo $ghSlug --head $Br --state all `
         --json number,state,baseRefName,url 2>&1)
     $cpCode = $LASTEXITCODE
     $cpText = (@($cpRaw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } |
@@ -645,7 +718,7 @@ if (-not $psExe) {
         Add-Row jira_auth OK "$Role authenticated as $(if ($who) { $who } else { 'unknown' }) (GET /myself)"
     } else {
         Add-Row jira_auth FAIL "the $Role Jira credential doesn't authenticate — 'jira --role $Role whoami' failed (unset/stale/invalid pair, or unreachable site)" `
-            "set a working JIRA_${RoleUc}_EMAIL + JIRA_${RoleUc}_TOKEN pair in .jst/jira-sdlc-tools.local.env — see skills/_shared/jira-api-reference.md — then $Rerun."
+            $(if ($CredOk) { "set a working JIRA_${RoleUc}_EMAIL + JIRA_${RoleUc}_TOKEN pair in $($script:JstCred.Where) — see skills/_shared/jira-api-reference.md — then $Rerun." } else { "fix the credentials row first, then $Rerun." })
     }
 }
 
@@ -684,8 +757,9 @@ if ((-not $BaseBranch) -or (-not $ProductionBranch)) {
 }
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
-# It lives only in the gitignored .jst/jira-sdlc-tools.local.env — the same file
-# as the three role tokens and the GitHub PAT — so a skill that needed it had no
+# It belongs to the project (JSW-37: the tracked team env, which the local env
+# may override), but long lived only beside the role tokens and the GitHub PAT
+# in the local env — so a skill that needed it had no
 # row to read and reached for the file instead, putting live credentials in the
 # transcript (JST-224). Printing the one non-secret value here removes the
 # reason to open that file at all. Value only: Get-Cfg returns a single key,
@@ -721,12 +795,12 @@ if ($OS -eq 'windows') {
 if (-not $WorktreesDir) {
     Add-Row worktrees_dir WARN "WORKTREES_DIR unset in .jst/jira-sdlc-tools(.local).env"
 } elseif ($wdMsys) {
-    Add-Row worktrees_dir WARN "$WorktreesDir is MSYS-style — Git Bash resolves it, but Windows git and the PowerShell port don't; set the drive-letter form ($(ConvertTo-DriveLetterPath $WorktreesDir)) in .jst/jira-sdlc-tools.local.env so both dispatch paths agree"
+    Add-Row worktrees_dir WARN "$WorktreesDir is MSYS-style — Git Bash resolves it, but Windows git and the PowerShell port don't; set the drive-letter form ($(ConvertTo-DriveLetterPath $WorktreesDir)) in .jst/$LeName so both dispatch paths agree"
 } elseif ($wdAbsolute) {
     if (Test-Path -LiteralPath $WorktreesDir -PathType Container) {
         Add-Row worktrees_dir INFO "$WorktreesDir (present)"
     } else {
-        Add-Row worktrees_dir WARN "$WorktreesDir missing — the assigner won't create it; check WORKTREES_DIR in .jst/jira-sdlc-tools.local.env if the convention changed"
+        Add-Row worktrees_dir WARN "$WorktreesDir missing — the assigner won't create it; check WORKTREES_DIR in .jst/$LeName if the convention changed"
     }
 } else {
     # Resolved from *here* for the remedy only, and only when it really names
@@ -747,31 +821,95 @@ if (-not $WorktreesDir) {
         }
     }
     $wdFix = if ($wdAbs) {
-        "set WORKTREES_DIR=$wdAbs in .jst/jira-sdlc-tools.local.env"
+        "set WORKTREES_DIR=$wdAbs in .jst/$LeName"
     } else {
-        "set WORKTREES_DIR in .jst/jira-sdlc-tools.local.env to the absolute path of that directory (e.g. $wdExample)"
+        "set WORKTREES_DIR in .jst/$LeName to the absolute path of that directory (e.g. $wdExample)"
     }
     Add-Row worktrees_dir FAIL "WORKTREES_DIR=$WorktreesDir is a relative path — it must be absolute (it resolves differently from a linked worktree than from the main checkout)" `
         "$wdFix, then $Rerun."
 }
 
+# The stack contract's marker (line 2 of ./stack): a project with a contract-3 stack has no per-checkout hook, and the
+# executor, the reviewer's cleanup, the QA skill and the app run ./stack themselves (JSW-133). Older markers are
+# refused: no compatibility, /stack:build regenerates them.
+$StackPath = Join-Path $CfgRoot 'stack'
+$stackLine2 = ''
+if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
+    $stackLine2 = [string](Get-Content -LiteralPath $StackPath -TotalCount 2 | Select-Object -Skip 1 -First 1)
+}
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
-# tracked hook a project writes to turn a fresh worktree into a *runnable*
-# instance: clone the database, pick per-instance ports, install deps. See
-# project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
-# (which carries three worked examples). Optional by design, so
-# it is INFO either way — never WARN or FAIL, because most projects won't have
-# one. This script only REPORTS it: jira-task-executor step 1 is what runs it,
-# which keeps a broken hook visible in that run's transcript instead of
-# swallowed in here, and keeps this script side-effect-free and role-agnostic.
+# tracked hook a project with no stack writes to turn a fresh worktree into a
+# *runnable* instance: clone the database, pick per-instance ports, install deps.
+# See project-config.md and https://sdlctools.github.io/plugins/docs/running-multiple-copies.
+# Optional by design, so it is INFO either way. This script only REPORTS it:
+# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CfgDir (this
 # checkout's .jst/), not the main checkout.
 $BootstrapFile = if ($OS -eq 'windows') { 'bootstrap.ps1' } else { 'bootstrap.sh' }
 $BootstrapPath = Join-Path $CfgDir $BootstrapFile
-if (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
+if ($stackLine2 -eq '# stack-contract: 3') {
+    # no row
+} elseif (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
     Add-Row bootstrap INFO "$BootstrapPath (present — jira-task-executor runs it in step 1)"
 } else {
     Add-Row bootstrap INFO "no .jst/$BootstrapFile (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
+}
+
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
+# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
+# for a contract stack this script can't read, or one under an older marker.
+# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
+# own (./stack status --instance auto), so there is no instance row (JSW-133).
+# A `toolchain` project gets no ./stack by design (/stack:build's STACK SKIPPED).
+# Twin of the posix block: same rows, same text.
+$sdPattern = ''
+$StackDocPath = Join-Path $CfgRoot 'stack.d/STACK.md'
+if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
+    $sdLines = Get-Content -LiteralPath $StackDocPath
+    $sdLayout = ''
+    $l = $sdLines | Where-Object { $_ -match '^\| *Repo layout *\|' } | Select-Object -First 1
+    if ($l -and $l -match '`([a-z-]+)`') { $sdLayout = $Matches[1] }
+    $l = $sdLines | Where-Object { $_ -match '^\| *Run pattern *\|' } | Select-Object -First 1
+    if ($l -and $l -match '`([a-z-]+)`') { $sdPattern = $Matches[1] }
+    $sdL = if ($sdLayout) { $sdLayout } else { '?' }; $sdP = if ($sdPattern) { $sdPattern } else { '?' }
+    # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
+    $sdMembers = ''
+    $l = $sdLines | Where-Object { $_ -match '^Members:' } | Select-Object -First 1
+    if ($l) { $sdMembers = (($l -replace '^Members:\s*', '') -replace '[ \t]+', ' ').TrimEnd(' ') }
+    $sdM = if ($sdMembers) { $sdMembers } else { 'not recorded: rerun /stack:survey' }
+    Add-Row stack_doc INFO "stack.d/STACK.md (layout $sdL, pattern $sdP, members $sdM)"
+} else {
+    Add-Row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+}
+if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
+    if ($stackLine2 -eq '# stack-contract: 3') {
+        $ScConf = Join-Path $CfgRoot 'stack.d/resources.conf'
+        $scVals = @{}
+        if (Test-Path -LiteralPath $ScConf -PathType Leaf) {
+            foreach ($cl in Get-Content -LiteralPath $ScConf) {
+                if ($cl -match '^(NAME_PREFIX|ISSUE_RANGE|PLAYGROUND_RANGE|JOB_RANGE|TRIAL_RANGE)=(.*)$') { $scVals[$Matches[1]] = $Matches[2] }
+            }
+        }
+        $ScPrefix = $scVals['NAME_PREFIX']; $ScIssues = $scVals['ISSUE_RANGE']; $ScPgs = $scVals['PLAYGROUND_RANGE']; $ScJobs = $scVals['JOB_RANGE']; $ScTrials = $scVals['TRIAL_RANGE']
+        if ($ScPrefix -and $ScIssues -and $ScPgs -and $ScJobs -and $ScTrials) {
+            Add-Row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
+        } else {
+            Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
+                "fix stack.d/resources.conf (or rerun /stack:build), then $Rerun."
+        }
+    } elseif ($stackLine2 -match '^# ([a-z]+-)?stack-contract: ([0-9]+)$') {   # an older marker, under any name
+        Add-Row stack WARN "./stack follows the old stack contract $($Matches[2]), not 3: no instance is started with it (no compatibility)" `
+            "regenerate it with the stack plugin's /stack:build, then $Rerun."
+    } else {
+        Add-Row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
+    }
+} elseif ($sdPattern -eq 'toolchain' -and (Test-Path -LiteralPath $BootstrapPath -PathType Leaf)) {
+    Add-Row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BootstrapFile sets up each worktree)"
+} elseif ($sdPattern -eq 'toolchain') {
+    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — the project adds one"
+} else {
+    Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 }
 
 Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"

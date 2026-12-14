@@ -1,0 +1,43 @@
+# contract: assigner-report
+# kind: marker
+# source: skills/jira-task-assigner/SKILL.md
+# parser: core/setup_runs.py (assignment_of, ASSIGNMENT_MARKER, report_rank; REQUEST_LINE: the note queue_assigner sends), core/backlog.py (waiting_for_reply, _outcome)
+# literal: Assignment report
+# literal: backlog-request=<id>
+# shape: ^Assignment report([[:space:]]*[:—–-].*)?$
+# shape: ^backlog-request=[0-9]+$
+# what: the assigner's report (its step 7) begins with the line `Assignment report`, alone, in chat and in its Jira
+# comment; the executor greps the issue's comments for it (jira-api-reference.md §11), and the web app reads it only to
+# tell the report from a question or a late reply (report_rank) and to say on the run whether it was there. The record
+# of what the run planned is Jira's, never this line (JSW-128): the issues the assigner account created in the run's
+# window. So a report without the line still plans its request (the run's outcome says `unmarked`), and a run that ends
+# done with no line and no issue created is waiting for a reply (outcome `asked`). As every marker, the line is read
+# bare (a markdown heading or list mark, emphasis and code ticks stripped), alone or followed by a colon or a dash and
+# more; the words inside a sentence are no report's line. A run the app starts for a backlog request gets the note's first line `backlog-request=<id>` (the request's
+# id), so its report says it planned that request, never that it ran from a terminal.
+
+=== report reads=report
+Assignment report
+
+Issue: XX-12 (Task), https://acme.atlassian.net/browse/XX-12.
+
+=== report-heading reads=report
+## Assignment report — XX-20
+Story: XX-20, features XX-21 and XX-22.
+
+=== report-after-a-sentence reads=report
+Planned it as one issue.
+
+**Assignment report**
+Issue: XX-12 (Task).
+
+=== near-miss-in-a-sentence reads=-
+The Assignment report follows once you answer the question above.
+
+=== near-miss-question reads=-
+Should this be one issue or a story of two features?
+
+=== note reads=request
+backlog-request=75
+Epic: XX-3
+Plan the onboarding checklist.

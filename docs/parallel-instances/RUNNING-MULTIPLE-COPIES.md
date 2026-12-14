@@ -100,7 +100,7 @@ what a divergent branch can corrupt; share what it can only read.
 ## Setting it up — the worktree hook
 
 The decisions above are prose until something runs them. The optional
-[`.jst/bootstrap.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
+[`.jst/bootstrap.sh`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
 (POSIX) / `.jst/bootstrap.ps1` (Windows) hook is where a project writes
 them down in *runnable* form: it sits in your project's `.jst/` folder,
 it's tracked, and `jira-task-executor` runs it in its **step 1** — once
@@ -112,9 +112,21 @@ relayed as prose. That failed in practice for a predictable reason: a
 skill treats prose as a recommendation to pass along, not a procedure to
 execute, so worktrees still came up unprovisioned. Hence a script.
 
+**Or let the stack plugin write it.** The marketplace's second plugin, `stack`,
+surveys the project with `/stack:survey`, which writes `stack.d/STACK.md` (its
+members, what's shared, what each worktree gets its own copy of), and once that's
+merged, `/stack:build` builds a `./stack` against the stack contract and tries it
+end to end. Neither pushes: each commits on a local branch (`stack/survey`,
+`stack/build`), and jira-sdlc delivers it as a PR with its own credentials
+(`repos.sh deliver`, or the web app's Stack tab, which runs both skills). A
+project with a stack then has **no hook at all**: when `./stack`'s line 2 is
+`# stack-contract: 3`, the executor runs `./stack start --instance auto --kind issue`
+in each worktree itself, and `./stack` hands out the instance numbers (below).
+The rest of this section is for a project with no stack.
+
 Four properties of the contract are worth knowing before you write one.
 
-**1. The environment contract.** The executor exports five variables
+**1. The environment contract.** The executor exports six variables
 before invoking, and both ports use identical names:
 
 | variable | value |
@@ -124,6 +136,7 @@ before invoking, and both ports use identical names:
 | `JST_BRANCH` | the current branch, e.g. `feature/PROJ-402-some-slug` |
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
 | `JST_PROJECT_KEY` | `PROJECT_KEY` from `.jst/jira-sdlc-tools.env` |
+| `JST_MEMBERS` | the member repos on the issue branch, space-separated, already checked out; empty for a single repo |
 
 They're environment variables rather than positional arguments so the set
 can grow later without breaking scripts already written against it — a
@@ -151,13 +164,21 @@ database is not re-seeded. The two scripts in
 [the Python example](python.md) open by exiting quietly when the worktree
 is already provisioned, which is the cheapest form of this.
 
-**4. Derive the instance index deterministically from the issue key.**
+**4. Take the instance index from a record, not from the key alone.**
 Anything per-instance — ports, subnets, container names, data
 directories — should be a function of a single **instance index `N`**,
-and `N` should come from `JST_ISSUE_KEY`, never from "the next free
-slot". Two worktrees bootstrapping at once would race for a free slot,
-and the same worktree would drift to a different index between runs.
-Either parse the numeric part of the key or hash the whole key:
+and the same worktree must keep its `N` on every run. A stack under the
+stack contract 3 does this itself: each kind of checkout has its own aligned
+range in `stack.d/resources.conf` (by default issues `16-31`, playgrounds `8-15`,
+jobs `4-7`, the trial `2-3`), `./stack start --instance auto --kind issue`
+takes the lowest free `N` of the issues' range, and the record is the `owner`
+file in `N`'s home, created exclusively, so two worktrees starting at once
+can't take the same one. Anything that later needs the worktree's `N` (a
+teardown, a status check) asks `./stack status --instance auto`, never a
+formula; `./stack teardown` frees it.
+
+Without a stack, a hook can derive `N` from the key, by
+parsing its numeric part or hashing the whole key:
 
 ```bash
 # parse: PROJ-402 -> 402 -> index 25
@@ -171,20 +192,28 @@ INSTANCE=$(( $(printf '%s' "$JST_ISSUE_KEY" | cksum | cut -d' ' -f1) % 250 + 1 )
 ports and names it already had, so existing habits and docs that say
 `localhost:5173` go on working, and the worktrees take 1, 2, 3, … Both
 schemes above are modular, so two keys can collide (`PROJ-226` and
-`PROJ-289` both give 38 in the first one) — nothing detects that, and it
-only bites when both are checked out at once. Widen the range or add a
-collision check if your team runs enough parallel worktrees for it to be
-real.
+`PROJ-289` both give 38 in the first one). With 250 numbers, two of 7 live
+issues share one about 8 % of the time, and two of 19 about half the time.
+A derived `N` alone is why a stack keeps a record (JSW-31): the
+plugin used to hash the key and refuse the second claim (onboarding
+decision D2), and that left the second issue with no instance, while every
+tool that recomputed the hash (a teardown, the web app's Instances tab)
+acted on the first issue's instance instead. If you derive, check that
+nothing else holds the `N` before using it.
 
 There's a full example pair to start from at
 [`docs/examples/bootstrap.example.sh`](../examples/bootstrap.example.sh) /
 [`bootstrap.example.ps1`](../examples/bootstrap.example.ps1), and
 statuscheck's `bootstrap` row reports whether your project has a hook —
-INFO either way, since most projects won't.
+INFO either way, since most projects won't (and a stack project gets no
+such row).
 
 ### Tearing it back down
 
-`.jst/teardown.sh` is the counterpart convention: it undoes what
+With a stack, `./stack stop --instance auto` and then
+`./stack teardown --instance auto`, run in the worktree, remove its instance
+and free its number; the reviewer's report says so when a merged issue's
+worktree can go. Without one, `.jst/teardown.sh` is the counterpart convention: it undoes what
 `bootstrap.sh` provisioned, so a worktree can be removed without leaving
 a container, a docker network, or a few hundred megabytes of cloned media
 behind. **No skill runs it** — there is no teardown hook in the executor,
@@ -210,5 +239,5 @@ the values.
 The section is built to grow: a new stack gets a **new sibling page**
 here, with its own stable slug, rather than another section bolted onto
 an existing page. Add the page, add its entry to
-[`scripts/docs-url-map.json`](https://github.com/kantorv/jira-sdlc-tools/blob/main/scripts/docs-url-map.json),
+[`scripts/docs-url-map.json`](https://github.com/sdlctools/plugins/blob/main/scripts/docs-url-map.json),
 and add a row to the table above.

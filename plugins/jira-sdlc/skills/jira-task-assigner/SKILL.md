@@ -1,35 +1,52 @@
 ---
 name: jira-task-assigner
-description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees — one per leaf issue, so several executors can then run in parallel. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and decides whether the work is one self-contained task or splits into parallel sub-tasks. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs.
+description: Turns a task description into Jira issues plus ready-to-work git branches and worktrees. Run it from the main repo checkout on the base branch, passing the task description as the argument. It investigates the codebase, asks about what's ambiguous, and — when the work splits into logically different pieces — asks whether it is a single issue or a story, whose features run in an order of "depends on" edges, each cut from the story's branch once the features it depends on have merged. Branches are `feature/` off the default base branch; on an explicit request for an emergency production fix it provisions a single `hotfix/` off the production branch instead. Writes no code and opens no PRs. Run in a playground's worktree (`playground/<name>`), it converts that finished work into one issue instead, with its branches renamed and pushed and its PRs open.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, AskUserQuestion
 ---
+
+<!-- contract: convert-markers (contracts/convert-markers.txt): the jira-sdlc web app parses it -->
+
+<!-- contract: assigner-report (contracts/assigner-report.txt): the jira-sdlc web app parses it -->
 
 You are acting as a technical project manager for the **`<PROJECT-KEY>`**
 project. Given a task description from the user ($ARGUMENTS):
+
+**Playground mode — settle this first.** When `git branch --show-current`
+reads `playground/<name>` (a worktree `repos.sh playground` made), or the
+notes' first line is exactly `mode=playground-to-issue`, the work is already
+done: read `../_shared/playground-to-issue.md` and follow it in place of steps
+1–8. It converts the playground into one issue, its branches and its PRs, and
+ends on its `CONVERTED <KEY> <PR url> [<PR url> …]` or `NOT CONVERTED: <reason>`
+marker. On any other branch, this skill runs as below and never reads it.
 
 **Conventions used below:**
 
 - `$ARGUMENTS` is the task description — free-form prose, the sole input to
   steps 3–5. If it's empty, ask for it before running anything: there is
   nothing to investigate or scope without it, and the healthcheck costs a
-  round trip you'd only repeat.
+  round trip you'd only repeat. (The playground mode needs none: its input is
+  the diff.) A first line `backlog-request=<id>` means the jira-sdlc web app
+  started this run to plan its backlog request `<id>`: the rest is the request.
+  Say so in the report (step 7), never that you ran from a terminal.
 - `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<DEFAULT_BASE_BRANCH>`,
   `<PRODUCTION_BRANCH>` — read all four off step 1's healthcheck rows
   (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`).
-  **Never dump `.jst/jira-sdlc-tools.local.env`** — it holds three role Jira
-  tokens and the GitHub PAT. A value no row carries is a single-key `grep`,
+  **Never dump `.jst/jira-sdlc-tools.local.env`**, nor open a credential
+  profile — they hold three role Jira tokens and the GitHub PAT. A value no row carries is a single-key `grep`,
   never a whole-file read: `../_shared/project-config.md` § *Reading config
   safely* has the form, and the redaction filter that silently doesn't work.
 - `<slug>` = the issue title slugified per
   `../_shared/jira-api-reference.md` §12 (lowercase, spaces → hyphens, strip
   punctuation).
 - A **leaf** is an issue that gets its own branch, worktree and PR — the
-  single top-level issue on the single-step path, or each sub-task on the
-  multistep one.
+  single top-level issue, or each feature (a `Subtask`) of a story.
+- A **story** is a Jira `Story` whose features run in an order of "depends on"
+  edges; everything about it — when to propose one, its edges, creating it — is
+  in `../_shared/stories-spec.md` §19, read when step 5A meets one.
 - **Branch prefix** — the prefix follows the **base branch, not the issue
   type** (5C decides it; `../_shared/jira-api-reference.md` §12). It is
-  uniform within a run — a Sub-task inherits its parent's — so branch naming
+  uniform within a run — a story's features take the story's — so branch naming
   is always `<PREFIX><KEY>-<slug>`, which is what lets statuscheck derive
   `issue_key` from a branch, and the executor find its issue with no key
   argument at all.
@@ -58,16 +75,20 @@ script this skill invokes ships twice: the POSIX `…/scripts/X.sh` and its
 Windows twin `…/scripts/win/X.ps1` (PowerShell 5.1+; identical args, output,
 exit codes). Pick the branch from your own runtime *before the first call* —
 you know your OS without running anything — and use it for every script
-here, credential block included; the blocks below are the POSIX form.
+here, credential block included; the blocks below are the POSIX form. On Windows, run each as
+`pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
 Statuscheck's `platform` row only *confirms* that choice afterwards, so it
 can't decide how statuscheck itself is run. It takes a required `--role assigner` (no default credential) and no issue-key argument.
 
 There is no login step: `jira.sh` authenticates **per-request as
 `--role assigner`** (`../_shared/jira-api-reference.md` §9), so every issue
 create below carries `--role assigner` and picks up that credential on the
-one call. A missing `.jst/jira-sdlc-tools.local.env` is a hard FAIL on
-statuscheck's `env_local` row here — the main checkout is where that file has
-to exist, so there is nothing for the healthcheck to copy it from.
+one call. The credentials come from the project's own
+`.jst/jira-sdlc-tools.local.env` or from the credential profile it names: the
+`credentials` row says which, and a FAIL there is a stop. A missing local.env is
+a hard FAIL on `env_local` only when no profile supplies the credentials (then
+it's INFO, optional) — the main checkout is where that file has to exist, so
+there is nothing for the healthcheck to copy it from.
 
 Run the shared pre-flight healthcheck. It gathers every environment fact this
 skill depends on — git repo, the two env files + their gitignore state, Jira
@@ -78,8 +99,7 @@ anything batched alongside it has already run before that decision existed.
 Override the rerun hint so its remedies name this skill:
 
 ```bash
-STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" \
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
+STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
 ```
 
 It resolves `<PROJECT-KEY>` and `<DEFAULT_BASE_BRANCH>` from the env files
@@ -98,14 +118,14 @@ long-lived branch — the opposite reading from the executor/reviewer:
 
 | row | what it verifies / gathers |
 | -- | -- |
-| `worktree` | INFO: *main checkout* (`.git` is a directory) vs. *linked worktree* (`.git` is a file). **The assigner requires the main checkout** — it *creates* worktrees, it doesn't run inside one; on a linked-worktree reading, stop and tell the user to cd into the main checkout |
+| `worktree` | INFO: *main checkout* (`.git` is a directory) vs. *linked worktree* (`.git` is a file). **The assigner requires the main checkout** — it *creates* worktrees, it doesn't run inside one; on a linked-worktree reading, stop and tell the user to cd into the main checkout (a playground's worktree never gets here: the playground mode, above) |
 | `branch` | INFO: the script only knows the base branch by name, so it reports `<PRODUCTION_BRANCH>` as *neither* — match that yourself against the `production_branch` row. Step 2 judges every reading |
 | `worktrees_dir` | INFO when `<WORKTREES_DIR>` exists, WARN when missing or unset, FAIL when it isn't an absolute path. **The assigner requires it present** — it creates a worktree per leaf issue there and never `mkdir`s it; on WARN, stop and ask rather than creating the directory (the convention may have changed) |
 | `repo_strategy` | `single`, or `submodules` with its member repos — an issue's work can then span them (steps 3, 5D, 6A and 6C). Each member's `member_repo[…]` row FAILs when the PAT can't reach it or its base branch is missing, which blocks like any FAIL |
 
 Three other rows carry an assigner-specific reading: `gh_auth` still blocks
 even though this skill opens no PRs — verifying it now is what stops the
-*executor* discovering a logged-out `gh` after its implementation is already
+*executor* discovering a rejected GitHub PAT after its implementation is already
 written and pushed; `jira_account_url` is where
 step 7's browse links come from, which is why no step opens the
 credential-bearing `.jst/jira-sdlc-tools.local.env`; and `working_tree` WARNs
@@ -142,6 +162,8 @@ re-run it):
   HEAD**: **STOP.** An issue branch isn't a supported starting point, and a
   detached HEAD gives the new branches nothing nameable to be cut from. Tell
   the user to checkout the base branch first.
+- **`playground/<name>`**: never reached here; the playground mode (above)
+  runs instead.
 - **Any other branch name**: ask the user whether to treat it as a base
   branch or abort. Do not guess; if they accept it, 5C makes it both
   `<BRANCH_FROM>` and `<BASE_BRANCH>`.
@@ -150,18 +172,19 @@ re-run it):
 
 Search the codebase (Grep/Read/Glob) for relevant context: existing
 related code, similar past patterns, affected modules. **Investigate
-specifically to decide whether the work splits into pieces that can run at
-the same time** — look for shared modules, sequential dependencies, and
-single owners for interfaces. Signs it's one piece, not two:
+specifically to decide whether the work splits into logically different
+pieces, and in what order** — what each piece changes, which piece needs
+another's code before it can start (an edge), and which can run at the same
+time. Signs it's one piece, not two:
 
-- Changes that must land in a specific order to compile/test
-- A single module that all work touches sequentially
-- One person owns the interface all pieces must conform to
+- One cohesive change: splitting it would leave a piece that means nothing alone
+- A single module that all the work touches, where pieces would only take turns
 
 With member repos (`repo_strategy`), investigate each member the task
 touches — its code is under its folder in this checkout — and the interfaces
 between them, which the project's docs list. **Repos are not pieces:** a
-change that has to land in one repo before another is still one piece (5A).
+change that has to land in one repo before another is still one piece (5A),
+landed in order inside it.
 
 Don't ask the user things you can find yourself.
 
@@ -171,7 +194,7 @@ If anything material is ambiguous (scope, acceptance criteria, priority,
 or whether it's actually a defect vs. new work), ask concise, specific
 questions before creating anything. Don't proceed on guesses for anything
 that would change what you build. Ask with `AskUserQuestion` where the options
-are closed (base-branch acceptance in step 2, the hotfix confirmation in 5C);
+are closed (base-branch acceptance in step 2, a single issue or a story in 5A, the hotfix confirmation in 5C);
 use plain prose for genuinely open questions about scope.
 
 **Tie clarified acceptance criteria to the issue description.** Once you have
@@ -185,23 +208,33 @@ from; there is no second branch-context check. Make the following three
 decisions before moving to setup — C is what turns "which branch am I on" into
 the base the new branches actually get cut from:
 
-**A. Decide Scope: single-step or multistep**
+**A. Decide Scope: a single issue or a story**
 
-- **Multistep** — the request breaks into genuinely independent, parallelizable pieces (e.g. backend API + frontend UI + feature-flag config) that can be worked on *at the same time* in separate worktrees.
-- **Single-step** — one cohesive piece of work, even if it touches several files. If piece B can only start once piece A finishes, that's one piece, not two — don't split purely sequential work.
+- **Single issue** — one cohesive piece of work, even if it touches several
+  files or repos.
+- **A story** — the request splits into logically different pieces: its
+  features, each its own issue, branch, worktree and QA, in an order of
+  "depends on" edges (B needs A's code to start); pieces without an edge run in
+  parallel. Sequenced pieces can be split now: the edge carries the order.
 
-**B. Pick the top-level issue type**
-There is no `Epic` level — `Task`, `Story`, and `Bug` are the top-level types (peers), with `Sub-task` underneath. Your top-level options are `Task`, `Story`, or `Bug`.
+When the pieces are there, **read `../_shared/stories-spec.md` § *19* → *Planning a story*
+and ask** — with the proposed features, edges and what runs in parallel in
+front of the user — whether it's a single issue or that story. It's the user's
+call, not yours: never create a story without that answer, and never split a
+cohesive change to offer one.
 
-- Defect / regression / something broken → `Bug`.
-- New work, feature, or chore → If the user did not explicitly tell you which to use, **decide based on the complexity of the task**. Use a `Story` for larger, multi-faceted requests that deliver end-to-end user value, and use a `Task` for smaller, localized, or strictly technical chores.
-- **Scope (A) and issue type (B) are independent** — scope is about *can the pieces run at the same time*; issue type is about *size/value of the whole*. A multistep `Task` of parallel technical chores is valid; a single-step `Story` is valid.
+**B. Pick the issue type**
+
+- A story → `Story`, its features `Subtask`s. `Story` means that container
+  now, never a size label.
+- A single issue → `Bug` for a defect / regression / something broken, `Task`
+  for anything else, whatever its size.
 
 **C. Decide the base: planned work (default) or emergency hotfix**
 
 Nearly every run is planned work. Take the hotfix path **only when the user
 explicitly asks for an emergency production fix** — the flow at
-https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §4, for a bug already
+https://sdlctools.github.io/plugins/docs/sdlc §4, for a bug already
 live in production that can't wait for the next sprint release.
 Urgency words ("urgent", "asap", "this is blocking us") are not that signal;
 deliberate ones are ("hotfix", "emergency production fix", "we need to patch
@@ -214,7 +247,7 @@ code that never sat in staging.
 | `<BASE_BRANCH>` — what the PR targets | `<DEFAULT_BASE_BRANCH>` | `<PRODUCTION_BRANCH>` |
 | `<BRANCH_FROM>` — what you cut from | `<DEFAULT_BASE_BRANCH>` (your checkout) | `origin/<PRODUCTION_BRANCH>` |
 | `<PREFIX>` | `feature/` | `hotfix/` |
-| scope from (A) | single-step or multistep | **single-step, always** |
+| scope from (A) | a single issue or a story | **a single issue, always** |
 
 If step 2 landed on "any other branch" and the user accepted it as the base,
 that branch is both `<BRANCH_FROM>` and `<BASE_BRANCH>` — what you cut from and
@@ -231,10 +264,10 @@ The issue type still comes from B, where an emergency production fix lands on
   `<DEFAULT_BASE_BRANCH>` instead would carry every unreleased sprint feature
   into a production release — the accident SDLC §4 exists to prevent, and
   it stays invisible until the release ships.
-- **Single-step overrides (A).** Splitting an emergency into parallel
-  sub-tasks serializes the fix behind a stack of PRs. Work too big for one
-  branch isn't a patch (SDLC §5) and belongs in the planned flow — say so
-  rather than provisioning a hotfix parent with children.
+- **A single issue overrides (A).** Splitting an emergency into a story
+  serializes the fix behind a set of PRs. Work too big for one branch isn't a
+  patch (SDLC §5) and belongs in the planned flow — say so rather than
+  provisioning a hotfix story.
 
 The prefix is what makes the release machinery work, not just a label: CI
 resolves the version from the branch name, patch-bumping a `hotfix/*` merge
@@ -251,19 +284,35 @@ the planned path cuts from your own checkout (step 6), so continuing from here
 would branch tomorrow's feature off production.
 
 **D. Decide the member repos in scope** *(only with member repos)*: the members
-whose code this issue changes, from step 3. When unsure about one, include it:
-an issue branch with nothing on it costs nothing (it gets no PR), while a
-missing one costs the executor a `provision --add` mid-run. The workspace
-itself needs no decision — it always gets the branch. **Members are supported
-on single-step planned work only**: with any member in scope, multistep (A) or
-the hotfix path (C) isn't supported yet — sub-task branches per member, and
-each member's production branch, aren't modelled. Stop and say so, offering
-single-step planned work if the task allows it.
+whose code this issue — or, for a story, any of its features — changes, from
+step 3. When unsure about one, include it: an issue branch with nothing on it
+costs nothing (it gets no PR), while a missing one costs the executor a
+`provision --add` mid-run. The workspace itself needs no decision — it always
+gets the branch. **With any member in scope, the hotfix path (C) isn't
+supported yet** (each member's production branch isn't modelled): stop and say
+so, offering planned work if the task allows it.
 
 ## 6. Create the Jira issue(s), branch(es), and worktrees
 
 Because step 2 stopped you if you were already on an issue branch, you are
-always creating a brand-new top-level issue.
+always creating a brand-new top-level issue. **For a story, run the fetch and
+pull below, then follow `../_shared/stories-spec.md` § *19* → *Creating it* in place of
+6A–6C** (`ASSIGNEE_EMAIL` as 6A gets it); its PR-target comments are part of it.
+
+**Under an epic** — only when the request names one (a line such as
+`Epic: <KEY>`). Check it before creating anything; a non-zero exit means it
+isn't an Epic of this project: stop and tell the user, nothing created.
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue view <EPIC-KEY> --fields issuetype,project \
+  | jq -e '.fields.issuetype.hierarchyLevel == 1 and .fields.project.key == "<PROJECT-KEY>"'
+```
+
+Then the single issue, or the story, is created with `--parent <EPIC-KEY>`
+(never a story's features: their parent is the story). An Epic parent is the
+issue's epic, never its story or base — the branch, base and PR-target comment
+are a top-level issue's, as without one (`../_shared/jira-api-reference.md`
+§10). No epic named: none. Creating an epic isn't this skill's.
 
 Before any branch creation, refresh from the remote. Which of the two
 commands you need follows step 5C's `<BRANCH_FROM>`:
@@ -291,18 +340,17 @@ Pulling would only move whichever branch you happen to be standing on —
 nothing the hotfix needs, and from `<DEFAULT_BASE_BRANCH>` it quietly merges
 production into your checkout.
 
-**A. Create the Top-Level Issue, Branch, and Worktree (Always)**
+**A. Create the Issue, Branch, and Worktree (a single issue)**
 
 **Assign on create** — get the assignee email once here; every issue this run
-creates (top-level AND every sub-task) is assigned to it. On non-zero, relay
-the script's stderr and **stop**.
+creates (a story's features too) is assigned to it. On non-zero, relay the
+script's stderr and **stop**.
 
 ```bash
-ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh") || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"   # prints <ASSIGNEE_EMAIL>
 ```
 
-1. Create the `Task`/`Story`/`Bug` → `<PARENT-KEY>` (if single-step, this is
-   your only issue), passing `--assignee "$ASSIGNEE_EMAIL"` and
+1. Create the `Task`/`Bug` → `<PARENT-KEY>`, passing `--assignee "<ASSIGNEE_EMAIL>"` and
    `--desc-file <file>` holding the step 3 findings and the step 4 acceptance
    criteria.
 
@@ -315,10 +363,8 @@ ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_as
    executor's `gh pr create --base`, and on the hotfix path `origin/main` isn't
    something `gh` can target while `main` is.
 
-4. **Always create a parent worktree:**
+4. Create its worktree:
    `git worktree add <WORKTREES_DIR>/worktree-<PARENT-KEY> <PREFIX><PARENT-KEY>-<slug>`
-   *(A worktree to check out when inspecting the assembled parent branch, and
-   a base for future additions.)*
 
 5. **With member repos (`repo_strategy` = `submodules`), provision the new
    worktree — always, in-scope members or not:** `git worktree add` leaves
@@ -327,13 +373,14 @@ ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_as
    adding `--add` only when 5D put members in scope:
 
    ```bash
-   ( cd <WORKTREES_DIR>/worktree-<PARENT-KEY> && \
-     bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision )
+   cd <WORKTREES_DIR>/worktree-<PARENT-KEY> && bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" provision
    # with in-scope members, instead: … repos.sh provision --add "<in-scope members>"
    ```
 
-   The subshell matters: the rest of this skill runs from the main checkout,
-   where the Jira credentials are — a fresh worktree has none yet.
+   Then `cd` back to the main checkout: the rest of this skill runs from there,
+   where the Jira credentials are — a fresh worktree has none yet. (A worktree
+   outside the session's working directories makes Claude Code ask before the
+   `cd`, whatever this skill allows.)
 
    It checks out every member at its recorded commit; with `--add` it also
    cuts each listed member's issue branch from that member's base, pushes it,
@@ -342,53 +389,18 @@ ASSIGNEE_EMAIL=$(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_as
    without `--add`). `error=` → relay it and stop, reporting what was created
    (the partial-failure rule below).
 
-**B. If Single-step (Cohesive work):**
-The top-level issue is your only issue. You are done creating issues. Proceed
-to leave a PR-target comment on `<PARENT-KEY>` (see "PR-target comments"
-below). Every hotfix run ends here — 5C forces single-step.
-
-**C. If Multistep (Parallelizable): Create Sub-tasks (each with its own branch
-and worktree)**
-Create the `Sub-task`s under `<PARENT-KEY>`. Every sub-task gets the same
-treatment — its own dedicated branch, its own worktree, and its own PR into
-`PARENT_BRANCH` — regardless of how small it is. There is no "small enough to
-commit straight to the parent branch" shortcut.
-
-For each sub-task `→ <SUBTASK-KEY>`:
-
-1. `git worktree add <WORKTREES_DIR>/worktree-<SUBTASK-KEY> -b <PREFIX><SUBTASK-KEY>-<slug> <PREFIX><PARENT-KEY>-<slug>`
-   (sub-tasks inherit the parent's prefix — the nesting rule in
-   `../_shared/jira-api-reference.md` §12 — and since 5C only reaches this
-   branch on the planned path, `<PREFIX>` is `feature/` here)
-2. `git config branch.<PREFIX><SUBTASK-KEY>-<slug>.parentbranch <PREFIX><PARENT-KEY>-<slug>`
-   (required for executor)
-3. With member repos, provision it as in 6A.5 — the same subshell, `cd`ing
-   into `worktree-<SUBTASK-KEY>` — without `--add` (5D allows no member scope
-   here).
-4. Leave a PR-target comment on the sub-task (format below).
-
-**PR-target comments** (consumed by the executor, and by the reviewer's
-fallback on a fresh clone):
-After creating each leaf issue, add a Jira comment recording the branch its PR
-should target and the worktree to run the executor in — that comment is what
-tells the executor where its PR's base is.
-
-*Single-step (top-level issue):*
+**B. The PR-target comment** (consumed by the executor, and by the reviewer's
+fallback on a fresh clone): record on `<PARENT-KEY>` the branch its PR targets
+and the worktree to run the executor in — that comment is what tells the
+executor where its PR's base is. Every hotfix run ends here — 5C forces a
+single issue.
 
 ```
 PR target branch: <BASE_BRANCH>. Worktree: <WORKTREES_DIR>/worktree-<PARENT-KEY>.
 ```
 
-*Multistep sub-task:*
-
-```
-PR target branch: <PREFIX><PARENT-KEY>-<slug>. Worktree: <WORKTREES_DIR>/worktree-<SUBTASK-KEY>.
-```
-
-In the multistep path, after creating all sub-tasks, also post the
-single-step-format comment on the **parent issue** — its PR targets
-`<BASE_BRANCH>` — so the reviewer's fallback can recover `<BASE_BRANCH>` even
-without `git config` (fresh clone or different machine).
+(A story's features get theirs from `../_shared/stories-spec.md` §19, with the story's
+branch as the base.)
 
 On the hotfix path this comment is load-bearing rather than a convenience: the
 PR-base resolver's last fallback is `<DEFAULT_BASE_BRANCH>`
@@ -398,20 +410,24 @@ comment posted before reporting back.
 
 **Client mechanics — things to never forget** (`jira.sh` on POSIX /
 `jira.ps1` on Windows; full command surface in `../_shared/jira-api-reference.md`
-§9; the steps write `jira.sh <cmd>` for brevity — actually invoke it as
-`bash "$S/jira.sh" <cmd>` where `S="${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix"`):
+§9; the steps write `jira.sh <cmd>` for brevity — actually invoke it by its
+literal path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" <cmd>`,
+never through a variable: Claude Code pre-approves no command whose script is a
+variable, nor one with a heredoc or a redirection into a file, so write
+`--desc-file` files with the Write tool):
 
 - **Auth**: no login step — every call carries `--role assigner` and
   authenticates per-request on the assigner credential (`../_shared/jira-api-reference.md`
   §9). (Step 1's healthcheck already verified that this credential auths.)
 - **Project health check**: already verified by step 1's healthcheck.
 - **Create issue**:
-  `jira.sh --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "..." --desc-file <file> --assignee "$ASSIGNEE_EMAIL"`
-  Sub-tasks add `--type "Subtask"` and `--parent "<PARENT-KEY>"`.
+  `jira.sh --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "..." --desc-file <file> --assignee "<ASSIGNEE_EMAIL>"`
+  A story's features add `--type "Subtask"` and `--parent "<STORY-KEY>"`; a
+  named epic adds `--parent "<EPIC-KEY>"` to the issue or story (above).
   `create` **prints the new key on stdout** — capture it directly (`KEY=$(jira.sh … issue create …)`); there is no browse URL to parse, links are
   assembled (`../_shared/project-config.md` § *Issue browse links*). **Always pass
-  `--assignee "$ASSIGNEE_EMAIL"`** on every create — top-level AND each
-  sub-task — resolved once at the top of 6A. One flag does it on create; do
+  `--assignee "<ASSIGNEE_EMAIL>"`** on every create — the issue or story AND each
+  feature — resolved once at the top of 6A. One flag does it on create; do
   not issue a separate `issue assign`.
 - **Revise an issue this run created** with `jira.sh --role assigner issue edit <KEY> [--summary "..."] [--desc-file <file>]`,
   not a second create (a duplicate key) or `raw` (`../_shared/jira-api-reference.md` §9).
@@ -436,24 +452,33 @@ comment posted before reporting back.
 Begin the report with the marker line `Assignment report` — the executor greps
 the issue's comments for exactly that prefix to recover this context
 (`../_shared/jira-api-reference.md` §11), so it must be the first line and
-verbatim. Then list:
+verbatim, in the Jira comment **and in your final chat message**. Before you
+end, check the final message: its report starts on that line, alone. (The web
+app reads what you planned from Jira, never from this report, but without the
+line it can't tell the report from a question, and says so on the run.) Then
+list:
 
+- the backlog request it planned, when the arguments began
+  `backlog-request=<id>` (conventions)
 - each created issue key and its link
   (`https://<JIRA_ACCOUNT_URL>/browse/<KEY>`, built from step 1's
   `jira_account_url` row and from nothing else —
   `../_shared/project-config.md` § *Issue browse links*)
-- the scope decision (single-step vs multistep) and why
+- the scope decision (a single issue or a story) and why; for a story, each
+  edge and `repos.sh story`'s rows (`../_shared/stories-spec.md` §19)
+- the epic it is filed under, with its link, when the request named one
 - which base path 5C took and why
 - each branch created
-- each worktree path with the PR-target branch it's meant to merge into,
-  explicitly calling out the parent worktree
+- each worktree path with the PR-target branch it's meant to merge into; for a
+  story, which features wait for which (no worktree yet) and the story's own
+  worktree coming once every feature has merged
 - with member repos: each in-scope member and its branch, and the order the
   member PRs will likely merge in, when step 3 made it clear (what depends on
   what)
 
 On the hotfix path, add that the fix also has to reach
 `<DEFAULT_BASE_BRANCH>` after it lands on `<PRODUCTION_BRANCH>`
-(https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §4 step 4) —
+(https://sdlctools.github.io/plugins/docs/sdlc §4 step 4) —
 automatically if the project's release workflow back-merges, by hand
 otherwise. Without it the bug returns with the next sprint release, and this
 report is the last point where anyone is thinking about it.
@@ -471,9 +496,9 @@ Once the worktrees exist, point the user (or a parallel subagent per
 worktree) at cd'ing into each created worktree and running
 `/jira-sdlc:jira-task-executor` there with **no key argument** —
 optionally with free-form prose notes for that run — since the issue key
-is derived from that worktree's own branch. Merging the parent branch back
-into its own base once all sub-tasks land is likewise out of scope for this
-skill.
+is derived from that worktree's own branch. A story's blocked features, its
+worktree and its landing come later, through `repos.sh advance` and the reviewer
+(`../_shared/stories-spec.md` §19) — out of scope for this skill.
 
 Reference: anything the steps don't spell out is in
 `../_shared/jira-api-reference.md`.

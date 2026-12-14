@@ -1,0 +1,92 @@
+# contract: jsw-api
+# kind: script
+# source: skills/_shared/scripts/posix/jsw.sh
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail)
+# checked-by: scripts/check-contracts.sh
+# what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
+# call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
+# (JSW_API, JSW_EVENTS). The case is those two numbers as the app must answer them. The verbs, their endpoints and
+# their exit codes (a refusal 400/403/409 is `{"error": reason}` and exit 5; 401 exit 3; 404 exit 4) are
+# jira-api-reference.md §14; the conversation binding (X-Jsw-Conversation, JSW-55) is there too. `mine` (JSW-111) is
+# what `wait --mine` calls and reads: the route and query (a lead's runs are the seat's, every lead session's, JSW-115),
+# the answer's keys (`pending`: what the session caused that queues a run a moment later, so the wait isn't idle
+# meanwhile), and the run.queued payload key that tells a run the
+# session queued itself (no wake) from one queued on its behalf (a wake). An app without the route answers
+# 404, which jsw says is an older app (exit 4). Its `landings` (JSW-116: the ones the session asked for with `jsw
+# merge`, and the user's on an issue one of its runs worked) and landing.queued's key are the same for landings; an app
+# without them has no `landings` key, read as none. `landing` (JSW-116) is what `wait --landing` reads (a landing by
+# its id, an issue's newest landing by its work) and the id `merge` prints, the landing the app queued. `entry-confirm` (JSW-92) is what `entry check` calls and repos.sh's
+# guard reads before any user command run through the app's entry (contracts/user-entry.txt): the route and query, the
+# one header it sends (the entry's secret, never a token), and the answer's keys; the app refuses (409) anything but an
+# unused entry of that command and key, asked by its own job alone, and answers 404 for no such entry.
+# `playground` (JSW-124) is what `playground say` and `playground chat` call and read: a message posted as the next turn of
+# a playground's session (the run scope; 409 while a turn is under way, with why), answered with the turn (a run: its id is
+# `wait`'s RUN), and the chat read back, each turn's message and reply and the refusal ("" when a message can be sent).
+# `playground list` reads `GET active/`'s `playgrounds` (JSW-122).
+# `backlog` (JSW-127) is the lead's writes on an item: `backlog edit` (a PATCH: `refs` sent only by --no-refs, empty,
+# `add_refs` by --ref, added after it), `merge`, `reject`, `reopen` and `done` (done by an issue: planned with its key),
+# each route and the keys it sends, and the item's keys it is answered with (jsw prints the item as the app answers it).
+# `relink` (JSW-128) is `run relink RUN`: the run's project read from its detail, then the relink route (the plan
+# scope), answered with the run as `run show` has it, its record read from the world again (an assigner's issue_keys
+# from Jira, an executor's or a reviewer's prs and pr_url from GitHub), and `relinked`: what it read and what moved.
+
+=== handshake
+{"api": 1, "events": 1}
+exit=0
+
+=== mine
+GET /api/v1/agent/runs/?live=1&after=<N>
+reads .session.id .runs[].id .pending
+event run.queued .payload.by_agent_session
+reads .landings[].id
+event landing.queued .payload.by_agent_session
+exit=0
+
+=== landing
+GET /api/v1/landings/<id>/
+reads .id .status .error
+GET /api/v1/issues/<KEY>/work/
+reads .landings[0].id
+POST /api/v1/issues/<KEY>/merge/
+reads .id
+exit=0
+
+=== playground
+POST /api/v1/playgrounds/<id>/chat/
+sends .message
+reads .id .status
+GET /api/v1/playgrounds/<id>/chat/
+reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live
+GET /api/v1/active/
+reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug
+exit=0
+
+=== backlog
+PATCH /api/v1/projects/<slug>/backlog/items/<id>/
+sends .title .what .why .urgency .impact .refs .add_refs
+reads .id .title .refs .history
+POST /api/v1/projects/<slug>/backlog/items/<id>/merge/
+sends .into
+reads .status .merged_into
+POST /api/v1/projects/<slug>/backlog/items/<id>/reject/
+sends .reason
+reads .status .reject_reason
+POST /api/v1/projects/<slug>/backlog/items/<id>/reopen/
+reads .status
+POST /api/v1/projects/<slug>/backlog/items/<id>/done/
+sends .issue
+reads .status .issue_keys .issues
+exit=0
+
+=== relink
+GET /api/v1/runs/<id>/
+reads .project
+POST /api/v1/projects/<slug>/runs/<id>/relink/
+reads .id .issue_keys .prs .pr_url .relinked
+exit=0
+
+=== entry-confirm
+GET /api/v1/entries/<id>/confirm/?key=<KEY>&command=<command>
+sends X-Jsw-Entry-Secret
+reads .confirmed .key .command .started
+exit=0

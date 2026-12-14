@@ -32,10 +32,10 @@ Alternative proxies).
 
 ## Prerequisites
 
-- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
+- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
 - `gh` (GitHub CLI) authenticated
 - `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` in your **project root** — see
-  [project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+  [project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
 - **A model-proxy platform** that exposes an Anthropic-compatible API and can route to your NIM
   endpoint — fcc (below) is the verified instance; Router9 and similar fulfill the same role.
   Required; NIM cannot front Claude Code without it.
@@ -164,7 +164,7 @@ plugin namespace is unchanged because the runtime *is* Claude Code:
 
 - `/jira-sdlc:jira-task-assigner` — break down a task into Jira issues with branches
 - `/jira-sdlc:jira-task-executor` — implement an issue from its worktree
-- `/jira-sdlc:jira-task-reviewer` — review sub-task PRs from the parent worktree
+- `/jira-sdlc:jira-task-reviewer` — review the PRs of the issue a worktree is on (a single issue, a story's feature, or the story)
 
 ## Platform-Specific Caveats and Known Gaps
 

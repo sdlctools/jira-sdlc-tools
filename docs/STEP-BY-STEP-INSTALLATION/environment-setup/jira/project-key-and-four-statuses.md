@@ -26,7 +26,7 @@ The default Kanban names are a useful reference:
 | `STATUS_TODO` | `To Do` | no skill does — it names the status new issues land in, and it's the only status the optional branch-create Action advances *from* |
 | `STATUS_IN_PROGRESS` | `In Progress` | `jira-task-executor`, when it starts work |
 | `STATUS_IN_REVIEW` | `In Review` | `jira-task-executor`, when its PR opens |
-| `STATUS_DONE` | `Done` | `jira-task-reviewer` step 7, but only for approved issues and only if you say yes — otherwise GitHub-for-Jira automation on merge, or you, by hand |
+| `STATUS_DONE` | `Done` | you, by hand, or GitHub-for-Jira automation on merge: no skill moves it, nor asks to; `repos.sh advance` says when it is ready for Done |
 
 Those defaults are the **Kanban template's** names, not a requirement. Boards
 can differ: `In Review` is missing from several Jira templates, and a board

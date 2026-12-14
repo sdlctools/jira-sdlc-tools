@@ -1,0 +1,23 @@
+# contract: repos-remove-check
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (remove-check)
+# parser: core/instance_ops.py (wipe, unsafe_rows)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh remove-check`, run in an issue's worktree: the Instances tab's Wipe gate (JSW-14). `safe=yes`
+# (exit 0), or `safe=no` (exit 1) and the TSV rows `repo result detail` that aren't `ok`, shown as the refusal.
+
+=== safe
+repo	result	detail
+.	ok	clean, everything pushed
+app	ok	clean, everything pushed
+server	ok	clean, everything pushed
+safe=yes
+exit=0
+
+=== dirty
+repo	result	detail
+.	ok	clean, everything pushed
+app	ok	clean, everything pushed
+server	dirty	1 uncommitted or untracked path(s)
+safe=no
+exit=1

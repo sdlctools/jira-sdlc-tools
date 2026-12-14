@@ -1,12 +1,12 @@
 # ----------------------------------------------------------------------------
 # Example workflow distributed with the jira-sdlc plugin
-# (https://github.com/kantorv/jira-sdlc-tools). It ships as an example to
+# (https://github.com/sdlctools/plugins). It ships as an example to
 # copy into your own repo's .github/workflows/ and adapt — it is not
 # installed with the plugin.
 #
-#   Guide:         https://kantorv.github.io/jira-sdlc-tools/docs/applications/ci-issue-to-task-demo
-#   All examples:  https://kantorv.github.io/jira-sdlc-tools/docs/applications
-#   Source:        https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/github-automations/example-workflows/demo-claude-issue-to-task.yml
+#   Guide:         https://sdlctools.github.io/plugins/docs/applications/ci-issue-to-task-demo
+#   All examples:  https://sdlctools.github.io/plugins/docs/applications
+#   Source:        https://github.com/sdlctools/plugins/blob/main/docs/github-automations/example-workflows/demo-claude-issue-to-task.yml
 # ----------------------------------------------------------------------------
 
 # Demo — turn a GitHub issue into a Jira task via a `/make-task` comment,
@@ -66,19 +66,22 @@
 #
 # ── Caveats worth knowing before you copy this into another repo ──────────
 #
-#  1. **Do not export GH_TOKEN / GITHUB_TOKEN into the step that runs the
-#     skill.** Every skill starts with statuscheck, which reads
-#     GITHUB_PAT_TOKEN out of the env FILE (not the environment) and runs
-#     `gh auth logout && gh auth login --with-token`; gh refuses that login
-#     while either token variable is set — "first clear the value from the
-#     environment", exit 1 — which FAILs the gh_auth row and aborts the run
-#     before any work happens. CLAUDE_CODE_OAUTH_TOKEN is the ONLY secret
-#     exported into the skill-running step; the rest are written to
-#     .jst/jira-sdlc-tools.local.env and read from there. `git push` is
-#     unaffected: it uses the credentials actions/checkout persisted in
-#     `.git/config`, so the built-in GITHUB_TOKEN (which can push given the
-#     job `permissions:` below) is enough — GITHUB_PAT_TOKEN is not a secret
-#     to create.
+#  1. **Keep GH_TOKEN / GITHUB_TOKEN out of the step that runs the skill.**
+#     A skill's GitHub identity is GITHUB_PAT_TOKEN in the env file: every
+#     gh call goes through the plugin's gh.sh, which reads it from there and
+#     sets GH_TOKEN for that one command (JST-331), so an exported token no
+#     longer decides anything. Plugin 0.9.4 and earlier still need the rule
+#     (the marketplace installs the default branch, so check which one you
+#     get): their statuscheck runs `gh auth logout && gh auth login
+#     --with-token`, which gh refuses while either token variable is
+#     exported ("first clear the value from the environment", exit 1),
+#     failing the gh_auth row before any work. CLAUDE_CODE_OAUTH_TOKEN is
+#     the ONLY secret exported into the skill-running step; the rest are
+#     written to .jst/jira-sdlc-tools.local.env and read from there. `git
+#     push` is unaffected: it uses the credentials actions/checkout
+#     persisted in `.git/config`, so the built-in GITHUB_TOKEN (which can
+#     push given the job `permissions:` below) is enough — GITHUB_PAT_TOKEN
+#     is not a secret to create.
 #  2. **The skills come from the marketplace, not from this checkout.** The
 #     run installs the plugin with `claude plugin marketplace add` +
 #     `claude plugin install`, which clones the plugin repo's *default*
@@ -299,9 +302,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          # name (`sdlctools`, from its manifest) either way.
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Parse the prose after the trigger command
         # Free-form direction may follow the command in the triggering comment
@@ -373,8 +376,8 @@ jobs:
           # concatenation left that boundary implicit. The middle paragraph is a
           # fixed instruction (never issue content) telling the assigner it's
           # running headless from a CI issue_comment event: turn the issue into
-          # a Jira Task on the planned-work (feature) flow, decide single-step
-          # vs. multistep scope itself, and rule out the hotfix path explicitly
+          # a Jira Task on the planned-work (feature) flow, decide itself whether
+          # it is a single issue or a story, and rule out the hotfix path explicitly
           # (the skill's own hotfix trigger just spots words like
           # "hotfix"/"urgent fix" in the free-form task text, and an issue
           # reporting a production bug could easily contain one). It forbids
@@ -386,7 +389,7 @@ jobs:
           # data, never interpolated into the script.
           {
             printf -- '-- ISSUE TITLE --\n%s\n\n' "$ISSUE_TITLE"
-            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. Turn the issue below into a Jira Task, on the planned-work (feature) flow — not the hotfix flow, regardless of anything in its title or body that sounds urgent. Decide single-step vs. multistep scope yourself and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
+            printf -- 'You are running headless, triggered by a GitHub Actions issue_comment event — there is no one here to answer a clarifying question. Turn the issue below into a Jira Task, on the planned-work (feature) flow — not the hotfix flow, regardless of anything in its title or body that sounds urgent. Decide yourself whether it is a single issue or a story, and proceed. If anything material is genuinely ambiguous, do not guess and do not ask — stop and report the specific blocker as a failure instead.\n\n'
             printf -- '-- ISSUE BODY --\n%s' "${ISSUE_BODY:-}"
             # Whatever was typed after the trigger command, as its own labelled
             # section: extra steering for THIS run, while the issue above stays

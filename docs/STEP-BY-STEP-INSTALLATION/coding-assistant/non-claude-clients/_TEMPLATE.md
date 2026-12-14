@@ -6,7 +6,7 @@
 > `python3 scripts/repair-doc-links.py` to write its front matter — this
 > template carries none, because a `_`-prefixed file is not published — then
 > add a row to the summary table in the
-> root [`INTEGRATIONS.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md). Delete this
+> root [`INTEGRATIONS.md`](https://github.com/sdlctools/plugins/blob/main/INTEGRATIONS.md). Delete this
 > blockquote and every `<!-- guidance -->` note before merging. Keep all
 > five section headings below in order — every per-platform doc in this
 > directory uses them, and the summary table assumes a reader can find each
@@ -23,10 +23,10 @@
 
 <!-- Standard prereqs shared with every integration: Jira auth (per-request
      Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step — LINK to
-     [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+     [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
      §9 for the auth model), `gh` (GitHub CLI) authenticated, and the two
      project-root env files (LINK to
-     [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+     [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
      for the env-file descriptions — do not restate their contents). Then
      call out anything platform-specific: a runtime, a subscription, a
      model proxy, a sandbox policy. -->

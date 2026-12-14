@@ -12,13 +12,13 @@ command that verifies most of the list for you.
 
 This is the tickable version of the pages above. Guided version of it:
 `/jira-sdlc:jst-install`
-([`SKILL.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md)), which ticks these items off
+([`SKILL.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md)), which ticks these items off
 with you and runs the healthcheck between stages.
 
 ## Semi-automated setup
 
 Run this skill: `/jira-sdlc:jst-install`
-([`SKILL.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md))
+([`SKILL.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md))
 for a guided installation of this file. You will still need to create or confirm the existence of some folders, edit files, and install some tools yourself.
 
 ## Your PC
@@ -29,8 +29,8 @@ of helpers the bundled scripts shell out to.
 - [ ] **`git`** — commit/push. Uses your machine's existing global credentials,
   so there's nothing extra to configure.
   [git-scm.com/downloads](https://git-scm.com/downloads)
-- [ ] **`gh`** (GitHub CLI) — opens and updates PRs. Authenticates with
-  `GITHUB_PAT_TOKEN` from your local env file.
+- [ ] **`gh`** (GitHub CLI) — opens and updates PRs. Needs no login: the skills
+  pass `GITHUB_PAT_TOKEN` from your local env file to each `gh` command.
   [cli.github.com](https://cli.github.com/) ·
   [GH-PAT-SESSION-LOGIN.md](../github/GH-PAT-SESSION-LOGIN.md)
 - [ ] **`curl` / `Invoke-RestMethod`** — issues, comments, transitions (via `jira.sh` / `jira.ps1`).
@@ -45,10 +45,10 @@ Helper tools — which ones depends on your OS:
   [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
 - [ ] **Linux / macOS: `jq`** — the scripts are bash, which can't parse JSON on
   its own. `check_assignee` uses it as its fast path (falling back to
-  `grep`/`sed`), and the `list_subtasks` helper requires it outright.
+  `grep`/`sed`), and `jira.sh`, `repos.sh` and the story machine require it outright.
   [jqlang.github.io/jq](https://jqlang.github.io/jq/download/)
 - [ ] **Linux / macOS: `python3`** — recommended (required by the
-  [lab channel](https://github.com/kantorv/jira-sdlc-tools/blob/main/README.md#lab-channel)).
+  [lab channel](https://github.com/sdlctools/plugins/blob/main/README.md#lab-channel)).
   [python.org/downloads](https://www.python.org/downloads/)
 
 Verify in one go — **macOS / Linux**:
@@ -87,12 +87,13 @@ git --version; gh --version; $PSVersionTable.PSVersion
   full policy is in [SDLC.md](../process/SDLC.md).
 - [ ] **You have a `GITHUB_PAT_TOKEN`.** A fine-grained PAT with **Contents →
   Read and write** and **Pull requests → Read and write** on the target
-  repo (Metadata → Read-only is added for you). It logs `gh` in at session
-  start; without it the `gh_auth` healthcheck row FAILs and the run halts.
+  repo (Metadata → Read-only is added for you). Every `gh` call the skills
+  make carries it, without logging `gh` in; without it the `gh_auth`
+  healthcheck row FAILs and the run halts.
   Where to click:
   [GH-PAT-SESSION-LOGIN.md](../github/GH-PAT-SESSION-LOGIN.md).
 - [ ] **…and the PAT can actually reach *this* repo.** A fine-grained token
-  scoped to *only selected repositories* logs in green while 404-ing on a
+  scoped to *only selected repositories* authenticates green while 404-ing on a
   repo missing from that list — 404, not 403, so it reads like a typo — and
   with an SSH `origin` nothing breaks until `gh pr create` fails mid-task.
   The `gh_repo_access` row probes it; by hand:
@@ -137,11 +138,11 @@ git --version; gh --version; $PSVersionTable.PSVersion
   every other check when it's missing.
 - [ ] **`.jst/jira-sdlc-tools.env` exists** — team-shared
   settings, committed. Copy
-  [`.jst/jira-sdlc-tools.env`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.jst/jira-sdlc-tools.env) from this
+  [`.jst/jira-sdlc-tools.env`](https://github.com/sdlctools/plugins/blob/main/.jst/jira-sdlc-tools.env) from this
   repo and fill in the blanks.
 - [ ] **`.jst/jira-sdlc-tools.local.env` exists** —
   machine-specific settings *and secrets*. Copy
-  [`.jst/jira-sdlc-tools.local.env.example`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.jst/jira-sdlc-tools.local.env.example).
+  [`.jst/jira-sdlc-tools.local.env.example`](https://github.com/sdlctools/plugins/blob/main/.jst/jira-sdlc-tools.local.env.example).
 - [ ] **`.jst/jira-sdlc-tools.local.env` is gitignored.** It holds your raw Jira
   token and GitHub PAT, so committing it leaks both. The rule goes *inside*
   `.jst/`, not in your root `.gitignore` — it then travels with any copy of
@@ -187,7 +188,7 @@ git --version; gh --version; $PSVersionTable.PSVersion
 
 Two files, both in the `.jst/` folder at **your project's** root — never in
 this toolkit's. Every `<TOKEN>` in the skills resolves from them. Full per-variable reference:
-[project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
+[project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
 
 **`.jst/jira-sdlc-tools.env`** — team-shared, committed:
 
@@ -235,25 +236,25 @@ account is fine; just fill in all six values.)
 
 Rather than re-reading the list, run the healthcheck from your **main
 repository** — it's the same script the skills run before they do anything, and
-it confirms both logins, your settings, and the platform in one pass. The
+it confirms both credentials, your settings, and the platform in one pass. The
 settings it reads are documented in
-[project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md); what it does to log
-`gh` in, and why that session lasts the whole conversation, is in
+[project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md); how it checks the
+PAT without ever logging `gh` in is in
 [What the healthcheck does](../github/GH-PAT-SESSION-LOGIN.md#what-the-healthcheck-does).
 
 **Linux / macOS** (bash) — read it first:
-[`statuscheck.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
+[`statuscheck.sh`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
 
 ```bash
-curl -fsSL "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh" -o statuscheck.sh
+curl -fsSL "https://raw.githubusercontent.com/sdlctools/plugins/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh" -o statuscheck.sh
 bash statuscheck.sh --role executor   # --role is required: assigner|executor|reviewer
 ```
 
 **Windows** (PowerShell 7+ `pwsh`, or 5.1 `powershell`) — read it first:
-[`statuscheck.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
+[`statuscheck.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
 
 ```powershell
-iwr -UseBasicParsing "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
+iwr -UseBasicParsing "https://raw.githubusercontent.com/sdlctools/plugins/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
 # --role is required: assigner|executor|reviewer
 pwsh -File statuscheck.ps1 --role executor        # PowerShell 7+
 powershell -File statuscheck.ps1 --role executor  # PowerShell 5.1
@@ -275,7 +276,7 @@ onto this checklist:
 | `env_config` | `.jst/jira-sdlc-tools.env` found and parsed |
 | `env_local` | `.jst/jira-sdlc-tools.local.env` found |
 | `env_local_ignored` | the local env file is gitignored |
-| `gh_auth` | `GITHUB_PAT_TOKEN` logs `gh` in — a login, and nothing more |
+| `gh_auth` | `GITHUB_PAT_TOKEN` authenticates (`gh.sh api user`) — and nothing more |
 | `gh_repo_access` | that PAT can actually see the repo `origin` points at (`gh api repos/<OWNER>/<REPO>`) |
 | `jira_auth` | the `--role` you passed authenticates — `jira.sh --role <role> whoami` |
 | `jira_project` | `PROJECT_KEY` resolves to a real Jira project |

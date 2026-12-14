@@ -11,7 +11,7 @@
     "'The published docs URL scheme'.",
     "",
     "site_docs_base is a contract with JST-288 (website/docusaurus.config.js):",
-    "url 'https://kantorv.github.io' + baseUrl '/jira-sdlc-tools/' + docs routeBasePath",
+    "url 'https://sdlctools.github.io' + baseUrl '/plugins/' + docs routeBasePath",
     "'docs'. Changing any of those three breaks every URL baked into the plugin.",
     "",
     "'unpublished' lists files under docs/ that Docusaurus does NOT build, so links to",
@@ -26,10 +26,10 @@
     "differ once a page is grouped, so no relative form satisfies both Docusaurus'",
     "URL-relative resolution and the file-relative checker."
   ],
-  "site_docs_base": "https://kantorv.github.io/jira-sdlc-tools/docs",
-  "blob_base": "https://github.com/kantorv/jira-sdlc-tools/blob/main",
-  "tree_base": "https://github.com/kantorv/jira-sdlc-tools/tree/main",
-  "raw_base": "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main",
+  "site_docs_base": "https://sdlctools.github.io/plugins/docs",
+  "blob_base": "https://github.com/sdlctools/plugins/blob/main",
+  "tree_base": "https://github.com/sdlctools/plugins/tree/main",
+  "raw_base": "https://raw.githubusercontent.com/sdlctools/plugins/main",
   "unpublished": [
     "docs/STEP-BY-STEP-INSTALLATION/coding-assistant/non-claude-clients/_TEMPLATE.md",
     "docs/STEP-BY-STEP-INSTALLATION/_intro.md",
@@ -253,6 +253,14 @@
     "docs/task-lifecycle/TASK-LIFECYCLE-PHASE-3.md": {
       "slug": "/task-lifecycle-phase-3",
       "sidebar_position": 4
+    },
+    "docs/task-lifecycle/MERGE-CONFLICTS.md": {
+      "slug": "/task-lifecycle-merge-conflicts",
+      "sidebar_position": 5
+    },
+    "docs/task-lifecycle/QA.md": {
+      "slug": "/task-lifecycle-qa",
+      "sidebar_position": 6
     },
     "docs/process/SDLC.md": {
       "slug": "/sdlc",

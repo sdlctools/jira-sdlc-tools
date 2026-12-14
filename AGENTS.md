@@ -4,10 +4,34 @@ This repo is a private Claude Code plugin **marketplace** that ships one
 plugin, `jira-sdlc` — three coupled skills (`jira-task-assigner`,
 `jira-task-executor`, `jira-task-reviewer`) that plan a feature into Jira
 issues + git worktrees, implement each piece in parallel, and then
-review the set, plus `jst-install`, which sets a project up for them and
-is not part of that lifecycle. Full explanation, architecture diagram, and
+review the set, plus `jira-task-qa`, an optional QA run between the executor
+and the reviewer that follows the executor's QA plan in Chrome (the contract
+the three share is `skills/_shared/qa-plan.md`), and `jst-install`, which
+sets a project up for them and is not part of that lifecycle. `lead` (JSW-55)
+is for a project managed by the jira-sdlc web app: it starts the lead
+conversation with the Lead view's start code, through `jsw.sh`, which binds
+the lead to that Claude Code conversation; `handover` (JSW-56) writes the
+outgoing lead's brief into the app for the next one. Full explanation, architecture diagram, and
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
+
+A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it: `/stack:survey` and
+`/stack:build` give any project a `./stack` (stack contract 3, `plugins/stack/skills/_shared/contract.md`),
+with or without jira-sdlc. It is self-contained (everything it reads is under `plugins/stack/`, since an
+install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
+pushes: each skill commits on a local branch (`stack/survey`, `stack/build`) and names it in its marker.
+Its README is [plugins/stack/README.md](plugins/stack/README.md). jira-sdlc's own survey and stack skills are gone
+(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey` and `/stack:build` directly, and a
+stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its PRs opened with jira-sdlc's
+credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
+stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). The instances
+are `./stack`'s too (JSW-133): jira-sdlc has no instance tooling of its own (its instance helper, its copies of the stack
+library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 3`, the executor
+(step 1a), the reviewer's cleanup (its report's *Next step*), the QA skill and the web app call
+`./stack start --instance auto --kind issue|job`, `./stack status --instance auto` and `./stack teardown --instance N|auto`
+directly, and `repos.sh playground` runs `./stack clone`, then `./stack start --instance N`; `.jst/bootstrap.sh` stays
+only for a project with no stack. A stack under an older contract is refused (no compatibility). The contracts on
+those lines (`stack-verbs`, `stack-main-verbs`, `stack-resources`) name the stack plugin's files as their sources.
 
 ## The one rule that matters most
 
@@ -56,38 +80,30 @@ reasoning, caveats, and how we plan to test them live in
 - **Explain why over stacking MUSTs.** ALL-CAPS ALWAYS/NEVER is a
   yellow flag; one clause of reasoning generalizes better than a bare
   imperative.
-- **Stay under ~5,000 words per SKILL.md — hard ceiling 6,500.** Run
-  `bash scripts/check-skill-size.sh` rather than counting by hand. Over
-  budget, the fix is progressive disclosure, not deletion: detail not
-  needed on every run moves to `skills/_shared/*.md`, loaded only when
-  the skill says to. Counted in **words, not the ~500 *lines* this rule
-  used to say**, because line count isn't stable under reformatting and
-  so kept failing the wrong files — JST-230's rewrap took
+- **No fixed word budget for SKILL.md, for now.** The user lifted it on
+  2026-12-04 (JSW-110): "I don't want to be tied to a specific amount of
+  words. It's better we do it as we want, and later we will narrow it
+  after it works as expected." Write what the skill needs. Move detail
+  that isn't needed on every run to `skills/_shared/*.md` (loaded only
+  when the skill says to) when the skill reads better for it, not to meet
+  a number. `bash scripts/check-skill-size.sh` still prints each skill's
+  words and lines, so the sizes stay visible for when a limit comes back;
+  it judges nothing. It counts **words, not lines**, because a line count
+  isn't stable under reformatting: JST-230's rewrap took
   `jira-task-reviewer` 415 → 714 lines while its word count moved by
-  *five*, and the long lines it replaced had hidden a real overage for
-  years. ~5,000 words is roughly the old ~500 lines at this repo's wrap
-  width. `jira-task-reviewer` is a recorded exception at 6,400 — it is
-  the only skill carrying two tracks plus a phase machine, and no
-  realistic trim clears the target — so it reports `WARN (accepted)`.
-  JST-310 raised it from 6,100 to 6,350 for the *Reading PRs* rule (read
-  `current_pr`, confirm any other `[]` before concluding "no PR"): its
-  absence let the reviewer exit on an open PR, so correctness won over
-  words — then to 6,500 to leave ~150 words of headroom for updates. JST-322
-  then moved the reviewer's PR reading and phase checks into `repos.sh`
-  (`gate`, `prs`), taking it from 6,348 to 6,124 words while adding the
-  submodules flow, and the allowance ratcheted down to 6,250. The headless
-  runs then added two rules the reviewer was getting wrong (never source a
-  project's secrets to run tests; no Done offer before the set lands), so the
-  owner raised it to 6,400: a rule the model misses is worth more than the
-  words. Prefer `skills/_shared/` for anything that isn't a rule.
-  `jst-install` is the second exception, at 5,200 (JST-322): it walks four
-  setup sections, and the member-repos step (2e) took it 21 words past the
-  target.
-  An exception is a number, not a pass: exceed it and the plain WARN
-  comes back, and if the file shrinks the script tells you to ratchet the
-  allowance down. Add one only when the alternative is a warning nobody
-  can act on, since a permanent warning teaches people to ignore the
-  checker — and say why here, not just in `accepted_budget()`.
+  *five*.
+
+**Every command a skill's blocks run must be one its `allowed-tools` pre-approves** (JSW-91, D16): no
+skill lists bare `Bash`, so anything else stops for a prompt, and the lead runs unattended. Claude Code
+(probed on 2.1.339) matches a rule against the command's literal text, every part of a compound command
+separately, and never pre-approves a variable in the script path (`bash "$S/x.sh"`), a variable set in the
+same command, a heredoc, a redirection into a file, a subshell or a loop. So: call scripts by their literal
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …` path (the loader substitutes it in both
+the body and `allowed-tools`), write files with the Write tool, and give each script one anchored rule,
+`Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" *)`: a `Bash(bash *X.sh*)` would also
+approve a `user.sh` call whose arguments name X.sh. `scripts/lib/skill_allow_check.py` models this, and
+`check-machine.sh`'s section 14 fails on anything it prints, for jira-sdlc's skills and the stack plugin's (JSW-137:
+`/stack:build`'s routine steps are `stack-build.sh` calls, its Monitor watch pre-approved).
 
 For any non-trivial skill change (new skill, restructure, description
 rewrite), use the **skill-creator** skill
@@ -139,7 +155,7 @@ each holds a single manifest. Don't merge them into one.
 ## The published docs URL scheme
 
 `docs/**` is published to
-`https://kantorv.github.io/jira-sdlc-tools/docs/<slug>`, and
+`https://sdlctools.github.io/plugins/docs/<slug>`, and
 `scripts/docs-url-map.json` is the single source of truth for every slug. Two
 things about it are load-bearing:
 
@@ -216,7 +232,7 @@ assuming you're done:
   step 1 Discovery & healthcheck `STATUSCHECK_RERUN` override, and step 8),
   `jira-task-executor` (step 11), `jira-task-reviewer` (its Discovery &
   healthcheck `STATUSCHECK_RERUN` override — and *only* that),
-  `skills/_shared/templates/review-report.md` (ten, in the outcome
+  `skills/_shared/templates/review-report.md` (four, in the outcome
   catalogue's `Next step` blocks, which is where the reviewer's re-run
   instructions actually live), `jst-install` (its `STATUSCHECK_RERUN`
   overrides in the *Verification* section and step 4a, the remedy-default
@@ -231,17 +247,18 @@ assuming you're done:
 
 ## Validating a change
 
-There's no build or test suite — this repo is prompt files for an LLM
-agent plus two JSON manifests (one per `.claude-plugin/` directory).
-Instead:
+There's no build — this repo is prompt files for an LLM agent, the
+scripts they run, and two JSON manifests (one per `.claude-plugin/`
+directory). The scripts' checks below run by hand; `check-contracts.sh`
+also runs in CI (`validator.yml`). Instead of a test suite:
 
 ```bash
 # canonical structural validation — checks marketplace.json schema,
 # source path traversal, and each plugin's plugin.json in one pass
 claude plugin validate .
 
-# skill size budget — words, not lines (see "Stay under ~5,000 words" above);
-# exits non-zero only over the hard ceiling
+# skill sizes — words and lines, reported only (see "No fixed word budget"
+# above); exits 0 whatever the sizes, 2 only for a usage error
 bash scripts/check-skill-size.sh
 
 # ensure_local_env's safety contract — the one script here with a security
@@ -253,17 +270,132 @@ bash scripts/check-skill-size.sh
 # needs pwsh.
 bash scripts/check-ensure-local-env.sh [--ports]
 
+# credential profiles (JSW-37): where the credential group comes from (the
+# project's own .jst/, a named profile, the machine default), that a partial
+# set, an owner mismatch or an open (0644) profile is refused with no fallback,
+# that a worktree gets no token with a profile, and the migration (dry run
+# writes nothing; --apply changes only a matching project), and gh's
+# pr merge refusal without JSW_LANDING (JSW-44). Scratch
+# XDG_CONFIG_HOME, dummy values, a fake gh. Run it after touching
+# _jst_config, gh, jira, ensure_local_env, statuscheck's env_* / credentials
+# rows, or jst-credentials.sh. --ports adds the win/ ports (needs pwsh).
+bash scripts/check-credentials.sh [--ports]
+
 # how every script finds the project root (_jst_root), from submodules and
 # worktrees; the single-repo regression (statuscheck's table must match the
 # base commit's for a project without members, plus exactly one INFO
-# repo_strategy row); repos.sh against golden output; and the repo_strategy /
-# member_repo rows, driven by a fake gh. Run it after touching _jst_root,
-# repos.sh or its strategies/, or statuscheck. --ports adds the win/ ports.
+# repo_strategy row); repos.sh against golden output (prs, land's refusals,
+# provision, sync, push, open-prs, remove-check, conflicts, resolutions, since,
+# the story base, the playground verbs: playground, diff, to-issue, and deliver); and the repo_strategy / member_repo rows, driven by a fake
+# gh, with the story_machine row statuscheck prints on Windows. Run it after
+# touching _jst_root, repos.sh or its strategies/, or statuscheck. --ports adds
+# the win/ ports: Get-JstRoot and statuscheck.ps1 (repos.sh has none, JSW-93).
 bash scripts/check-repos.sh [--ports]
+
+# repos.sh's verdict sweeps (JSW-104, JSW-105): each git call of a verb fails in turn,
+# and the answer must show it (unknown, error), never approved, safe=yes or another
+# result: since, resolutions, remove-check and conflicts (gate's and plan's went with the
+# old plan and gate, JSW-93; cut's is check-machine.sh's cut sweep, below). A new git call without its exit checked fails it.
+# --sweep runs the sweeps alone, not the default run, building only the named verbs'
+# fixtures; SWEEP_SHARD=k/n runs every nth call. Measured locally (JSW-108): conflicts
+# 1 min 23 s, the rest under a minute each; every verb in one run (--sweep alone)
+# 2 min 34 s (JSW-93). So not in the default run (1 min 16 s): CI's repos-sweep matrix runs one job
+# per verb, in parallel, when a change touches the sweep's paths (validator.yml's changes job: its diff lists both
+# names of a renamed file; a push or an unreadable diff runs every sweep). Each verb's cases
+# are declared in one list, SWEEP_CASES at the top of the script (`<verb>: <label>`; the verbs
+# are its own): a declared case of a verb asked for (named, or every one) that the run didn't
+# reach fails it, naming the case (JSW-109 caught only a verb with no case run,
+# JSW-112 each case), so a vsweep or csweep placed in a block `runs` doesn't take for its verb
+# can't pass unrun; a case reached but not declared, or reached twice, fails too. A new sweep
+# line is a new line in SWEEP_CASES, with a label of its own. A sweep whose healthy run
+# counted no git call (a fixture that broke before the verb ran, a counter that didn't
+# record) fails, naming it. The default run checks validator.yml's repos-sweep matrix lists
+# exactly the declared verbs. The rule for a run (an executor's, a reviewer's): sweep only the verbs your change
+# touched, `--sweep <verb>…`, and leave the full sweep to CI. Changed something every verb
+# reads (s_list, gh.sh, the strategies)? Name them all, or let CI run them.
+bash scripts/check-repos.sh --sweep [<verb>…]
+
+# the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
+# free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
+# it), the example's clone and discard, stack-worktree.sh, stack-build.sh (JSW-137: the build's copy of lib.sh and
+# main.sh, its member worktrees), stack-resources.sh (propose's default layout, ranges 2-31
+# and a block of 32 x the services rounded up to a power of two; check, another project's unreadable block), and the
+# example's whole trial (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~30 s; CI's stack job runs it. Run it
+# after touching anything under plugins/stack/.
+bash scripts/check-stack.sh
+
+# the contracts with the jira-sdlc web app (JSW-60): every script and skill
+# marker the app parses has a file in skills/_shared/contracts/ (its README is
+# the format), and this checks the real output against each case: the stack plugin's
+# stack-resources.sh, jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's
+# versions, the credential profile and the env template here; repos.sh's verbs
+# through check-repos.sh and statuscheck's credentials row through
+# check-credentials.sh, which it runs. Also: each source carries its
+# `contract: <name> (contracts/<name>.txt)` line, each marker's literals are in
+# its skill. Run it after touching anything a contract names (validator.yml runs
+# it on every PR); a change on purpose edits the contract file in the same PR,
+# since the web app's tests read it. CONTRACT_DUMP=<dir> writes what each script
+# prints now. --no-delegate skips the three checks it runs (a few seconds).
+bash scripts/check-contracts.sh [--no-delegate]
+
+# the story machine (JSW-86): repos.sh next, story, advance and lease, and jira.sh's paged reads. The machine's decide
+# (machine/answer.jq: facts.jq's named facts, the ordered rules in machine/rules/*.json, eval.jq; JSW-103) on its
+# fixtures (scripts/fixtures/machine/decide.json: one per row of both state tables, every stopped code and partial
+# read, every rule chosen by one, and each adjacent pair of rules pinned by one or listed order-free with its reason;
+# no fact null past the read.complete gate; the spec's state tables are the rules', scripts/gen-machine-tables.sh), the
+# repos-next and repos-story contract cases from the real script, and scenarios on real git with stateful fakes of
+# GitHub and Jira (scripts/lib/machine_fakes.py), in a single repo and a workspace. --bash32 runs it all again under
+# Docker's bash:3.2 (macOS's bash). check-contracts.sh runs it (in CI, its parts' logs). Also record review (JSW-87) on both layouts: the
+# stale read right after the write (unknown, then approved), a look-alike (record-invalid), a push since the review
+# (refused), and every case of contracts/record-review.txt read back. And story QA (JSW-90, its section 13): record qa per
+# plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
+# failed round's fixes feature and a second round, the round limit, the override, R5 under each
+# JST_STORY_QA_ON_REFRESH (the hold letting its story's own work land, ending with the story, release-hold), every case of
+# contracts/record-qa.txt read back; each step re-run creates nothing new. Its land --check sweep (JSW-104) fails each git
+# call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
+# checked fails it. Run it after touching repos.sh, machine/
+# (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
+# search or comment list, or the fakes. Its default run is cut into parts, declared in one list (MACHINE_PARTS at the
+# top of the script, `<part>: <section>…`; JSW-91 round 3): CHECK_MACHINE_ONLY=<part> runs one, CI's machine-part job
+# runs each in its own job (whole, the run had passed the contracts job's 20 minutes), and the contracts job checks
+# their contract cases' coverage from the parts' logs (check-contracts.sh --machine-logs <dir>). A declared section a
+# run didn't reach fails it, naming it, and so does a gated section no part declares; section 1 checks validator.yml's
+# machine-part matrix lists exactly the declared parts. A new section is a gate (`if section <id>; then … fi`) and a
+# place in a part; a helper two sections use goes in the block before section 3.
+bash scripts/check-machine.sh [--bash32]
+CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
+
+# the story machine's failure sweep (JSW-89, the JSW-104 rule: a failed read is unknown, never an answer; unknown never
+# writes): each git, GitHub and Jira call of next, story, refresh, land, advance and the refresh-feature create fails
+# in turn, and the command must answer as healthy or unknown (never another verdict), and never leave a world a
+# healthy rerun doesn't reach; with members, the healthy run with git told to hide pointer moves (submodule.<m>.ignore,
+# diff.ignoreSubmodules) must answer and write the same. Minutes per sweep, so not in the default run: CI's machine-sweep job runs each one,
+# when a change touches the machine's paths (validator.yml's changes job, its machine output, JSW-109: repos.sh, machine/,
+# strategies/, the helpers they run, check-machine.sh, scripts/lib/, the machine's fixtures, validator.yml; a push or
+# an unreadable diff runs it, and a skipped job still leaves the run green).
+# Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
+# story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
+# hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
+# user.sh's merge, relink and Land; cut: repos.sh cut on the machine's answer, JSW-93). Its cases are declared in one list, SWEEP_CASES at the top of
+# the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
+# name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,
+# naming the case, and so does one reached but not declared, or twice; a sweep whose healthy run counted no call (no git
+# and no GitHub/Jira call, or a counter holding no number) fails, naming it, and so does land --check's sweep (the
+# default run's) with no git call counted. The default run checks validator.yml's machine-sweep matrix lists exactly the
+# declared names.
+bash scripts/check-machine.sh --sweep [<name>…]
+
+# jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
+# file (0600, keyed by the URL and the Claude Code conversation, never printed),
+# the conversation id on every call and a bound token refused from another
+# (JSW-55), the version handshake and wait's wake rule, against a stub server
+# (python3); no app, a scratch XDG_CONFIG_HOME. Run it after touching jsw.sh.
+bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
 python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
 python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
+python3 -m json.tool plugins/stack/.claude-plugin/plugin.json > /dev/null
 
 # markdown canonicalization — exit 1 if any tracked .md is non-canonical
 cedit md canonicalize --check <file>.md  # .md files only
@@ -346,9 +478,10 @@ fonts could flag SVGs whose source never changed.
 
 ### Touched a `_shared/scripts/posix/*.sh`? Its `win/*.ps1` twin must stay in sync
 
-The six skill-invoked scripts (`statuscheck`, `ensure_local_env`,
-`get_assignee_email`, `check_assignee`, `jira`, `pr_base`), and `repos` with its
-`strategies/` (statuscheck calls it), ship **twice**: the
+The seven skill-invoked scripts (`statuscheck`, `ensure_local_env`,
+`get_assignee_email`, `check_assignee`, `jira`, `gh`, `pr_base`), and `ask_rule` (JSW-91:
+jst-install writes the user's commands' "always ask" rule with it, statuscheck's `user_ask`
+row checks it), ship **twice**: the
 bash original in `_shared/scripts/posix/` (the POSIX path) and a PowerShell 5.1+ port in
 `_shared/scripts/win/` (the Windows path). They're a contract pair — same
 arguments, same markdown-table / stdout, same exit codes and stderr — so the
@@ -360,23 +493,29 @@ it. Edit one port and
 you must edit the other, or Windows silently drifts. They share one sourced
 helper, `posix/_jst_root.sh` / `win/_jst_root.ps1`, which finds the project
 root (the outermost repo in the submodule chain that has `.jst/`). It has no
-output of its own to diff: `check-repos.sh --ports` compares the two directly. `statuscheck`'s `platform`
+output of its own to diff: `check-repos.sh --ports` compares the two directly, and
+statuscheck's repo rows in both ports with them.
+A second shared pair, `posix/_jst_config.sh` / `win/_jst_config.ps1`, is the one
+config reader (JSW-37): plain keys local over team, and the credential group from
+one source, the project's own `.jst/` or a credential profile. No script parses
+an env file itself; `check-credentials.sh --ports` covers the pair. `statuscheck`'s `platform`
 row then *confirms* the OS and the Windows runtime/ports, and honors
 `STATUSCHECK_FORCE_OS` so the Windows branch is testable on Linux. Re-verify parity after any change — pwsh 7 runs on Linux, so
 diff each port against its bash twin with the OS forced:
 
 ```bash
 export STATUSCHECK_FORCE_OS=windows
-for s in statuscheck ensure_local_env get_assignee_email check_assignee jira pr_base repos; do
+for s in statuscheck ensure_local_env get_assignee_email check_assignee jira gh pr_base; do
   diff <(bash "plugins/jira-sdlc/skills/_shared/scripts/posix/$s.sh") \
        <(pwsh -NoProfile -File "plugins/jira-sdlc/skills/_shared/scripts/win/$s.ps1") \
     && echo "✓ $s identical"
 done   # add the args each one needs: --role <role> to statuscheck; --role <role>
        # plus an issue key to check_assignee; --role <role> and a subcommand
        # (e.g. whoami) to jira; --role <role> plus --parent-key <KEY> to
-       # pr_base; a verb (strategy or list) to repos. Those four REQUIRE
-       # --role — auth is role-scoped, with no default credential; repos
-       # touches no credential and takes none.
+       # pr_base; any gh arguments to gh (api user --jq .login, and a
+       # failing one such as api repos/x/nope).
+       # Those four REQUIRE --role — auth is role-scoped, with no default
+       # credential; gh takes none (it has one shared PAT).
 ```
 
 `pr_base` is the one whose *result* depends on where you run it — it resolves
@@ -391,26 +530,35 @@ Cover `--branch <name>` too (both the spaced and `--branch=` forms): it swaps
 the branch every source keys on, so a port that ignored it would still look
 right on every other case.
 
-**Two rows of `statuscheck`'s diff are Linux-under-pwsh noise, not drift** —
-knowing this up front saves chasing a port bug that isn't there:
-`$env:TEMP` is unset on Linux, so export `TEMP=/tmp` before the diff, and
-`gh_auth` still FAILs on the PowerShell side afterwards (`gh auth login --with-token` doesn't complete down that path) while the bash side reads OK.
-Filter `gh_auth` out and compare the rest; confirm that one row on Windows.
-Filtering the *row* isn't quite enough — a FAIL also prints a "Remedies for
-FAIL rows" footer under the table, so drop that block too or the diff shows
-three phantom lines. `gh_repo_access` and `current_pr` skip themselves when
-`gh_auth` failed, so they inherit the same noise and need the same filter:
+**`statuscheck`'s table needs no filtering** (JST-331): with the `gh` login gone,
+`gh_auth`, `gh_repo_access` and `current_pr` run the same `gh.sh`/`Invoke-JstGh`
+calls in both ports, so the two print byte-identical tables against a live
+GitHub, and nothing on your machine changes while they do. Only stderr differs:
+under pwsh on Linux, `statuscheck.ps1` can't launch `$PSHOME\pwsh.exe` for its
+`ensure_local_env` child, so compare stdout and the exit code, and confirm that
+one launch on Windows. A fake `gh` on `PATH` (it must expect `GH_TOKEN` set and
+reject any `gh auth …`, as `check-repos.sh`'s does) drives the branches a live
+run can't reach: `gh_repo_access`'s 404 and non-404 errors, a missing or
+non-GitHub `origin`.
 
-```bash
-filt() { grep -vE '^\| (gh_auth|gh_repo_access|current_pr)' | sed '/^Remedies for FAIL rows/,$d'; }
-```
+⚠️ **The trap that bites in `win/`: a function isn't a native command.**
+PowerShell passes an unquoted `--json number,state,url` to `& gh` as one
+argument, but to a *function* as an array, which splatting then splits into
+three. `Invoke-JstGh` joins arrays back, so call sites keep reading like `& gh`.
+A fake `gh` that ignores its `--json` value can't see this. Check the value.
 
-**Or drop the filter entirely and exercise the real path** (JST-251): the only
-thing missing on Linux is `cmd`, which `statuscheck.ps1` shells out to for the
-stdin redirect. A three-line `cmd` stand-in on `PATH` — `[ "$1" = "/c" ] && shift; exec bash -c "$*"` — makes the pwsh login succeed, and both ports then
-print byte-identical tables with nothing filtered. Pair it with a fake `gh` on
-`PATH` to drive the branches a live run can't reach (`gh_repo_access`'s 404 and
-non-404 errors, a missing/non-GitHub `origin`).
+**POSIX only, on purpose:** the stack contract is bash (the stack plugin's `skills/_shared/contract.md`;
+Windows through WSL), and jira-sdlc has no stack scripts of its own since JSW-133: statuscheck's `stack` row only reads
+`./stack`'s marker and `stack.d/`, in both ports, so the parity diff still holds. `jst-credentials.sh` has no `win/` twin either (JSW-37): a one-time migration run by hand,
+never by a skill.
+Nor does `repos.sh` with its `strategies/` and `machine/` (JSW-93): its win/ twin was retired with the old plan and
+gate, the story machine being POSIX only (stories-spec.md §13; full Windows support is backlog item 160). statuscheck
+runs it for the `repo_strategy` and `member_repo` rows off Windows, in both ports; on Windows both print the
+`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `JST_MEMBERS` alone (`single`
+when empty, a WARN that the members aren't checked when set), so the parity diff still holds.
+Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
+§13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
+does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
 
 Residual Windows-only surface Linux+pwsh can't reproduce (small, and out of the
 diff's reach): real backslash paths / drive letters and CRLF — confirm those on
@@ -504,8 +652,9 @@ once you `source venv/bin/activate`. Bumping it means updating the version
 `docs/parallel-instances/python.md`, which quotes the script verbatim.
 
 Beyond that, "testing" a skill means tracing through which assignment
-scenario (single-step vs. multistep, parent vs. sub-task), which review
-dimension, or which track or re-run scenario your change touches (see README → Core
+scenario (a single issue or a story; a story's feature or the story itself,
+`skills/_shared/stories.md`), which review dimension, or which phase or re-run
+scenario your change touches (see README → Core
 concepts), and re-reading that skill's logic end to end for the scenario
 you changed. These files *are* the behavior, not a description of it —
 there's no separate implementation to run against them.

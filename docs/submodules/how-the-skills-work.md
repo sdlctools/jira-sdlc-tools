@@ -19,14 +19,16 @@ Run from the workspace's main checkout, as always.
    project's docs list. **Repos are not pieces:** a change that has to land in one repo before another is still one
    issue.
 3. **Scope (step 5D):** it decides which members the issue changes, and includes a member when unsure. An empty issue
-   branch costs nothing; a missing one costs the executor a `provision --add` mid-run. Members are supported on
-   **single-step planned** work only; with a member in scope, multistep or hotfix stops with a clear message.
+   branch costs nothing; a missing one costs the executor a `provision --add` mid-run. For a story, the members any
+   of its features changes. A hotfix with a member in scope stops with a clear message.
 4. **Branches:** the issue branch is created in the workspace, as always, and the worktree added. Then, in that
    worktree, `repos.sh provision` always runs, because `git worktree add` leaves every member folder empty and the
    executor's healthcheck fails on an unchecked-out member. It checks out every member at its recorded commit. With
    members in scope, `--add "<members>"` also cuts each one's issue branch from that member's base, pushes it, and puts
-   the worktree's copy of the member on it. A workspace-only issue gets plain `provision`, and so does each sub-task
-   worktree. The main checkout's members never move.
+   the worktree's copy of the member on it. A workspace-only issue gets plain `provision`. A story instead gets its
+   branch through `repos.sh cut <STORY> --add "<members>"` (pushed to each member's origin, no checkout), and
+   `repos.sh advance <STORY>` cuts each ready feature its branch and worktree, provisioned with the story's members.
+   The main checkout's members never move.
 5. **The report** lists each member's branch and the likely merge order.
 
 ## The executor
@@ -35,43 +37,52 @@ Run from the issue's worktree, with no arguments, as always.
 
 1. **`repos.sh provision`**, before the project's hook: every member whose issue branch exists on its origin is put
    on that branch, with its `parentbranch` recorded *inside the worktree's copy of the member*. The rest stay
-   *pinned* at the commit the workspace records. The hook receives the members in `JST_MEMBERS`. On a sub-task, a
-   member on the issue branch stops the run (multistep across members); a workspace-only sub-task carries on.
-2. **Bring current:** the workspace's own merge as always, then `repos.sh sync` for the members. A conflict stops the
-   run, naming the repo and files.
+   *pinned* at the commit the workspace records. The hook receives the members in `JST_MEMBERS`. On a story's feature,
+   each member's base is the story's branch, so the refresh merges it and the PRs target it.
+
+2. **Bring current:** `repos.sh refresh --at R3` merges a feature's story branch into it, members first, in plumbing
+   (a single issue or a story is refreshed at gates, so R3 skips it); then the workspace and each member catch up
+   with origin (`git merge --ff-only`). A conflict stops the run, naming the repo and files.
+
 3. **Implement:** a member's files change in its folder. A pinned member isn't part of the issue yet:
    `repos.sh provision --add <path>` brings it in (scope growth), and the report says so.
+
 4. **Test** each repo it changed, with that repo's own documented commands.
+
 5. **Commit** in each member it changed. It **never stages a member's folder in the workspace**: that records a move
    of the member's pointer, and moving pointers is landing's job.
+
 6. **`repos.sh push`:** the members first, the workspace last, under the push-order guard.
+
 7. **PRs:** `repos.sh prs` finds what's already open in every repo; a fix summary goes to each open PR (`-R <slug>`);
-   then `repos.sh open-prs`, every time, opens the missing ones. There's one PR per member with commits; the workspace
-   gets none at this point, since its own commits ride the landing PR. A **workspace-only** issue, where no member
-   takes part (no commits ahead of its base, no PR), is the exception: the workspace gets its own PR, as a single repo does, and there's nothing to
-   land. Every PR's body ends with a **PR set** section
+   then `repos.sh open-prs`, every time, opens the missing ones. There's one PR per member with commits, and one for
+   the workspace when it has commits of its own: it is part of the set, reviewed with it, and merges **last**, once the
+   lander has put the members' pointers on it (it is the issue's landing PR). A **workspace-only** issue, where no
+   member takes part (no commits ahead of its base, no PR), has the workspace's PR alone, as a single repo does, and
+   there's nothing to land. Every PR's body ends with a **PR set** section
    listing the whole set, refreshed whenever the set changes. The body the executor writes says which repo merges
    first, and why.
+
 8. **In Review** once every repo it committed in has a PR.
 
 ## The reviewer
 
 Run from the issue's worktree, as always.
 
-1. **`repos.sh gate`** gives the phase of the whole PR set, across every repo. The statuscheck `current_pr` row is not
-   used: it sees the workspace only.
+1. **`repos.sh next`**, the story machine, gives the issue's state across the whole PR set, every repo. The
+   statuscheck `current_pr` row is not used: it sees the workspace only.
 
-   | `phase` | The reviewer |
+   | `state` | The reviewer |
    | -- | -- |
-   | `none` | Reports "no PR yet" and exits |
-   | `review` | Reviews each open PR (step 3) |
-   | `land` | Runs `repos.sh land`, then reviews the landing PR (5L) |
-   | `review-landing` | Reviews the landing PR (5L) |
+   | `ready`, `in-progress` | Reports the executor's turn (no PR yet, changes requested and no head moved since, or CI red on an approval) and exits; a fix pushed in any one repo of the set reads `in-review` |
+   | `in-review`, `approved` | Reviews each open PR (step 3), the workspace's own included |
+   | `merging`, `landing` | Reports that merging is yours and landing the lander's, not the reviewer's, and exits (step 5) |
+   | `conflict` | Reports the conflict (`reason=`) and exits: the issue is paused |
    | `merged` | Reports the issue complete |
-   | `stop` | Relays the reason and asks, never treating it as "no PR" ([stop reasons](./troubleshooting.md#when-a-run-stops)) |
+   | `stopped`, `unknown` | Relays the reason and asks, never treating it as "no PR" ([stop reasons](./troubleshooting.md#when-a-run-stops)) |
 
-2. **Each member PR** is reviewed on its own, with `-R <slug>` on every `gh pr` command, and gets its own verdict
-   comment.
+2. **Each member PR** is reviewed on its own, with `-R <slug>` on every `gh pr` command, and gets its own report
+   comment; the verdict is the set's record (step 4).
 
 3. **Dimension 7, consistency across the set:** an interface one PR changes (an API field, a CLI flag, an event
    name) is matched on the other side, and no repo the change needs is missing. The reviewer decides the **merge
@@ -79,23 +90,27 @@ Run from the issue's worktree, as always.
 
 4. **Outcomes:**
 
-   - every member PR approved → **R-MEMBERS-APPROVED**, which tells you the order to merge them in, then to re-run
+   - every PR approved → **R-MEMBERS-APPROVED**, which tells you the order to merge them in; the verdict is recorded
+     as the `jsw/review` commit status on each head (`repos.sh record review`)
    - any rejected → **M-SOME-BLOCKED**, and the issue goes back to In Progress
-   - no Done offer at this point: the set hasn't landed
+   - no Done offer: Done is yours, once the set has landed
 
-5. **Landing (5L)**, on the re-run after you merge them:
-
-   - `repos.sh land` moves each member's pointer to the commit its PR merged as, commits, pushes, and opens the
-     **landing PR** into the workspace's base.
-   - `repos.sh land --check` confirms every pointer is on its member's base.
-   - Then **R-LANDING-READY**, and only now does the reviewer offer to move the issue to Done.
+5. **Landing is never the reviewer's** (JSW-87, JSW-88). After the member PRs merge, **the lander**
+   (`repos.sh land <KEY>`, [the lander](./repos-sh.md#the-lander)) moves each member's pointer to the commit its PR merged as,
+   in one commit on the workspace's issue branch (no checkout), posts `jsw/land` on it, and opens the **landing PR**
+   (the workspace's own PR, when it has one). That commit needs no review: `repos.sh land --check` proves it by its
+   rule. The web app's landing queue runs the lander as part of the one merge decision (member PRs, the lander, the
+   landing PR last); headless, `user.sh merge <KEY>` does the same, and `repos.sh advance <KEY>` runs the lander
+   once the member PRs have merged.
 
 6. **Never sources secrets** to run a project's tests; it reports what it couldn't run instead.
 
 ## What you do
 
-1. **Merge the member PRs** in the order the reviewer gives (any merge method), then re-run the reviewer.
-2. **Merge the landing PR.** The issue is done.
-3. **Remove the worktree** when you're finished with it: run `repos.sh remove-check` inside it, then
+1. **Merge the member PRs** in the order the reviewer gives (any merge method), or let the web app's landing queue
+   merge the set (headless: `user.sh merge <KEY>`, which also does steps 2 and 3).
+2. **Land:** the landing queue runs the lander; by hand, `repos.sh land <KEY> --role reviewer` (or `repos.sh advance <KEY>`) from any checkout of the project.
+3. **Merge the landing PR**, last, once its checks are green. The issue is done: moving it to Done is yours.
+4. **Remove the worktree** when you're finished with it: run `repos.sh remove-check` inside it, then
    `git worktree remove --force` (git refuses without `--force` when a worktree holds submodules). A squash-merged
    branch reads `safe`.

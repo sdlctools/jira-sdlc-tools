@@ -10,15 +10,23 @@
 #   2. python3 -m json.tool                  (manifests are well-formed JSON;
 #      a fallback that doesn't depend on the claude CLI at all)
 # The skills themselves are prompt files with no build step, so there is
-# nothing to compile or unit-test — these structural checks are the whole
-# suite. See AGENTS.md for the rationale behind each one.
+# nothing to compile. The stack job runs the stack plugin's checks
+# (scripts/check-stack.sh, JSW-131). The contracts job (JSW-60): scripts/check-contracts.sh checks that the scripts the
+# jira-sdlc web app parses still print what their contract files under
+# plugins/jira-sdlc/skills/_shared/contracts/ say, and the skills still name
+# their markers. It needs no secrets (scratch repos, a fake gh and curl, no
+# network), which keeps this public repo without any; the web app's own CI,
+# and the workspace's landing PR, test its parsers against the same files.
+# See AGENTS.md for the rationale behind each check.
 name: Validator
 
 on:
   push:
     branches: [development, main]
   pull_request:
-    branches: [development, main]
+    # feature/**: a story's branch, which its features' PRs target (stories-spec §10, D13: jira-sdlc's own repos run
+    # their gates on feature PRs too)
+    branches: [development, main, 'feature/**']
 
 permissions:
   contents: read
@@ -61,3 +69,231 @@ jobs:
         run: |
           python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
           python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
+          python3 -m json.tool plugins/stack/.claude-plugin/plugin.json > /dev/null
+
+  stack:
+    # The stack plugin's checks (JSW-131): ./stack's own instance numbers on the example's stack (lowest free N per
+    # kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming it), its
+    # clone and discard, stack-worktree.sh, stack-resources.sh, and the example's whole trial, with Node faked. No
+    # secrets, no network, no Docker. About 15 s locally.
+    name: The stack plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-stack.sh
+        run: bash scripts/check-stack.sh
+
+  machine-part:
+    # check-machine.sh's default run (the story machine's checks, item 221), one job per part (JSW-91 round 3): whole,
+    # it had grown past this job's 20 minutes (19 min 11 s on PR #352's round-1 head, cancelled at 20 on its round-2
+    # head). Its parts are declared in one list, MACHINE_PARTS at the top of the script (`<part>: <section>…`): each
+    # section is gated and runs alone (CHECK_MACHINE_ONLY), a declared section a part didn't reach fails it, and its
+    # section 1 (part decide) checks this matrix lists exactly the declared parts (the JSW-112 rule).
+    # Measured locally on the round-3 change (20 cores, the seven parts side by side with three sweeps running): decide
+    # (sections 1, 2) 1 min 11 s, contracts (3, 4) 2 min 12 s, lander (5) 3 min 9 s, refresh (6, 7, 7b) 2 min 43 s,
+    # failures (8, 10, 11, 12) 2 min 2 s, qa (13) 4 min 55 s, user (14) 2 min 27 s. In CI on PR #352 (d87dd15): decide
+    # 58 s, contracts 2 min 47 s, lander 3 min 20 s, refresh 2 min 57 s, failures 1 min 51 s, qa 4 min 9 s, user 2 min
+    # 55 s; the contracts job after them 2 min 34 s: the longest about a fifth of the limit.
+    # Each writes the contract cases it checked to its log (CONTRACT_LOG), uploaded for the contracts job's coverage.
+    name: Story machine (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: decide}
+          - {part: contracts}
+          - {part: lander}
+          - {part: refresh}
+          - {part: failures}
+          - {part: qa}
+          - {part: user}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-machine.sh, part ${{ matrix.part }}
+        env:
+          CHECK_MACHINE_ONLY: ${{ matrix.part }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/machine-logs"
+          export CONTRACT_LOG="$RUNNER_TEMP/machine-logs/contract-$CHECK_MACHINE_ONLY.log"; : > "$CONTRACT_LOG"
+          bash scripts/check-machine.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: machine-log-${{ matrix.part }}
+          path: ${{ runner.temp }}/machine-logs/
+          retention-days: 3
+
+  contracts:
+    name: Contracts with the jira-sdlc web app
+    # check-contracts.sh with check-repos.sh and check-credentials.sh; check-machine.sh's cases come from the
+    # machine-part jobs' logs (--machine-logs: a part with no log fails it), so every case is still checked as covered.
+    # Whole, with check-machine.sh run here, it took 10 min 55 s on PR #345 and 19 min 11 s on PR #352's round-1 head;
+    # without it, 2 min 34 s (PR #352, d87dd15).
+    needs: machine-part
+    if: always()   # its own checks run whatever the parts concluded; a missing part's log fails its coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # check-repos.sh (run by check-contracts.sh) compares statuscheck's
+          # table with the base commit's: it needs origin/development.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: machine-log-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/machine-logs
+      - name: check-contracts.sh (with check-repos.sh and check-credentials.sh; check-machine.sh's parts' logs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/machine-logs"
+          bash scripts/check-contracts.sh --machine-logs "$RUNNER_TEMP/machine-logs"
+
+  changes:
+    # Whether this change can move each sweep's answer: one output per sweep job.
+    #   repos (JSW-108): repos.sh, the strategies and machine/ scripts it sources,
+    #     the helpers it and check-repos.sh run (gh, jira, _jst_root, _jst_config,
+    #     ensure_local_env), check-repos.sh with scripts/lib/, and this file. POSIX
+    #     only: repos.sh has no win/ port since JSW-93, and the sweep runs none.
+    #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
+    #     and user.sh (JSW-91: the user's commands' sweeps) with machine/ (its scripts, the jq files and rules/) and strategies/, the
+    #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
+    #     check-machine.sh with scripts/lib/ (the fakes, contracts.sh),
+    #     gen-machine-tables.sh and scripts/fixtures/machine/ (its default run's,
+    #     kept: an extra path only costs time), and this file. POSIX only: the
+    #     machine has no win/ port, and the sweep runs none.
+    # The rule, for both: a sweep is skipped only when the PR provably touches none
+    # of its paths. A push to development or main, or a diff that can't be read,
+    # sweeps everything; the diff is --no-renames, so a file renamed out of (or
+    # into) a watched path lists both its names: a missed path is a hole, an extra
+    # one only costs time. A sweep job this skips concludes skipped, and the run
+    # still concludes success (the web app's core/landing.py and the story machine's
+    # collect.sh read the run's conclusion, skipped and neutral as green).
+    name: What the change touches
+    runs-on: ubuntu-latest
+    outputs:
+      repos: ${{ steps.paths.outputs.repos }}
+      machine: ${{ steps.paths.outputs.machine }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          sc='plugins/jira-sdlc/skills/_shared/scripts'
+          helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
+          repos="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
+          machine="^($sc/posix/($helpers\.sh|user\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
+          # A pull_request checks out the PR merged into its base: HEAD^1 is the base.
+          # --no-renames: a rename is a deletion and an addition, both names listed.
+          all=""
+          if [ "$EVENT" != pull_request ]; then all="a push: every sweep"
+          elif ! files=$(git diff --no-renames --name-only HEAD^1 HEAD); then all="the diff can't be read: every sweep"; fi
+          for s in repos machine; do
+            if [ -n "$all" ]; then on=true; why=$all
+            else   # grep: 0 a match, 1 none; anything else (a broken pattern) is no proof of none
+              rc=0; hits=$(printf '%s\n' "$files" | grep -E "${!s}") || rc=$?
+              case $rc in
+                0) on=true; why=$(printf '%s\n' "$hits" | paste -sd' ' -) ;;
+                1) on=false; why="none of the sweep's paths" ;;
+                *) on=true; why="the filter failed (grep exit $rc): every sweep" ;;
+              esac
+            fi
+            echo "$s sweep: $on ($why)"
+            echo "$s=$on" >> "$GITHUB_OUTPUT"
+          done
+
+  repos-sweep:
+    # repos.sh's verdict sweeps (JSW-105, JSW-104): each git call of since,
+    # resolutions, remove-check and conflicts fails in turn, and the answer must be
+    # unknown (or error), never approved, safe=yes or another result (gate's and
+    # plan's sweeps went with the old plan and gate, JSW-93; cut's moved with cut onto
+    # the story machine: machine-sweep's cut, below). One job per verb, in parallel
+    # (check-repos.sh --sweep <verb>, JSW-108; none long enough to need SWEEP_SHARD's
+    # shards any more, which machine-sweep's use). Only when the change touches the
+    # sweep's paths (changes, above). Measured locally on 1e705b8 + JSW-108, each
+    # verb's job beside the others (20 cores): conflicts 1 min 23 s; remove-check
+    # 54 s; since 52 s; resolutions 41 s. In CI (PR #345's run, 1a644db): conflicts
+    # 2 min 4 s, since 1 min 12 s, remove-check 58 s, resolutions 53 s.
+    needs: changes
+    if: needs.changes.outputs.repos == 'true'
+    name: repos.sh verdict sweep (${{ matrix.verb }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {verb: since}
+          - {verb: resolutions}
+          - {verb: remove-check}
+          - {verb: conflicts}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-repos.sh --sweep ${{ matrix.verb }}
+        run: bash scripts/check-repos.sh --sweep "${{ matrix.verb }}"
+
+  machine-sweep:
+    # The story machine's failure sweep (JSW-89, the JSW-104 rule): every git,
+    # GitHub and Jira call of a command fails in turn, and the command must
+    # answer unknown (or as healthy), never another verdict, and never write
+    # what a healthy run wouldn't. Minutes per command, so its own job, one
+    # per sweep, in parallel (scripts/check-machine.sh --sweep <name>).
+    # The long ones split by SWEEP_SHARD (every nth call); measured locally with seven sweeps sharing one machine:
+    # land about 23 min, feature-advance 15, the rest 2 to 6. land-reland (JSW-105: the lander's two-parent build)
+    # took 4 min 18 s alone, beside one other sweep: one entry. land-hold (JSW-113: four cases, 818 git and 26
+    # GitHub/Jira calls) passed the 30-min limit whole (its first case took 26 min in CI): in four shards, run side
+    # by side locally, each took 9 min 4 s to 9 min 54 s (per shard: the first case about 6 min, release-hold 1.7,
+    # the expired hold 0.3, the release after a refused one 1.6; shard 0 the longest, the pointer-hiding runs being
+    # its alone). CI ran the first case about 1.1 times as long as locally: about 11 min a shard.
+    # JSW-91's four, in CI on PR #352 (d2caedc): advance-jira 2 min 42 s, hold-end 10 min 12 s, user-land 10 min 20 s;
+    # user-merge (three cases, its members case with the pointer-hiding runs) past 24 min whole: in three shards.
+    # cut (JSW-93: repos.sh cut on the machine's answer, a refused and a made cut, with members): one entry.
+    # Only when the change touches the machine's paths (changes, above: JSW-109,
+    # backlog item 220): its 11 jobs took about 11 min on PR #345, which a docs- or
+    # skill-text-only PR no longer waits for.
+    needs: changes
+    if: needs.changes.outputs.machine == 'true'
+    name: Machine failure sweep (${{ matrix.sweep }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sweep: feature-next}
+          - {sweep: feature-refresh}
+          - {sweep: feature-advance, shard: 0/2}
+          - {sweep: feature-advance, shard: 1/2}
+          - {sweep: story-next}
+          - {sweep: story-refresh}
+          - {sweep: land, shard: 0/3}
+          - {sweep: land, shard: 1/3}
+          - {sweep: land, shard: 2/3}
+          - {sweep: land-reland}
+          - {sweep: create}
+          - {sweep: land-hold, shard: 0/4}
+          - {sweep: land-hold, shard: 1/4}
+          - {sweep: land-hold, shard: 2/4}
+          - {sweep: land-hold, shard: 3/4}
+          - {sweep: qa}
+          - {sweep: findings}
+          - {sweep: fixes}
+          - {sweep: hold-end}
+          - {sweep: advance-jira}
+          - {sweep: user-merge, shard: 0/3}
+          - {sweep: user-merge, shard: 1/3}
+          - {sweep: user-merge, shard: 2/3}
+          - {sweep: user-land}
+          - {sweep: cut}
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-machine.sh --sweep ${{ matrix.sweep }}
+        env:
+          SWEEP_SHARD: ${{ matrix.shard }}
+        run: bash scripts/check-machine.sh --sweep "${{ matrix.sweep }}"

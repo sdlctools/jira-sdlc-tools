@@ -1,5 +1,7 @@
 # jira-api-reference.md (Jira Cloud REST v3 — the `jira.sh` client + the raw API)
 
+<!-- skill-allow-check: reference (its blocks show jira.sh's surface and the raw REST under it; a skill runs the literal calls its own SKILL.md writes) -->
+
 The single operational reference for Claude Code driving Jira. The three
 skills (`jira-task-assigner`, `jira-task-executor`, `jira-task-reviewer`)
 and `_shared/scripts` drive Jira through **`jira.sh`** (POSIX) / **`jira.ps1`**
@@ -15,16 +17,17 @@ This file is both halves of that:
   GitHub Actions runner, or a **scoped** API token. Every `curl` below is a
   *verified working call*, run against a live Jira Cloud instance and the
   exact shapes the example `jira_issue_transition_*.yml` workflows
-  ([example-workflows](https://github.com/kantorv/jira-sdlc-tools/tree/main/docs/github-automations/example-workflows))
+  ([example-workflows](https://github.com/sdlctools/plugins/tree/main/docs/github-automations/example-workflows))
   use.
 
 Project-specific values are `<TOKEN>`s resolved from the two config files in
 the project root's **`.jst/` folder** — the only location read
 (see [`project-config.md`](project-config.md)):
 
-**`.jst/jira-sdlc-tools.local.env` (machine-specific, gitignored)**
+- `<JIRA_ACCOUNT_URL>` — e.g. `your-site.atlassian.net` (a scheme is tolerated; it gets stripped): the project's site, in `.jst/jira-sdlc-tools.env` (`.jst/jira-sdlc-tools.local.env` may override it)
 
-- `<JIRA_ACCOUNT_URL>` — e.g. `your-site.atlassian.net` (a scheme is tolerated; it gets stripped)
+**The credentials — `.jst/jira-sdlc-tools.local.env` (machine-specific, gitignored), or the credential profile the project names** (`project-config.md` § *Credentials*: one source for the whole group, never mixed per key)
+
 - three **required** role pairs `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN}` — an account + its API token (classic **or** scoped; see §5) per role, selected by `jira.sh --role` (§9). Each role needs BOTH its own email and its own token; there is no default account and no fallback
 
 `<CLOUD_ID>` is *not* configured — resolve it at runtime (see §1).
@@ -42,7 +45,8 @@ the project root's **`.jst/` folder** — the only location read
 [10. Issue field lists](#10-issue-field-lists) ·
 [11. Comments & markers](#11-comments--markers) ·
 [12. Git branch convention](#12-git-branch-convention) ·
-[13. PR-base resolver](#13-pr-base-resolver)
+[13. PR-base resolver](#13-pr-base-resolver) ·
+[14. The `jsw.sh` command — the web app's API](#14-the-jswsh-command--the-web-apps-api)
 
 ______________________________________________________________________
 
@@ -383,7 +387,8 @@ executor, assigner, and reviewer can run at once as different identities).
 
 **`--role assigner|executor|reviewer`** (global; may appear anywhere in the
 args) is **required** and picks which credential the call uses: it reads
-`JIRA_<ROLE>_EMAIL` / `JIRA_<ROLE>_TOKEN` from `jira-sdlc-tools.local.env`.
+`JIRA_<ROLE>_EMAIL` / `JIRA_<ROLE>_TOKEN` from the credentials' one source (the
+project's `jira-sdlc-tools.local.env`, or its profile).
 Both are required for the role you name — there is no default account, so an
 unset pair is an error rather than a silent borrow of another identity, and a
 call with no `--role` is a usage error (exit 2). Every caller therefore names
@@ -402,16 +407,44 @@ jira --role assigner|executor|reviewer <command>
   issue create    --project K --type T --summary S
                   [--parent K] [--assignee email|@me]
                   [--desc-file FILE | --adf-file FILE]   -> prints the new key on stdout
+                  [--create-key K]          idempotent: the issue labelled jsw-key-K, when one exists, is
+                                            printed instead of a second one being made (below)
   issue edit      <KEY> [--summary S]
                   [--desc-file FILE | --adf-file FILE]   replace summary and/or description (below)
+                  [--parent K | --no-parent]             set or clear its epic (§10, below)
   issue transition <KEY> --to "In Review"   transition by target status NAME (resolves the id, §4)
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)   (§11)
-  issue comment list <KEY>                  raw JSON on stdout
+  issue comment list <KEY>                  raw JSON on stdout; every page, checked against total
+  issue search    --jql JQL [--fields a,b] [--reconcile id,id]
+                                            every page to isLast: {"issues":[…],"isLast":true} (below)
   issue attach    <KEY> <FILE>                  upload a file attachment
   issue delete     <KEY> [--with-subtasks]
+  issue link add    <KEY> (--blocks K | --blocked-by K)   a "Blocks" link (below); nothing when it exists
+  issue link remove <KEY> (--blocks K | --blocked-by K)   delete that link (exit 4 when there is none)
+  issue link list   <KEY>                   {"key","blocks":[…],"blocked_by":[…]} on stdout
   raw <METHOD> </PATH> [--data-file FILE]   escape hatch; PATH is under /rest/api/3 (e.g. /myself)
 ```
+
+**Links — a story's "depends on" edges** (JSW-72, `stories-spec.md` §19): "B depends on
+A" is Jira's `Blocks` link, A blocks B, written
+`jira.sh --role assigner issue link add <B> --blocked-by <A>` (or
+`issue link add <A> --blocks <B>`). Jira's `POST /issueLink` names the blocker
+`inwardIssue` and the blocked issue `outwardIssue` — the verb hides that, so
+never hand-write the link with `raw`. `list` prints one JSON line, the issues
+`<KEY>` blocks and the issues blocking it, each sorted (other link types are
+left out); its shape is the `jira-links` contract with the web app.
+
+**Reads that are complete or nothing** (JSW-86, the story machine's rule: `stories-spec.md` §12). `issue search`
+reads `/search/jql` page after page (`nextPageToken`) until a page says `isLast: true`: a page with no `isLast`, or
+one saying more follow with no token, is incomplete, and a short page is never the end. `comment list` checks
+Jira's `total` and reads more pages (`startAt`) when one page didn't hold them all; one page that did prints exactly
+as Jira sent it. Either one incomplete exits **9**, never a partial answer. `--reconcile` passes ids the caller just
+wrote, as `reconcileIssues`, so the search reflects them (Jira's search is eventually consistent).
+
+**A key on a create** (`--create-key K`): a script that may run again (a crash, a re-run) passes a key of its own
+(a plan's hash and ordinal, a story's QA round); `create` first searches for the label `jsw-key-K` and prints that
+issue's key when it exists, else creates the issue with that label. The search must be complete (exit 9 otherwise).
 
 Note the shape shifts from the old CLI: the key is **positional everywhere**
 (no `--key`); reads are **always JSON** (no `--json` flag); `transition` takes
@@ -427,17 +460,19 @@ inline comment body** — comments always come from a file (§11); and `create`
   **`create`** prints just the new key. Errors go to **stderr**.
 - Exit codes: `0` ok · `1` transport · `2` usage · `3` auth (401) · `4`
   not-found/permission (404) · `5` validation (400) · `6` forbidden (403) ·
-  `7` unexpected · `8` no such transition. A non-zero exit from a skill's
+  `7` unexpected · `8` no such transition · `9` incomplete (a paged read Jira didn't answer to its end). A non-zero exit from a skill's
   `jira` call is a stop condition — relay the stderr line, don't retry blindly.
 
 ### Editing an issue's summary / description
 
 `issue edit` is `PUT /issue/<KEY>` carrying only the fields you pass, so each
 one alone leaves the other untouched — and a description is *replaced*, not
-appended to. Pass at least one of `--summary`, `--desc-file`, `--adf-file`
-(none, or both description flags, is exit `2`); the description flags take the
-same inputs as `create`'s (§11). Read back to confirm — `204` means accepted,
-not "looks how you meant":
+appended to. Pass at least one of `--summary`, `--desc-file`, `--adf-file`,
+`--parent`, `--no-parent` (none, both description flags, or both parent flags,
+is exit `2`); the description flags take the same inputs as `create`'s (§11).
+`--parent <EPIC-KEY>` files the issue under an epic and `--no-parent` takes it
+out (Jira's `parent` field, `null` to clear; §10 on what a parent means). Read
+back to confirm — `204` means accepted, not "looks how you meant":
 
 ```bash
 jira.sh --role assigner issue edit <KEY> --summary "New summary" --desc-file desc.txt
@@ -470,8 +505,8 @@ jira.sh --role assigner raw PUT /issue/<KEY> --data-file edit.json   # → 204, 
 
 Ships as a contract pair: `bash …/scripts/posix/jira.sh` on Linux/macOS,
 `pwsh`/`powershell …/scripts/win/jira.ps1` on Windows (identical args, output,
-exit codes). It resolves `.jst/jira-sdlc-tools.env` / `.jst/….local.env` from
-the **git top-level**, so **run it from inside the repo/worktree**; from an unrelated
+exit codes). It resolves `.jst/jira-sdlc-tools.env` / `.jst/….local.env` (and
+a credential profile, through `_jst_config`) from the **project root**, so **run it from inside the repo/worktree**; from an unrelated
 directory it can't find config and stops with `JIRA_ACCOUNT_URL is unset`.
 
 ## 10. Issue field lists
@@ -485,13 +520,23 @@ of truth**; the skills cite them by name rather than re-listing them:
 | canonical list | `--fields` value | used by |
 | -- | -- | -- |
 | **fetch-with-comments** | `summary,description,issuetype,status,parent,subtasks,comment` | `jira-task-executor` step 1 — it scans `fields.comment.comments` for the assigner's assignment report + `Task memory` notes (step 4) |
-| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it shrinks the parent + every per-sub-task fetch |
+| **review-fetch** | `summary,description,issuetype,status,parent,subtasks` | `jira-task-reviewer` — it doesn't read comments, and `comment` dominates the payload on comment-heavy issues, so omitting it keeps the fetch small (an issue's state and its verdicts are the story machine's to read: `repos.sh next`, `story`) |
 
 `subtasks` comes back as an array of `{"key": …, "fields": {"summary": …}}`,
 so both `fields.subtasks[].key` and the nested `.fields.summary` are available.
-`parent` and `comment` appear only when the issue actually has them (a leaf has
-no `parent`; a non-parent's `subtasks` is `[]`), so naming them is safe on any
-issue.
+`parent` and `comment` appear only when the issue actually has them (a
+non-parent's `subtasks` is `[]`), so naming them is safe on any issue.
+
+**What a parent means (JSW-75) — the one rule.** An issue's `fields.parent` is
+its **story** only when the issue is a sub-task:
+`fields.issuetype.subtask` is `true` (hierarchy level -1). A Story, Task or Bug
+with a parent has it as its **epic** (an Epic, level 1): the issue is top-level
+work for every step of the flow, never a feature, and the epic is never its PR
+base. A Story under an Epic is still a story when it has sub-tasks. Every reader
+follows this: the executor's `PARENT_KEY` (step 1b), the reviewer's routing,
+the story machine (`repos.sh next`, `story`, `cut`; `STORY_OF_JQ`) and `pr_base.sh`, which checks it again
+before it searches for a parent's branch. Both canonical lists below carry
+`issuetype` for it.
 
 ```bash
 # executor fetch (with comments):
@@ -570,7 +615,7 @@ posting, match on it when reading:
   the marker returns only memory notes.
 - `Assignment report` — the assigner's end-of-run report (step 7): issue keys
   and links, the scope decision, the base path taken, and the branch/worktree
-  layout. Posted on the **top-level** issue, so a sub-task's own comments won't
+  layout. Posted on the **top-level** issue (a story), so a feature's own comments won't
   carry it — the executor reads it for the planning context behind the issue
   it's picking up.
 
@@ -605,6 +650,15 @@ git push -u origin feature/<ISSUE-KEY>-<slugified-summary>
 
 Slugify the title: lowercase, spaces → hyphens, strip punctuation.
 `"Fix null pointer on login!"` → `fix-null-pointer-on-login`.
+
+**A story's branches** (`stories-spec.md` §4, §19): the story's is
+`feature/<STORY-KEY>-<slug>`, a long-lived integration branch from
+`<DEFAULT_BASE_BRANCH>`; each feature's is `feature/<FEATURE-KEY>-<slug>`, cut
+**from the story's branch** (never from another feature's) when the story
+machine reads it `ready` (`repos.sh next`; `repos.sh advance` cuts it), and its
+PRs target the story's branch. With member repos each has the same name in the workspace
+and in every member it touches. `repos.sh cut <KEY>` makes them, slugging the
+summary by this rule, and sets `parentbranch` as the assigner does.
 
 ### No-assigner provisioning (issue with no branch/worktree yet)
 
@@ -645,8 +699,9 @@ an ad-hoc `Bug`), provision it manually **before** invoking the executor:
 Every leaf issue's PR needs a base branch. The assigner records it in two
 places — one local (`git config branch.<branch>.parentbranch`), one durable (a
 `PR target branch: …` Jira comment that survives a fresh clone). The resolver
-checks both, then — for a sub-task, whose real base is its parent's branch and
-never the env default — recovers by searching for that parent branch.
+checks both, then — for a sub-task (a story's feature), whose real base is its
+parent's branch and never the env default — recovers by searching for that
+parent branch.
 
 **It is a script, not a snippet to copy.** `_shared/scripts/posix/pr_base.sh`
 and its `win/pr_base.ps1` twin are the implementation; this section documents
@@ -657,13 +712,14 @@ and left Windows with no runnable resolution at all.
 bash pr_base.sh --role <role> [--branch <BRANCH>] [--parent-key <PARENT-KEY>] [ISSUE-KEY]
 ```
 
-`--parent-key` is not an env var: it's the leaf's `fields.parent.key` from the
-issue fetch (§10), and omitting it for a sub-task is what would wrongly let the
-env default through. `--branch` resolves the base for a branch other than the
-checked-out one — `jira-task-reviewer` needs it, because it resolves
-`<PARENT-BRANCH>`'s base while standing in a sub-task's worktree, where the
-current branch is the sub-task's; branch config lives in the shared
-`.git/config`, so this works from any worktree. `ISSUE-KEY` defaults to the key
+`--parent-key` is not an env var: it's a sub-task's `fields.parent.key` from
+the issue fetch (§10), and omitting it for a sub-task is what would wrongly let
+the env default through. An Epic parent isn't one: when `--parent-key` is set,
+source 3 first reads the issue's type, and for an issue that isn't a sub-task
+it drops the key with a stderr line and resolves it as top-level (JSW-75). `--branch` resolves the base for a branch other than the
+checked-out one; branch config lives in the shared `.git/config`, so this
+works from any worktree.
+`ISSUE-KEY` defaults to the key
 derived from `--branch`, or from the current branch when that is absent. It
 prints exactly two lines and exits non-zero when unresolved:
 
@@ -716,3 +772,478 @@ production fix quietly retargeted at staging neither reaches production nor
 gets versioned (`hotfix/*` is what CI patch-bumps — SDLC.md §5). Sub-tasks are
 exempt: a sub-task's base is its parent's branch, which carries the parent's
 prefix rather than a long-lived branch name.
+
+## 14. The `jsw.sh` command — the web app's API
+
+Where a project is managed by the jira-sdlc web app, a coding assistant's session
+drives it with `jsw.sh` (`scripts/posix/`, POSIX only, like `repos.sh`): run the
+executor and the reviewer, wait on their asks and ends, read their reports and
+costs, answer their question cards, work the backlog, pick a request's team,
+follow the app's events, drive a project's jobs (JSW-62), and talk to a playground's
+live session (JSW-124).
+It is in the house style of `jira.sh`: JSON on stdout, a reason on stderr, stable
+exit codes. It calls the app's REST API only (never its database, a run's stream
+file or Dagster). Two skills call it: `lead`, which starts the lead conversation
+(`/jira-sdlc:lead <code>`), and `handover`, which writes its brief before the next
+one (JSW-56); the lifecycle's skills never do.
+
+- **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
+  command. Every call first reads `GET status/version/` and stops (exit `7`) when
+  the app's API or events version isn't the one this `jsw` speaks.
+- **Identity**: `jsw login --code <start code>` trades a start code (the app's
+  Settings → Agents; the lead's from Settings → Lead) for the agent session's bearer
+  token, kept `0600` in
+  `${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json` (a
+  `0700` folder); `JSW_TOKEN` overrides the file. The token is never printed. What
+  the session may do is its scopes', and the app refuses the rest with its reason.
+  JSW-100: a station holds `read` only; `backlog` (adding items) is granted on purpose
+  (the lead's, a manager's when its start code ticks it, never a station's); a job's
+  start, cancel, retry and resume are `plan` (the lead's); and an issue-less `run` is
+  refused to a session with a lane.
+- **One conversation, one identity** (JSW-55). The conversation id is
+  `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in its shell. `jsw` sends it on
+  every call (the `X-Jsw-Conversation` header, the login included), the app binds
+  the session to it at the login, and from then on refuses the token (`3`, a 401
+  that names the bound conversation) from another conversation or from none. So
+  another conversation on the machine, a headless run or a plain terminal has no
+  token of its own until it logs in, and never acts as this one. `logout` forgets
+  this conversation's token only. The file of the layout before JSW-55
+  (`<the URL>.json`, one per URL) is never read.
+  - **Outside a conversation** (no `CLAUDE_CODE_SESSION_ID`: a plain terminal,
+    another assistant) the file is `<the URL>.no-conversation.json` and the session
+    is bound to none: a manager's or a station's code works there, a lead's is
+    refused (`5`), since a lead is one conversation.
+  - **`claude --resume <id>` and `--continue` keep the conversation id** (checked on
+    Claude Code 2.1.332: the CLI's `session_id` and the shell's
+    `CLAUDE_CODE_SESSION_ID` are the same before and after), so a resumed
+    conversation is still logged in and still the lead: nothing to do.
+    `--fork-session` starts a new id, so the fork has no token and isn't the lead:
+    it needs a start code of its own, and for the lead that is a handover (a new
+    lead conversation from Settings → Lead).
+- **The lead conversation** is made in the app's Lead view and started with the line
+  it shows (JSW-56, JSW-59: `claude --plugin-dir … --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the previous lead's handover brief>'`;
+  the `lead` skill runs the login, then reads the brief again with `lead brief` when it moved). One is
+  live at a time: binding a new one ends the previous, whose token then gets a 401
+  that names the handover. It has no expiry, shares the seat with the user (its
+  `plan` writes need nothing taken) and is recorded under its own name
+  (`lead-3 for admin`).
+- **Away mode** is what the user lets the lead do in their place: `whoami`'s
+  `session.away` is the grant as it stands now, `{on, until, ended, boxes, in_force}`; `in_force` lists the boxes usable this moment (`merge`, `done`,
+  `wipe`, `approve`, `answer`, `permission`, `land-story`: a story's landing into its base, JSW-73). Read it there before an action a box
+  gates, never from memory: the user changes it in the app, and it ends by itself
+  at `until`. The app enforces it and its refusal names the box.
+
+```
+jsw [--url URL] <command>
+
+  login --code CODE · logout · whoami · version
+  status [--project SLUG]                    GET active/
+  issue KEY                                  GET issues/KEY/work/
+  run executor|reviewer KEY [--note FILE] [--revise|--fresh] [--profile NAME]
+                                             POST projects/<slug>/instances/<id>/runs/, or …/runs/<run>/revise/
+  run show RUN · runs cost RUN…              GET runs/RUN/ (and prices/ for the window's K)
+  run resume RUN [--now]                     GET runs/RUN/ (its project), then
+                                             POST projects/<slug>/runs/RUN/resume/ {now}
+  run relink RUN                             GET runs/RUN/ (its project), then
+                                             POST projects/<slug>/runs/RUN/relink/ (JSW-128)
+  wait RUN… [--until ask|end|change] [--timeout D] [--after N]
+                                             the long-poll, GET events/?wait=
+  wait --mine [--until ask|end|change] [--timeout D] [--after N]
+                                             every run of this session's own (a lead's: the seat's, JSW-115):
+                                             GET agent/runs/?live=1&after=N
+                                             (JSW-111), read again each round, then the same long-poll;
+                                             its landings too (JSW-116)
+  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N]
+                                             one landing (JSW-116): GET landings/ID/ (a KEY: GET issues/KEY/work/'s
+                                             newest), then the long-poll on its landing.* events
+  ask answer ASK (--option LABEL… | --recommended) [--relayed]
+                                             POST projects/<slug>/runs/<run>/asks/ASK/answer/ {answers, relayed?}
+  ask answer ASK (--allow | --deny) [--note TEXT]
+                                             the same, {allow, note?}: a permission card
+  approve KEY                                POST projects/<slug>/issues/KEY/review/approve/
+  teams                                      GET teams/: this station's teams, each role's profile
+  backlog list|add|show|edit|triage|merge|reject|reopen|done, backlog request list|show|make|edit|discard|plan|team   --project SLUG (or JSW_PROJECT)
+  backlog edit ID [--title T] [--what W | --what-file F] [--why W | --why-file F] [--urgency U] [--impact I] [--ref R]… [--no-refs]
+                                             PATCH …/items/ID/ {…, refs?, add_refs?}: --ref adds (add_refs), --no-refs
+                                             clears first (refs: []), so --no-refs --ref X leaves exactly [X] (JSW-127)
+  backlog merge ID --into ID · reject ID --reason R · reopen ID
+                                             POST …/items/ID/merge/ {into}, …/reject/ {reason}, …/reopen/ (plan scope)
+  backlog done ID --issue KEY                POST …/items/ID/done/ {issue}: planned with KEY (plan scope, JSW-127)
+  backlog request plan ID [--team NAME] [--profile NAME]
+                                             POST …/requests/ID/plan/ {team?, profile?}
+  backlog request team ID NAME               POST …/requests/ID/team/ {team}
+  backlog idea list|add|show|edit|status|promote                                  projects/<slug>/ideas/ (…/status/, …/promote/)
+  backlog idea question add|answer|withdraw                                       …/ideas/ID/questions/ (…/N/answer/, …/N/withdraw/)
+  backlog idea question list [--status S]    GET ideas/questions/ (every project's; --project keeps one's)
+  events [--after N] [--types T] [--project SLUG] [--issue KEY] [--subject Type:id] [--include sync] [--limit N]
+         [--follow [--timeout D] [--first | --until-type T]]
+  merge KEY                                  POST issues/KEY/merge/ (merge by policy; a story's landing into its base,
+                                             the land-story scope: JSW-73)
+  entry check ID --key KEY --command C       GET entries/ID/confirm/?key=KEY&command=C with X-Jsw-Entry-Secret, no token:
+                                             repos.sh's guard for a user command run through the app's confirmed
+                                             entry (JSW-92, contracts/user-entry.txt); 200 confirmed (the entry is
+                                             used), 409 refused, 404 none
+  story KEY                                  GET stories/KEY/: the plan as last read, features, edges, steps
+  story KEY read                             POST stories/KEY/read/ (sync): read the plan again
+  story KEY depends FEATURE ON [--remove]    POST stories/KEY/edges/ {feature, depends_on, op: add|remove} (plan: the
+                                             lead's, written to Jira by the app; the user's click is a relink, JSW-92)
+  story KEY start FEATURE                    POST stories/KEY/features/FEATURE/start/ (run): cut it, its executor run
+  epic list                                  GET projects/<slug>/epics/: every Epic, with done and left (JSW-76)
+  epic show KEY                              GET epics/KEY/: each kind with its state, done and left per kind and in all
+  epic add --summary S [--description-file F]
+                                             POST projects/<slug>/epics/ {summary, description?} (plan): a new Epic in
+                                             Jira, made by the app as the assigner
+  epic link|unlink KEY KIND TARGET           POST epics/KEY/links/ {kind, target, op: add|remove} (plan); KIND idea,
+                                             item, request, job (TARGET its id) or ref (a doc path or a URL)
+  recap [--since T] [--until T] [--session L|ID] [--conversation ID] [--issue KEY] [--project SLUG] [--markdown]
+                                             GET recap/ (as=markdown with --markdown: the text itself)
+  lead instructions [--text]                 GET agent/lead/instructions/
+  lead handover (--body-file F | --text T)   PUT agent/lead/handover/ {text}: the live lead's only, 8,000 characters at most
+  lead brief [--of ID] [--version N] [--text]
+                                             GET agent/lead/<id>/brief/ (?version=N): a lead's brief alone, never the recap
+  job kinds                                  GET jobs/kinds/ {kinds, seats, agent_roles, drives, environments, tools, contract}
+  job start (--kind NAME | --prompt-file F) [--args T] [--title T] [--drive fresh|continue|terminal] [--team NAME]
+            [--environment main|worktree|instance] [--tools shell,web,write]
+                                             POST projects/<slug>/jobs/ {kind | prompt, args?, title?, drive?, team?, cwd?,
+                                             environment?, tools?}
+  job list · job show [JOB]                  GET projects/<slug>/jobs/ · GET jobs/JOB/
+  job plan [JOB] --propose FILE|-            POST jobs/JOB/plan/ {nodes}
+  job plan [JOB] --run [--edits FILE]        POST jobs/JOB/plan/run/ {edits}
+  job plan [JOB] --revise --note TEXT        POST jobs/JOB/plan/revise/ {note}
+  job agent start [JOB] --node ID [--brief-file F|-]
+                                             POST jobs/JOB/agents/ {node, brief?}
+  job report [JOB] FILE|-                    POST jobs/JOB/report/ {text, path?} ('-': the text from stdin, no path)
+  job wait [JOB] [--until plan|agents|end|change] [--timeout D] [--after N]
+                                             the long-poll on the job's own events, GET events/?subject=Job:JOB&wait=
+  job cancel [JOB] · job retry [JOB]         POST jobs/JOB/cancel/ · POST jobs/JOB/retry/
+  job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
+  job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment; the
+                                             user's, or the lead's under its away Wipe box or a wipe grant)
+  playground list [--project SLUG]           GET active/'s playgrounds (JSW-122)
+  playground chat ID [--full]                GET playgrounds/ID/chat/: its turns (each {id, status, message, reply, …}),
+                                             live, refusal ("" when a message can be sent now)
+  playground say ID (--note-file F | --text T)
+                                             POST playgrounds/ID/chat/ {message} (run; a session with a lane is
+                                             refused): the next turn, queued in its worktree; 409 while one is under way
+```
+
+- **`playground`** (JSW-124): a playground (JSW-122) is a worktree with no issue, and its chat one Claude session in
+  it: each message is a turn, an app run of kind `playground` whose prompt is the message, the first starting the
+  session and every later one resuming it. A turn holds the worktree as an executor run does (one at a time; a
+  Discard waits for it), commits every change on `playground/<name>` and never pushes; its asks and permissions are
+  cards like any run's (`ask answer`). `say` prints the turn: `wait <its id> --until end`, then `chat` reads its
+  reply. After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
+
+- **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
+  issue is filed under it with `jira.sh issue edit --parent`, or by the assigner when the request names
+  `Epic: <KEY>`). The app links what Jira can't hold: ideas (their open questions count as decisions
+  left), backlog items, requests, jobs and refs, one epic per thing (linking it elsewhere moves it). A
+  request on an epic sends its assigner `Epic: <KEY>`; the items an epic's idea is promoted into, and
+  a request made of an epic's items, are on that epic. Writes are the `plan` scope's, as the backlog's.
+
+- **`recap`** (JSW-56) is what happened in a window, gathered by the app from its
+  records, with no model: the events with their authors (`mine` marks the session's
+  own), the runs (outcome, report, PRs, a live one's pending cards), the commits on
+  each repo's base branch, the PRs listed and merged, the Jira status moves, the
+  conversation's last turns and its last compaction summary. `--session` is a
+  session's window (its login to its end); for a lead it adds `handover`, its brief
+  or why it is missing, and with a brief marks what came after it. With no filter,
+  the last 24 hours. A source it couldn't read is in `gaps`, never shown as none.
+  It is read on demand only (JSW-59): no lead's start line carries a recap.
+
+- **`lead instructions`** reads the user's standing instructions (`version`, `text`);
+  `whoami`'s `session.lead.instructions.moved` says when the lead's start line's
+  version is no longer the current one. Saving them is the user's (Settings → Lead).
+
+- **`lead handover`** stores the live lead's handover brief, a new version each time;
+  any other session is refused (`5`), a token handed over gets `3`. A brief over its
+  budget, **8,000 characters**, is refused (`5`, the budget and its size in the reason):
+  it rides the next lead's start line, after the code (JSW-59).
+
+- **`lead brief`** (JSW-59) reads a lead's brief alone (`lead`, `version`, `text`, `how`,
+  `by`, `at`, `chars`, `budget`, `versions`), the latest or `--version N`; read scope.
+  Without `--of`, the lead this session started after: `whoami`'s
+  `session.lead.brief` is `{of, started, current, moved, without}` (`of` that lead,
+  `started` the version its line carried, `current` the latest, `moved` true when it was
+  written or rewritten since the line was built, `without` true when the user chose to
+  start without one). No brief (or no such version): `4`.
+
+- **A run with a previous session.** `run` without `--revise` or `--fresh`, when the
+  issue's latest run of that kind ended with a session, is refused (exit `5`) with
+  the choice on stdout: whether its cache is still warm, what resuming it would cost
+  and what a fresh run would. `--revise` needs a `--note`.
+
+- **`wait`** wakes on any change of the runs named (a run's status, a new ask, an
+  ask's answer), never because an ask is already pending; `--until ask` on a new
+  ask or a run's end, `--until end` on a run's end, which an ended run gives at once.
+  Its answer's `after` is the next wait's `--after`, so nothing between two waits is
+  missed. A timeout is exit `0` with `"woke": "timeout"`. Every answer's `runs` is the
+  ids watched. A wait that fails once its cursor is taken (the app gone under the
+  long-poll, a failed read) still prints `{"woke": "error", "after", "runs"}` on stdout,
+  with the failure's exit code and its reason on stderr: the next wait starts from that
+  `after`, so nothing that happened meanwhile is skipped.
+
+- **`wait --mine`** (JSW-111) watches every run of the calling session's own instead of
+  the runs named (the two are exclusive, exit `2`): the app links a run to the agent
+  session whose token queued it, and a revision, a resume (the user's, or one waiting
+  for the reset) and its executor's QA run keep that link, so nobody keeps the list.
+  A lead's own are the **seat's** (JSW-115): every live run any lead session started,
+  so a new lead watches what an earlier one left running, and the app's resumes of
+  it, with nothing written at the handover; its `pending` is the seat's too. Any
+  other session's are its own only.
+  The set (`GET agent/runs/?live=1&after=N`: the live ones and those with an event
+  after the cursor, so an end between two waits is read from its event, and the answer's
+  `after` moves past it: a run that ended is answered once, `--until end|ask` included)
+  is read at the start, each round (60 s at most) and when a round brings an event of a
+  run outside it: a run queued during the wait joins it. Its own `run.queued`
+  (`by_agent_session` itself) doesn't wake it; a run queued on its behalf does. With no
+  run of its own and nothing `pending` (a feature's start whose run isn't queued yet, an
+  executor run whose QA isn't read yet) it answers at once, `"woke": "idle"` (exit `0`),
+  so a loop around it ends. A revision or a resume of a run whose session has ended (a
+  lead handed over) is the asking session's. An agent session's
+  only: no token or a 401 is `3`, a staff session `5`; an app from before JSW-111
+  answers 404, said as an older app (`4`). Additive: `API_VERSION` stays 1.
+  Its **landings** (JSW-116) are in the set by the same rules: `agent/runs/`'s `landings`
+  (`[{id, issue_key, project, status, requested_by, asked, created, finished, error}]`),
+  the ones it asked for with `merge` (`Landing.agent_session`; a lead's, the seat's) and,
+  `asked` false, the ones anybody else started (the user's Merge) on an issue one of its
+  runs worked, live or with an event after the cursor. A landing's end is
+  `landing.finished` (done, failed, paused) or `landing.cancelled`; its own
+  `landing.queued` (`by_agent_session` itself) doesn't wake it. A landing's wake has the
+  landing in `landing` and `run` null; every answer's `landings` is the ids watched. An
+  app from before JSW-116 has no `landings` key: runs only, as before.
+
+- **`wait --landing KEY|ID`** (JSW-116): a landing isn't a run, so `wait RUN…` can't take
+  one. ID is `merge`'s answer's `id`; a KEY is the issue's newest landing (`GET issues/KEY/work/`'s `landings`, exit `4` with none). It reads `GET landings/ID/` (the
+  landing as its tab shows it: `status`, `error`, `steps`, `merged`, `project`,
+  `agent_session`), and answers `"woke": "end"` at once when the landing has ended (any
+  status but queued or running), whatever `--until` says (the default, `change`, too: an
+  ended landing has no event left); else on its
+  `landing.finished` or `landing.cancelled`; `--until change` also on its
+  `landing.started` and each `landing.step`. `--until ask` is refused (`2`): a landing
+  never asks. Its answer is `wait`'s, with the landing in `landing`.
+
+- **`events --follow`** prints each event as it commits until its `--timeout` (none:
+  until stopped); `--limit` caps a page, never a follow. A watch that must end on one
+  event says so (JSW-116): `--first` exits `0` after the first event the filters match,
+  `--until-type T` after the first event of type T (a family as `landing.*`), each one
+  before it printed; a timeout first is exit `0` too, with a line on stderr that the
+  event never came. Both are refused without `--follow`, and together (`2`).
+
+- **`ask answer`** answers a question card with `--option` / `--recommended`, as the
+  agent; with `--relayed` it records the user's own answer, given in chat (`by` is
+  then `admin (relayed by lead-3)`), which needs the options named, never
+  `--recommended`. The lead answers as itself only under away mode's "Answer
+  question cards" box; with the user present it relays. A permission card is
+  decided with `--allow` / `--deny` (`--note` for the run to read): the user's,
+  and the lead's only under away mode's "Answer permission cards" box, for that
+  call alone (never a rule for the run or the project). The app refuses the rest
+  with its reason (`5`).
+
+- **`approve KEY`** approves an issue on its review: the user's, and the lead's
+  under away mode's "Approve an issue" box.
+
+- **Teams** (JSW-61). A team is a station's named set of worker profiles, one per
+  role (`assigner`, `executor`, `reviewer`, `qa`); a backlog request picks its team at
+  planning, and every run of its issues takes its role's profile from it. `teams`
+  prints `{station, roles, default, teams, builtin}`: `default` the station's default
+  team's name (`null`: none, so the built-in default applies), each team
+  `{id, name, default, roles}` with each role `{profile, model, effort}` (`profile`
+  `null`: that role's built-in model and effort), `builtin` each role's
+  `{model, effort}`. `backlog request plan ID --team NAME` sends the team's id; without
+  `--team` the body names none and the app presets the station's default team.
+  `--profile` is the assigner run's own override, not the request's team.
+  `backlog request team ID NAME` changes a `planning` or `planned` request's team; it
+  applies to the runs not yet queued (a queued or running one keeps its profile). An
+  unknown team name is `4`, before any write, the reason listing the teams; a request
+  past `planned` is `5` (the app's 409). Both writes are the plan scope's, as `plan`.
+
+- **An item's writes** (JSW-127): the lead's, recorded under its own name (never a
+  typed `--by`, as `manage.py backlog` takes). `edit ID` changes a new or triaged
+  item's `--title`, `--what`/`--what-file`, `--why`/`--why-file`, `--urgency` and
+  `--impact` (staff and the lead; a manager is refused, `5`); `--ref R` **adds** to its
+  refs and `--no-refs` clears them first, in whatever order given, so
+  `--no-refs --ref X` leaves exactly `[X]`; a field given twice is `2`. `merge ID --into ID` (a duplicate), `reject ID --reason R` (its text, refs and history kept) and
+  `reopen ID` (a merged or rejected item back to new) are the plan scope's, as
+  `triage`. `done ID --issue KEY` closes an item the work of an issue settles: planned
+  with `KEY` in its `issue_keys` (a planned item gets `KEY` added), the issue's Done-ness
+  read from the Jira read model like any planned item's; any well-formed key, synced or
+  not; refused (`5`) in a request, merged or rejected, and for a malformed key. Each
+  prints the item as the app answers it.
+
+- **`backlog idea`** (JSW-54) works ideas, the stage before the backlog: a "what if",
+  explored, then promoted into backlog items (`promote ID --item TITLE…` or
+  `--item-file F`, a JSON list of `{title, what?, why?, urgency?, impact?}`), parked or
+  dropped (`status ID dropped --reason R`). `add` takes `--title` and
+  `--words W | --words-file F` (the user's words), `--body-file F` (the design),
+  `--source`, `--ref R…`, `--conversation` (a conversation's id or session id) and
+  `--moment`; `edit ID` the same text, `--ref R… | --no-refs`, and
+  `--depends-on`, `--alternative-to`, `--part-of` (comma lists of idea ids: each kind
+  given replaces that kind, `''` empties it). A field given twice (a flag and its
+  `-file`) is a usage error. The writes are the plan scope's, as `triage`: a staff
+  session or the lead conversation, with no seat to take.
+
+- **`backlog idea question answer ID N (--answer A | --answer-file F) --relayed`** records
+  the user's own words, given in chat, as the answer to an idea's open question: an
+  agent's answer is refused (`5`) without `--relayed`, which is how the app tells the
+  user's words from an agent's. The others:
+  `question add ID --text T [--suggestion S | --suggestion-file F]`,
+  `question withdraw ID N [--reason R]`; `question list` is the "waiting on you" list
+  across every project.
+
+- **Jobs** (JSW-62): work for the system itself (an architecture review, an
+  investigation, an audit) as a project's job: a skill or a prompt, a manager and
+  its agents, every one an app run. The manager holds the skill's judgment in steps: **plan**
+  (`job plan --propose -`, a JSON list of nodes `{id, title, size, brief, role}`:
+  `role` is the team seat its agent takes, `reviewer` by default, `brief` all it sees),
+  then the user shapes the plan on the app's plan card (merge, drop, add, or revise
+  with a note) and runs it; **start** (`job agent start --node ID` once per node,
+  `--brief-file -` to rewrite a merged or added node's brief; never sub-agents of its
+  own); then, once every agent ended, **report** (`job report -`, the report's text,
+  kept by the app; a terminal job's conversation may hand `job report FILE`, a file in
+  the project's notes folder, instead). An agent's final message is its output
+  (`job show` lists each node's run, `run show RUN` its report).
+
+  - **Where it runs, and with what** (JSW-101): a job's **environment** is chosen at
+    its start (`--environment`, else its kind's default): `main`, the project's main
+    checkout, notes-only; `worktree`, a dedicated worktree made at the start (branch
+    `job/<id>`); `instance`, that worktree with its own running instance of the
+    stack. The step mover starts nothing until it is made; a make that fails stops
+    the job (`job retry` makes it again). As the job ends it is released once (an
+    instance is stopped, the worktree kept). `job show`'s `environment` says where
+    and in what state (`making`, `ready`, `failed`, `released`, `wiped`).
+
+    **Wipe** (`job wipe`, or the job page) is the user's; the lead's only when the
+    user said so, under its away mode's Wipe box or the user's `wipe` grant on the
+    project; never another agent's or a job's run's (`5`). It is refused while the
+    job runs, and fails, removing nothing, while the worktree holds uncommitted work
+    or a commit on no remote (`repos.sh remove-check`, as an issue's worktree).
+
+    The **manager** is the same everywhere: `Read`, `Grep`, `Glob`, `jsw` and
+    AskUserQuestion, and no other built-in tool is offered (`--tools`); any other
+    call is refused by the app without a card. The app allows `jsw` only as
+    `bash <the plugin's jsw.sh> <verb> …` by that absolute path, for the manager's
+    verbs (`job show|plan|agent|report|wait`, `run show`, `backlog add`), with plain
+    words and quoted strings (no `$`, backslash, backtick or `#`), no option before
+    the verb and no `--url` (and `jsw.sh` refuses `--url` to another host while
+    `JSW_TOKEN` is set), every file operand `-` (`--propose`, `--edits`,
+    `--brief-file`, `--what-file`, `--why-file` and `job report`'s FILE: a path would
+    carry any file it can read into the app), fed at most one `<<'EOF'` … `EOF`:
+    that is how it hands the plan, a brief, an item's text and the report. What the app can't see: Claude Code's own
+    read-only commands (`ls`, `cat`, `git log`) run without asking it, and so would a
+    `permissions.allow` rule in a Claude Code settings file.
+
+    **Agents** get `Read`, `Grep`, `Glob` (and the project's `WebFetch`, `WebSearch`
+    and `Skill` rules); in a dedicated environment, the extended boxes ticked at the
+    start (`--tools`, none by default) add: `shell`, Claude Code's read-only
+    commands (any other is a card); `web`, `WebFetch` and `WebSearch`; `write`,
+    `Write`, `Edit` and `Bash`. Monitor runs commands: no agent gets it. A run given
+    `write` takes its environment's one checkout slot, so two never write there at
+    once. `--tools` in the main checkout is refused (`5`).
+
+  - **What it runs** (JSW-63): a job starts from a **kind** (`--kind NAME`) or a
+    **prompt** (`--prompt-file F`, `-` for stdin). A kind is a skill the user added
+    in the app (Jobs → Kinds; the app never scans for skills) by the name Claude
+    Code invokes it by (`architecture-review`, `plugin:skill`) or its folder's
+    path, with a card: title, purpose, the manager's seat and the role its agents
+    take when the plan names none, and defaults (team, who drives, arguments) that
+    fill what `job start` doesn't give. `job kinds` lists them, each with its
+    skill's check read now (found where, its frontmatter, `invoke`). A bare name
+    resolves to the project's `.claude/skills/<name>`, then `~/.claude/skills/<name>`;
+    `plugin:skill` to that plugin's `skills/<skill>` (`jira-sdlc` is the app's own);
+    a path is invoked by its frontmatter `name` when that name finds the same
+    folder, and otherwise its manager is told to read its `SKILL.md` and follow it.
+    A kind whose skill isn't found for the job's project is refused at the start
+    (`5`). A prompt is the job's instruction, written in the skill's place on the
+    manager's first prompt and kept with the job (`job show`'s `prompt`): the same
+    steps, plan card, agents and report; it takes no `--args`. `--skill` went with
+    JSW-63 (`2`; the API refuses `skill` with `5`): a skill runs as a job once it
+    is a kind.
+
+  - **The jsw job contract, for skill authors**: a skill written for jobs (it
+    calls the verbs above itself) declares it in its frontmatter, under the Agent
+    Skills format's `metadata` map:
+
+    ```yaml
+    metadata:
+      jsw-job: "1"
+    ```
+
+    The kind's card shows whether its skill declares it. It is information, not a
+    gate: the app's step texts tell every manager the verbs, so any skill, and any
+    prompt, can run as a job. Outside a job (no app), such a skill falls back to
+    sub-agents of its own.
+
+  - **Who drives** (`--drive`): `fresh`, the app runs a fresh manager run per step;
+    `continue`, the app resumes one manager conversation step by step; `terminal`,
+    this conversation runs the skill itself (signed in: its own session drives the
+    job, `cwd` its folder; the lead, since starting a job is `plan`), shows the plan in
+    its chat, and the user runs it on the app's plan card: this conversation is refused
+    `job plan --run` and `--revise` on its job, whatever session it holds and after a
+    Take over too (JSW-100: the conversation that proposed a plan doesn't approve it).
+    The app runs the agents in
+    every mode, and takes a terminal job over (the user's Take over) once that
+    conversation has gone quiet.
+
+  - **A manager run's token**: the app gives each manager run `JSW_TOKEN`, `JSW_URL`
+    and `JSW_JOB` (so `JOB` may be left out), bound to that run's own session and
+    good only for its job's verb of its step (`plan --propose` in the plan step,
+    `agent start` in the start step, `report` in the report step), gone when the run
+    ends (`3`). Any other write is refused (`5`).
+
+  - **`job wait`** answers at once when the job is already where `--until` asks
+    (`plan`: a plan proposed, the card waiting; `agents`: every agent ended, the
+    report due), and a job that is `done`, `stopped` or `cancelled` ends every wait
+    (`"woke": "end"`). A `stopped` job (an agent that failed, a step that ended
+    without its output) waits for whoever drives: `job retry` queues that run's
+    step or node again. A node stopped by the usage limit, or lost to a restart,
+    resumes by itself; `job show`'s `paused` says until when.
+
+- Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
+  `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
+  Tests: `jsw.test.sh`, against a stub server.
+
+### A run's environment
+
+A skill the app runs headless (an executor, a reviewer, a QA run, a job's run, …) gets
+these in its environment, from an allow-list (never the app's own secrets), and reads
+them by name; each is unset in a run outside the app.
+
+| Variable | What it holds |
+| -- | -- |
+| `JSW_RUN` | the run's id in the app: the run a record names (`repos.sh record review`, JSW-87) |
+| `JSW_RUN_LIMIT_MIN` | its time limit in minutes (JSW-114): its project's limit for its kind when it started (Setup → Workers → Run time limits), else the kind's default. Fixed then: a change while it runs moves nothing |
+| `JSW_RUN_DEADLINE` | when that limit runs out, as at its start: ISO 8601 in UTC to the second (`2026-12-08T14:00:00Z`). A **lower bound**: time the run waits on a card (a question or a permission) moves the real deadline later, never earlier; the run's panel shows the live one. A skill plans against it and never treats it as exact |
+| `JSW_TOKEN`, `JSW_URL`, `JSW_JOB`, `JSW_PROJECT` | a job's manager run only (JSW-62): its job token and where the app is, for `jsw` (above) |
+
+The app stops a run that reaches its deadline, its error then naming the limit it hit
+(`timed out at its 120 min executor limit`). The executor reads the two limit variables
+in its step 7 (commit and push before a long check; stop starting checks it can't
+finish); the reviewer and QA get them too.
+
+### The app's side, call by call
+
+What the app answers to each call, and where it serves it (paths in
+`jira-sdlc-web/backend/server/`). These were the workspace's contract rows until JSW-60;
+`contracts/jsw-api.txt` holds the version handshake every call starts with, which both
+members test. A change to one of these is a change to both members, made in one issue.
+
+| Call | What the app answers | Where |
+| -- | -- | -- |
+| `jsw.sh` (JSW-43), the other way round: a session's command over the app's API, for each call below | its handshake: `GET status/version/`, `{api, events}`; every call stops (exit 7) unless both are the ones it speaks (`JSW_API`, `JSW_EVENTS` in `jsw.sh`). A refusal (400, 403, 409) is `{"error": reason}`, exit 5; 401 exit 3; 404 exit 4 | where the app serves it: `core/version.py` (`API_VERSION`), `core/events.py` (`EVENTS_VERSION`) |
+| `jsw.sh login --code C`, `whoami`, the conversation's id on every call (JSW-55) | `POST agent/exchange/` `{code}` → `{token, session}` (the token kept `0600` in `<config>/jira-sdlc/jsw/<URL>.<conversation id>.json`, a file per app URL and conversation, never printed; `<URL>.no-conversation.json` outside one; the per-URL file of before is never read), then `Authorization: Bearer` on every call. **Every call, the exchange included, carries `X-Jsw-Conversation: <CLAUDE_CODE_SESSION_ID>`** (none outside Claude Code): the app binds the session to it at the exchange (`session.conversation_id`) and answers a bound session's token from another conversation, or from none, with a 401 whose reason names the bound one (`lead-3 is bound to conversation <id>: this call comes from …`; `jsw` exit 3). A lead's code is refused (403) without the header, unused. `claude --resume` / `--continue` keep the id (checked on 2.1.332), `--fork-session` doesn't. `GET agent/me/`: `{kind, name, session}`; a lead's `session.away` is its away grant as it stands now, `{on, until, ended, boxes: {merge, done, wipe, approve, answer, permission}, in_force, set_by, set_at}`, read there by the lead before each action a box gates, never from memory | `core/agent_views.py`, `core/agents.py` (`exchange`, `session_for_token`, `conversation_of`, `away`), `core/actors.py`, `core/front_door.py` |
+| the lead conversation (JSW-55): the app's Lead view (Settings → Lead) and the plugin's `/jira-sdlc:lead <code>` | the view makes one at `POST agent/lead/` (staff) `{without_brief?}` → `{session, code, command}`, `command` the start line (JSW-56, below), shown once; **the gate** (JSW-59): while the predecessor has no brief, a 409 naming it and the ways on (its `/jira-sdlc:handover`, a late one), unless `without_brief: true` (the user's explicit choice, kept on the row); `GET agent/lead/` is the view (`lead`, `waiting`, `past`, `boxes`, `instructions`, `predecessor` with `handover`, `handover_run` and `brief_budget`; each lead's `start_brief` `{of, version, without}`), `PUT agent/lead/away/` `{on?, boxes?, until?}` the user's away grant (staff only: an agent, the lead included, is refused). The skill runs `jsw.sh login --code` (exit 0: bound, and the previous lead ended in the same transaction, its token from then on a 401 naming the handover; 5: the code used, expired, or exchanged outside a conversation), then reads `whoami` (`session.role` `lead`, `state`, `conversation_id`, `away`), `status` (`rows[].group`, `waiting_on`, `latest_run`) and `backlog idea question list`; without a code it goes on only when `whoami` says this conversation is the live lead. A lead has every scope, no lane, no expiry (`expires_at` null); its `plan` writes need no seat taken and the staff session is never refused. What a box gates is refused with a reason naming the box (403), and each use is an `agent.away_used` event | `core/agents.py` (`create_lead`, `exchange`, `set_away`, `lead_payload`, `AWAY_BOXES`), `core/lead_start.py` (`starting_with`, the gate), `core/actors.py` (`_check`, `actor_allows`), `core/agent_views.py` (`LeadView`, `LeadAwayView`); the plugin's `skills/lead/SKILL.md` |
+| the lead's start line (JSW-56, JSW-59) | `command`, built by `core.lead_start.start_line`: `claude --plugin-dir '<JSW_PLUGIN_ROOT>' --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the predecessor's brief>'`, each argument in single quotes, each `'` as `'\''`, newlines kept; no instructions → no `--append-system-prompt`. The brief is the predecessor's (the live lead when the code is made, else the latest that started) latest version when the code is made, after a header line, `Handover brief of <label> (v<N>, <how>):`, then a blank line and its text; never in the system prompt, and no recap on the line. No predecessor → nothing after the code; started without a brief by the user's choice → one line, `The user chose to start without <label>'s handover brief: it has none. Its facts:` and the recap's command, `jsw recap --session <id>`, in backticks. The skills' names are the contract: `/jira-sdlc:lead` reads its arguments' first word as the code and the rest as the brief (naming `$ARGUMENTS` once: measured on Claude Code 2.1.332, the arguments reach the model once in the command message plus once per placeholder, or once in an appended `ARGUMENTS:` line with none), `/jira-sdlc:handover` is what a handover run starts | `core/lead_start.py` (`start_line`, `line_for`, `starting_with`, `brief_text`, `without_line`, `LEAD_SKILL`, `HANDOVER_SKILL`); the plugin's `skills/lead/SKILL.md` |
+| `jsw.sh lead instructions [--text]`, and `whoami`'s `session.lead` (JSW-56) | `GET agent/lead/instructions/` (anyone): `{version, text, by, at, versions}`; `PUT` `{text}` staff only (a new version; 409 for the current text; an agent, the lead included, 403). `whoami`'s lead session carries `lead: {instructions: {started, current, moved}, handover: {version, how, at} \| null, brief: {of: {id, label} \| null, started, current, moved, without}}` (JSW-59: the brief it started with in place of `recap_of` / `recap_cut`; `started` the version its line carried, `current` the predecessor's latest, `moved` true when they differ, `without` the user started it without one): the lead reads the instructions again when theirs moved, and the brief alone (`jsw.sh lead brief [--of ID] [--version N] [--text]`, `GET agent/lead/<id>/brief/`, read scope: `{lead, version, text, how, by, at, run, chars, budget, versions}`, 404 when it has none) when its `moved`, and after a compaction | `core/lead_start.py` (`save_instructions`, `instructions_state`, `brief_state`, `brief_payload`), `core/agents.py` (`payload`, `_lead_start`), `core/agent_views.py` (`LeadInstructionsView`, `LeadBriefView`) |
+| `jsw.sh lead handover (--body-file F \| --text T)` (JSW-56), from `/jira-sdlc:handover` | `PUT agent/lead/handover/` `{text}` with the live lead's token only (any other session, the user's included, 403; a token handed over 401): a new `LeadHandover` version on its row, `how` `lead`, an `agent.handover_written` event (the text isn't in it). **Its budget** (JSW-59): 8,000 characters (`BRIEF_MAX`); a longer brief is a 400, `the brief is <N> characters, over its budget of 8,000: …`, and `/jira-sdlc:handover` states the budget so it writes one to fit | `core/lead_start.py` (`write_handover`, `over_budget`, `BRIEF_MAX`), `core/agent_views.py` (`LeadHandoverView`); the plugin's `skills/handover/SKILL.md` |
+| the late handover run (JSW-56): `POST agent/lead/<id>/handover-run/` (staff; `GET` the estimate) | a `Run` of kind `handover` (`lead` the lead), queued only when the lead has no brief, none is under way and its transcript is on this station (`409` otherwise, the reason said): `claude -p --resume <its conversation id> --fork-session --session-id <a new uuid> … --allowedTools Read Grep Glob --disallowedTools Bash Edit Write NotebookEdit`, stdin `/jira-sdlc:handover mode=late`, in the folder the conversation ran in (its transcript's `cwd`), its model the conversation's. Its final message is stored as the lead's brief (`how` `late`, `by` `run <id>, asked by <user>`), unless it is over the brief's budget (JSW-59): then nothing is stored, never clipped, the run's `outcome` is `brief_too_long` and its payload's `refused` the reason (the Lead view shows it); the old conversation stays as it was. The estimate: the transcript's context × its model's 1-hour cache-write price, plus a brief's output | `core/lead_start.py` (`handover_estimate`, `queue_handover_run`, `handover_run_ended`), `core/setup_runs.py` (`_queue_handover`, `command`, `prompt`) |
+| `jsw.sh recap [--since T] [--until T] [--session L\|ID] [--conversation ID] [--issue K] [--project S] [--markdown]` (JSW-56) | on demand only (JSW-59: no start line carries it; `jsw recap`, the Lead view's page, a late handover's input): `GET recap/` with the same query (`as=markdown` → `{markdown}`; read scope, anyone the front door lets in): `window` (`since`, `until`, `session`, `conversation`, `default`: the last 24 hours with no filter), `handover` (a lead's: `{state: present, text, version, how, by, at, run}` or `{state: missing, reason}`), `events` (`id, at, type, by, mine, key, project, subject, summary`, newest 300; `by` counts), `runs` (`id, kind, status, outcome, key, by, report` clipped, `prs, waiting, live`), `live`, `waiting`, `git` (each project's and member's base branch: `git log --first-parent`, read-only), `prs` (`listed` by the window's runs, `merged` by its landings), `jira` (status moves), `transcript` (`turns`, `compaction`, the conversation's last 12), `gaps` (what couldn't be read: never shown as none), `after_handover` (counts; each fact's `after_handover`). Times ISO 8601; 404 an unknown session, conversation or project, 400 a bad time | `core/recap.py` (`recap`, `markdown`, `window`), `core/agent_views.py` (`RecapView`) |
+| `jsw.sh status`, `issue`, `run show`, `runs cost` | `GET active/`; `GET issues/<KEY>/work/` (`project.slug`, `shown`: the instance a run goes to, `runs.<kind>[0]` with `revisable` and `followup`); `GET runs/<id>/` (`status`, `asks`, `own_cost_usd`, `session_cost_usd`, …); `GET prices/` (`window_k_usd`); `GET profiles/` (a profile's name → its id) | `core/issue_work.py`, `core/stream_views.py` (`RunDetail`), `core/setup_runs.py` (`payload`, `detail`), `core/run_costs.py` |
+| `jsw.sh run executor\|reviewer`, `ask answer`, `approve` | `POST projects/<slug>/instances/<id>/runs/` `{kind, note, profile}`; `POST projects/<slug>/runs/<id>/revise/` `{note}`; `POST projects/<slug>/runs/<run>/asks/<ask>/answer/`, the ask's run and project read from its `ask.created` event: a question card `{answers: [{id, pick}]}`, with `relayed: true` (`--relayed`, JSW-55) when it is the user's own answer given in chat (recorded `human:<user> (relayed by <label>)`, the `ask.answered` event's `relayed` true; the `answer` scope, no away box); a permission card `{allow, note?}` (`--allow` / `--deny`), which the app refuses any agent but the lead under away mode's box, and never with a `scope` (a rule for the run or the project stays the user's). `approve KEY`: `POST projects/<slug>/issues/<KEY>/review/approve/`, the slug from `GET issues/<KEY>/work/` | `core/views.py` (`instance_runs`, `issue_approve`), `core/setup_views.py` (`run_revise`, `run_answer`, `_answer_scope`), `core/asks.py` |
+| `jsw.sh run relink RUN` (JSW-128) | `GET runs/<id>/` (its `project` slug), then `POST projects/<slug>/runs/<id>/relink/` `{}` → 200, the run as `GET runs/<id>/` has it, its record read from the world again, and `relinked`: `{kind, keys` or `prs, was, request}`. A run's record is never its final message's wording: an assigner's `issue_keys` are the issues its Jira account (the assigner role's) created in the run's window, read from Jira, with or without its `Assignment report` line (its `outcome` then says `planned`, `unmarked`, `asked` or `no_issues`), and the backlog request it plans moves on (`backlog.run_ended`); an executor's (resolve mode's too) or a reviewer's `prs` and `pr_url` are each repo's PR by the issue's branch, as `repos.sh next` reads them (members first, the root's last; `pr_url` the last). A run whose end couldn't read its PRs ends done with none, its `error` saying so until a relink reads them. Refused (409, exit 5): a live run, another kind, a world that couldn't be read or was read only in part (`repos.sh next` unknown, or a repo row in `error`: never "no PR"), an assigner run whose kept issues Jira reads none of (never erased) (its reason). Who: staff or the lead (`plan`). `run.relinked` `{by, kind, was, now, request}` | `core/setup_views.py` (`run_relink`), `core/setup_runs.py` (`relink`, `keep_made`, `world_keys`, `world_prs`) |
+| `jsw.sh run resume RUN [--now]`, `job resume [JOB]` (JSW-65) | `GET runs/<id>/` (its `project` slug, and `queued_resume`: the id of its limit resume queued now, or null), then `POST projects/<slug>/runs/<id>/resume/` `{now: bool}` → 201, the resume: a revision of the run's session (`limit_resume`), never a fresh run, a job's run too. Without `now` it waits for the reset (`not_before`), and a run whose resume is already queued is refused (`… already queued for the reset; --now resumes now`, exit 5); `now: true` resumes at once (a queued resume is released, never a second one queued) and records the user's word that the usage window is open (a `WindowWord`, `limit.window_open`): every queued run of the station waiting for the window is released (`run.released` with `by`, `why`, `now`). `POST jobs/<id>/resume/` `{now: true}` (409 unless the job is paused on the limit) → 200, the job: the word, its held nodes released, a limit-stopped node's session resumed, `job.resumed`. Who: a run's resume, staff or an agent with `run` (the lead under its run scope); a job's, staff or the lead (`plan`, JSW-100); the event's `by` is the caller's recorded name. If the window is still closed, the runs stop on the limit again and the hold comes back by itself | `core/setup_views.py` (`run_resume`), `core/job_views.py` (`JobResumeView`), `core/setup_runs.py` (`queue_resume`, `detail`), `core/jobs.py` (`resume_run`, `resume_job`, `window_open`, `limit_hold`) |
+| `jsw.sh wait`, `events` | `GET events/?after=&types=&wait=N` (the long-poll, 0–60 s; `count`, `next` and `results` as every page): `wait` reads `run.*` / `setup_run.*` by their `Run` subject and `ask.*` by `payload.run`. `wait --mine` (JSW-111) first reads `GET agent/runs/?live=1&after=N` (an agent session's only: 401 with no token, 403 a staff session or a job's run, 400 a bad `after`) → `{session: {id, label}, runs: [{id, kind, status, outcome, issue_key, project, revises, limit_resume, not_before, requested_by, created, finished}], pending: [{kind, id, issue_key}], landings: [{id, issue_key, project, status, requested_by, asked, created, finished, error}]}` (`landings`, JSW-116: the ones it asked for and the user's on its runs' issues, 50 at most; `GET landings/<id>/` reads one, `wait --landing`'s; `landing.*` events by their `Landing` subject, `landing.queued`'s `by_agent_session` as `run.queued`'s) (`pending` with `live` only: a story's Start not finished, `story_start`, and an executor run of its own that ended done whose QA isn't read yet, `qa`, for 10 minutes at most), the session's own runs (`Run.agent_session`, set where the run is queued from the caller's token, kept along `revises` while that session is live (an ended one's chain is the asking session's), and on its executor's QA run; null for a staff session's and the app's own; `runs/<id>/`'s `agent_session` `{id, label}`), newest first, 100 at most; `run.queued`'s `agent_session` and `by_agent_session` tell a run it queued from one queued on its behalf. A live run's `run.activity` (JSW-47, one per heartbeat) is left out unless `include=activity`, so `wait` wakes on a run's changes of state only; a usage-limit stop is `status` `failed` with `outcome` `limit_stopped` (and `run.limit_stopped`), and a scheduled resume stays `queued` until its `not_before` | `core/views.py` (`EventViewSet`), `core/events.py`, `jira-sdlc-web/docs/events.md` |
+| `jsw.sh backlog` | `projects/<slug>/backlog/items/` (list, add, show, triage; JSW-127: edit as a PATCH `{title?, what?, why?, urgency?, impact?, refs?, add_refs?}`, `refs` replacing and `add_refs` adding after it, the `edited` event's `refs: {was, now}`; merge `{into}`, reject `{reason}`, reopen, done `{issue}`: 200 the item, 409 not in the state it acts on, 400 a bad value or a malformed key; done is `backlog.done_by_issue`, planned with the key and a `backlog_item.planned` event `{by, keys, issue, via}`; the contract's `backlog` case) and `…/requests/` (list, make, show, edit as a PATCH, discard, plan `{profile?, team?}`, team `{team}`: 200 the request, 409 unless `planning` or `planned`, 400 an unknown team). A request's JSON carries `team` (`{id, name}` or `null`) and `team_changes` (`[{by, at, from, to}]`, oldest first). Who adds an item (JSW-100): the `backlog` scope, so a staff session, the lead, a manager whose start code ticked it, or a job's manager run by its own token on its job's project; never a station, a signed-in user who isn't staff, nor an executor's or a reviewer's run. Who edits one: staff and the lead; who merges, rejects, reopens and closes one as done: the plan scope (staff and the lead). Each item's `added_by` is `{kind, session, run}`, from the token: `kind` `staff`, `agent`, `run`, `command` (`manage.py backlog`) or "" (from before); `session` `{id, label, role, name, conversation}` and `run` `{id, kind, job, node, issue, conversation}`, each or null | `core/backlog_views.py`, `core/teams.py` |
+| `jsw.sh teams` (JSW-61) | `GET teams/` (anyone): `{teams: [{id, name, default, roles: {<role>: Profile \| null}, created, updated}], default: <id> \| null, builtin: {<role>: {model, effort}}, roles, station}`, a Profile `{id, name, model, effort, note, retired}`; `jsw` resolves a team's name to its id here for `request plan --team` and `request team` | `core/teams.py` (`payload`, `change_request_team`), `core/router.py` |
+| `jsw.sh job …` (JSW-62, JSW-63) | `GET jobs/kinds/` (anyone) `{kinds, seats, agent_roles, drives, contract: {key, version}}`, each kind `id, name, title, purpose, skill, manager_seat, agent_role, defaults: {team, drive, args}, by, created, updated, jobs, check: {skill, found, where, path, looked, name, description, contract, invoke, problems}`; `POST jobs/kinds/` `{skill, name?, title?, purpose?, manager_seat?, agent_role?, team?, drive?, args?}`, `PATCH`/`DELETE jobs/kinds/<id>/` (staff, an agent with `settings`), `POST jobs/kinds/check/` `{skill, project?}` (staff, an agent with `settings`, JSW-100: it reads any path it is given; writes nothing); `POST projects/<slug>/jobs/` `{kind \| prompt, args?, title?, drive?, team?, cwd?}` (`kind` a kind's name or id, its defaults for what is left out; `skill` refused; staff, the lead, `plan`, JSW-100; `terminal`: the lead, bound to its conversation, which drives it) → 201, the job; `GET projects/<slug>/jobs/` `{jobs}`; `GET jobs/?state=S,…` every project's (none: all), with `project_name`; `GET jobs/<id>/` (anyone): `id, project, title, skill, args, type` (`skill` / `prompt`), `kind` (`{id, name, title}` or null), `manager_seat, agent_role, drive, state` (`planning`, `plan_ready`, `running`, `reporting`, `done`, `stopped`, `cancelled`), `team, by, driver, session_id, nodes, runs, live_runs, agents` (`{total, live, done}`), `cost_usd, seconds, stop_reason, paused` (`{window, resumes_at}` or null), `report`, `plan_proposed, plan, plan_edits, plan_notes, plan_run_by, plan_run_at, node_runs` (each node with `runs, run, status, outcome, cost_usd, seconds`), `steps` (`[{step, run, status, outcome}]`), `run_details` (each run as `runs/<id>/` gives it, with `job_node`, `role`), `report_path, report_at, report_text, stopped_from, stop_run, can_take_over, prompt`. The verbs: `POST jobs/<id>/plan/` `{nodes}`, `…/plan/run/` `{edits}`, `…/plan/revise/` `{note}`, `…/agents/` `{node, brief?}` (201, the run), `…/report/` `{path, text}`, `…/cancel/`, `…/retry/`, `…/take-over/` (staff). Who: `plan/`, `agents/`, `report/`: the job's manager run's token in its step, a terminal job's driver, staff; the plan card's Run and Revise: staff and the lead (`plan`), never the conversation that proposed the plan (JSW-100: its driver's session, or any session of the job's conversation, whatever the drive, after a Take over too); cancel, retry, resume: staff and the lead (`plan`, JSW-100), and so is cancelling one of the job's runs (`POST projects/<slug>/runs/<id>/cancel/`). A refusal is 400 (the body), 403 (who), 409 (the job's state) | `core/job_views.py`, `core/jobs.py` (`refusal`, `run_for_token`, `detail`), `core/job_kinds.py` (`check`), `core/actors.py` (`RunUser`) |
+| `jsw.sh merge <KEY>` | `POST issues/<KEY>/merge/` (JSW-44); a 404 that isn't the app's JSON refusal is "not in this app yet", exit 5. The app answers 201 with the queued landing (`landing_payload`: its `id`, which `wait --landing` takes, `status`, `after`, `project`, `agent_session`; JSW-116), 409 naming the condition that failed (the merge setting, the approval, the gate, the base, the head, CI), 403 without the `merge` scope or off the lane, a JSON 404 without a live worktree | `core/views.py` (`IssueMergeView`), `core/merge_policy.py` |

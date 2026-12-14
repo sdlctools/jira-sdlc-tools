@@ -1,0 +1,89 @@
+# contract: repos-deliver
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (deliver)
+# parser: core/setup_runs.py (parse_deliver, deliver)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft]`, from the main checkout
+# (JSW-132): the local branch the stack plugin committed and never pushed (`stack/survey` or `stack/build`, no other:
+# the host delivers it), pushed and given a PR with jira-sdlc's credentials. Members whose pointer the branch moved
+# (since its merge base with the base) to a commit their own <b> holds first (that <b>, into their own base), the root
+# last. A `stack/build` whose `./stack` line 2 is `# stack-contract: 3` first gets a commit on it removing whichever of
+# `.jst/bootstrap.sh`, `.jst/bootstrap.ps1`, `.jst/teardown.sh`, `.jst/teardown.ps1` it tracks (JSW-137: jira-sdlc's
+# hooks end with a contract-3 stack; the stack plugin never touches them), in the root's PR; none tracked, a
+# `stack/survey`, or another contract: no commit. `branch=`, `base=`, `removed=<the paths, space-separated>` (only when
+# that commit was made: a reader may ignore it), then TSV `repo slug pr action url` (action `created` or `exists`: an
+# open PR the push updated). Exit 0; 1 refused or failed, `error=` after the rows already delivered (the failing repo and the rest
+# untouched: a diverged branch under an open PR, or one whose tip isn't a merged or closed PR's head; no local branch;
+# nothing to deliver); 4 a repo's PRs unknown (`error=`, nothing of it pushed); 2 a usage error (stderr only: any
+# branch but those two, a missing --title or --body-file). The web app runs it when a survey or build run ends on a
+# written marker, and its PRs are the run's.
+
+=== delivered
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+app	dl/app	21	created	https://github.com/dl/app/pull/21
+.	dl/parent	21	created	https://github.com/dl/parent/pull/21
+exit=0
+
+=== again
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+app	dl/app	21	exists	https://github.com/dl/app/pull/21
+.	dl/parent	21	exists	https://github.com/dl/parent/pull/21
+exit=0
+
+=== diverged-open
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+app	dl/app	21	exists	https://github.com/dl/app/pull/21
+error=.: origin's stack/build has commits the local one lacks, on its open PR #21: bring them in first (git merge origin/stack/build on stack/build), nothing of it pushed
+exit=1
+
+=== replaced
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+app	dl/app	22	created	https://github.com/dl/app/pull/22
+.	dl/parent	22	created	https://github.com/dl/parent/pull/22
+exit=0
+
+=== diverged-no-pr
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+error=app: origin's stack/build has commits the local one lacks, and isn't a merged or closed PR's head: replace or delete it by hand, nothing of it pushed
+exit=1
+
+=== no-branch
+error=no local branch stack/survey in the root: nothing to deliver
+exit=1
+
+=== nothing
+error=stack/survey has no commit origin/development lacks: nothing to deliver
+exit=1
+
+=== unknown
+branch=stack/build
+base=development
+repo	slug	pr	action	url
+app	dl/app	22	exists	https://github.com/dl/app/pull/22
+error=dl/parent: its PRs are unknown (gh: HTTP 502): nothing of it pushed
+exit=4
+
+=== single
+branch=stack/survey
+base=development
+repo	slug	pr	action	url
+.	acme/solo	22	created	https://github.com/acme/solo/pull/22
+exit=0
+
+=== hooks
+branch=stack/build
+base=development
+removed=.jst/bootstrap.sh .jst/teardown.sh
+repo	slug	pr	action	url
+.	dlhk/parent	60	exists	https://github.com/dlhk/parent/pull/60
+exit=0

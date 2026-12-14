@@ -18,7 +18,7 @@ merges the PR.
 | `jira_issue_transition_on_merge.yml` | PR closed **as merged** on an issue branch | → `<STATUS_DONE>` |
 
 They live in this repo's
-[`docs/github-automations/example-workflows/`](https://github.com/kantorv/jira-sdlc-tools/tree/main/docs/github-automations/example-workflows),
+[`docs/github-automations/example-workflows/`](https://github.com/sdlctools/plugins/tree/main/docs/github-automations/example-workflows),
 not inside `plugins/jira-sdlc/` — a marketplace install copies only the plugin
 root, so you won't get them by installing the plugin. Copy the three files out
 of this repository into your project. This repo itself runs only the on-merge
@@ -90,7 +90,7 @@ If you create a **scoped** token, give it the coarse `read:jira-work` and
 `write:jira-work` scopes. The granular per-issue scopes look like the right
 answer and fail with *"scope does not match"* — the same trap the skills'
 own Jira client hits (see
-[plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+[plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 §5).
 
 ### 3. Add three repository secrets
@@ -180,23 +180,22 @@ Both can be live at once; the guards make the overlap a no-op rather than a
 conflict. What's worth understanding is *which* of them usually gets there
 first, because it isn't uniform:
 
-- **The parent / top-level branch** is pushed by `jira-task-assigner` while
-  the issue is still at its creation default, so the branch workflow moves it
-  to `<STATUS_IN_PROGRESS>`. On the **multistep** track this matters more than
-  it looks: no skill ever transitions the parent issue — the executor works on
-  sub-tasks and the reviewer's 5b reject deliberately doesn't move it — so
-  these workflows are the only thing keeping a multistep parent's status
-  current. Its `<STATUS_IN_REVIEW>` likewise comes from the PR-open workflow
-  firing on the aggregate PR the reviewer creates in 5a.
-- **Sub-task branches** are not pushed by the assigner. `jira-task-executor`
-  pushes them at step 9, long after it set `<STATUS_IN_PROGRESS>` at step 3 —
-  so the branch workflow finds the issue already moved and stands down. Normal,
-  not a misconfiguration.
+- **A single issue's or a story's branch** is pushed by `jira-task-assigner`
+  while the issue is still at its creation default, so the branch workflow
+  moves it to `<STATUS_IN_PROGRESS>`. A story's status doesn't depend on it:
+  `repos.sh advance` reconciles In Progress and In Review for every issue from
+  its branches and PRs ([JIRA-STATES.md](../jira/JIRA-STATES.md)), so the
+  workflows are a convenience there, not the only thing keeping it current.
+- **A story's feature branches** are cut and pushed by the script
+  (`repos.sh advance`, or `repos.sh cut`) once the feature is ready, before
+  any executor runs on it: the branch workflow moves the feature to
+  `<STATUS_IN_PROGRESS>` then, and the executor's step 3 finds it already
+  there and leaves it. Normal, not a misconfiguration.
 - **On PR open**, executor step 11 and the PR-open workflow both target
   `<STATUS_IN_REVIEW>`; whichever is second finds it already there and skips.
-- **On approval**, `jira-task-reviewer` step 7 may set `<STATUS_DONE>` with
-  your confirmation. The merge workflow later finds it already `Done` and
-  skips. Decline that prompt and the merge workflow is what closes the card.
+- **On merge**, no skill sets `<STATUS_DONE>` (stories-spec D9): the merge
+  workflow, or you, close the card; `repos.sh advance` says it is ready for
+  Done meanwhile.
 
 The full picture of who moves what, including the human and Jira-automation
 rows, is in [JIRA-STATES.md](../jira/JIRA-STATES.md).
@@ -228,5 +227,5 @@ rows, is in [JIRA-STATES.md](../jira/JIRA-STATES.md).
 - [CI.md](../process/CI.md) — every workflow in this repo, including the release path
 - [JIRA-GITHUB-API.md](../jira/JIRA-GITHUB-API.md) — the app
   alternative to these workflows
-- [plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+- [plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
   §5 — token types and the scope trap, from the skills' side

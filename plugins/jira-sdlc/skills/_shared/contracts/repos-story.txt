@@ -1,0 +1,224 @@
+# contract: repos-story
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (story)
+# parser: core/machine.py (parse_story)
+# checked-by: scripts/check-machine.sh
+# what: `repos.sh story <STORY> --role <role>` (stories-spec.md §9): a story, its features, what it waits for and its
+# open findings, from one Jira search (the story and its sub-tasks with their links, paged to isLast), the story's
+# comments and one GraphQL query and fetch per repo. Key=value lines, in this order: story, branch (- when none),
+# state (layer 2 until the QA gate is passed: planned, collecting, refresh, qa, failed, stopped; then the story's own
+# branch's layer-1 state, as `repos.sh next` prints it; unknown when a read wasn't complete), action, who, code
+# (stopped's, else -), qa (JST_QA: off, reported, required), round (the QA rounds run so far: the round its jsw/qa
+# record names, or its newest fixes feature's), rounds (JST_STORY_QA_ROUNDS), findings (how many are open), qa_result
+# (the jsw/qa result on the story's heads now, every head read together: passed, failed, incomplete, invalid, or - when
+# none is recorded on them or one can't be read; JSW-92), hold (the project's landing lock held for this story,
+# JST_STORY_QA_ON_REFRESH=hold, stories-spec.md §10: `held <since>` while it holds, `expired <since>` once its start is
+# older than JST_QA_HOLD_TTL (other landings no longer wait for it; the user's release-hold still releases it), <since>
+# the hold's start as UTC ISO 8601 or - when the lock doesn't say; - when the lock is free or held for another story or
+# a landing; JSW-92: the app shows it and its Release button from this line, never from a reason); then one
+# `waiting=<KEY> <reason>` line per feature the story waits on that no rule will move (Done in Jira with nothing
+# merged, a closed PR, a dependency outside the story), and one `finding=<comment id> <its first line>` per open
+# finding, oldest first (a comment on the story whose first line starts `Finding: `, until one starting
+# `Finding dismissed: <its id>` dismisses it, or one starting `Findings taken: <ids> · into <KEY>` takes it into a fixes
+# feature: contracts/story-findings.txt); then one `plan=<plan> <result>` line per plan of the story's QA round on its
+# heads now (JSW-92), in order: each feature's whose docs/qa/<KEY>.md is on the story's branch, by key, then `findings`
+# when findings were open as the round began (contracts/record-qa.txt), the result its run recorded on these heads
+# (`repos.sh record qa … --plan`: passed, failed, incomplete) or - while none has; the plans with - are the ones left
+# to run (the app queues one QA run per plan from these lines, never from the reason); then the features as TSV after their header, `key kind state action
+# who code by reason`, in dependency order: kind is feature, refresh (a refresh feature, §8: its summary starts
+# `Refresh: `) or fixes (a fixes feature, §9: `Fixes: round <n>`), state, action, who and code as `repos.sh next`
+# prints them for that feature, by what it waits for (comma-separated, else -), reason one line for a person, never
+# parsed. A feature taken out of the story (deleted, or converted to a standalone issue) is no longer listed; a
+# feature that depended on it names it in its reason and waiting= line.
+# The story's QA worktree not cut yet (or gone) reads state=qa action=cut who=script (qa-cut): the caller runs advance,
+# which cuts it; so does one behind origin's story branch (qa-behind, JSW-117: a fixes feature merged since it was
+# cut), which advance fast-forwards; action=qa only once it exists at the branch's tip (qa-round). Exit 0: a complete read, whatever the states. Exit 4:
+# unknown (the read wasn't complete: state=unknown, no write on this story). Exit 1: refused, error=<reason> (the key
+# is not a Story with sub-tasks: `repos.sh next` reads it). Exit 2: usage, on stderr.
+
+=== collecting
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=1
+qa_result=-
+hold=-
+finding=10231 Finding: the settings page shows no hint for an empty list
+plan=findings -
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
+XX-43	feature	in-review	review	model	-	-	app#13 open, no jsw/review success on its head
+XX-44	feature	blocked	-	-	-	XX-42,XX-43	waits for XX-42 and XX-43
+exit=0
+
+=== waiting
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=0
+qa_result=-
+hold=-
+waiting=XX-42 Done in Jira, nothing merged
+waiting=XX-44 depends on XX-50, which is not in the story
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-42	feature	stopped	decide	user	done-not-merged	-	Done in Jira, nothing merged: take it out of the story, or reopen it
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-44	feature	blocked	-	-	-	XX-50	depends on XX-50, which is not in the story: remove the link in Jira
+exit=0
+
+=== refresh-feature
+story=XX-40
+branch=feature/XX-40-the-story
+state=collecting
+action=-
+who=-
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+qa_result=-
+hold=-
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-45	refresh	conflict	resolve	model	-	-	Refresh: development into the story conflicts in parent: app; app: core/models.py
+exit=0
+
+=== failed
+story=XX-40
+branch=feature/XX-40-the-story
+state=failed
+action=confirm-fixes
+who=user
+code=-
+qa=required
+round=1
+rounds=3
+findings=1
+qa_result=failed
+hold=-
+finding=10240 Finding: QA round 1, plan XX-43 step 4: the saved filter is lost on reload
+plan=findings -
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14, parent#24)
+exit=0
+
+=== qa-passed
+story=XX-40
+branch=feature/XX-40-the-story
+state=in-review
+action=review
+who=model
+code=-
+qa=required
+round=2
+rounds=3
+findings=0
+qa_result=passed
+hold=-
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-43	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#13, parent#102)
+XX-45	refresh	merged	-	-	-	-	merged into feature/XX-40-the-story (app#14, parent#24)
+XX-46	fixes	merged	-	-	-	-	merged into feature/XX-40-the-story (app#15, parent#103)
+exit=0
+
+=== qa-round
+story=XX-60
+branch=feature/XX-60-the-qa-story
+state=qa
+action=qa
+who=model
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+qa_result=-
+hold=-
+plan=XX-61 passed
+plan=XX-62 -
+key	kind	state	action	who	code	by	reason
+XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
+XX-62	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#62)
+exit=0
+
+=== qa-cut
+story=XX-60
+branch=feature/XX-60-the-qa-story
+state=qa
+action=cut
+who=script
+code=-
+qa=required
+round=0
+rounds=3
+findings=0
+qa_result=-
+hold=-
+plan=XX-61 -
+plan=XX-62 -
+key	kind	state	action	who	code	by	reason
+XX-61	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#61)
+XX-62	feature	merged	-	-	-	-	merged into feature/XX-60-the-qa-story (parent#62)
+exit=0
+
+=== held
+story=XX-40
+branch=feature/XX-40-the-story
+state=qa
+action=qa
+who=model
+code=-
+qa=required
+round=1
+rounds=3
+findings=0
+qa_result=-
+hold=held 2026-12-08T20:00:00Z
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+exit=0
+
+=== unknown
+story=XX-40
+branch=feature/XX-40-the-story
+state=unknown
+action=retry
+who=-
+code=-
+qa=reported
+round=0
+rounds=3
+findings=1
+qa_result=-
+hold=-
+finding=10231 Finding: the settings page shows no hint for an empty list
+plan=findings -
+key	kind	state	action	who	code	by	reason
+XX-41	feature	merged	-	-	-	-	merged into feature/XX-40-the-story (app#12, parent#101)
+XX-42	feature	ready	cut	script	-	-	every feature it depends on has merged
+XX-43	feature	unknown	retry	-	-	-	app#13's head isn't its last commit yet (GitHub is still updating it): read again
+XX-44	feature	blocked	-	-	-	XX-42,XX-43	waits for XX-42 and XX-43
+exit=4
+
+=== not-a-story
+error=XX-5 is not a Story with sub-tasks: repos.sh next XX-5 reads it
+exit=1

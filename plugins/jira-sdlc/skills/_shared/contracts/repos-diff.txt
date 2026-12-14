@@ -1,0 +1,81 @@
+# contract: repos-diff
+# kind: script
+# source: skills/_shared/scripts/posix/repos.sh (diff; its code in _playground.sh)
+# parser: jira-sdlc-web core/playgrounds.py (parse_diff, changes): a playground's page and its Discard's confirm (JSW-122); the assigner's playground mode reads it (JSW-121, _shared/playground-to-issue.md)
+# checked-by: scripts/check-repos.sh
+# what: `repos.sh diff [--fetch] [--base <b>]`, in a playground's (or any) worktree (JSW-120): what it changed, per
+# repo, read-only. One block per repo, the root first, then each member checked out here; a `repo=` line starts each.
+# `branch=` (`(detached)` when none), `base=` (--base for the root, else the repo's parentbranch, else its own base),
+# `changed=yes|no` (commits ahead, files changed or uncommitted paths), `ahead=` and `behind=` against
+# origin/<base>, then one `commit=<sha> <subject>` per commit ahead (newest first), one `file=<status>\t<path>` per
+# file changed since the merge base (`git diff --name-status --no-renames`), one `uncommitted=<XY> <path>` per
+# `git status --porcelain` line (the root's member pointers and untracked .jst/ left out). A repo it can't read is
+# `repo=` (and what it read so far) then `error=<reason>`, and the exit is 4: unknown, never "no changes". --fetch
+# fetches each base first. Exit 0; 4 when a block is an error; 2 a usage error.
+
+=== clean
+repo=.
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+repo=app
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+repo=server
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+exit=0
+
+=== member
+repo=.
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+repo=app
+branch=playground/tab-layout
+base=development
+changed=yes
+ahead=1
+behind=0
+commit=<sha> tab layout
+file=A	tabs.txt
+uncommitted=?? notes.txt
+repo=server
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+exit=0
+
+=== error
+repo=.
+branch=playground/tab-layout
+base=nope
+error=no origin/nope here (run with --fetch)
+repo=app
+branch=playground/tab-layout
+base=development
+changed=yes
+ahead=1
+behind=0
+commit=<sha> tab layout
+file=A	tabs.txt
+uncommitted=?? notes.txt
+repo=server
+branch=playground/tab-layout
+base=development
+changed=no
+ahead=0
+behind=0
+exit=4

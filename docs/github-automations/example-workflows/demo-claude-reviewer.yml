@@ -1,12 +1,12 @@
 # ----------------------------------------------------------------------------
 # Example workflow distributed with the jira-sdlc plugin
-# (https://github.com/kantorv/jira-sdlc-tools). It ships as an example to
+# (https://github.com/sdlctools/plugins). It ships as an example to
 # copy into your own repo's .github/workflows/ and adapt — it is not
 # installed with the plugin.
 #
-#   Guide:         https://kantorv.github.io/jira-sdlc-tools/docs/applications/ci-review-pr-demo
-#   All examples:  https://kantorv.github.io/jira-sdlc-tools/docs/applications
-#   Source:        https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/github-automations/example-workflows/demo-claude-reviewer.yml
+#   Guide:         https://sdlctools.github.io/plugins/docs/applications/ci-review-pr-demo
+#   All examples:  https://sdlctools.github.io/plugins/docs/applications
+#   Source:        https://github.com/sdlctools/plugins/blob/main/docs/github-automations/example-workflows/demo-claude-reviewer.yml
 # ----------------------------------------------------------------------------
 
 # Demo — Claude-powered jira-task-reviewer on a PR (replaces the Kimi smoke test)
@@ -61,26 +61,30 @@
 #  The head and base branches come from the PR itself (`gh pr view
 #  --json headRefName,baseRefName`), NOT from the assigner job output the
 #  hotfix-flow demo uses (this workflow has no upstream assigner job). Reading
-#  the PR's real base works for both a sub-task PR (base = the parent branch)
-#  and a single-step top-level PR (base = development), and sets
+#  the PR's real base works for both a story's feature PR (base = the story's
+#  branch) and a single issue's or a story's own PR (base = development), and sets
 #  `parentbranch` so the skill's PR-base resolver gets the right answer on its
 #  first source instead of falling back.
 #
 # ── Caveats worth knowing before you copy this into another repo ─────────────
 #
-#  1. **Do not export GH_TOKEN / GITHUB_TOKEN into the step that runs the
-#     skill.** Every skill starts with statuscheck, which reads GITHUB_PAT_TOKEN
-#     out of the env FILE (not the environment) and runs
-#     `gh auth logout && gh auth login --with-token`; gh refuses that login
-#     while either token variable is set — "first clear the value from the
-#     environment", exit 1 — which FAILs the gh_auth row and aborts before any
-#     review. The skill-running step below exports ONLY
-#     CLAUDE_CODE_OAUTH_TOKEN; the one step that needs GH_TOKEN (resolve
-#     head/base) sets it before the skill runs, never alongside it.
+#  1. **Keep GH_TOKEN / GITHUB_TOKEN out of the step that runs the skill.** A
+#     skill's GitHub identity is GITHUB_PAT_TOKEN in the env file: every gh call
+#     goes through the plugin's gh.sh, which reads it from there and sets
+#     GH_TOKEN for that one command (JST-331), so an exported token no longer
+#     decides anything. Plugin 0.9.4 and earlier still need the rule (the
+#     marketplace installs the default branch, so check which one you get):
+#     their statuscheck runs `gh auth logout && gh auth login --with-token`,
+#     which gh refuses while either token variable is exported ("first clear the
+#     value from the environment", exit 1), failing the gh_auth row before any
+#     work. The skill-running step below exports ONLY CLAUDE_CODE_OAUTH_TOKEN;
+#     the one step that needs GH_TOKEN (resolve head/base) sets it before the
+#     skill runs, never alongside it.
 #  2. **Self-review.** The executor opens PRs with the same gh account this
 #     reviewer logs in as, and GitHub blocks approving your own PR — the
-#     reviewer skill already posts its verdict as a PR *comment* (with an
-#     `APPROVED — …` / `CHANGES REQUESTED — …` prefix) for exactly this reason.
+#     reviewer skill's verdict is the `jsw/review` commit status on the PR's
+#     head (repos.sh record review: the PAT needs Commit statuses: write), and
+#     its report a PR *comment*, for exactly this reason.
 #  3. **The skills come from the marketplace, not from either checkout.** The
 #     job installs the plugin with `claude plugin marketplace add` +
 #     `claude plugin install`, which clones the plugin repo's *default* branch.
@@ -370,9 +374,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          # name (`sdlctools`, from its manifest) either way.
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Rebuild the issue worktree (linked, from the PR head)
         # The prerequisite the bare checkout can't satisfy: a LINKED worktree on
@@ -392,8 +396,8 @@ jobs:
           # parentbranch is machine-local git config, so it never survives into
           # CI. Re-set it to the PR's real base: first source the skill's §13
           # PR-base resolver reads, ahead of the assigner's durable "PR target
-          # branch:" Jira comment. Correct for sub-task PRs (base = parent
-          # branch) and single-step PRs (base = development) alike.
+          # branch:" Jira comment. Correct for a story's feature PRs (base = the
+          # story's branch) and a single issue's PRs (base = development) alike.
           git config "branch.$HEAD.parentbranch" "$BASE"
           echo "path=$WT" >> "$GITHUB_OUTPUT"
 

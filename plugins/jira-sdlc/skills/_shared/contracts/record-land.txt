@@ -1,0 +1,38 @@
+# contract: record-land
+# kind: record
+# source: skills/_shared/scripts/posix/repos.sh (land, machine/land.sh)
+# parser: core/machine.py (parse_record)
+# checked-by: scripts/check-machine.sh (the lander posts the landed case; land --check reads every case: its record= line)
+# shape: ^v1 landed · [A-Z][A-Z0-9]*-[0-9]+ · [^ ·]+( [^ ·]+)*$
+# what: the `jsw/land` commit status (stories-spec.md §10, §13): with member repos, the workspace commit the lander
+# made to move the members' pointers after their PRs merged, posted by `repos.sh land` on that commit (plumbing, no
+# worktree): the head of the root's landing PR. That commit needs no review: it holds only pointer moves to the merge
+# commits of its key's member PRs (or, merging the root's base in, the base's own pointers), which `land --check`'s
+# rule proves; the status is the readable record of the lander's run, and `land --check` reads it (record=). state: success. description: `v1 landed · <KEY> · <the members it moved,
+# space-separated>`. Valid only when the version is known, the creator is the project's bot account and the commit
+# passes `land --check`'s rule (a look-alike reads invalid: `stopped code=record-invalid`). A single repo has no
+# lander: its PR's merge is the landing, and it posts nothing.
+
+=== landed reads=landed
+context=jsw/land
+state=success
+description=v1 landed · XX-9 · app server
+creator=bot
+
+=== one-member reads=landed
+context=jsw/land
+state=success
+description=v1 landed · XX-41 · app
+creator=bot
+
+=== not-the-bot reads=invalid
+context=jsw/land
+state=success
+description=v1 landed · XX-5 · app
+creator=other
+
+=== failure-state reads=invalid
+context=jsw/land
+state=failure
+description=v1 landed · XX-5 · app
+creator=bot

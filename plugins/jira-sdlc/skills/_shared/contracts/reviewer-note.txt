@@ -1,0 +1,26 @@
+# contract: reviewer-note
+# kind: marker
+# source: skills/jira-task-reviewer/SKILL.md
+# parser: core/resolutions.py (REVIEW_LINE, queue_review, run_ended, resume), core/qa.py (report_line)
+# literal: mode=resolution-review
+# literal: qa-report=
+# shape: ^mode=resolution-review$
+# shape: ^qa-report=/[^[:space:]]+$
+# what: what the app tells a reviewer run in its note, and the skill reads. The verdict is no marker (JSW-87): it is
+# the `jsw/review` commit status the run posts through `repos.sh record review` (record-review.txt), and the app reads
+# a reviewer run's outcome from those statuses on the heads it ended on (core/records.py), never from its text; the
+# report's old first line spelling the verdict was deleted in JSW-93 (step 6 of stories-spec.md
+# §17), with this file's old name, reviewer-verdict. The note can carry `mode=resolution-review` as its first line
+# (JSW-33: the resolution review, queued once a resolution lifts the machine's conflict; approved resumes the flow,
+# anything else keeps the issue paused with the outcome as its reason) and a line `qa-report=<absolute path to
+# report.md>` (JSW-51) when a QA run's report covers the worktree's current heads. Under "QA required" a reviewer run
+# (but a resolution's review, or a resume) is refused until the latest QA result for the current heads is qa_passed /
+# qa_not_needed, or the executor said `QA: none` for them; an agent's merge (jsw merge) checks the same against the
+# heads the approval covers. The human's Merge isn't held.
+
+=== note-resolution-review reads=resolution-review
+mode=resolution-review
+The conflict that paused XX-7: conflicts with origin/development in app: README.md.
+
+=== note-qa-report reads=qa-report
+qa-report=/home/you/jira-sdlc-web/data/runs/setup-41/qa/report.md
