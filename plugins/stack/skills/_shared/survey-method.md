@@ -82,6 +82,12 @@ project that mixes two names the main one and the other's part.
   stack is this contract's. Record everything the hook does today (dependencies, copied files,
   ports, a database seed), so `/stack:build` moves it into `./stack` and nothing is lost. When the hook and the stack disagree (two port
   formulas, two writers of one env file), that's a row under *Changes to the existing stack*.
+  **The hook files themselves** are the host's call: write the document's `Host hooks:` line as
+  `stack-hooks.sh line` prints it (the survey's step 4). With
+  the host hook option set (`STACK_HOST_HOOKS`: the host stops calling them) it reads
+  `Host hooks: delete <path> …`: the stack has no hooks, the build deletes them; add a row under
+  *Changes to the existing stack* saying so. Unset, it reads `Host hooks: keep`, and the files stay
+  as the project has them.
 - **A second kind of instance** (another tool's `--instance N` on its own port block):
   record it and keep it apart; the document's instance N is the contract's.
 - **The tables describe the decided state**, what an instance gets once `/stack:build` has
@@ -100,9 +106,23 @@ Every resource is decided for each place a copy of the code runs:
 | **Another checkout (instance N)** | an issue's worktree, a playground, a job's environment: someone writes code *and* runs instance N there | a coding agent while it works, then the human testing its change |
 
 **N is not the survey's to decide.** `./stack` hands it out (the lowest free N of the kind's
-range, its home's owner file the record). Record what the stack needs from it: how many
-instances may run at once, and how many ports each takes. An existing hook with its own formula
-(`issue number mod 100`) is a row under *Changes to the existing stack*.
+range, its home's owner file the record). What the survey decides, under *Instances and ports*:
+
+- **The four ranges**: `stack-resources.sh propose`'s defaults (issues `16-31`, playgrounds `8-15`,
+  jobs `4-7`, trials `2-3`), or the project's: an existing contract-3 `resources.conf`'s, or a kind
+  that needs more at once taking the next aligned block (`32-63`). The user adjusts them on the
+  survey's pull request.
+- **The long-running services**: what an instance reaches by address while it runs (its database,
+  API, front ends, a worker's endpoint), one port each. Not a test or check server: it takes a free
+  port when it starts (the OS assigns it, port 0, and the runner passes it on in the environment), so
+  say which those are under *What the stack needs from the host*, and don't count them.
+- **Ports per instance**: that count rounded up to a power of two (1 → 1, 2 → 2, 3 → 4, 5 → 8). The
+  spare offsets are headroom: a service added later takes the next one, and nothing moves. Past
+  them, the next survey and build recompute `resources.conf`.
+
+An existing hook with its own formula (`issue number mod 100`) is a row under *Changes to the
+existing stack*, and so is a contract-3 stack's ranges or ports per instance that the document
+changes.
 
 A checkout is used in two states: before its instance starts (code is written, the checks that
 need nothing run) and with it running.
@@ -127,7 +147,7 @@ or what can't be duplicated.
 | Cache | own copy, or shared with keys namespaced per instance |
 | File storage (uploads, `media/`) | copied in if jobs rewrite it, shared if read-only |
 | Message queue / broker | the broker shared, its topics, queues or consumer groups named per instance |
-| Ports | own copy, always: derived from N, never "the next free one" |
+| Ports | own copy, always: a long-running service's derived from N, never "the next free one"; a test server's the OS's free one, at its start |
 | Dependencies (`node_modules`, venv) | copied in, or installed (hard links keep it cheap) |
 | Env files, local config | copied in from the main checkout, per-instance values rewritten |
 | Third-party sandbox accounts | shared |

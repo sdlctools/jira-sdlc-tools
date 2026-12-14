@@ -47,10 +47,22 @@ flowchart LR
   i_web --> api
 ```
 
+## Instances and ports
+
+| Decision | Value | Why |
+| -- | -- | -- |
+| Issues' worktrees | `16-31` | the default |
+| Playgrounds | `8-15` | the default |
+| Jobs | `4-7` | the default |
+| Trials | `2-3` | the default |
+| Long-running services | 1: web | the dev server is the only process an instance runs |
+| Ports per instance | 1 | 1 is a power of two already: a second service would take 2 |
+
 ## What the stack needs from the host
 
-One port per instance (four reserved), no subnet, no containers. Node and Yarn through fnm,
-curl, `ss` and `setsid`. No shared service has to run first.
+One port per instance (the dev server's), no subnet, no containers. `yarn test` and `yarn lint`
+listen on nothing. Node and Yarn through fnm, curl, `ss` and `setsid`. No shared service has to
+run first.
 
 ## What can be checked with nothing running
 
@@ -59,6 +71,8 @@ curl, `ss` and `setsid`. No shared service has to run first.
 ## Changes to the existing stack
 
 none
+
+Host hooks: keep
 
 ## Before the build
 
@@ -75,3 +89,5 @@ none
 ## Changes
 
 - 2026-12-13 /stack:survey: written.
+- 2026-12-14 the stack plugin's new defaults: *Instances and ports* (ranges 2-31, one port per instance) and the
+  `Host hooks:` line.

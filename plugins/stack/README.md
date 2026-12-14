@@ -46,12 +46,13 @@ is needed:
 | `STACK_CONFS` | build | other projects' `stack.d/resources.conf`, colon-separated | `find ~ -maxdepth 5 -path '*/stack.d/resources.conf'` |
 | `STACK_PREFIX` | build | the `NAME_PREFIX` to propose | the repo's name, lower case |
 | `STACK_TRIAL` | build | `yes` or `no`: run the trial without asking | asked |
+| `STACK_HOST_HOOKS` | both | the host hook option: a host's per-checkout hook files (space-separated paths from the project root, e.g. jira-sdlc's `.jst/bootstrap.sh .jst/teardown.sh`), which the host stops calling on a contract-3 stack: the survey records them (`Host hooks: delete …`), the build deletes them in its commit | left as the project has them |
 
 ## What `./stack` does (stack contract 3)
 
 ```bash
 ./stack start                                   # the main checkout's app
-./stack start --instance auto --kind issue      # in another checkout: the lowest free N of ISSUE_RANGE, recorded
+./stack start --instance auto --kind issue      # in another checkout: the lowest free N of ISSUE_RANGE (16-31), recorded
 ./stack status --instance auto                  # its first line names N
 ./stack teardown --instance auto                # removes what N made (logs stay) and frees N
 ./stack clone <name> / discard <name> / update  # the main checkout's: a playground made and removed, a pull applied
@@ -59,7 +60,9 @@ is needed:
 
 `./stack` hands out its own instance numbers: N's home, `~/.local/state/<NAME_PREFIX>/i<N>`,
 holds an `owner` file naming the checkout, created exclusively, so two checkouts never share an
-N and no registry is needed. The members are `stack.d/STACK.md`'s `Members:` line. The whole
+N and no registry is needed. The default ranges are small (trials 2-3, jobs 4-7, playgrounds 8-15, issues 16-31), and
+each instance gets the project's long-running services' count of ports, rounded up to a power of two: a block of
+32 × that per project. The members are `stack.d/STACK.md`'s `Members:` line. The whole
 contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 
 ## Inside
@@ -71,7 +74,8 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | `skills/_shared/survey-method.md`, `stack-doc-template.md` | how the survey reads a repo, and its document |
 | `skills/_shared/writing-guide.md`, `readme-spec.md`, `host.md`, `patterns/` | how the build writes a stack, per run pattern |
 | `skills/_shared/examples/vite-spa/` | a complete small stack: copy its `stack.d/lib.sh` and `main.sh` |
-| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
+| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-hooks.sh` (a host's hook files: the survey's line, the build's deletion), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
-numbering, clone and discard, the scripts, and the example's whole trial, with Node faked).
+numbering, clone and discard, the scripts (propose's layout and block, the host hook option), and the example's whole
+trial, with Node faked).

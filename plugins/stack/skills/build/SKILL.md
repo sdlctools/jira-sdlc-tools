@@ -2,7 +2,7 @@
 name: build
 description: Build a project's `./stack` from its confirmed `stack.d/STACK.md` (written by `/stack:survey`) — the stack contract 3's tool that runs the app in the main checkout and as instance N in any other checkout, handing out its own instance numbers (`--instance auto --kind issue|job`), and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/`, then tries it end to end with the trial (bootstrap, start, its URLs, status, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout), with at most two fix rounds per run. For a project that already has a contract-3 stack, changes only what the document lists. Commits on the local branch `stack/build` in its own worktree; never pushes. Bash only (Windows through WSL).
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt) — in the jira-sdlc plugin: the last line's markers are read
@@ -26,7 +26,7 @@ push, never open a PR**: everything is committed on the local branch `stack/buil
 (or the person) delivers it.
 
 **Options**, from the environment (read them with
-`printenv STACK_BASE STACK_WORKTREES_DIR STACK_CONFS STACK_PREFIX STACK_TRIAL`) or the skill's
+`printenv STACK_BASE STACK_WORKTREES_DIR STACK_CONFS STACK_PREFIX STACK_TRIAL STACK_HOST_HOOKS`) or the skill's
 arguments (`/stack:build STACK_TRIAL=no`: an argument wins); none is needed:
 
 | Option | Means | Unset |
@@ -36,6 +36,7 @@ arguments (`/stack:build STACK_TRIAL=no`: an argument wins); none is needed:
 | `STACK_CONFS` | other projects' `resources.conf` files, colon-separated (jira-sdlc passes its registry's) | found by path (step 3) |
 | `STACK_PREFIX` | the `NAME_PREFIX` to propose for a new stack | the repo's name, lower case |
 | `STACK_TRIAL` | `yes` or `no`: run the trial without asking | asked (step 3) |
+| `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack: deleted in the build's commit (step 5), as the document's `Host hooks: delete …` line's are | only the document's line: `keep`, or none, leaves them as the project has them |
 
 **The last line of your final message is the marker**, `<branch>` being `stack/build`:
 
@@ -93,7 +94,8 @@ Then settle:
 | -- | -- |
 | **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 3`. A `toolchain` project: only `stack.d/README.md` |
 | **Where** | the root, by the contract. Changes inside a member go on `stack/build` in that member too (step 5) |
-| **The values** | an existing `resources.conf` keeps its values. A new one: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <STACK_PREFIX, or the repo's name in lower case> --ports-per-instance <ports per instance> [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below) |
+| **The values** | from the document's *Instances and ports* (a document from before it: the default ranges, and the *Components* that listen as the long-running services): `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). An existing file (`writing-guide.md` → *The values*): a contract-3 stack whose document leaves its ranges and ports per instance as they are keeps the file; one that changes them adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there); one under an older contract adds `--current <W>/stack.d/resources.conf` alone and keeps only its `MAIN_*` ports |
+| **The host's hooks** | the document's `Host hooks:` line and `STACK_HOST_HOOKS`: files to delete in step 5 once `./stack` does what they did; neither → leave them |
 
 Other projects' files: the script reads `STACK_CONFS` itself; without it, find them, paths only:
 `find ~ -maxdepth 5 -path '*/stack.d/resources.conf' -not -path '*/node_modules/*' 2>/dev/null`.
@@ -112,9 +114,9 @@ By `writing-guide.md`: `./stack` (`# stack-contract: 3` on line 2), `stack.d/res
 `cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/examples/vite-spa/stack.d/<file>" "<W>/stack.d/"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
 restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
-`./stack start --instance auto --kind issue` itself. A stack under an older marker is regenerated,
-not patched (keep its `resources.conf` values where they are still valid; a misaligned range takes
-the aligned block `stack-resources.sh check` names). Start from the closest example; for a
+`./stack start --instance auto --kind issue` itself; what a host's hook did moves into `./stack`. A
+stack under an older marker is regenerated from scratch, not patched (of its `resources.conf`, only
+the `MAIN_*` ports are kept). Start from the closest example; for a
 contract-3 stack, change exactly the document's change rows and nothing else.
 
 Rules that bite (the guide says why): names and ports only from `resources.conf` and N; never the
@@ -137,8 +139,17 @@ Fix what they report before going on.
 
 ## 5 · Commit, never push
 
-Commit in `<W>` only the stack's files (`stack`, `stack.d/`, and the app change the guide allows)
-with `stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
+Delete the host's hook files first (add `--hooks "<paths>"` only for a `STACK_HOST_HOOKS` the user
+gave as an argument; the script reads the environment's, and the document's line, itself):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" delete "<W>"
+```
+
+It stages their removal (`deleted=`; empty: nothing to delete) for the commit below; never keep or
+wrap them. Then commit in `<W>` only the stack's files (`stack`, `stack.d/`, the hook files' removal,
+and the app change the guide allows) with
+`stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
 
 **A change inside a member**: put that member in `<W>` as a worktree of its own repo, on
 `stack/build` from the commit the workspace records, commit there, then record it in the root.
@@ -188,7 +199,7 @@ A `toolchain` project has no trial: `STACK SKIPPED stack/build`.
 
 ## 7 · Report
 
-Briefly: what you wrote or changed and why, the values, the trial's outcome (its table), what the
+Briefly: what you wrote or changed and why, the values, the host's hook files deleted (if any), the trial's outcome (its table), what the
 person runs differently now in the main checkout (if anything: `./stack update` after a pull,
 `./stack clone <name>` and `./stack discard <name>` for a playground; in another checkout
 `./stack start --instance auto --kind issue`, `./stack status --instance auto`,

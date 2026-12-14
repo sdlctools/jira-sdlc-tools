@@ -25,7 +25,8 @@ There is no compatibility with versions 1 and 2: a stack under an older marker i
 ```text
 ./stack                    the tool: bash, executable, the verbs below
 stack.d/resources.conf     the stack's host resources (below); read by ./stack and by callers
-stack.d/STACK.md           the survey's document (stack-doc-template.md); its Members: line is read by ./stack and callers
+stack.d/STACK.md           the survey's document (stack-doc-template.md); its Members: line is read by ./stack and callers,
+                           its Host hooks: line by /stack:build (A host's per-checkout hooks, below)
 stack.d/README.md          what the stack decided and why (readme-spec.md)
 stack.d/…                  anything else the tool needs (helpers, compose files)
 ```
@@ -117,23 +118,47 @@ a value. The tool refuses any other line, so it and every caller read the same v
 | `TRIAL_RANGE` | `<first>-<last>`: the trial's (`stack-trial.sh`) |
 | `SUBNET` | optional: a private `/16`; instance N gets `<a.b>.N.0/24` |
 | `PORT_BASE`, `PORT_COUNT` | optional: the host port block the stack uses |
-| `PORTS_PER_INSTANCE` | with a port block: instance N uses `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` onward |
+| `PORTS_PER_INSTANCE` | with a port block: instance N uses `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` onward; a power of two, the long-running services rounded up (below) |
 | `SHARED_PORTS` | optional: the main checkout's ports, comma-separated, of the services every instance needs running (a broker, the database a seed copies); the trial refuses to start while nothing listens on one |
 | `WORKTREES_DIR` | optional: the worktrees folder, where `clone` puts a playground; absolute, or relative to the main checkout; unset, `<main checkout>-worktrees`. `STACK_WORKTREES_DIR` overrides it |
 
 **A valid file**: the four ranges are **aligned power-of-two blocks**: each holds a power of two
-of numbers and starts on a multiple of its size (`64-127`, `192-223`), so with `SUBNET` each kind
-is one CIDR (`64-127` is `<a.b>.64.0/18`); no range holds 0 (the main checkout) or passes 1000, and
+of numbers and starts on a multiple of its size (`16-31`, `4-7`), so with `SUBNET` each kind
+is one CIDR (`16-31` is `<a.b>.16.0/20`); no range holds 0 (the main checkout) or passes 1000, and
 none overlap. A misaligned range is refused, naming the nearest aligned block. Numbers in no range
 are spare: a new kind later takes an aligned block of them, and nothing is renumbered. With a port
 block, the highest N's ports fit in it (`highest N × PORTS_PER_INSTANCE ≤ PORT_COUNT`); with
 `SUBNET`, the highest N is 254 at most. A stack refuses any other file (exit 2, naming the key and
 the fix) before touching anything. `stack-resources.sh check` also checks it against every other
 `stack.d/resources.conf` on the machine (`STACK_CONFS`, or found by path): no shared prefix, port or
-subnet.
+subnet; and it fails a `PORTS_PER_INSTANCE` that isn't a power of two.
 
-`/stack:build` proposes every value, clear of the machine's other stacks; the user may change any
-of them by hand, and a regeneration keeps the file's values.
+**The default layout**, which `stack-resources.sh propose` writes:
+
+| Key | Default | Why |
+| -- | -- | -- |
+| `TRIAL_RANGE` | `2-3` | two trials at once (0 is the main checkout, 1 spare) |
+| `JOB_RANGE` | `4-7` | four unattended jobs |
+| `PLAYGROUND_RANGE` | `8-15` | eight playgrounds |
+| `ISSUE_RANGE` | `16-31` | sixteen issues' worktrees |
+| `PORTS_PER_INSTANCE` | the long-running services, rounded up to a power of two (1 → 1, 2 → 2, 3 → 4, 5 → 8) | a service added within that headroom takes the next free offset: no port moves, no new block |
+| `PORT_COUNT` | `32 × PORTS_PER_INSTANCE` | room for N up to 31 (a block of 32 slots) |
+
+**Long-running services** are what an instance reaches by address while it runs: its database, its
+API, its front ends, its workers' endpoints. A test or check server is not one: it takes a free port
+when it starts (the OS assigns it, port 0, and the runner passes it on in the environment), so it
+needs no slot in the block.
+
+**A project adjusts its ranges by taking the next aligned block**: a kind that needs more numbers moves
+to a larger aligned block in the spare numbers (`ISSUE_RANGE=32-63`), and only its port block grows
+(`PORT_COUNT=64 × PORTS_PER_INSTANCE`); nothing else is renumbered. More long-running services than
+`PORTS_PER_INSTANCE` holds: `/stack:survey` and `/stack:build` again, which recompute the file (the
+build keeps `PORT_BASE` when the larger block still fits there, else proposes a new one).
+
+`/stack:build` writes every value from the survey's decisions (`stack.d/STACK.md`: the ranges and the
+long-running services), and proposes the port block and subnet clear of the machine's other stacks;
+the user may change any of them by hand. A stack under an older contract is regenerated from scratch:
+of its file, only the project's own `MAIN_*` ports are kept.
 
 The project's own keys (the main checkout's ports, anything else the stack reads) sit beside
 them; callers ignore those.
@@ -206,6 +231,23 @@ main_worktree() {
 want (`WITH_FACEKIT=1`, `TTS_DEVICE=cuda:0`) is a variable the stack reads with a default
 (`${WITH_FACEKIT:-0}`), never a separate verb or a file edit; `status` says which way it
 went. Names are upper case and never `STACK_*`, which are the contract's.
+
+## A host's per-checkout hooks
+
+A host that set a checkout up with files of its own (jira-sdlc's `.jst/bootstrap.sh` and
+`.jst/teardown.sh`, run in each issue's worktree) calls `./stack` instead once the stack is this
+contract's: the stack has **no hooks**. The host says which files those are with
+**`STACK_HOST_HOOKS`**, space-separated paths relative to the project root, given to `/stack:survey`
+and `/stack:build`:
+
+- the survey records them on one line of `stack.d/STACK.md`, under *Changes to the existing stack*,
+  as `stack-hooks.sh line` prints it: `Host hooks: delete <path> …` (the named files the base
+  tracks), or `Host hooks: keep`;
+- the build moves what they did into `./stack` and **deletes** them (`stack-hooks.sh delete`: the
+  files that line names, and `STACK_HOST_HOOKS`'s) in its own commit, rather than keeping or
+  wrapping them.
+
+Unset, and no such line, a host's files are left as the project has them.
 
 ## Rules
 

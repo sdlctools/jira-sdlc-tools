@@ -2,7 +2,7 @@
 name: survey
 description: Survey a project and write its stack document, `stack.d/STACK.md` — what the project is (repo layout, its member repos, run pattern), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document on the local branch `stack/survey` in its own worktree. Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt) — in the jira-sdlc plugin: the last line's markers are read
@@ -34,14 +34,15 @@ right: describe what **is**, don't design what isn't there.
   redirection into a file.
 
 - **Options** come from the environment, a host's way in (read them with
-  `printenv STACK_BASE STACK_WORKTREES_DIR STACK_MEMBERS`), or from the skill's arguments
-  (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
+  `printenv STACK_BASE STACK_WORKTREES_DIR STACK_MEMBERS STACK_HOST_HOOKS`), or from the skill's
+  arguments (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
 
   | Option | Means | Unset |
   | -- | -- | -- |
   | `STACK_BASE` | the branch to describe, and to cut `stack/survey` from | the branch the main checkout is on |
   | `STACK_WORKTREES_DIR` | the folder the survey's worktree goes in | `<main checkout>-worktrees` |
   | `STACK_MEMBERS` | a host's list of member repos (jira-sdlc passes its `JST_MEMBERS`): a suggestion | none |
+  | `STACK_HOST_HOOKS` | the host hook option: the host's per-checkout hook files, space-separated paths from the project root (`.jst/bootstrap.sh .jst/teardown.sh`), which it stops calling on a contract-3 stack; recorded as `Host hooks: delete …`, so the build deletes them | `Host hooks: keep`: left as the project has them |
 
 - **Never open an ignored env or secrets file** (`.env`, `*.local.env`, credentials): one `cat`
   puts live tokens into the transcript. Their *paths* are survey facts; their contents are not.
@@ -104,7 +105,11 @@ git -C "<main>" ls-files --others --ignored --exclude-standard --directory   # p
 Settle the project type: the layout and **the members** (`survey-method.md` → *The project
 type*: from `.gitmodules`, weighing `STACK_MEMBERS`; a submodule nobody changes here is not one),
 the run pattern, the components and how each is known to be ready, each resource's value in both
-places, and the host needs. Don't choose how instance N is picked: `./stack` hands it out.
+places, and the host needs. Don't choose how instance N is picked: `./stack` hands it out. Do
+decide *Instances and ports* (`survey-method.md` → *The two places*): the four ranges (the defaults,
+or the project's), the long-running services (reached by address: test and check servers take a
+free port at their start and don't count) and their count rounded up to a power of two, the ports
+per instance.
 
 ## 3 · Ask what the repo can't tell
 
@@ -128,7 +133,16 @@ when it truly is the user's.
 
 In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it applies). The
 header names the base and its short sha (`base=`, `base_sha=`). **The `Members:` line**, exactly
-one, under *Project type*: the members' paths, space-separated, or `none`. Values the repo gave
+one, under *Project type*: the members' paths, space-separated, or `none`. **The `Host hooks:`
+line**, exactly one, under *Changes to the existing stack*, as this prints it (add `--hooks "<paths>"`
+only for a `STACK_HOST_HOOKS` the user gave as an argument; the script reads the environment's):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-hooks.sh" line "<W>"
+```
+
+`Host hooks: delete <path> …` → the stack has no hooks: add a row saying the build deletes them (what
+they did moves into `./stack`). Values the repo gave
 you are facts; values you decided carry their reason in the *Why* column. No secret values
 anywhere: names of env files and variables only.
 
