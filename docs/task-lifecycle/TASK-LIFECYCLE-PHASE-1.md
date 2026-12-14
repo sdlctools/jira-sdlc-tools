@@ -25,7 +25,7 @@ with an edge waits until what it depends on has merged into the story's
 branch. Features with no edges at all are simply a story whose features all
 run in parallel. Every state and next step of a story, and of a single issue,
 is the story machine's (`repos.sh next`, `repos.sh story`, `repos.sh advance`):
-[`_shared/stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
+[`_shared/stories-spec.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
 
 This phase ends when the assigner reports back: issues exist, branches
 and worktrees are ready for whatever can start now, a
@@ -179,7 +179,7 @@ sequenceDiagram
   the assigner, owned by the executor. Both identities come from that role's
   own required credential pair — there is no default account either can fall
   back to. See
-  [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
+  [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
 - **Investigate + clarify loop** — the main place the user is asked
   anything by `jira-task-assigner`; questions persist until scope,
   acceptance criteria, and priority are settled, and the answers are then
@@ -293,4 +293,4 @@ sequenceDiagram
 
 - [Phase 2 — Implement](TASK-LIFECYCLE-PHASE-2.md)
 - [Phase 3 — Review & landing](TASK-LIFECYCLE-PHASE-3.md)
-- [jira-task-assigner SKILL.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-assigner/SKILL.md)
+- [jira-task-assigner SKILL.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jira-task-assigner/SKILL.md)

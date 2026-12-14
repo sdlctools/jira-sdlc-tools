@@ -10,9 +10,9 @@ Uses the native Claude skills specification — the same family as Kilo Code (an
 
 ## Prerequisites
 
-- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
+- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
 - `gh` (GitHub CLI) authenticated
-- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` — see [project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` — see [project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
 - **OpenCode** installed (`opencode` in your PATH).
 
 ## Install / Wire-up Steps
@@ -62,7 +62,7 @@ Everything lives in one project-root `opencode.json` (the direct analog of Kilo 
 
 2. Replace `</PATH>` with the absolute path to this plugin's `skills` directory on your machine:
 
-   - **Local clone** (stable, recommended): `…/jira-sdlc-tools/plugins/jira-sdlc/skills` — the directory that contains the three skill folders plus `_shared/`.
+   - **Local clone** (stable, recommended): `…/plugins/plugins/jira-sdlc/skills` — the directory that contains the three skill folders plus `_shared/`.
    - **Marketplace install**: `~/.claude/plugins/cache/<MARKETPLACE>/jira-sdlc/<version>/skills` — this path is version-stamped and changes on reinstall, so it is more fragile than a clone path.
 
 3. Restart OpenCode (or reload its config) so the new `opencode.json`, skills, and commands take effect. The three `/jira-task-*` commands appear in the command list.

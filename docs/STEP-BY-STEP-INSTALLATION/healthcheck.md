@@ -10,7 +10,7 @@ From your **main repository**, run the statuscheck script — it confirms both
 logins, your settings, and the platform in one pass.
 
 **Linux / macOS** (bash) — read it first:
-[`statuscheck.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
+[`statuscheck.sh`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
 
 ```bash
 for r in assigner executor reviewer; do
@@ -23,10 +23,10 @@ Run it **once per role**. Jira authentication is role-scoped, so a successful
 `executor` check does not prove the `assigner` or `reviewer` credentials work.
 
 **Windows** (PowerShell 7+ `pwsh`, or 5.1 `powershell`) — read it first:
-[`statuscheck.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
+[`statuscheck.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
 
 ```powershell
-iwr -UseBasicParsing "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
+iwr -UseBasicParsing "https://raw.githubusercontent.com/sdlctools/plugins/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
 # --role is required: assigner|executor|reviewer
 pwsh -File statuscheck.ps1 --role executor        # PowerShell 7+
 powershell -File statuscheck.ps1 --role executor  # PowerShell 5.1

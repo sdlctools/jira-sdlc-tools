@@ -29,7 +29,7 @@ GITHUB_PAT_TOKEN="XXXXXXXXXXXXX"
 
 Each `JIRA_<ROLE>_TOKEN` is the token **value**, not a path to a file holding
 it. Every variable above is described in
-[plugins/jira-sdlc/skills/\_shared/project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
+[plugins/jira-sdlc/skills/\_shared/project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
 
 > ⚠️ **This plugin is designed to run in a shared environment** — the same
 > checkout where a coding assistant operates *and* where you yourself still

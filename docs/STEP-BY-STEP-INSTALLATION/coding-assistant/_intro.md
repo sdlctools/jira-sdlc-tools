@@ -5,22 +5,22 @@
 #### from console
 
 ```bash
-claude plugin marketplace add kantorv/jira-sdlc-tools
+claude plugin marketplace add sdlctools/plugins
 claude plugin install jira-sdlc@sdlctools
 ```
 
 #### from within claude code
 
 ```text
-/plugin marketplace add kantorv/jira-sdlc-tools
+/plugin marketplace add sdlctools/plugins
 /plugin install jira-sdlc@sdlctools
 ```
 
 ### Local — clone, then load with `--plugin-dir`
 
 ```bash
-git clone https://github.com/kantorv/jira-sdlc-tools.git
-claude --plugin-dir <PATH-TO>/jira-sdlc-tools/plugins/jira-sdlc
+git clone https://github.com/sdlctools/plugins.git
+claude --plugin-dir <PATH-TO>/plugins/plugins/jira-sdlc
 ```
 
 See full doc: [Claude Code (extended)](claude-code.md)

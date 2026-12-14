@@ -266,7 +266,7 @@ installs the plugin the way a consumer would, which is what makes these
 workflows copy-pasteable into a repo that doesn't contain the plugin:
 
 ```bash
-claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
+claude plugin marketplace add https://github.com/sdlctools/plugins.git
 claude plugin install jira-sdlc@sdlctools
 # external consumers: swap the URL for your own fork or clone
 ```

@@ -18,7 +18,7 @@ merges the PR.
 | `jira_issue_transition_on_merge.yml` | PR closed **as merged** on an issue branch | → `<STATUS_DONE>` |
 
 They live in this repo's
-[`docs/github-automations/example-workflows/`](https://github.com/kantorv/jira-sdlc-tools/tree/main/docs/github-automations/example-workflows),
+[`docs/github-automations/example-workflows/`](https://github.com/sdlctools/plugins/tree/main/docs/github-automations/example-workflows),
 not inside `plugins/jira-sdlc/` — a marketplace install copies only the plugin
 root, so you won't get them by installing the plugin. Copy the three files out
 of this repository into your project. This repo itself runs only the on-merge
@@ -90,7 +90,7 @@ If you create a **scoped** token, give it the coarse `read:jira-work` and
 `write:jira-work` scopes. The granular per-issue scopes look like the right
 answer and fail with *"scope does not match"* — the same trap the skills'
 own Jira client hits (see
-[plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+[plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 §5).
 
 ### 3. Add three repository secrets
@@ -227,5 +227,5 @@ rows, is in [JIRA-STATES.md](../jira/JIRA-STATES.md).
 - [CI.md](../process/CI.md) — every workflow in this repo, including the release path
 - [JIRA-GITHUB-API.md](../jira/JIRA-GITHUB-API.md) — the app
   alternative to these workflows
-- [plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+- [plugins/jira-sdlc/skills/\_shared/jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
   §5 — token types and the scope trap, from the skills' side

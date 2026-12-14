@@ -1,12 +1,12 @@
 ---
 name: jst-install
-description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
+description: Guided first-time setup of the jira-sdlc plugin in your own project. Walks the four sections of https://sdlctools.github.io/plugins/docs/step-by-step-installation in order — local tooling, GitHub repo preparation, Jira board preparation, healthcheck — and verifies each one with the bundled statuscheck script before moving to the next, so a missing `development` branch or a misspelled status name surfaces at setup instead of mid-run. Writes the team-shared `.jst/jira-sdlc-tools.env` for you; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env` — it tells you which file to copy and which keys to fill in by hand. Run it once per project, from the project root, before the first `jira-task-assigner` run.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jst-credentials.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ask_rule.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"), Bash(STATUSCHECK_RERUN='rerun /jira-sdlc:jst-install' bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(cp *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(gh --version), Bash(jq --version), Bash(python3 --version), Bash(chmod *), Bash(git *), Bash(jq *), Bash(cat *), Bash(cut *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Edit, Write, AskUserQuestion
 ---
 
 You are walking a new user through first-time setup of this plugin **in their
-own project**. Everything below follows https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation — same four
+own project**. Everything below follows https://sdlctools.github.io/plugins/docs/step-by-step-installation — same four
 sections, same order — with a verification gate between each, which is the
 whole point: the prose docs let someone work the whole list and only discover at
 the first real run that the board has no `In Review` column.
@@ -22,7 +22,8 @@ create-if-missing or an overwrite of a value the user just confirmed, and
 - Run from the **project root of the repo the user will build features in** —
   not a clone of this toolkit itself, which is the easy mistake: the skills read
   config from *your project's* root. If `git remote get-url origin` names
-  `jira-sdlc-tools`, you're in the toolkit clone — stop and ask. If that command
+  `sdlctools/plugins` (or `jira-sdlc-tools`, its name before the rename), you're
+  in the toolkit clone — stop and ask. If that command
   *errors* instead, there is no origin at all: that's 1a's gate, not this one.
 - **`CLAUDE_PLUGIN_ROOT`** is this plugin's root; every script path below hangs
   off it. If it isn't set (a non-Claude client), resolve the root yourself, in
@@ -44,7 +45,7 @@ create-if-missing or an overwrite of a value the user just confirmed, and
 - **`<TOKEN>`s** (`<PROJECT-KEY>`, `<DEFAULT_BASE_BRANCH>`, `<STATUS_*>`, …)
   are what you are *collecting* here; they don't exist yet. Every one of them
   is described in `../_shared/project-config.md`.
-- **Doc references are published-site URLs** under `https://kantorv.github.io/jira-sdlc-tools/docs/`, never plugin-relative
+- **Doc references are published-site URLs** under `https://sdlctools.github.io/plugins/docs/`, never plugin-relative
   paths: the docs live at the repo root and a marketplace install copies only the
   plugin, so nothing here can reach them on disk. They're reading material rather
   than inputs — cite the URL and carry on.
@@ -128,7 +129,7 @@ git --version; gh --version; $PSVersionTable.PSVersion
 
 `&&` stops at the first missing tool and names it; PowerShell's `;` runs all of
 them, so scan for the one that errored. Report what's missing with its install
-URL (https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/full-setup-checklist § *Your PC* has them) and stop until
+URL (https://sdlctools.github.io/plugins/docs/step-by-step-installation/full-setup-checklist § *Your PC* has them) and stop until
 the user has it — the later sections all shell out to these.
 
 Then check the prerequisite this skill **cannot create for them** — a git repo
@@ -220,7 +221,7 @@ the site is the project's, not a credential. Then tell the user to open
   **Pull requests: read/write**, **Commit statuses: read/write** (the skills'
   `jsw/review`, `jsw/land` and `jsw/qa` records) and **Actions: read** (CI) on
   this repo. Where to click:
-  https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
+  https://sdlctools.github.io/plugins/docs/gh-pat-session-login
 - the six per-role Jira variables —
   `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN}`, tokens created at
   [id.atlassian.com → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
@@ -245,7 +246,7 @@ ______________________________________________________________________
 
 ## Section 2 · GitHub repository preparation
 
-The skills assume Gitflow (https://kantorv.github.io/jira-sdlc-tools/docs/sdlc): they never invent branch
+The skills assume Gitflow (https://sdlctools.github.io/plugins/docs/sdlc): they never invent branch
 names, they follow the policy. Two **distinct** long-lived branches are yours to
 create — `PRODUCTION_BRANCH` (releases land here, default `main`) and
 `DEFAULT_BASE_BRANCH` (feature work branches from and merges back into it,
@@ -257,7 +258,7 @@ offer one: collapse the pair and the assigner's planned path and its hotfix path
 (step 5C) resolve to the same branch — every feature PR targets production, and
 the emergency route stops being distinguishable from ordinary work — while the
 release workflows, which key the version off `release/sprint-<X.Y.Z>` and
-`hotfix/*` branch names (https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §5), have nothing left to key on.
+`hotfix/*` branch names (https://sdlctools.github.io/plugins/docs/sdlc §5), have nothing left to key on.
 When a repo has only `main`, the open question is what the *second* branch is
 called, never whether to have one. Ask-don't-assume still holds for the names —
 `development` is the documented default, `develop`/`staging`/anything else is
@@ -307,7 +308,7 @@ PRODUCTION_BRANCH=main
 submodules** (a `.gitmodules` at the root; skip this step otherwise). A
 member is a submodule whose code issues change: the skills then give it the
 issue branch, a PR of its own, and land it in this repo afterwards
-(https://kantorv.github.io/jira-sdlc-tools/docs/submodules/setup). A
+(https://sdlctools.github.io/plugins/docs/submodules/setup). A
 vendored library stays pinned and must **not** be a member. List the
 top-level submodules, then ask which take part (`AskUserQuestion`,
 multi-select; offer them all as candidates, since only the user knows which are
@@ -607,12 +608,12 @@ delivers for them. From then on each worktree gets its own instance in
 worktree gets just `stack.d/README.md`. With member repos it matters more: a
 worktree's members arrive without their venvs, `node_modules` or git-ignored env
 files. Background:
-https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies.
+https://sdlctools.github.io/plugins/docs/running-multiple-copies.
 Statuscheck's `bootstrap`, `stack_doc` and `stack` rows report either way and
 never block. No → say those rows will read "no …" and that this is fine, so
 nobody reads them as an unfinished step.
 
-Reference: https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation (the walkthrough this skill
-follows), https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/full-setup-checklist (the same
+Reference: https://sdlctools.github.io/plugins/docs/step-by-step-installation (the walkthrough this skill
+follows), https://sdlctools.github.io/plugins/docs/step-by-step-installation/full-setup-checklist (the same
 ground as a tickable list, with each item's "how to check it"), `../_shared/project-config.md`
-(every variable in both env files), https://kantorv.github.io/jira-sdlc-tools/docs/sdlc (the branching policy).
+(every variable in both env files), https://sdlctools.github.io/plugins/docs/sdlc (the branching policy).

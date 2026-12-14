@@ -81,7 +81,7 @@ made from — copy that guard.
 Full details:
 [Setting it up — the worktree hook](../../parallel-instances/RUNNING-MULTIPLE-COPIES.md#setting-it-up--the-worktree-hook)
 and
-[`project-config.md` → the optional worktree hook](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook).
+[`project-config.md` → the optional worktree hook](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook).
 
 ## Done when
 
@@ -102,7 +102,7 @@ so the executor works from the contract rather than rediscovering it:
 ```text
 /jira-sdlc:jira-task-assigner "Add .jst/bootstrap.sh and .jst/teardown.sh so
 several worktrees of this project can run at the same time. Follow
-https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/add-bootstrap-and-teardown-scripts
+https://sdlctools.github.io/plugins/docs/step-by-step-installation/add-bootstrap-and-teardown-scripts
 — the JST_* environment contract, fail-soft and idempotent, a deterministic
 instance index from JST_ISSUE_KEY with 0 reserved for the main checkout — and
 start from the worked example closest to this stack. Decide which state to

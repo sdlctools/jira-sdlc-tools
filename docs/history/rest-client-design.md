@@ -11,7 +11,7 @@ sidebar_label: REST client design
 > discussed below is gone from the toolkit. Keep reading it for *why* the
 > client has the shape it has; where it and the shipped code disagree, the
 > code and
-> [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+> [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
 > §9 win.
 
 A design for a small, extensible shell client that replaces the toolkit's
@@ -26,7 +26,7 @@ Precursors this builds on — read them first:
 - [`acli-to-rest-api-migration.md`](acli-to-rest-api-migration.md) — the
   per-command `acli`→REST map, live-verified. **This client is that map,
   packaged.** Every operation here corresponds to a row of its §2 table.
-- [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+- [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
   — verified REST call shapes (gateway host, cloud-id resolution, Basic
   auth, token scopes, people fields). The client *implements* these; it
   doesn't reinvent them.

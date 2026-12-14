@@ -22,7 +22,7 @@
 #                 It runs gh in-process (no extra pwsh start-up per call, and no
 #                 second decode/re-encode of gh's output), so the caller's own
 #                 `2> $file` / `2>$null` redirections apply to gh as usual.
-#                 Docs: https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
+#                 Docs: https://sdlctools.github.io/plugins/docs/gh-pat-session-login
 
 . (Join-Path $PSScriptRoot '_jst_root.ps1')
 

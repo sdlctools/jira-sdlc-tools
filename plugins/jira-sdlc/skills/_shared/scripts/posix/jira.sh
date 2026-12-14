@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # jira.sh — direct Jira Cloud REST v3 client.
 #
-# Design & rationale:  https://kantorv.github.io/jira-sdlc-tools/docs/rest-client-design
-# Live-verified call shapes + status codes:  https://kantorv.github.io/jira-sdlc-tools/docs/acli-to-rest-api-migration
+# Design & rationale:  https://sdlctools.github.io/plugins/docs/rest-client-design
+# Live-verified call shapes + status codes:  https://sdlctools.github.io/plugins/docs/acli-to-rest-api-migration
 #
 # Four layers (see the design doc):
 #   L1 config    — env files, --role→credential, cloud-id (cached), ADF encode, email→accountId

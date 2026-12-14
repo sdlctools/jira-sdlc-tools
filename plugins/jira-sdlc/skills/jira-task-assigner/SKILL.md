@@ -234,7 +234,7 @@ cohesive change to offer one.
 
 Nearly every run is planned work. Take the hotfix path **only when the user
 explicitly asks for an emergency production fix** — the flow at
-https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §4, for a bug already
+https://sdlctools.github.io/plugins/docs/sdlc §4, for a bug already
 live in production that can't wait for the next sprint release.
 Urgency words ("urgent", "asap", "this is blocking us") are not that signal;
 deliberate ones are ("hotfix", "emergency production fix", "we need to patch
@@ -478,7 +478,7 @@ list:
 
 On the hotfix path, add that the fix also has to reach
 `<DEFAULT_BASE_BRANCH>` after it lands on `<PRODUCTION_BRANCH>`
-(https://kantorv.github.io/jira-sdlc-tools/docs/sdlc §4 step 4) —
+(https://sdlctools.github.io/plugins/docs/sdlc §4 step 4) —
 automatically if the project's release workflow back-merges, by hand
 otherwise. Without it the bug returns with the next sprint release, and this
 report is the last point where anyone is thinking about it.

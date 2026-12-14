@@ -10,7 +10,7 @@ Detailed reference for the **bundled REST client (`jira.sh` / `jira.ps1`)**: rat
 examples, discovery procedures, verification narratives, and every
 command no skill invokes. This is the **on-demand companion** to the
 lean runtime reference at
-[`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md),
+[`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md),
 which holds only the command surface the three skills
 (`jira-task-assigner`, `jira-task-executor`, `jira-task-reviewer`) and
 `_shared/scripts` actually call, plus the failure-mode gotchas. The lean

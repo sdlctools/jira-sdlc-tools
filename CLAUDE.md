@@ -11,7 +11,7 @@ changing a skill, load straight from your working copy instead — point
 level down):
 
 ```bash
-claude --plugin-dir /path/to/jira-sdlc-tools/plugins/jira-sdlc
+claude --plugin-dir /path/to/plugins/plugins/jira-sdlc
 ```
 
 After further edits, run `/reload-plugins` inside that session rather

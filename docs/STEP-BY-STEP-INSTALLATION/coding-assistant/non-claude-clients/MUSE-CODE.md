@@ -10,9 +10,9 @@ Uses the native Claude skills specification via Muse Code's own plugin marketpla
 
 ## Prerequisites
 
-- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
+- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
 - `gh` (GitHub CLI) authenticated
-- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` in your **project** root — see [project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` in your **project** root — see [project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
 - Meta's Muse Code CLI installed (`muse` on `PATH`) and logged in (`muse login`), with an active subscription — `muse usage` shows the allowance. Written against **Muse Code 1.4.13** (`1.4.13-R6996.1`) on Linux.
 - Muse's credentials live in `~/.config/muse/auth.json`. Never print or paste that file.
 
@@ -82,12 +82,12 @@ The first run in a directory asks whether to trust the workspace. Trusting only 
 
   ```bash
   muse plugins marketplace remove sdlctools
-  muse plugins marketplace add sdlctools git@github.com:kantorv/jira-sdlc-tools.git
+  muse plugins marketplace add sdlctools git@github.com:sdlctools/plugins.git
   muse plugins marketplace update sdlctools
   muse plugins update jira-sdlc
   ```
 
-  Check the result with `muse plugins marketplace list` (the source should read `git@github.com:kantorv/jira-sdlc-tools.git`) and `muse plugins list` (the version should read `0.9.1`), then restart `muse`. That sequence moved a live install from 0.9.0 to 0.9.1 (**Verified**).
+  Check the result with `muse plugins marketplace list` (the source should read `git@github.com:sdlctools/plugins.git`) and `muse plugins list` (the version should read `0.9.1`), then restart `muse`. That sequence moved a live install from 0.9.0 to 0.9.1 (**Verified**).
 
 - **Two skill forms inside this plugin's own repo (Verified).** After reinstall, typing a skill name in this repo shows two forms: an unprefixed project skill discovered in the workspace, and the namespaced `/jira-sdlc:` form from the installed plugin cache. They are different copies — the workspace copy tracks your checkout, the namespaced copy tracks the installed cache — so pick the namespaced form when you mean the installed plugin, and expect edits to one not to appear in the other until the cache is refreshed and `muse` is restarted.
 

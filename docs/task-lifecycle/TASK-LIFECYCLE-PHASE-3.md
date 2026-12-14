@@ -38,9 +38,9 @@ says:
   already. Landing it is the user's **Land**.
 
 The story process is
-[`_shared/stories.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories.md),
+[`_shared/stories.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories.md),
 and the machine it runs on is
-[`_shared/stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
+[`_shared/stories-spec.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
 With **member repos** (`repo_strategy` = `submodules`) an issue's PR set is
 one PR per member it touches, plus the workspace's own PR when it has commits
 of its own; once the member PRs have merged, moving the workspace's member
@@ -201,7 +201,7 @@ sequenceDiagram
   the set: its PR, the PR's state, its head and the `jsw/review` status on
   that head. The reviewer routes on those fields and never re-derives them;
   the contract is
-  [`contracts/repos-next.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt).
+  [`contracts/repos-next.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt).
   It replaced `repos.sh gate` and `repos.sh plan`, two machines over the same
   branches that could disagree. It covers every repo of the set — a single
   repo is a set of one — which statuscheck's `current_pr` row (the root repo
@@ -227,9 +227,9 @@ sequenceDiagram
   and no account is "active", which is why a reviewer run can overlap a
   phase-2 executor run without either one displacing the other's
   credentials. See
-  [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+  [`plugins/jira-sdlc/skills/_shared/project-config.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
   and
-  [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
+  [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md)
   §9.
 - **The verdict is a record, not a line of text (step 4)** — once the loop is
   done, the reviewer records the set's verdict with
@@ -248,7 +248,7 @@ sequenceDiagram
   refuses a head this worktree hasn't checked out (code pushed since the
   review is code no review read), and right after it posts, `next` can still
   read the old status: `unknown`, read again. The contract is
-  [`contracts/record-review.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt).
+  [`contracts/record-review.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt).
   The story machine, the web app and `user.sh merge` all read this record;
   none of them reads the report.
 - **Idempotent review (step 3a)** — before reviewing a PR, the reviewer reads
@@ -391,4 +391,4 @@ sequenceDiagram
 - [Phase 1 — Plan](TASK-LIFECYCLE-PHASE-1.md)
 - [Phase 2 — Implement](TASK-LIFECYCLE-PHASE-2.md)
 - [Submodules — how one issue flows](../submodules/SUBMODULES.md)
-- [jira-task-reviewer SKILL.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)
+- [jira-task-reviewer SKILL.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jira-task-reviewer/SKILL.md)

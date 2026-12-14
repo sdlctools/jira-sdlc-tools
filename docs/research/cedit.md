@@ -52,7 +52,7 @@ A second, stateless command group exposes the parser itself — `cedit md canoni
 touched. **This repository uses that group:** the `markdown-canonicalize`
 workflow runs `cedit md canonicalize --check` over every changed `.md`, which
 is also why
-[AGENTS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/AGENTS.md)
+[AGENTS.md](https://github.com/sdlctools/plugins/blob/main/AGENTS.md)
 tells you to canonicalize before pushing.
 
 ## Status
