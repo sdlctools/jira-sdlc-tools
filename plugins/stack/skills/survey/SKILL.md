@@ -34,8 +34,8 @@ right: describe what **is**, don't design what isn't there.
   redirection into a file.
 
 - **Options** come from the environment, a host's way in (read them with
-  `printenv STACK_BASE STACK_WORKTREES_DIR STACK_MEMBERS`), or from the skill's arguments
-  (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
+  `printenv STACK_BASE STACK_WORKTREES_DIR STACK_MEMBERS`), or from the skill's
+  arguments (`/stack:survey STACK_BASE=main`: an argument wins). None is needed:
 
   | Option | Means | Unset |
   | -- | -- | -- |
@@ -104,7 +104,11 @@ git -C "<main>" ls-files --others --ignored --exclude-standard --directory   # p
 Settle the project type: the layout and **the members** (`survey-method.md` → *The project
 type*: from `.gitmodules`, weighing `STACK_MEMBERS`; a submodule nobody changes here is not one),
 the run pattern, the components and how each is known to be ready, each resource's value in both
-places, and the host needs. Don't choose how instance N is picked: `./stack` hands it out.
+places, and the host needs. Don't choose how instance N is picked: `./stack` hands it out. Do
+decide *Instances and ports* (`survey-method.md` → *The two places*): the four ranges (the defaults,
+or the project's), the long-running services (reached by address: test and check servers take a
+free port at their start and don't count) and their count rounded up to a power of two, the ports
+per instance.
 
 ## 3 · Ask what the repo can't tell
 

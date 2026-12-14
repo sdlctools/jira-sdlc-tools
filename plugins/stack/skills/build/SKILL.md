@@ -93,7 +93,7 @@ Then settle:
 | -- | -- |
 | **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 3`. A `toolchain` project: only `stack.d/README.md` |
 | **Where** | the root, by the contract. Changes inside a member go on `stack/build` in that member too (step 5) |
-| **The values** | an existing `resources.conf` keeps its values. A new one: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <STACK_PREFIX, or the repo's name in lower case> --ports-per-instance <ports per instance> [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below) |
+| **The values** | from the document's *Instances and ports*: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). A document from before that section: the default ranges, and the *Components* that listen as the long-running services, for a new stack or a regeneration only. An existing file (`writing-guide.md` → *The values*): **a contract-3 stack keeps its `resources.conf`** unless a change row of the document changes its ranges or services (a document with no *Instances and ports* changes neither: its stack keeps 64-127 if that is what it has); a change row adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there). A stack under an older contract adds `--current <W>/stack.d/resources.conf` alone, and keeps its `NAME_PREFIX` (it names what its instances already made: containers, homes) and the main checkout's own ports (`MAIN_*`, or the project's names for them: `API_PORT`, `DB_PORT`; and `SHARED_PORTS`), nothing else |
 
 Other projects' files: the script reads `STACK_CONFS` itself; without it, find them, paths only:
 `find ~ -maxdepth 5 -path '*/stack.d/resources.conf' -not -path '*/node_modules/*' 2>/dev/null`.
@@ -112,9 +112,9 @@ By `writing-guide.md`: `./stack` (`# stack-contract: 3` on line 2), `stack.d/res
 `cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/examples/vite-spa/stack.d/<file>" "<W>/stack.d/"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
 restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
-`./stack start --instance auto --kind issue` itself. A stack under an older marker is regenerated,
-not patched (keep its `resources.conf` values where they are still valid; a misaligned range takes
-the aligned block `stack-resources.sh check` names). Start from the closest example; for a
+`./stack start --instance auto --kind issue` itself; what a host's hook did moves into `./stack`. A
+stack under an older marker is regenerated from scratch, not patched (of its `resources.conf`, only
+its `NAME_PREFIX` and the main checkout's own ports are kept). Start from the closest example; for a
 contract-3 stack, change exactly the document's change rows and nothing else.
 
 Rules that bite (the guide says why): names and ports only from `resources.conf` and N; never the
@@ -137,8 +137,8 @@ Fix what they report before going on.
 
 ## 5 · Commit, never push
 
-Commit in `<W>` only the stack's files (`stack`, `stack.d/`, and the app change the guide allows)
-with `stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
+Commit in `<W>` only the stack's files (`stack`, `stack.d/`, and the app change the guide allows) with
+`stack build: <new stack | changes from stack.d/STACK.md> (<pattern>)`.
 
 **A change inside a member**: put that member in `<W>` as a worktree of its own repo, on
 `stack/build` from the commit the workspace records, commit there, then record it in the root.

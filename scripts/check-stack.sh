@@ -16,8 +16,12 @@
 #   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered (merged, or
 #      squashed), a moved base merged in, a conflict refused, a local base ahead of origin, a diverged one, a member
 #      refused, a delivered member change (its checkout follows the recorded pointer).
-#   9. stack-resources.sh: propose clear of another project's block, check's rows (a shared prefix through
-#      STACK_CONFS, a misaligned range).
+#   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
+#      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
+#      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
+#      rows (a shared prefix through STACK_CONFS, a misaligned range, a grown range, PORTS_PER_INSTANCE not a power of two, or not a number: abc, 08);
+#      another project's PORT_BASE or PORT_COUNT not a number (item 504): check's other_conf FAIL row naming the file,
+#      propose's refusal, never a bash error.
 #  10. stack-trial.sh: its refusals (no ./stack, an older marker, no "Members:" line, a shared port nothing listens on,
 #      an option without its value), then the example's whole trial: TRIAL PASSED, its claim on N released; two trials
 #      at once on two Ns; a status naming N on its second line fails; a project with an uninitialised vendored
@@ -88,16 +92,16 @@ owners() { grep -lx "$1" "$STATE"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/o
 echo "== 1. --instance auto: the lowest free N of the kind's range =="
 A=$(wt a) B=$(wt b) J=$(wt j) F=$(wt f)
 st "$A" bootstrap --instance auto --kind issue 2>"$LAB/err"; rc=$?
-is "an issue: exit 0, the lowest free N of ISSUE_RANGE" "$rc:$(owners "$A")" 0:64
-has "  …and it says so" "instance 64: this checkout's (issue)" "$LAB/err"
+is "an issue: exit 0, the lowest free N of ISSUE_RANGE" "$rc:$(owners "$A")" 0:16
+has "  …and it says so" "instance 16: this checkout's (issue)" "$LAB/err"
 st "$B" bootstrap --instance auto --kind issue 2>/dev/null
-is "the next checkout: the next free N" "$(owners "$B")" 65
+is "the next checkout: the next free N" "$(owners "$B")" 17
 st "$J" bootstrap --instance auto --kind job 2>/dev/null
-is "a job: the lowest free N of JOB_RANGE" "$(owners "$J")" 192
+is "a job: the lowest free N of JOB_RANGE" "$(owners "$J")" 4
 st "$A" bootstrap --instance auto --kind issue 2>/dev/null; rc=$?
-is "again: the same N, still one" "$rc:$(owners "$A")" 0:64
+is "again: the same N, still one" "$rc:$(owners "$A")" 0:16
 st "$A" bootstrap --instance auto 2>/dev/null; rc=$?
-is "a checkout that holds one needs no --kind" "$rc:$(owners "$A")" 0:64
+is "a checkout that holds one needs no --kind" "$rc:$(owners "$A")" 0:16
 st "$F" bootstrap --instance auto 2>"$LAB/err"; rc=$?
 is "none held, no --kind: refused (exit 2), nothing recorded" "$rc:$(owners "$F")" 2:
 has "  …naming --kind" "needs --kind issue|job" "$LAB/err"
@@ -116,27 +120,27 @@ is "auto with STACK_INSTANCE_HOME set: refused" "$rc" 2
 
 echo "== 2. start, status, teardown frees N =="
 out=$(st "$A" start --instance auto 2>"$LAB/err"); rc=$?; line=$(printf '%s\n' "$out" | tail -1)
-is "start --instance auto: exit 0, its last line names the instance" "$rc:$(jq -r .instance <<<"$line" 2>/dev/null)" 0:64
+is "start --instance auto: exit 0, its last line names the instance" "$rc:$(jq -r .instance <<<"$line" 2>/dev/null)" 0:16
 url=$(jq -r '.urls["web app"]' <<<"$line" 2>/dev/null)
-is "  …and its URL, from N's ports" "$url" "http://127.0.0.1:$((24000 + 63 * 4))"
+is "  …and its URL, from N's ports" "$url" "http://127.0.0.1:$((24000 + 15 * 1))"
 is "  …which answers" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url")" 200
 out=$(st "$A" status --instance auto 2>/dev/null); rc=$?
-is "status names it on its first line" "$rc:$(head -1 <<<"$out")" "0:instance: 64 (owner: $A)"
+is "status names it on its first line" "$rc:$(head -1 <<<"$out")" "0:instance: 16 (owner: $A)"
 st "$A" teardown --instance auto 2>/dev/null; rc=$?
-is "teardown while it runs: refused (exit 3), N kept" "$rc:$(owners "$A")" 3:64
+is "teardown while it runs: refused (exit 3), N kept" "$rc:$(owners "$A")" 3:16
 st "$A" stop --instance auto 2>/dev/null; rc=$?
 is "stop: exit 0" "$rc" 0
 st "$A" teardown --instance auto 2>/dev/null; rc=$?
 is "teardown: exit 0, N freed" "$rc:$(owners "$A")" 0:
-[ -d "$STATE/i64/logs" ] && ok "  …its logs kept" || no "  …its logs are gone"
+[ -d "$STATE/i16/logs" ] && ok "  …its logs kept" || no "  …its logs are gone"
 st "$A" teardown --instance auto 2>/dev/null; rc=$?
 is "teardown again: nothing to do" "$rc" 0
 C=$(wt c); st "$C" bootstrap --instance auto --kind issue 2>/dev/null
-is "the next checkout takes the freed N" "$(owners "$C")" 64
-st "$B" teardown --instance 65 2>/dev/null; rc=$?
+is "the next checkout takes the freed N" "$(owners "$C")" 16
+st "$B" teardown --instance 17 2>/dev/null; rc=$?
 is "teardown --instance N from its own checkout frees it too" "$rc:$(owners "$B")" 0:
-st "$C" teardown --instance 192 2>/dev/null; rc=$?
-is "another existing checkout's N: refused (exit 2), kept" "$rc:$(owners "$J")" 2:192
+st "$C" teardown --instance 4 2>/dev/null; rc=$?
+is "another existing checkout's N: refused (exit 2), kept" "$rc:$(owners "$J")" 2:4
 
 echo "== 3. concurrent auto bootstraps =="
 rm -rf "$STATE"
@@ -146,13 +150,13 @@ wait
 got=$(for i in $(seq 1 12); do owners "$LAB/w/p$i"; done)
 is "12 checkouts at once: each holds one N" "$(grep -c '^[0-9]*$' <<<"$got")" 12
 is "  …all distinct" "$(sort -un <<<"$got" | grep -c .)" 12
-is "  …the lowest twelve" "$(sort -n <<<"$got" | paste -sd' ' -)" "$(seq 64 75 | paste -sd' ' -)"
+is "  …the lowest twelve" "$(sort -n <<<"$got" | paste -sd' ' -)" "$(seq 16 27 | paste -sd' ' -)"
 S=$(wt same); bad=0
 for t in $(seq 1 10); do
   rm -rf "$STATE"
   for i in $(seq 1 6); do st "$S" bootstrap --instance auto --kind issue >/dev/null 2>&1 & done
   wait
-  [ "$(owners "$S")" = 64 ] || bad=$((bad + 1))
+  [ "$(owners "$S")" = 16 ] || bad=$((bad + 1))
 done
 is "one checkout, 6 runs at once, 10 times: one N each time" "$bad" 0
 
@@ -165,10 +169,10 @@ is "two issues in 2-3" "$(owners "$F1") $(owners "$F2")" "2 3"
 st "$F3" bootstrap --instance auto --kind issue 2>"$LAB/err"; rc=$?
 is "a third: refused (exit 2), nothing recorded" "$rc:$(owners "$F3")" 2:
 has "  …saying the range is full" "full: no free instance in the issue range 2-3" "$LAB/err"
-G=$(wt g); mkdir -p "$STATE/i70" "$STATE/i71"; echo "$G" > "$STATE/i70/owner"; echo "$G" > "$STATE/i71/owner"
+G=$(wt g); mkdir -p "$STATE/i20" "$STATE/i21"; echo "$G" > "$STATE/i20/owner"; echo "$G" > "$STATE/i21/owner"
 st "$G" status --instance auto >/dev/null 2>"$LAB/err"; rc=$?
 is "a checkout holding two Ns: auto refused (exit 2)" "$rc" 2
-has "  …naming them" "holds several instances (70 71)" "$LAB/err"
+has "  …naming them" "holds several instances (20 21)" "$LAB/err"
 rm -rf "$STATE"
 
 echo "== 5. a bad resources.conf =="
@@ -177,10 +181,10 @@ sed -i 's/^ISSUE_RANGE=.*/ISSUE_RANGE=1-150/' "$BC/stack.d/resources.conf"
 st "$BC" status 2>"$LAB/err" >/dev/null; rc=$?
 is "a misaligned range: exit 2" "$rc" 2
 has "  …naming the nearest aligned block" "ISSUE_RANGE (1-150) in stack.d/resources.conf isn't an aligned power-of-two block: the nearest is 64-127" "$LAB/err"
-sed -i 's/^ISSUE_RANGE=.*/ISSUE_RANGE=64-127/; s/^PLAYGROUND_RANGE=.*/PLAYGROUND_RANGE=96-127/' "$BC/stack.d/resources.conf"
+sed -i 's/^ISSUE_RANGE=.*/ISSUE_RANGE=16-31/; s/^PLAYGROUND_RANGE=.*/PLAYGROUND_RANGE=24-31/' "$BC/stack.d/resources.conf"
 st "$BC" status 2>"$LAB/err" >/dev/null; rc=$?
 is "overlapping ranges: exit 2" "$rc" 2
-has "  …naming both" "PLAYGROUND_RANGE (96-127) overlaps ISSUE_RANGE (64-127)" "$LAB/err"
+has "  …naming both" "PLAYGROUND_RANGE (24-31) overlaps ISSUE_RANGE (16-31)" "$LAB/err"
 
 echo "== 6. the members: stack.d/STACK.md's Members: line =="
 cp "$M/stack.d/STACK.md" "$LAB/STACK.md.keep"
@@ -235,16 +239,16 @@ xs() { (cd "$X/main" && NODE_BIN="$BIN" STACK_WORKTREES_DIR="${XWTS:-$X/wts}" ./
 json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "invalid: $1"; }
 
 out=$(xs clone one); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
-is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:128
-is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 128
+is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:8
+is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 8
 is "  …a member named unlike its path, cut from its own .gitmodules branch (read by its name)" \
   "$(git -C "$X/wts/worktree-playground-one/lib" rev-parse HEAD)" "$TRUNK"
 # a step's own exit 3 is a failed bootstrap, never "N held": one N, a valid line, discard leaves no owner
 out=$(FAKE_YARN_EXIT=3 xs clone two); rc=$?; line=$(printf '%s\n' "$out" | tail -1)
 is "a bootstrap step exiting 3: clone exits 1" "$rc" 1
 is "  …its line is valid JSON" "$(json_ok "$line")" valid
-is "  …naming the one N it took" "$(printf '%s' "$line" | jq -r .playground.instance)" 129
-is "  …which is the only one it holds" "$(owners "$X/wts/worktree-playground-two")" 129
+is "  …naming the one N it took" "$(printf '%s' "$line" | jq -r .playground.instance)" 9
+is "  …which is the only one it holds" "$(owners "$X/wts/worktree-playground-two")" 9
 is "  …no other N claimed" "$(ls "$XS" | grep -c '^i')" 2
 is "  …the step's failure named, with its code" "$(grep -c '^::step-failed::Prepare node_modules (exit 3)' "$LAB/xs.err")" 1
 xs discard two --confirm >/dev/null; rc=$?
@@ -252,9 +256,9 @@ is "  …discard --confirm removes it, and its owner file" "$rc:$(owners "$X/wts
 # N held by another existing checkout (taken since free_n read it): the next free N
 OTHER="$LAB/co/other"; mkdir -p "$OTHER"; export OTHER
 out=$(xs clone three --base racy); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
-is "N taken meanwhile by another checkout: the next free N" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:130
-is "  …the other's left as it is" "$(cat "$XS/i129/owner")" "$OTHER"
-rm -f "$XS/i129/owner"
+is "N taken meanwhile by another checkout: the next free N" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:10
+is "  …the other's left as it is" "$(cat "$XS/i9/owner")" "$OTHER"
+rm -f "$XS/i9/owner"
 # every free N taken meanwhile: nothing made, refused (exit 2), no line outside the contract's shape
 before=$(ls "$XS"/i*/owner | wc -l)
 out=$(xs clone eleven --base allraced); rc=$?
@@ -355,13 +359,17 @@ git init -q --bare "$(git -C "$X/main" rev-parse --path-format=absolute --git-co
 out=$(xs discard ten --confirm); rc=$?
 is "folder gone: a git dir matching no member's name refuses (exit 2), even with --confirm" \
   "$rc:$(git -C "$X/main" worktree list | grep -c playground-ten):$(grep -c 'modules/stray matches no submodule' "$LAB/xs.err")" 2:1:1
-out=$(cd "$X/main" && ./stack stop --instance 128 2>&1); rc=$?
+out=$(cd "$X/main" && ./stack stop --instance 8 2>&1); rc=$?
 is "the main checkout won't stop an existing checkout's instance" "$rc" 2
 # a failed read is never "nothing to lose"
 chmod 000 "$X/wts/worktree-playground-three/.git"
 xs discard three --confirm >/dev/null; rc=$?
 chmod 644 "$X/wts/worktree-playground-three/.git"
 is "can't read what would be lost: discard refuses (exit 2), the worktree stays" "$rc:$(git -C "$X/main" worktree list | grep -c playground-three)" 2:1
+# The playgrounds this section leaves held fill PLAYGROUND_RANGE (8-15, eight): free their Ns (nothing of theirs runs),
+# so section 10's trials can clone one.
+is "  (the playgrounds left: the whole of PLAYGROUND_RANGE 8-15)" "$(ls "$XS"/i*/owner | wc -l | tr -d ' ')" 8
+rm -f "$XS"/i*/owner
 
 echo "== 8. stack-worktree.sh =="
 SW="$SCRIPTS/stack-worktree.sh"
@@ -451,25 +459,102 @@ is "  …its member at the base's pointer" "$(git -C "$WB/lib" rev-parse HEAD):$
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"
-# This machine's own listeners would move the proposed block: a fake ss reports none, docker none.
-mkdir -p "$LAB/noss"; printf '#!/usr/bin/env bash\nexit 0\n' > "$LAB/noss/ss"; printf '#!/usr/bin/env bash\nexit 1\n' > "$LAB/noss/docker"
+# This machine's own listeners would move the proposed block: a fake ss reports only FAKE_SS_PORTS's (space-separated),
+# docker none.
+mkdir -p "$LAB/noss"
+printf '#!/usr/bin/env bash\nfor p in ${FAKE_SS_PORTS:-}; do echo "LISTEN 0 4096 127.0.0.1:$p 0.0.0.0:*"; done\n' > "$LAB/noss/ss"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$LAB/noss/docker"
 chmod +x "$LAB/noss/ss" "$LAB/noss/docker"
 SR_PATH="$LAB/noss:$PATH"
+srp() { PATH=$SR_PATH bash "$SR" "$@"; }
+val() { sed -n "s/^$1=//p" <<<"$2"; }
+# another project, on an older contract's layout: 3000 ports from 20000
 printf 'NAME_PREFIX=other\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\nPORT_BASE=20000\nPORT_COUNT=3000\nPORTS_PER_INSTANCE=10\n' > "$LAB/other.conf"
-out=$(PATH=$SR_PATH bash "$SR" propose --prefix newone --other "$LAB/other.conf"); rc=$?
-base=$(sed -n 's/^PORT_BASE=//p' <<<"$out")
-is "propose: exit 0, the shared layout" "$rc:$(grep -c -e '^ISSUE_RANGE=64-127$' -e '^PLAYGROUND_RANGE=128-191$' -e '^JOB_RANGE=192-223$' -e '^TRIAL_RANGE=224-239$' <<<"$out")" 0:4
-is "  …the first port block clear of the other project's (20000-22999)" "$base" 23000
+out=$(srp propose --prefix newone --other "$LAB/other.conf"); rc=$?
+is "propose: exit 0, the default layout" "$rc:$(grep -c -e '^ISSUE_RANGE=16-31$' -e '^PLAYGROUND_RANGE=8-15$' -e '^JOB_RANGE=4-7$' -e '^TRIAL_RANGE=2-3$' <<<"$out")" 0:4
+is "  …one service: 1 port per instance, a block of 32" "$(val PORTS_PER_INSTANCE "$out"):$(val PORT_COUNT "$out")" 1:32
+is "  …the first port block clear of the other project's (20000-22999)" "$(val PORT_BASE "$out")" 23008
 printf '%s\n' "$out" > "$LAB/new.conf"
-out=$(PATH=$SR_PATH bash "$SR" check "$LAB/new.conf" --other "$LAB/other.conf"); rc=$?
+out=$(srp check "$LAB/new.conf" --other "$LAB/other.conf"); rc=$?
 is "check of what it proposed: exit 0" "$rc:$(grep -c '| FAIL |' <<<"$out")" 0:0
+got=""
+for k in 1 2 3 4 5 8 9; do out=$(srp propose --prefix newone --services "$k"); got+="$k:$(val PORTS_PER_INSTANCE "$out"):$(val PORT_COUNT "$out") "; done
+is "--services K: PORTS_PER_INSTANCE is K rounded up to a power of two, PORT_COUNT 32 x it" "$got" "1:1:32 2:2:64 3:4:128 4:4:128 5:8:256 8:8:256 9:16:512 "
+out=$(srp propose --prefix newone --services 5); printf '%s\n' "$out" > "$LAB/five.conf"
+out=$(srp check "$LAB/five.conf"); rc=$?
+is "  …check of a proposed block of 5 services (256 ports): exit 0" "$rc:$(grep -c '^| port_block | OK |' <<<"$out")" 0:1
+# a range grown into the next aligned block: only the port block grows
+out=$(srp propose --prefix newone --services 3 --range ISSUE=32-63); rc=$?
+is "--range ISSUE=32-63: that range, the others the defaults, a block of 64 x 4" \
+  "$rc:$(val ISSUE_RANGE "$out"):$(val PLAYGROUND_RANGE "$out"):$(val PORT_COUNT "$out")" 0:32-63:8-15:256
+printf '%s\n' "$out" > "$LAB/grown.conf"
+out=$(srp check "$LAB/grown.conf"); rc=$?
+is "  …check accepts the grown range" "$rc:$(grep -c '| FAIL |' <<<"$out")" 0:0
+sed 's/^PORT_COUNT=.*/PORT_COUNT=128/' "$LAB/grown.conf" > "$LAB/short.conf"
+out=$(srp check "$LAB/short.conf"); rc=$?
+is "  …but not with the block it had before (252 ports needed, 128)" "$rc:$(grep -c '^| port_block | FAIL | 252 ports needed, PORT_COUNT gives 128 |' <<<"$out")" 1:1
+out=$(srp propose --prefix newone --range ISSUE=24-47 2>&1); rc=$?
+is "  …a misaligned --range: refused (exit 2), naming the nearest" "$rc:$(grep -c 'the nearest is 32-47' <<<"$out")" 2:1
+srp propose --prefix newone --services 0 >/dev/null 2>&1; rc1=$?; srp propose --prefix newone --range BOGUS=1-1 >/dev/null 2>&1; rc2=$?
+is "  …--services 0, an unknown kind: refused (exit 2)" "$rc1:$rc2" 2:2
+sed 's/^PORTS_PER_INSTANCE=.*/PORTS_PER_INSTANCE=3/' "$LAB/new.conf" > "$LAB/three.conf"
+out=$(srp check "$LAB/three.conf"); rc=$?
+is "check: PORTS_PER_INSTANCE not a power of two fails port_block" "$rc:$(grep -c '^| port_block | FAIL | PORTS_PER_INSTANCE (3) is not a power of two' <<<"$out")" 1:1
+got=""
+for v in abc 08 0 -4 4x; do
+  sed "s/^PORTS_PER_INSTANCE=.*/PORTS_PER_INSTANCE=$v/" "$LAB/new.conf" > "$LAB/bad.conf"
+  out=$(srp check "$LAB/bad.conf" 2>&1); rc=$?
+  got+="$v:$rc:$(grep -c "^| port_block | FAIL | PORTS_PER_INSTANCE ($v) is not a power of two" <<<"$out"):$(grep -c 'syntax error\|value too great\|unbound' <<<"$out") "
+done
+is "  …abc, 08, 0, -4, 4x: a port_block FAIL row before any arithmetic (no bash error, exit 1)" "$got" "abc:1:1:0 08:1:1:0 0:1:1:0 -4:1:1:0 4x:1:1:0 "
+sed 's/^PORT_BASE=.*/PORT_BASE=020000/' "$LAB/new.conf" > "$LAB/bad.conf"; out=$(srp check "$LAB/bad.conf" 2>&1); rc1=$?
+r1=$(grep -c '^| port_block | FAIL | PORT_BASE (020000) is not a positive decimal integer' <<<"$out")
+sed 's/^PORT_COUNT=.*/PORT_COUNT=many/' "$LAB/new.conf" > "$LAB/bad.conf"; out=$(srp check "$LAB/bad.conf" 2>&1); rc2=$?
+r2=$(grep -c '^| port_block | FAIL | PORT_COUNT (many) is not a positive decimal integer' <<<"$out")
+is "  …a PORT_BASE of 020000 or a PORT_COUNT of 'many': a port_block FAIL row too" "$rc1:$r1:$rc2:$r2" 1:1:1:1
+# Item 504: another project's file with a PORT_BASE or PORT_COUNT that isn't a number: a row naming it, never a bash error.
+printf 'NAME_PREFIX=badbase\nPORT_BASE=abc\nPORT_COUNT=100\n' > "$LAB/badbase.conf"
+printf 'NAME_PREFIX=badcount\nPORT_BASE=26000\nPORT_COUNT=08\n' > "$LAB/badcount.conf"
+out=$(STACK_CONFS="$LAB/badbase.conf:$LAB/badcount.conf" srp check "$LAB/new.conf" 2>&1); rc=$?
+is "check, another project's PORT_BASE abc and PORT_COUNT 08 (STACK_CONFS): an other_conf FAIL row naming each file, the rest of the table, exit 1" \
+  "$rc:$(grep -c "^| other_conf | FAIL | $LAB/badbase.conf: PORT_BASE (abc) is not a positive decimal integer" <<<"$out"):$(grep -c "^| other_conf | FAIL | $LAB/badcount.conf: PORT_COUNT (08) is not a positive decimal integer" <<<"$out"):$(grep -c -e '^| keys | OK' -e '^| port_block | OK' -e '^| others | INFO | 2 other' <<<"$out"):$(grep -c 'syntax error\|value too great\|unbound\|invalid arithmetic' <<<"$out")" \
+  1:1:1:3:0
+out=$(srp check "$LAB/new.conf" --other "$LAB/badbase.conf" 2>&1); rc=$?
+is "  …through --other too" "$rc:$(grep -c "^| other_conf | FAIL | $LAB/badbase.conf" <<<"$out")" 1:1
+out=$(srp propose --prefix newone --other "$LAB/badcount.conf" 2>&1); rc=$?
+is "  …propose refuses (exit 2), naming the file, no bash error" \
+  "$rc:$(grep -c "another project's resources.conf, $LAB/badcount.conf: PORT_COUNT (08)" <<<"$out"):$(grep -c 'syntax error\|value too great\|invalid arithmetic' <<<"$out")" 2:1:0
+sed 's/^PORT_BASE=.*/PORT_BASE=x1/' "$LAB/new.conf" > "$LAB/badcur.conf"
+out=$(srp propose --prefix newone --current "$LAB/badcur.conf" 2>&1); rc=$?
+is "  …and a --current file whose PORT_BASE isn't a number: refused (exit 2), no bash error" \
+  "$rc:$(grep -c 'must be positive decimal integers' <<<"$out"):$(grep -c 'syntax error\|value too great\|invalid arithmetic' <<<"$out")" 2:1:0
+# a transient listener (an editor's) in the first candidate block moves the block on
+out=$(FAKE_SS_PORTS="20010" srp propose --prefix newone); rc=$?
+is "a lone listener in the first block (20010): moved on to the next, exit 0" "$rc:$(val PORT_BASE "$out")" 0:20032
+# the project's own instances listening in its current block are its own, not a clash; its own file is never another's
+printf 'NAME_PREFIX=mine\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\nPORT_BASE=20000\nPORT_COUNT=3000\nPORTS_PER_INSTANCE=10\nMAIN_WEB_PORT=5173\n' > "$LAB/mine.conf"
+out=$(FAKE_SS_PORTS="20005 20630 21270" STACK_CONFS="$LAB/mine.conf" srp propose --prefix mine 2>&1); rc=$?
+is "the project's own file in STACK_CONFS, without --current: its prefix refused (exit 1)" "$rc" 1
+out=$(FAKE_SS_PORTS="20005 20630 21270" STACK_CONFS="$LAB/mine.conf" srp propose --prefix mine --current "$LAB/mine.conf"); rc=$?
+is "  …with --current: exit 0, its own instances' listeners ignored, the first block taken" "$rc:$(val PORT_BASE "$out")" 0:20000
+out=$(FAKE_SS_PORTS="20005 20630 21270" srp propose --prefix mine); rc=$?
+is "  …(the same listeners, not its own: the block moves past 20005)" "$rc:$(val PORT_BASE "$out")" 0:20032
+# --keep-base: a contract-3 stack's block is kept when the new one fits there, else a new one
+printf 'NAME_PREFIX=mine\nISSUE_RANGE=16-31\nPLAYGROUND_RANGE=8-15\nJOB_RANGE=4-7\nTRIAL_RANGE=2-3\nPORT_BASE=21000\nPORT_COUNT=32\nPORTS_PER_INSTANCE=1\n' > "$LAB/mine3.conf"
+out=$(FAKE_SS_PORTS="21015" srp propose --prefix mine --services 3 --current "$LAB/mine3.conf" --keep-base); rc=$?
+is "--keep-base: past the headroom (3 services), the block kept where the larger one fits" "$rc:$(val PORT_BASE "$out"):$(val PORT_COUNT "$out")" 0:21000:128
+printf 'NAME_PREFIX=near\nISSUE_RANGE=16-31\nPLAYGROUND_RANGE=8-15\nJOB_RANGE=4-7\nTRIAL_RANGE=2-3\nPORT_BASE=21100\nPORT_COUNT=32\nPORTS_PER_INSTANCE=1\n' > "$LAB/near.conf"
+out=$(srp propose --prefix mine --services 5 --current "$LAB/mine3.conf" --keep-base --other "$LAB/near.conf"); rc=$?
+is "  …a larger one that would overlap another project's: a new block" "$rc:$(val PORT_BASE "$out")" 0:20000
+srp propose --prefix mine --keep-base >/dev/null 2>&1; rc=$?
+is "  …--keep-base without --current: refused (exit 2)" "$rc" 2
 sed 's/^NAME_PREFIX=.*/NAME_PREFIX=other/' "$LAB/new.conf" > "$LAB/same.conf"
 out=$(PATH=$SR_PATH STACK_CONFS="$LAB/other.conf" bash "$SR" check "$LAB/same.conf"); rc=$?
 is "another project's prefix, found through STACK_CONFS: FAIL (exit 1)" "$rc:$(grep -c '^| name_prefix | FAIL |' <<<"$out")" 1:1
-sed 's/^ISSUE_RANGE=.*/ISSUE_RANGE=60-127/' "$LAB/new.conf" > "$LAB/mis.conf"
-out=$(PATH=$SR_PATH bash "$SR" check "$LAB/mis.conf"); rc=$?
-is "a misaligned range: the keys row fails" "$rc:$(grep -c '^| keys | FAIL | ISSUE_RANGE (60-127) is not an aligned power-of-two block: the nearest is 64-127 |' <<<"$out")" 1:1
-out=$(PATH=$SR_PATH bash "$SR" propose --prefix other --other "$LAB/other.conf" 2>&1); rc=$?
+sed 's/^ISSUE_RANGE=.*/ISSUE_RANGE=20-31/' "$LAB/new.conf" > "$LAB/mis.conf"
+out=$(srp check "$LAB/mis.conf"); rc=$?
+is "a misaligned range: the keys row fails" "$rc:$(grep -c '^| keys | FAIL | ISSUE_RANGE (20-31) is not an aligned power-of-two block: the nearest is 24-31 |' <<<"$out")" 1:1
+out=$(srp propose --prefix other --other "$LAB/other.conf" 2>&1); rc=$?
 is "propose refuses another project's prefix" "$rc" 1
 timeout 10 bash "$SR" propose --prefix >/dev/null 2>&1; rc=$?
 is "an option without its value: usage (exit 2), never a loop (item 464)" "$rc" 2
@@ -500,7 +585,7 @@ is "the example's trial: TRIAL PASSED (exit 0)" "$rc:$(tail -1 "$LAB/tr.out")" "
 [ "$rc" = 0 ] || cat "$LAB/tr.out"
 is "  …its status step named the instance" "$(grep -c '^| status | OK |' "$LAB/tr.out")" 1
 is "  …and the main checkout's verbs ran" "$(grep -c -e '^| clone | OK' -e '^| discard | OK' -e '^| update | OK' "$LAB/tr.out")" 3
-is "  …its claim on N released" "$(ls "$STATE" 2>/dev/null | grep -c '^i2[23][0-9]$')" 0
+is "  …its claim on N released" "$(ls "$STATE" 2>/dev/null | grep -c '^i[23]$')" 0
 # Two trials started together take two Ns (item 466: each claims its N in the usual home, which the other reads).
 (cd "$M" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr1.out" 2>"$LAB/tr1.err" &
 (cd "$M" && NODE_BIN="$BIN" timeout 600 bash "$ST") >"$LAB/tr2.out" 2>"$LAB/tr2.err" &

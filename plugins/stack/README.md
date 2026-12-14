@@ -51,7 +51,7 @@ is needed:
 
 ```bash
 ./stack start                                   # the main checkout's app
-./stack start --instance auto --kind issue      # in another checkout: the lowest free N of ISSUE_RANGE, recorded
+./stack start --instance auto --kind issue      # in another checkout: the lowest free N of ISSUE_RANGE (16-31), recorded
 ./stack status --instance auto                  # its first line names N
 ./stack teardown --instance auto                # removes what N made (logs stay) and frees N
 ./stack clone <name> / discard <name> / update  # the main checkout's: a playground made and removed, a pull applied
@@ -59,7 +59,9 @@ is needed:
 
 `./stack` hands out its own instance numbers: N's home, `~/.local/state/<NAME_PREFIX>/i<N>`,
 holds an `owner` file naming the checkout, created exclusively, so two checkouts never share an
-N and no registry is needed. The members are `stack.d/STACK.md`'s `Members:` line. The whole
+N and no registry is needed. The default ranges are small (trials 2-3, jobs 4-7, playgrounds 8-15, issues 16-31), and
+each instance gets the project's long-running services' count of ports, rounded up to a power of two: a block of
+32 × that per project. The members are `stack.d/STACK.md`'s `Members:` line. The whole
 contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 
 ## Inside
@@ -74,4 +76,5 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
-numbering, clone and discard, the scripts, and the example's whole trial, with Node faked).
+numbering, clone and discard, the scripts (propose's layout and block), and the example's whole
+trial, with Node faked).
