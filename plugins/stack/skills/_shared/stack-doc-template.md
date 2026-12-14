@@ -14,6 +14,10 @@ or *Open questions*.
 `.gitmodules`), separated by single spaces, or `none` for a single repo. A submodule that isn't a
 member (a vendored library nobody changes) isn't on it.
 
+**The `Host hooks:` line** is read by `/stack:build` (`stack-hooks.sh delete`): exactly one, under
+*Changes to the existing stack*, written as `stack-hooks.sh line` prints it: `Host hooks: delete <path> …` (the host's per-checkout hook files, which the build deletes) or `Host hooks: keep`
+(nothing to delete; always for a `toolchain` project, which gets no `./stack`). A document without it reads as `keep`.
+
 ````markdown
 # Stack: <repo name>
 
@@ -60,12 +64,27 @@ flowchart LR
   end
 ```
 
+## Instances and ports
+
+The project's decisions, which `/stack:build` writes into `stack.d/resources.conf`; adjust them on
+the survey's pull request. The ranges are `stack-resources.sh propose`'s defaults unless the project
+needs more of a kind (the next aligned block: `32-63`).
+
+| Decision | Value | Why |
+| -- | -- | -- |
+| Issues' worktrees | `16-31` | the default: sixteen at once |
+| Playgrounds | `8-15` | the default |
+| Jobs | `4-7` | the default |
+| Trials | `2-3` | the default |
+| Long-running services | 3: db, api, web | what an instance reaches by address (one port each) |
+| Ports per instance | 4 | 3 rounded up to a power of two: one spare for a service added later |
+
 ## What the stack needs from the host
 
-Ports per instance and what each is for; a subnet or not; the names it makes (containers,
-networks, volumes, compose projects); prerequisites on the host (Docker, Node, a GPU, …);
-shared services the main checkout must have running. When the repo already has
-`stack.d/resources.conf`, its values.
+What each port is for (the services' order in the block); test and check servers that take a free
+port when they start (not in the block); a subnet or not; the names it makes (containers, networks,
+volumes, compose projects); prerequisites on the host (Docker, Node, a GPU, …); shared services the
+main checkout must have running. When the repo already has `stack.d/resources.conf`, its values.
 
 ## What can be checked with nothing running
 
@@ -77,11 +96,15 @@ needs its database).
 
 Only when the repo already has a stack or a per-checkout setup script (`./stack`, a host's hook
 such as `.jst/bootstrap.sh`): what it does today that this document decides differently, one row
-each, so `/stack:build` changes it rather than rebuilding it. "none" otherwise.
+each, so `/stack:build` changes it rather than rebuilding it. "none" otherwise, but the
+`Host hooks:` line stays (`Host hooks: keep` when nothing is deleted).
+
+Host hooks: delete .jst/bootstrap.sh
 
 | Today | Decided | Why |
 | -- | -- | -- |
 | the instance's DB is copied from main and keeps its queued jobs | clear queued and running jobs right after the restore | a copied job re-runs on the shared GPU |
+| the host runs `.jst/bootstrap.sh` in each worktree | no hooks: `./stack` does what it did, the build deletes it | the host calls `./stack` on a contract-3 stack (`STACK_HOST_HOOKS`) |
 
 ## Before the build
 

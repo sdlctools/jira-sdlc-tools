@@ -167,7 +167,7 @@ PREFIX=jstcontract   # the stack-resources confs' prefixes; no container or list
 
 # the stack plugin's stack-resources.sh check (JSW-133: jira-sdlc's copy went) — a block nothing else uses, then one
 # that overlaps another project's.
-res() { printf 'NAME_PREFIX=%s\nISSUE_RANGE=2-3\nPLAYGROUND_RANGE=4-7\nJOB_RANGE=8-9\nTRIAL_RANGE=10-10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=10\n' "$1" "$2" > "$3"; }
+res() { printf 'NAME_PREFIX=%s\nISSUE_RANGE=2-3\nPLAYGROUND_RANGE=4-7\nJOB_RANGE=8-9\nTRIAL_RANGE=10-10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=8\n' "$1" "$2" > "$3"; }
 res "${PREFIX}a" 29100 "$LAB/a.conf"; res "${PREFIX}b" 29150 "$LAB/b.conf"; res "${PREFIX}c" 29300 "$LAB/c.conf"   # below the ephemeral range
 printf 'NAME_PREFIX=bad prefix\n' > "$LAB/bad.conf"
 sres() { (cd "$LAB" && STACK_CONFS="$2" bash "$ROOT/plugins/stack/skills/_shared/scripts/stack-resources.sh" check "$1"); }

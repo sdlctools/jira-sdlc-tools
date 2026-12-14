@@ -23,7 +23,7 @@ stack.d/…                  anything else the stack needs (a compose file for a
 
 `stack.d/STACK.md` is already there: the survey wrote it, and `./stack` reads its `Members:` line
 (`lib.sh`'s `members`). No per-checkout hook: a host runs `./stack start --instance auto --kind issue`
-itself.
+itself (a host's own hook files: *What the repo already has*).
 
 Start from the closest example and adapt it; don't write one from nothing:
 
@@ -46,17 +46,26 @@ Most projects are a mix: take the closest page and add what the document says be
   never break what the person runs in the main checkout today, and say in the report what
   changed for them.
 - **A `./stack` with an older marker** (contract 2's or before, under its old name): regenerate it
-  as this contract's, keeping its `resources.conf` values where they are still valid (a misaligned
-  range takes the aligned block `stack-resources.sh check` names) and everything the project's own
-  verbs do. A hook that computed N for it (from an issue key, `cksum`) is gone: `--instance auto`
-  replaces it.
+  as this contract's from scratch, keeping everything the project's own verbs do. Of its
+  `resources.conf`, keep only `NAME_PREFIX` (it names what its instances already made: containers,
+  homes) and the main checkout's own ports (`MAIN_*`, or the project's names for them, such as
+  `API_PORT`, and `SHARED_PORTS`): the ranges, `PORTS_PER_INSTANCE`
+  and the block come from the survey's decisions and `stack-resources.sh propose` (*The values*). A
+  hook that computed N for it (from an issue key, `cksum`) is gone: `--instance auto` replaces it.
 - **A `./stack` with this marker**: it is already this contract's. Change only what
   `stack.d/STACK.md`'s *Changes to the existing stack* lists, one row at a time, and nothing else;
-  the person uses it today.
-- **A per-checkout setup script** (a host's hook, such as jira-sdlc's `.jst/bootstrap.sh`):
-  everything it did that the document keeps moves into `./stack`'s `bootstrap`/`start`, so nothing
-  is lost. Leave the script itself alone: it is the host's, and the host stops calling it once the
-  stack is this contract's.
+  the person uses it today. Its `resources.conf` too: a document from before *Instances and ports*
+  changes no range, so the file stays as it is.
+- **A per-checkout setup script** (a host's hook, such as jira-sdlc's `.jst/bootstrap.sh` and
+  `.jst/teardown.sh`): everything it did that the document keeps moves into `./stack`'s
+  `bootstrap`/`start`/`teardown`, so nothing is lost; the stack has no hooks. Then what happens to the
+  file is the host's call, through the **host hook option** (the contract's *A host's per-checkout
+  hooks*): when `stack.d/STACK.md` has `Host hooks: delete <path> …`, or `STACK_HOST_HOOKS` names
+  them, delete them in the build's commit with `stack-hooks.sh delete` (never keep or wrap them: the
+  host stops calling them once the stack is this contract's). Otherwise (`Host hooks: keep`, or no
+  line, and the option unset) leave them as the project has them. A `toolchain` project gets no
+  `./stack`, so it keeps them whatever the option says (`stack-hooks.sh delete` deletes nothing
+  without the marker).
 - **A hard-coded port or URL in the app** an instance can't run with: the smallest change that
   reads it from the environment and keeps the default, in the same commit; say so in the README
   and the report.
@@ -119,15 +128,34 @@ or 4). A workspace's root `./stack` writes the members' hooks the same way. `log
 
 ## The values
 
-`stack.d/resources.conf` holds every name and port; `./stack` reads it with `read_conf`.
-Propose new values with `stack-resources.sh propose`, which checks them against the host and
-every other project's `resources.conf` it can find; keep an existing stack's values.
+`stack.d/resources.conf` holds every name and port; `./stack` reads it with `read_conf`. Its values
+come from the merged survey: `stack.d/STACK.md`'s *Instances and ports* (the four ranges, the
+long-running services and the ports per instance). `stack-resources.sh propose` writes them and finds
+the port block (and subnet), checked against the host and every other project's `resources.conf` it
+can find:
+
+```bash
+stack-resources.sh propose --prefix <prefix> --services <the long-running services' count> \
+  [--range ISSUE=<a-b> …: each range the document sets apart from the defaults] [--subnet] \
+  [--current <W>/stack.d/resources.conf [--keep-base]]
+```
+
+- **A new stack**: no `--current`.
+- **A contract-3 stack whose document changed its ranges or services** (more services than its
+  `PORTS_PER_INSTANCE` holds, a grown range): `--current … --keep-base`, which keeps `PORT_BASE` (and
+  `SUBNET`) when the new block still fits there, else finds another. Keep the project's own keys.
+  Within the headroom (a service added, `PORTS_PER_INSTANCE` unchanged) nothing in the file changes:
+  the new service takes the next free offset.
+- **A stack under an older contract**: `--current …` (its running instances' ports are its own, not a
+  clash) without `--keep-base`; of the old file keep only `NAME_PREFIX` (pass it as `--prefix`) and
+  the main checkout's own ports.
 
 | Key | What |
 | -- | -- |
 | `NAME_PREFIX` | every name an instance makes: `<NAME_PREFIX>-i<N>` |
-| `ISSUE_RANGE`, `PLAYGROUND_RANGE`, `JOB_RANGE`, `TRIAL_RANGE` | one aligned power-of-two block per kind (`stack-resources.sh propose` gives `64-127`, `128-191`, `192-223`, `224-239`; the rest spare): each kind's N is the lowest free of its range. A value the file has is kept: the user may have changed it |
-| `PORT_BASE`, `PORT_COUNT`, `PORTS_PER_INSTANCE` | instance N's ports: `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` onward; the highest N's must fit |
+| `ISSUE_RANGE`, `PLAYGROUND_RANGE`, `JOB_RANGE`, `TRIAL_RANGE` | one aligned power-of-two block per kind, as the document decides (propose's defaults: `16-31`, `8-15`, `4-7`, `2-3`; 0 the main checkout, 1 spare): each kind's N is the lowest free of its range. A kind that needs more takes the next aligned block (`ISSUE_RANGE=32-63`); only the port block grows |
+| `PORTS_PER_INSTANCE` | the long-running services (what an instance reaches by address: database, API, front ends) rounded up to a power of two: 1 → 1, 2 → 2, 3 → 4, 5 → 8. A test or check server isn't one: it takes a free port when it starts (port 0, passed on in the environment) |
+| `PORT_BASE`, `PORT_COUNT` | instance N's ports: `PORT_BASE + (N - 1) × PORTS_PER_INSTANCE` onward; `PORT_COUNT` is `32 × PORTS_PER_INSTANCE` with the default ranges (the next power of two above the highest N, times it), so the highest N's fit |
 | `WORKTREES_DIR` | optional: where `clone` puts a playground (absolute, or relative to the main checkout); unset, `<main checkout>-worktrees`. Leave it out when it differs from machine to machine: a host sets `STACK_WORKTREES_DIR` |
 | `SUBNET` | a private `/16`: instance N gets `<a.b>.N.0/24` |
 | `SHARED_PORTS` | the main checkout's ports of the services an instance can't start without (the README's *Shared services that must already run*), e.g. `29392,52790`; none → leave it out. The trial checks them before it starts anything |

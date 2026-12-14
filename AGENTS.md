@@ -316,9 +316,10 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 
 # the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
 # free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
-# it), the example's clone and discard, stack-worktree.sh, stack-resources.sh, and the example's whole trial
-# (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~15 s; CI's stack job runs it. Run it after touching
-# anything under plugins/stack/.
+# it), the example's clone and discard, stack-worktree.sh, stack-resources.sh (propose's default layout, ranges 2-31
+# and a block of 32 x the services rounded up to a power of two; check), stack-hooks.sh (the host hook option), and the
+# example's whole trial (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~30 s; CI's stack job runs it. Run it
+# after touching anything under plugins/stack/.
 bash scripts/check-stack.sh
 
 # the contracts with the jira-sdlc web app (JSW-60): every script and skill
