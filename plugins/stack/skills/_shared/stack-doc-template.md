@@ -101,7 +101,9 @@ each, so `/stack:build` changes it rather than rebuilding it. "none" otherwise.
 
 ## Before the build
 
-Actions someone must take before the stack can be built: things to do, not decide.
+Actions someone must take before the stack can be built: things to do, not decide. Never a host's
+hook files (removing, keeping or wrapping them): they are the host's, here and under *Open
+questions*.
 
 - [ ] <an action, and who does it: "push the 3 local commits on `development` that add `stack.d/`">
 

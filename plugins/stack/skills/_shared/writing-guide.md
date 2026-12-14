@@ -60,7 +60,7 @@ Most projects are a mix: take the closest page and add what the document says be
   `.jst/teardown.sh`): everything it did that the document keeps moves into `./stack`'s
   `bootstrap`/`start`/`teardown`, so nothing is lost; the stack has no hooks. Leave the script itself
   alone, never deleted, kept or wrapped: it is the host's, and the host stops calling it once the stack
-  is this contract's.
+  is this contract's (and removes it, if it chooses: jira-sdlc does when it delivers the build).
 - **A hard-coded port or URL in the app** an instance can't run with: the smallest change that
   reads it from the environment and keeps the default, in the same commit; say so in the README
   and the report.

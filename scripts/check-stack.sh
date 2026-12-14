@@ -15,7 +15,11 @@
 #      from jira-sdlc's former instance checks' section 9, review runs 694, 696 and 698).
 #   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered (merged, or
 #      squashed), a moved base merged in, a conflict refused, a local base ahead of origin, a diverged one, a member
-#      refused, a delivered member change (its checkout follows the recorded pointer).
+#      refused, a delivered member change (its checkout follows the recorded pointer). And stack-build.sh (JSW-137),
+#      the build's routine steps: copy (the example's lib.sh and main.sh, unchanged); member (added at the recorded
+#      commit, its empty folder removed; an earlier run's put on stack/build, or kept when continuing); their refusals
+#      (the main checkout, no submodule there, another branch, a member's stack/build holding commits nothing else has,
+#      a checkout that isn't the main checkout's member's worktree).
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
@@ -427,7 +431,10 @@ xw() { (cd "$X/main" && bash "$SW" build --dir "$X/sw" --create-dir) >"$LAB/sw.o
 xw; rc=$?; WB=$(swv worktree)
 is "build in a workspace: ready" "$rc:$(swv state)" 0:new
 LSHA=$(git -C "$WB" ls-tree HEAD -- lib | awk '{print $3}')
-rmdir "$WB/lib"; git -C "$X/main/lib" worktree add -q -B stack/build "$WB/lib" "$LSHA" 2>/dev/null
+sb() { bash "$SCRIPTS/stack-build.sh" "$@" >"$LAB/sb.out" 2>"$LAB/sb.err"; }
+sb member "$WB" lib; rc=$?
+is "stack-build.sh member: the member added in it, on stack/build at the commit the root records" \
+  "$rc:$(cat "$LAB/sb.out"):$(git -C "$WB/lib" branch --show-current)" "0:member=lib action=added sha=$LSHA:stack/build"
 echo change > "$WB/lib/stack-change.txt"; git -C "$WB/lib" add stack-change.txt; git -C "$WB/lib" commit -qm "member change"
 git -C "$WB" add lib; git -C "$WB" commit -qm "stack build: lib at its stack/build"
 git -C "$X/main" -c submodule.recurse=false merge -q --no-ff -m deliver stack/build
@@ -443,7 +450,10 @@ rm "$WB/lib/wip.txt"
 # Review run 706, finding 1: a build whose only change is a member pointer (step 5 reusing the member worktree), not
 # delivered, while the base gets an unrelated commit: kept and continued, never taken for delivered; delivered only
 # once the pointer the base records contains the branch's member commit.
-git -C "$WB/lib" switch -q -C stack/build; echo change2 > "$WB/lib/stack-change2.txt"
+sb member "$WB" lib; rc=$?
+is "stack-build.sh member: an earlier run's member, detached at the recorded commit, put on stack/build there" \
+  "$rc:$(cat "$LAB/sb.out"):$(git -C "$WB/lib" branch --show-current)" "0:member=lib action=switched sha=$MSHA:stack/build"
+echo change2 > "$WB/lib/stack-change2.txt"
 git -C "$WB/lib" add stack-change2.txt; git -C "$WB/lib" commit -qm "member change 2"; L2=$(git -C "$WB/lib" rev-parse HEAD)
 git -C "$WB" add lib; git -C "$WB" commit -qm "stack build: lib at its stack/build"
 git -C "$X/main" commit -q --allow-empty -m unrelated
@@ -456,6 +466,41 @@ git -C "$X/main" add lib; git -C "$X/main" commit -qm "land lib 2"
 xw; rc=$?
 is "  …delivered once the base's pointer contains it: reset" "$rc:$(swv state)" 0:reset
 is "  …its member at the base's pointer" "$(git -C "$WB/lib" rev-parse HEAD):$(git -C "$WB" status --porcelain)" "$M2:"
+# stack-build.sh (JSW-137): /stack:build's routine steps, one literal call each (no variable, loop or substitution of
+# the model's own, which would stop for a permission prompt).
+sb copy "$WB"; rc=$?
+is "stack-build.sh copy: the example's lib.sh and main.sh into <W>/stack.d/" "$rc:$(cat "$LAB/sb.out")" "0:copied=stack.d/lib.sh stack.d/main.sh"
+is "  …unchanged" "$(cmp -s "$EX/stack.d/lib.sh" "$WB/stack.d/lib.sh" && cmp -s "$EX/stack.d/main.sh" "$WB/stack.d/main.sh" && echo same)" same
+git -C "$WB" checkout -q -- stack.d
+sb copy "$X/main"; rc=$?
+is "copy into the main checkout: refused (exit 2)" "$rc:$(grep -c 'is the main checkout' "$LAB/sb.err")" 2:1
+sb copy "$WB" extra; rc=$?
+is "copy with a stray argument: a usage error (exit 2)" "$rc" 2
+sb member "$WB" lib; rc=$?
+is "member after a reset (detached at the recorded commit): switched" "$rc:$(cat "$LAB/sb.out")" "0:member=lib action=switched sha=$M2"
+sb member "$WB" lib; rc=$?
+is "member again (a continuing run, on stack/build): kept" "$rc:$(cat "$LAB/sb.out")" "0:member=lib action=kept sha=$M2"
+sb member "$WB" nope; rc=$?
+is "member at a path the root records no submodule at: refused (exit 2)" "$rc:$(grep -c 'records no submodule there' "$LAB/sb.err")" 2:1
+git -C "$WB/lib" switch -q -c elsewhere
+sb member "$WB" lib; rc=$?
+is "member on another branch: refused (exit 2), left there" "$rc:$(git -C "$WB/lib" branch --show-current)" 2:elsewhere
+git -C "$WB/lib" switch -q stack/build; git -C "$WB/lib" branch -q -D elsewhere
+git -C "$X/main/lib" worktree remove --force "$WB/lib"
+STRAY=$(git -C "$X/main/lib" commit-tree -p "$M2" -m stray "$(git -C "$X/main/lib" rev-parse "$M2^{tree}")")
+git -C "$X/main/lib" branch -q -f stack/build "$STRAY"
+sb member "$WB" lib; rc=$?
+is "member whose stack/build holds a commit nothing else has: refused (exit 2), the branch kept" \
+  "$rc:$(grep -c 'holds commits neither' "$LAB/sb.err"):$(git -C "$X/main/lib" rev-parse stack/build):$([ -e "$WB/lib/.git" ] && echo made)" "2:1:$STRAY:"
+git -C "$X/main/lib" branch -q -f stack/build "$M2"
+git clone -q "$X/main/lib" "$WB/lib" 2>/dev/null
+sb member "$WB" lib; rc=$?
+is "member checked out in <W> as a repo of its own (git submodule update): refused (exit 2)" \
+  "$rc:$(grep -c "isn't a worktree of" "$LAB/sb.err")" 2:1
+rm -rf "$WB/lib"; mkdir "$WB/lib"
+sb member "$WB" lib; rc=$?
+is "member's empty folder (git's, before it is checked out): removed, the worktree added" \
+  "$rc:$(cat "$LAB/sb.out"):$(git -C "$WB" status --porcelain)" "0:member=lib action=added sha=$M2:"
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"

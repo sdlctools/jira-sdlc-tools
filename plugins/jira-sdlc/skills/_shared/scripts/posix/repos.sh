@@ -268,7 +268,10 @@
 #             (--force-with-lease) only when no PR from it is open and its tip is a merged or closed PR's head (a past
 #             delivery), else refused: an open PR's commits come first, and a branch pushed any other way is someone's.
 #             An open PR into the base is kept (the push updated it); otherwise one is opened, a draft with --draft.
-#             branch=, base=, then TSV repo slug pr action url (action created|exists), members first, the root last.
+#             A stack/build whose ./stack is under contract 3 first gets a commit removing the .jst hooks it tracks
+#             (bootstrap/teardown .sh/.ps1, JSW-137: deliver_hooks), so the root's PR carries it; none tracked → none.
+#             branch=, base=, removed=<paths> (only when that commit was made), then TSV repo slug pr action url
+#             (action created|exists), members first, the root last.
 #             Exit 0; 1 refused or failed (error=, after the rows of the repos already delivered: the failing one and
 #             the rest untouched); 4 a repo's PRs unknown (error=, nothing of it pushed); 2 a usage error (any other
 #             branch: an issue's is push and open-prs').
@@ -1351,6 +1354,62 @@ deliver_one() {
   printf '%s\t%s\t%s\tcreated\t%s\n' "$repo" "$slug" "${url##*/}" "$url"
 }
 
+# deliver_hooks — a stack/build whose ./stack is under contract 3 (its line 2, `# stack-contract: 3`) ends jira-sdlc's
+# per-checkout hooks (JSW-137): the executor, the reviewer, QA and the app run ./stack itself then, so a commit on the
+# branch removes whichever of DELIVER_HOOKS it tracks, before anything is pushed. They are jira-sdlc's to remove: the
+# stack plugin never writes or deletes a host's files, and its survey never asks about them. None tracked (deleted on
+# the survey's PR already), a stack/survey, or a stack under another contract or none: nothing, no commit. The commit
+# is made in plumbing (no hook runs, no checkout touched); a worktree with the branch checked out (the build's) follows
+# it (git read-tree -m -u), refused when it holds changes to those files. REMOVED= the paths removed, or empty.
+DELIVER_HOOKS=".jst/bootstrap.sh .jst/bootstrap.ps1 .jst/teardown.sh .jst/teardown.ps1"
+deliver_hooks() {
+  local tip st blob f files="" list wt idx="$ERRF.idx" tree new
+  REMOVED=""
+  [ "$OPT_BRANCH" = stack/build ] || return 0
+  tip=$(git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}") || fail "can't read $OPT_BRANCH: nothing delivered"
+  st=$(git -C "$ROOT" ls-tree "$tip" -- stack 2>"$ERRF") \
+    || fail "can't read $OPT_BRANCH's ./stack: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  [ -n "$st" ] || return 0
+  blob=$(git -C "$ROOT" cat-file blob "$tip:stack" 2>"$ERRF") \
+    || fail "can't read $OPT_BRANCH's ./stack: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  [ "$(printf '%s\n' "$blob" | sed -n 2p)" = "# stack-contract: 3" ] || return 0
+  # shellcheck disable=SC2086 # DELIVER_HOOKS and files are space-separated paths without spaces
+  for f in $DELIVER_HOOKS; do
+    st=$(git -C "$ROOT" ls-tree "$tip" -- "$f" 2>"$ERRF") \
+      || fail "can't read $OPT_BRANCH's $f: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+    [ -z "$st" ] || files="$files${files:+ }$f"
+  done
+  [ -n "$files" ] || return 0
+  list=$(git -C "$ROOT" worktree list --porcelain 2>"$ERRF") \
+    || fail "can't read the worktrees: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  wt=$(printf '%s\n' "$list" | awk -v b="branch refs/heads/$OPT_BRANCH" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
+  if [ -n "$wt" ]; then
+    # shellcheck disable=SC2086
+    st=$(git -C "$wt" status --porcelain -- $files 2>"$ERRF") \
+      || fail "can't read $wt's status: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+    [ -z "$st" ] || fail "$wt (on $OPT_BRANCH) has changes to $files: commit or undo them, nothing delivered"
+  fi
+  rm -f "$idx"
+  # shellcheck disable=SC2086
+  if ! GIT_INDEX_FILE="$idx" git -C "$ROOT" read-tree "$tip" 2>"$ERRF" \
+     || ! GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --force-remove -- $files 2>"$ERRF" \
+     || ! tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree 2>"$ERRF") \
+     || ! new=$(git -C "$ROOT" commit-tree "$tree" -p "$tip" \
+                -m "stack build: remove jira-sdlc's .jst hooks (./stack is under stack contract 3)" 2>"$ERRF"); then
+    rm -f "$idx"; fail "can't commit the hooks' removal on $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  fi
+  rm -f "$idx"
+  if [ -n "$wt" ]; then
+    git -C "$wt" read-tree -m -u "$tip" "$new" 2>"$ERRF" \
+      || fail "can't remove $files from $wt: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  fi
+  if ! git -C "$ROOT" update-ref -m "repos.sh deliver: remove the .jst hooks" "refs/heads/$OPT_BRANCH" "$new" "$tip" 2>"$ERRF"; then
+    [ -z "$wt" ] || git -C "$wt" read-tree -m -u "$new" "$tip" >/dev/null 2>&1
+    fail "can't move $OPT_BRANCH to the hooks' removal: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
+  fi
+  REMOVED=$files
+}
+
 v_deliver() {
   local set mem repo slug base role rec targets="" root_row held fork moved row
   [ -n "$OPT_BRANCH" ] || die_usage "deliver needs --branch <the local branch to deliver>"
@@ -1408,7 +1467,9 @@ v_deliver() {
 $(printf '%s\n' "$moved")
 EOF
   root_row=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
+  deliver_hooks
   printf 'branch=%s\nbase=%s\n' "$OPT_BRANCH" "$ROOT_BASE"
+  [ -z "$REMOVED" ] || printf 'removed=%s\n' "$REMOVED"
   printf 'repo\tslug\tpr\taction\turl\n'
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue

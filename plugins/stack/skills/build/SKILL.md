@@ -2,7 +2,7 @@
 name: build
 description: Build a project's `./stack` from its confirmed `stack.d/STACK.md` (written by `/stack:survey`) — the stack contract 3's tool that runs the app in the main checkout and as instance N in any other checkout, handing out its own instance numbers (`--instance auto --kind issue|job`), and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/`, then tries it end to end with the trial (bootstrap, start, its URLs, status, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout), with at most two fix rounds per run. For a project that already has a contract-3 stack, changes only what the document lists. Commits on the local branch `stack/build` in its own worktree; never pushes. Bash only (Windows through WSL).
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-build.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion, Monitor
 ---
 
 <!-- contract: setup-markers (contracts/setup-markers.txt) — in the jira-sdlc plugin: the last line's markers are read
@@ -109,7 +109,7 @@ recommend yes. No answer can come (headless, refused) → take the recommendatio
 By `writing-guide.md`: `./stack` (`# stack-contract: 3` on line 2), `stack.d/resources.conf`,
 `stack.d/lib.sh` (the example's: `--instance auto`'s numbers and the members are in it),
 `stack.d/main.sh` (the example's, unchanged: copy both with
-`cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/examples/vite-spa/stack.d/<file>" "<W>/stack.d/"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-build.sh" copy "<W>"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
 restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
 `./stack start --instance auto --kind issue` itself; what a host's hook did moves into `./stack`. A
@@ -142,14 +142,12 @@ Commit in `<W>` only the stack's files (`stack`, `stack.d/`, and the app change 
 
 **A change inside a member**: put that member in `<W>` as a worktree of its own repo, on
 `stack/build` from the commit the workspace records, commit there, then record it in the root.
-An earlier run's member worktree is already there (`<W>/<member>/.git` exists): `stack-worktree.sh`
-put it at the commit the root records (or kept its `stack/build`, continuing), so only
-`git -C "<W>/<member>" switch -C stack/build` replaces the first three lines:
+One call does the first part, for each member named (an earlier run's member worktree, already in
+`<W>`, is put on `stack/build` where it is); act on its `member=` rows, and on `error=` (exit 2)
+stop and report it:
 
 ```bash
-git -C "<W>" ls-tree HEAD -- <member>     # its third column is <sha>
-rmdir "<W>/<member>"                       # the empty folder; absent already is fine
-git -C "<main>/<member>" worktree add -B stack/build "<W>/<member>" <sha>
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-build.sh" member "<W>" <member>
 # … edit and commit in "<W>/<member>" …
 git -C "<W>" add <member>
 git -C "<W>" commit -m "stack build: <member> at its stack/build"
@@ -168,7 +166,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" --ref <sha>
 ```
 
 It prints a table (step | result | detail), the logs' folder, and `TRIAL PASSED` or
-`TRIAL FAILED: <step>`. After the instance's lifecycle it tries the main checkout's verbs in a
+`TRIAL FAILED: <step>`. It takes minutes: to follow it while it runs, watch its logs with Monitor
+(pre-approved, as the call is; a shell loop of your own would stop for a prompt). After the instance's lifecycle it tries the main checkout's verbs in a
 scratch main checkout at `<sha>` (scratch origins): `clone`, `discard` refusing unpushed work then
 `--confirm`, and `update` pulling a new commit, then nothing.
 
