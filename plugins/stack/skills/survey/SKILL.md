@@ -117,7 +117,9 @@ Follow `survey-method.md` → *Ask only what the repo can't tell*: at most four 
 Typical: whether a submodule is a member, an instance's database (empty + migrated is the
 default; a copy brings the main DB's queued jobs with it), which shared services the main
 checkout keeps running, where an instance's secret comes from, whether a part of the repo is run
-at all. Nothing to ask → skip this step and say so.
+at all. Never what becomes of a host's hook files (such as `.jst/bootstrap.sh`): that is the host's,
+so it is no question, *Before the build* or *Open questions* item either; record what they do.
+Nothing to ask → skip this step and say so.
 
 No answer can come (the question is refused, or a headless run with nobody to ask) → take your
 recommended option for each. It becomes a decision like any answer, marked *(assumed)* where it

@@ -1469,6 +1469,41 @@ printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path
 git -C "$DS" switch -qc stack/survey; mkdir -p "$DS/stack.d"; echo "# survey" > "$DS/stack.d/STACK.md"
 git -C "$DS" add stack.d; git -C "$DS" commit -qm "stack survey: stack.d/STACK.md"; git -C "$DS" switch -q development
 cr repos-deliver single rpc "$DS" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file "$LAB/$ns/body.md"
+# JSW-137: a stack/build whose ./stack is under contract 3 ends jira-sdlc's .jst hooks: a commit on it removes the ones
+# it tracks, before the push (the build's worktree follows it); an older contract, a stack/survey or none tracked: none.
+ns="dlhk"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"
+withtok "$DM"
+printf '#!/usr/bin/env bash\n' > "$DM/.jst/bootstrap.sh"; printf '#!/usr/bin/env bash\n' > "$DM/.jst/teardown.sh"
+printf 'x\n' > "$DM/.jst/bootstrap.ps1.txt"   # a look-alike, kept
+git -C "$DM" add .jst/bootstrap.sh .jst/teardown.sh .jst/bootstrap.ps1.txt; git -C "$DM" commit -qm hooks; git -C "$DM" push -q origin development
+git -C "$DM" worktree add -q -b "$SB" "$DW" development
+printf '#!/usr/bin/env bash\n# stack-contract: 2\n' > "$DW/stack"; git -C "$DW" add stack; git -C "$DW" commit -qm "stack build: old"
+git -C "$DM" branch -q stack/survey "$SB"
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited" "$FGH/drafts"; echo 60 > "$FGH/next"
+printf 'The stack, built.\n' > "$LAB/$ns/body.md"
+is "deliver: a ./stack under an older contract keeps the hooks (no removed=, no commit)" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | grep -c '^removed='):$(git -C "$DM" ls-tree --name-only "$SB" -- .jst/ | paste -sd' ' -)" \
+  "0:.jst/bootstrap.ps1.txt .jst/bootstrap.sh .jst/jira-sdlc-tools.env .jst/teardown.sh"
+printf '#!/usr/bin/env bash\n# stack-contract: 3\n' > "$DW/stack"; git -C "$DW" commit -qam "stack build: contract 3"
+git -C "$DM" branch -q -f stack/survey "$SB"; echo 61 > "$FGH/next"
+is "deliver: a stack/survey under contract 3 keeps them too" \
+  "$(rp "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | grep -c '^removed='):$(git -C "$DM" rev-parse stack/survey)" \
+  "0:$(git -C "$DM" rev-parse "$SB")"
+echo changed >> "$DW/.jst/bootstrap.sh"; tip=$(git -C "$DM" rev-parse "$SB")
+is "deliver: the build's worktree holding changes to a hook: refused, nothing committed or pushed" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"):$(git -C "$DM" rev-parse "$SB")" \
+  "$(printf 'error=%s (on %s) has changes to .jst/bootstrap.sh .jst/teardown.sh: commit or undo them, nothing delivered\nexit=1' "${DW/#$LAB/<LAB>}" "$SB"):$tip"
+git -C "$DW" checkout -q -- .jst/bootstrap.sh
+cr repos-deliver hooks rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+is "  …the branch's new commit removes exactly those, on top of the build's" \
+  "$(git -C "$DM" rev-parse "$SB~1"):$(git -C "$DM" diff --name-status "$SB~1" "$SB" | paste -sd' ' -):$(git -C "$DM" log -1 --format=%s "$SB")" \
+  "$tip:$(printf 'D\t.jst/bootstrap.sh D\t.jst/teardown.sh'):stack build: remove jira-sdlc's .jst hooks (./stack is under stack contract 3)"
+is "  …pushed: origin's branch is the local one" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
+is "  …the build's worktree follows it: the files gone, nothing uncommitted" \
+  "$(ls "$DW/.jst" | paste -sd' ' -):$(git -C "$DW" status --porcelain):$(git -C "$DW" rev-parse HEAD)" \
+  "bootstrap.ps1.txt jira-sdlc-tools.env::$(git -C "$DM" rev-parse "$SB")"
+is "deliver again: none tracked, no commit" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | grep -c '^removed='):$(git -C "$DM" rev-parse "$SB~1")" "0:$tip"
 fi   # section 9
 
 unset GIT_CONFIG_GLOBAL

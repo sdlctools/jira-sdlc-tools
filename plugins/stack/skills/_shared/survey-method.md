@@ -84,7 +84,11 @@ project that mixes two names the main one and the other's part.
   stack is this contract's. Record everything the hook does today (dependencies, copied files,
   ports, a database seed), so `/stack:build` moves it into `./stack` and nothing is lost. When the hook and the stack disagree (two port
   formulas, two writers of one env file), that's a row under *Changes to the existing stack*.
-  The hook files themselves are the host's: the stack neither writes nor deletes them.
+  The hook files themselves are the host's: the stack neither writes nor deletes them, and what
+  becomes of them is decided by the host, never by this survey. So they are **never a question**:
+  not an `AskUserQuestion` option, not a *Before the build* or *Open questions* item, not a
+  recommendation (keep them, delete them, wrap them). Record what they do, nothing more. (jira-sdlc,
+  for one, removes its own when it delivers a contract-3 build.)
 - **A second kind of instance** (another tool's `--instance N` on its own port block):
   record it and keep it apart; the document's instance N is the contract's.
 - **The tables describe the decided state**, what an instance gets once `/stack:build` has
@@ -163,7 +167,8 @@ consequences, offered with the evidence and your recommendation first. Good ones
 - whether a part of the repo is run at all (a dead service, a demo);
 - whether a submodule is a member, when the repo can't tell.
 
-Don't ask what a file says, and don't ask the human to read a file aloud. Keep each
+Don't ask what a file says, and don't ask the human to read a file aloud. Never ask what becomes
+of a host's hook files (*An existing stack or hook*): that is the host's. Keep each
 question's evidence to a line or two: the file and the fact.
 
 Four places for what isn't settled; `/stack:build` refuses to start while *Before the build*

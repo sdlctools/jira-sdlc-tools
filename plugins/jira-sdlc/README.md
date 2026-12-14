@@ -74,7 +74,9 @@ gets its own copy of), `/stack:build` builds `./stack` from it and tries it end 
 delivers for them. Merging the survey's PR confirms the document. Once `./stack` carries `# stack-contract: 3`, the
 executor starts each issue worktree's instance with `./stack start --instance auto --kind issue` (the stack hands out
 the numbers), and the reviewer's report says to `./stack teardown --instance auto` before the worktree goes: a stack
-project has no `.jst/bootstrap.sh`.
+project has no `.jst/bootstrap.sh`. jira-sdlc removes its own hooks (`.jst/bootstrap.sh`, `.jst/teardown.sh` and their
+`.ps1` twins) when it delivers that build: `repos.sh deliver` commits their removal on `stack/build` before it pushes.
+The survey never asks about them.
 
 And one for a project managed by the jira-sdlc web app:
 

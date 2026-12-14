@@ -69,7 +69,12 @@ The two env files above are required; this one is not, and **most projects
 won't have it**. **A project with a stack never has one** (stack contract 3, JSW-133): its
 `./stack` gives each checkout its instance itself, and the executor, the reviewer's cleanup,
 the QA skill and the web app call it directly (*With a stack*, below); statuscheck prints no
-`bootstrap` row for it, and a hook there is never run. Nothing warns, blocks, or fails when it's missing — the
+`bootstrap` row for it, and a hook there is never run. **jira-sdlc removes it** (JSW-137): delivering
+a `stack/build` whose `./stack` line 2 is `# stack-contract: 3` (`repos.sh deliver`, which the web app's
+Stack tab and a terminal both use) first commits, on that branch, the removal of whichever of
+`.jst/bootstrap.sh`, `.jst/bootstrap.ps1`, `.jst/teardown.sh` and `.jst/teardown.ps1` it tracks, so the
+build's PR carries it. The stack plugin never touches them (they are jira-sdlc's), and its survey never
+asks about them. Nothing warns, blocks, or fails when it's missing — the
 `bootstrap` healthcheck row reports either way as INFO, and the executor says
 nothing about it.
 

@@ -35,6 +35,11 @@ names it in its marker; delivering the branch is yours, or your host's (jira-sdl
 opens the pull request with its own credentials). A project with no `.jst/` and no host works
 the same.
 
+**A host's per-checkout hook** (jira-sdlc's `.jst/bootstrap.sh` and `.jst/teardown.sh`) is the
+host's. The survey records what it does and never asks what becomes of its files; the build moves
+what it did into `./stack` and leaves the files alone. Removing them is the host's: jira-sdlc does
+it when it delivers a `stack/build` whose `./stack` is under contract 3.
+
 Options, from the environment or as the skill's arguments (`/stack:build STACK_TRIAL=no`); none
 is needed:
 
@@ -73,7 +78,7 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | `skills/_shared/survey-method.md`, `stack-doc-template.md` | how the survey reads a repo, and its document |
 | `skills/_shared/writing-guide.md`, `readme-spec.md`, `host.md`, `patterns/` | how the build writes a stack, per run pattern |
 | `skills/_shared/examples/vite-spa/` | a complete small stack: copy its `stack.d/lib.sh` and `main.sh` |
-| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
+| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-build.sh` (the build's routine steps in it: the example's `lib.sh` and `main.sh` copied, a member put on `stack/build`), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
 numbering, clone and discard, the scripts (propose's layout and block), and the example's whole

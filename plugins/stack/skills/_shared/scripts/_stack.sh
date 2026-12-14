@@ -1,4 +1,4 @@
-# _stack.sh — helpers for the stack contract's files (version 3), shared by stack-resources.sh,
+# _stack.sh — helpers for the stack contract's files (version 3), shared by stack-resources.sh, stack-build.sh,
 # stack-trial.sh and stack-worktree.sh. Sourced, never run:
 #   . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 #

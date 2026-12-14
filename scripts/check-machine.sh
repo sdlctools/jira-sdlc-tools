@@ -1444,6 +1444,10 @@ SK="$ROOT/plugins/jira-sdlc/skills"
 # through its arguments included (scripts/lib/skill_allow_check.py: one line per problem).
 is "14. D16: every command in every skill is pre-approved by its own allowed-tools (no bare Bash), and none pre-approves user.sh" \
   "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$SK")" ""
+# The stack plugin's skills too (JSW-137): /stack:build's routine steps are its scripts' literal calls, so a block of
+# theirs that would stop for a prompt fails here.
+is "14. D16: every command in every stack plugin skill is pre-approved by its own allowed-tools" \
+  "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$ROOT/plugins/stack/skills")" ""
 mkdir -p "$LAB/allow-old/lead"
 printf -- '---\nname: lead\nallowed-tools: Bash(bash *jsw.sh*), Bash(bash *repos.sh*)\n---\n```bash\nbash "$JSW" whoami\n```\n' > "$LAB/allow-old/lead/SKILL.md"
 is "  …the check bites: round 1's lead (bash \"\$JSW\" whoami unapproved, *jsw.sh* and *repos.sh* approving user.sh calls)" \

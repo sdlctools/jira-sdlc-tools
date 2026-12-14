@@ -102,7 +102,8 @@ same command, a heredoc, a redirection into a file, a subshell or a loop. So: ca
 the body and `allowed-tools`), write files with the Write tool, and give each script one anchored rule,
 `Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" *)`: a `Bash(bash *X.sh*)` would also
 approve a `user.sh` call whose arguments name X.sh. `scripts/lib/skill_allow_check.py` models this, and
-`check-machine.sh`'s section 14 fails on anything it prints.
+`check-machine.sh`'s section 14 fails on anything it prints, for jira-sdlc's skills and the stack plugin's (JSW-137:
+`/stack:build`'s routine steps are `stack-build.sh` calls, its Monitor watch pre-approved).
 
 For any non-trivial skill change (new skill, restructure, description
 rewrite), use the **skill-creator** skill
@@ -316,7 +317,8 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 
 # the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
 # free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
-# it), the example's clone and discard, stack-worktree.sh, stack-resources.sh (propose's default layout, ranges 2-31
+# it), the example's clone and discard, stack-worktree.sh, stack-build.sh (JSW-137: the build's copy of lib.sh and
+# main.sh, its member worktrees), stack-resources.sh (propose's default layout, ranges 2-31
 # and a block of 32 x the services rounded up to a power of two; check, another project's unreadable block), and the
 # example's whole trial (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~30 s; CI's stack job runs it. Run it
 # after touching anything under plugins/stack/.
