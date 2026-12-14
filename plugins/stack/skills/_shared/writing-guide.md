@@ -47,7 +47,8 @@ Most projects are a mix: take the closest page and add what the document says be
   changed for them.
 - **A `./stack` with an older marker** (contract 2's or before, under its old name): regenerate it
   as this contract's from scratch, keeping everything the project's own verbs do. Of its
-  `resources.conf`, keep only the project's own `MAIN_*` ports: the ranges, `PORTS_PER_INSTANCE`
+  `resources.conf`, keep only the main checkout's own ports (`MAIN_*`, or the project's names for
+  them, such as `API_PORT`, and `SHARED_PORTS`): the ranges, `PORTS_PER_INSTANCE`
   and the block come from the survey's decisions and `stack-resources.sh propose` (*The values*). A
   hook that computed N for it (from an issue key, `cksum`) is gone: `--instance auto` replaces it.
 - **A `./stack` with this marker**: it is already this contract's. Change only what
@@ -142,7 +143,7 @@ stack-resources.sh propose --prefix <prefix> --services <the long-running servic
   Within the headroom (a service added, `PORTS_PER_INSTANCE` unchanged) nothing in the file changes:
   the new service takes the next free offset.
 - **A stack under an older contract**: `--current …` (its running instances' ports are its own, not a
-  clash) without `--keep-base`; of the old file keep only the `MAIN_*` ports.
+  clash) without `--keep-base`; of the old file keep only the main checkout's own ports.
 
 | Key | What |
 | -- | -- |

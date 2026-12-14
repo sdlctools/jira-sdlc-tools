@@ -158,7 +158,8 @@ build keeps `PORT_BASE` when the larger block still fits there, else proposes a 
 `/stack:build` writes every value from the survey's decisions (`stack.d/STACK.md`: the ranges and the
 long-running services), and proposes the port block and subnet clear of the machine's other stacks;
 the user may change any of them by hand. A stack under an older contract is regenerated from scratch:
-of its file, only the project's own `MAIN_*` ports are kept.
+of its file, only the main checkout's own ports are kept (`MAIN_*`, or the project's names for them,
+and `SHARED_PORTS`).
 
 The project's own keys (the main checkout's ports, anything else the stack reads) sit beside
 them; callers ignore those.

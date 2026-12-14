@@ -94,7 +94,7 @@ Then settle:
 | -- | -- |
 | **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 3`. A `toolchain` project: only `stack.d/README.md` |
 | **Where** | the root, by the contract. Changes inside a member go on `stack/build` in that member too (step 5) |
-| **The values** | from the document's *Instances and ports* (a document from before it: the default ranges, and the *Components* that listen as the long-running services): `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). An existing file (`writing-guide.md` → *The values*): a contract-3 stack whose document leaves its ranges and ports per instance as they are keeps the file; one that changes them adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there); one under an older contract adds `--current <W>/stack.d/resources.conf` alone and keeps only its `MAIN_*` ports |
+| **The values** | from the document's *Instances and ports* (a document from before it: the default ranges, and the *Components* that listen as the long-running services): `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). An existing file (`writing-guide.md` → *The values*): a contract-3 stack whose document leaves its ranges and ports per instance as they are keeps the file; one that changes them adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there); one under an older contract adds `--current <W>/stack.d/resources.conf` alone and keeps only the main checkout's own ports (`MAIN_*`, or the project's names for them: `API_PORT`, `DB_PORT`; and `SHARED_PORTS`) |
 | **The host's hooks** | the document's `Host hooks:` line and `STACK_HOST_HOOKS`: files to delete in step 5 once `./stack` does what they did; neither → leave them |
 
 Other projects' files: the script reads `STACK_CONFS` itself; without it, find them, paths only:
@@ -116,7 +116,7 @@ restart, install, migrate, busy, restart), `stack.d/README.md` (every section of
 `readme-spec.md`), and anything else the stack needs. Never write a per-checkout hook: a host runs
 `./stack start --instance auto --kind issue` itself; what a host's hook did moves into `./stack`. A
 stack under an older marker is regenerated from scratch, not patched (of its `resources.conf`, only
-the `MAIN_*` ports are kept). Start from the closest example; for a
+the main checkout's own ports are kept). Start from the closest example; for a
 contract-3 stack, change exactly the document's change rows and nothing else.
 
 Rules that bite (the guide says why): names and ports only from `resources.conf` and N; never the
