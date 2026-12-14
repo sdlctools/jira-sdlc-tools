@@ -84,13 +84,7 @@ project that mixes two names the main one and the other's part.
   stack is this contract's. Record everything the hook does today (dependencies, copied files,
   ports, a database seed), so `/stack:build` moves it into `./stack` and nothing is lost. When the hook and the stack disagree (two port
   formulas, two writers of one env file), that's a row under *Changes to the existing stack*.
-  **The hook files themselves** are the host's call: write the document's `Host hooks:` line as
-  `stack-hooks.sh line` prints it (the survey's step 4). With
-  the host hook option set (`STACK_HOST_HOOKS`: the host stops calling them) it reads
-  `Host hooks: delete <path> …`: the stack has no hooks, the build deletes them; add a row under
-  *Changes to the existing stack* saying so. Unset, it reads `Host hooks: keep`, and the files stay
-  as the project has them. A `toolchain` project gets no `./stack`, so the host still runs its hooks:
-  `line --toolchain` prints `Host hooks: keep` whatever the option says.
+  The hook files themselves are the host's: the stack neither writes nor deletes them.
 - **A second kind of instance** (another tool's `--instance N` on its own port block):
   record it and keep it apart; the document's instance N is the contract's.
 - **The tables describe the decided state**, what an instance gets once `/stack:build` has

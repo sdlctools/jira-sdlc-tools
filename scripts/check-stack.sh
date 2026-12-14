@@ -19,14 +19,13 @@
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
-#      rows (a shared prefix through STACK_CONFS, a misaligned range, a grown range, PORTS_PER_INSTANCE not a power of two, or not a number: abc, 08).
+#      rows (a shared prefix through STACK_CONFS, a misaligned range, a grown range, PORTS_PER_INSTANCE not a power of two, or not a number: abc, 08);
+#      another project's PORT_BASE or PORT_COUNT not a number (item 504): check's other_conf FAIL row naming the file,
+#      propose's refusal, never a bash error.
 #  10. stack-trial.sh: its refusals (no ./stack, an older marker, no "Members:" line, a shared port nothing listens on,
 #      an option without its value), then the example's whole trial: TRIAL PASSED, its claim on N released; two trials
 #      at once on two Ns; a status naming N on its second line fails; a project with an uninitialised vendored
 #      submodule passes.
-#  11. The host hook option (STACK_HOST_HOOKS, stack-hooks.sh): set, the survey's line is "Host hooks: delete <files>"
-#      and the build deletes them (staged for its commit); unset, "keep", and nothing changes; bad paths refused; a
-#      toolchain project (line --toolchain; no contract-3 ./stack at delete) keeps them; every path taken literally.
 #
 # Review run 706's: 1 (a build's only change a member pointer, section 8), 2 (item 468: other deleted worktrees kept
 # by the trial, section 10). Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
@@ -58,7 +57,7 @@ cleanup() {   # every fake dev server a failed check left running, then the lab
 trap cleanup EXIT
 export GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@localhost GIT_COMMITTER_NAME=check GIT_COMMITTER_EMAIL=check@localhost
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always   # local submodule URLs
-unset STACK_INSTANCE_HOME STACK_MAIN_CHECKOUT STACK_WORKTREES_DIR STACK_BASE STACK_CONFS STACK_HOST_HOOKS
+unset STACK_INSTANCE_HOME STACK_MAIN_CHECKOUT STACK_WORKTREES_DIR STACK_BASE STACK_CONFS
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
@@ -513,6 +512,22 @@ r1=$(grep -c '^| port_block | FAIL | PORT_BASE (020000) is not a positive decima
 sed 's/^PORT_COUNT=.*/PORT_COUNT=many/' "$LAB/new.conf" > "$LAB/bad.conf"; out=$(srp check "$LAB/bad.conf" 2>&1); rc2=$?
 r2=$(grep -c '^| port_block | FAIL | PORT_COUNT (many) is not a positive decimal integer' <<<"$out")
 is "  …a PORT_BASE of 020000 or a PORT_COUNT of 'many': a port_block FAIL row too" "$rc1:$r1:$rc2:$r2" 1:1:1:1
+# Item 504: another project's file with a PORT_BASE or PORT_COUNT that isn't a number: a row naming it, never a bash error.
+printf 'NAME_PREFIX=badbase\nPORT_BASE=abc\nPORT_COUNT=100\n' > "$LAB/badbase.conf"
+printf 'NAME_PREFIX=badcount\nPORT_BASE=26000\nPORT_COUNT=08\n' > "$LAB/badcount.conf"
+out=$(STACK_CONFS="$LAB/badbase.conf:$LAB/badcount.conf" srp check "$LAB/new.conf" 2>&1); rc=$?
+is "check, another project's PORT_BASE abc and PORT_COUNT 08 (STACK_CONFS): an other_conf FAIL row naming each file, the rest of the table, exit 1" \
+  "$rc:$(grep -c "^| other_conf | FAIL | $LAB/badbase.conf: PORT_BASE (abc) is not a positive decimal integer" <<<"$out"):$(grep -c "^| other_conf | FAIL | $LAB/badcount.conf: PORT_COUNT (08) is not a positive decimal integer" <<<"$out"):$(grep -c -e '^| keys | OK' -e '^| port_block | OK' -e '^| others | INFO | 2 other' <<<"$out"):$(grep -c 'syntax error\|value too great\|unbound\|invalid arithmetic' <<<"$out")" \
+  1:1:1:3:0
+out=$(srp check "$LAB/new.conf" --other "$LAB/badbase.conf" 2>&1); rc=$?
+is "  …through --other too" "$rc:$(grep -c "^| other_conf | FAIL | $LAB/badbase.conf" <<<"$out")" 1:1
+out=$(srp propose --prefix newone --other "$LAB/badcount.conf" 2>&1); rc=$?
+is "  …propose refuses (exit 2), naming the file, no bash error" \
+  "$rc:$(grep -c "another project's resources.conf, $LAB/badcount.conf: PORT_COUNT (08)" <<<"$out"):$(grep -c 'syntax error\|value too great\|invalid arithmetic' <<<"$out")" 2:1:0
+sed 's/^PORT_BASE=.*/PORT_BASE=x1/' "$LAB/new.conf" > "$LAB/badcur.conf"
+out=$(srp propose --prefix newone --current "$LAB/badcur.conf" 2>&1); rc=$?
+is "  …and a --current file whose PORT_BASE isn't a number: refused (exit 2), no bash error" \
+  "$rc:$(grep -c 'must be positive decimal integers' <<<"$out"):$(grep -c 'syntax error\|value too great\|invalid arithmetic' <<<"$out")" 2:1:0
 # a transient listener (an editor's) in the first candidate block moves the block on
 out=$(FAKE_SS_PORTS="20010" srp propose --prefix newone); rc=$?
 is "a lone listener in the first block (20010): moved on to the next, exit 0" "$rc:$(val PORT_BASE "$out")" 0:20032
@@ -609,76 +624,6 @@ is "  …another deleted worktree's entry kept, in the root and in the member" \
   "$(git -C "$X/main" worktree list | grep -c gone-root):$(git -C "$X/main/lib" worktree list | grep -c gone-member)" 1:1
 is "  …and the trial's own entries gone" \
   "$(git -C "$X/main" worktree list | grep -c stack-trials):$(git -C "$X/main/lib" worktree list | grep -c stack-trials)" 0:0
-
-echo "== 11. the host hook option (stack-hooks.sh, STACK_HOST_HOOKS) =="
-SH="$SCRIPTS/stack-hooks.sh"
-H="$LAB/hooks"; git init -q -b development "$H"; mkdir -p "$H/.jst" "$H/stack.d"
-printf '#!/usr/bin/env bash\necho bootstrap\n' > "$H/.jst/bootstrap.sh"; printf '#!/usr/bin/env bash\necho teardown\n' > "$H/.jst/teardown.sh"
-printf 'Members: none\n' > "$H/stack.d/STACK.md"
-printf '#!/usr/bin/env bash\n# stack-contract: 3\n' > "$H/stack"; printf 'lib\n' > "$H/stack.d/lib.sh"   # the build's step 4 wrote it
-git -C "$H" add -A; git -C "$H" commit -qm project; H0=$(git -C "$H" rev-parse HEAD)
-hk() { (cd "$H" && bash "$SH" "$@") >"$LAB/hk.out" 2>"$LAB/hk.err"; }
-staged() { git -C "$H" diff --cached --name-status | paste -sd' ' -; }
-tracked_hooks() { git -C "$H" ls-files .jst | paste -sd' ' -; }
-reset_h() { git -C "$H" reset -q --hard "$H0"; }
-# the survey's line
-(unset STACK_HOST_HOOKS; hk line); rc=$?
-is "survey, the option unset: 'Host hooks: keep'" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: keep"
-STACK_HOST_HOOKS=".jst/bootstrap.sh .jst/teardown.sh .jst/gone.sh" hk line; rc=$?
-is "survey, the option set: the stack has no hooks, 'Host hooks: delete' the files the base tracks" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: delete .jst/bootstrap.sh .jst/teardown.sh"
-STACK_HOST_HOOKS=".jst/bootstrap.sh" hk line --hooks ".jst/teardown.sh"; rc=$?
-is "  …--hooks (a skill's argument) wins over the environment" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: delete .jst/teardown.sh"
-STACK_HOST_HOOKS=".jst/gone.sh" hk line; rc=$?
-is "  …none of its files there: keep" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: keep"
-STACK_HOST_HOOKS=".jst/bootstrap.sh .jst/teardown.sh" hk line --toolchain; rc=$?
-is "  …--toolchain (no ./stack: the hooks still prepare its worktrees): keep, the option set or not" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: keep"
-STACK_HOST_HOOKS="*.sh" hk line; rc=$?
-is "  …'*.sh' is a file's name, not a glob: no such file, keep" "$rc:$(cat "$LAB/hk.out")" "0:Host hooks: keep"
-# the build's deletion
-(unset STACK_HOST_HOOKS; hk delete); rc=$?
-is "build, the option unset and no line: nothing deleted, the hooks as they are" "$rc:$(head -1 "$LAB/hk.out"):$(staged):$(tracked_hooks)" \
-  "0:deleted=::.jst/bootstrap.sh .jst/teardown.sh"
-printf 'Members: none\n\nHost hooks: keep\n' > "$H/stack.d/STACK.md"; git -C "$H" commit -qam keep
-(unset STACK_HOST_HOOKS; hk delete); rc=$?
-is "build, 'Host hooks: keep': nothing deleted" "$rc:$(head -1 "$LAB/hk.out"):$(staged)" "0:deleted=:"
-reset_h
-printf 'Members: none\n\nHost hooks: delete .jst/bootstrap.sh .jst/teardown.sh\n' > "$H/stack.d/STACK.md"; git -C "$H" commit -qam delete
-(unset STACK_HOST_HOOKS; hk delete); rc=$?
-is "build, the document's 'Host hooks: delete' line: both deleted, staged for its commit, not wrapped" \
-  "$rc:$(head -1 "$LAB/hk.out"):$(staged):$([ -e "$H/.jst/bootstrap.sh" ] || [ -e "$H/.jst/teardown.sh" ] && echo left)" \
-  "0:deleted=.jst/bootstrap.sh .jst/teardown.sh:D	.jst/bootstrap.sh D	.jst/teardown.sh:"
-reset_h
-STACK_HOST_HOOKS=".jst/bootstrap.sh .jst/teardown.sh" hk delete; rc=$?
-is "build, the option set (a document from before the line): both deleted" "$rc:$(head -1 "$LAB/hk.out"):$(staged)" \
-  "0:deleted=.jst/bootstrap.sh .jst/teardown.sh:D	.jst/bootstrap.sh D	.jst/teardown.sh"
-reset_h
-# a toolchain project (the build writes no ./stack), or a ./stack under another marker: the host still runs the hooks
-git -C "$H" rm -q stack; git -C "$H" commit -qm toolchain
-printf 'Members: none\n\nHost hooks: delete .jst/bootstrap.sh\n' > "$H/stack.d/STACK.md"; git -C "$H" commit -qam delete
-STACK_HOST_HOOKS=".jst/bootstrap.sh .jst/teardown.sh" hk delete; rc=$?
-is "build, no ./stack (a toolchain project): the line and the option set, nothing deleted, both kept" \
-  "$rc:$(paste -sd'|' "$LAB/hk.out"):$(staged):$(tracked_hooks):$(grep -c 'not stack contract 3' "$LAB/hk.err")" \
-  "0:deleted=|absent=|kept=.jst/bootstrap.sh .jst/teardown.sh::.jst/bootstrap.sh .jst/teardown.sh:1"
-printf '#!/usr/bin/env bash\n# stack-contract: 2\n' > "$H/stack"; git -C "$H" add stack; git -C "$H" commit -qm older
-STACK_HOST_HOOKS=".jst/bootstrap.sh" hk delete; rc=$?
-is "  …a ./stack under an older marker: kept too" "$rc:$(head -1 "$LAB/hk.out"):$(staged):$(tracked_hooks)" \
-  "0:deleted=::.jst/bootstrap.sh .jst/teardown.sh"
-reset_h
-STACK_HOST_HOOKS="*.sh" hk delete; rc=$?
-is "build, STACK_HOST_HOOKS='*.sh': taken literally, nothing deleted (stack.d/lib.sh and the hooks stay)" \
-  "$rc:$(paste -sd'|' "$LAB/hk.out"):$(staged):$(git -C "$H" ls-files '*.sh' | paste -sd' ' -)" \
-  "0:deleted=|absent=*.sh|kept=::.jst/bootstrap.sh .jst/teardown.sh stack.d/lib.sh"
-printf 'x\n' > "$H/.jst/*.sh"; git -C "$H" add ".jst/*.sh"; git -C "$H" commit -qm star
-STACK_HOST_HOOKS=".jst/*.sh" hk delete; rc=$?
-is "  …a file really called .jst/*.sh: that one deleted, nothing else" "$rc:$(head -1 "$LAB/hk.out"):$(staged)" \
-  "0:deleted=.jst/*.sh:D	.jst/*.sh"
-reset_h
-STACK_HOST_HOOKS="../outside.sh" hk delete; rc1=$?; STACK_HOST_HOOKS="/etc/hostname" hk line; rc2=$?
-is "a path that climbs out or is absolute: refused (exit 2), nothing staged" "$rc1:$rc2:$(staged)" "2:2:"
-printf 'Members: none\nHost hooks: maybe\n' > "$H/stack.d/STACK.md"; git -C "$H" commit -qam maybe
-(unset STACK_HOST_HOOKS; hk delete); rc=$?
-is "a 'Host hooks:' line of neither form: refused (exit 2), nothing staged" "$rc:$(staged):$(grep -c 'neither' "$LAB/hk.err")" "2::1"
-reset_h
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

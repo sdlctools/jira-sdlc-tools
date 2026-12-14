@@ -72,8 +72,6 @@ run first.
 
 none
 
-Host hooks: keep
-
 ## Before the build
 
 none
@@ -89,5 +87,4 @@ none
 ## Changes
 
 - 2026-12-13 /stack:survey: written.
-- 2026-12-14 the stack plugin's new defaults: *Instances and ports* (ranges 2-31, one port per instance) and the
-  `Host hooks:` line.
+- 2026-12-14 the stack plugin's new defaults: *Instances and ports* (ranges 2-31, one port per instance).
