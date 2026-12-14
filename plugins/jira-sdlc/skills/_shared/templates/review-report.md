@@ -116,7 +116,7 @@ later, once, from its own worktree.
 - **S-MERGED** — the issue's PR already merged (detected by the phase check). Title: `PR merged — complete`. Next step:
   ```
   PR #<n>: ✅ merged into <BASE_BRANCH>: ready for Done (moving it to <STATUS_DONE> is yours, or your project's automation's). No re-run needed — for a feature, the ### Story section says what comes next.
-  The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack and the worktree ran an instance, run its `.jst/teardown.sh` first (it stops and removes the instance; removing the worktree alone leaves its containers and ports behind). Then `git worktree remove` it (with `--force` when it holds member repos).
+  The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack (`# stack-contract: 3`) and the worktree ran an instance, run `./stack stop --instance auto` then `./stack teardown --instance auto` in it first (they stop and remove the instance and free its number; removing the worktree alone leaves its containers and ports behind); a project with no stack: its own `.jst/teardown.sh`, if it has one. Then `git worktree remove` it (with `--force` when it holds member repos).
   ```
 
 ### Across member repos (run-level)
@@ -142,7 +142,7 @@ never say "final update" before it has.
 - **R-COMPLETE** — the landing PR is merged: the lander's pointers are on the base (detected by the phase check). Title: `Fully complete — landing PR merged`. Next step:
   ```
   Landing PR #<n>: ✅ merged into <BASE_BRANCH>, so every member's change is in the workspace. No re-run needed — for a feature, the ### Story section says what comes next.
-  The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack and the worktree ran an instance, run its `.jst/teardown.sh` first (it stops and removes the instance; removing the worktree alone leaves its containers and ports behind). Then `git worktree remove` it (with `--force` when it holds member repos).
+  The issue's worktree can go: jira-sdlc's `repos.sh remove-check`, run in it, says whether that's safe (a squash-merged branch reads safe). If the project has a stack (`# stack-contract: 3`) and the worktree ran an instance, run `./stack stop --instance auto` then `./stack teardown --instance auto` in it first (they stop and remove the instance and free its number; removing the worktree alone leaves its containers and ports behind); a project with no stack: its own `.jst/teardown.sh`, if it has one. Then `git worktree remove` it (with `--force` when it holds member repos).
   ```
 
 ### Per member PR (3d emissions only)

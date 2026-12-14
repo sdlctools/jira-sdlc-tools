@@ -1487,9 +1487,9 @@ is "  …a skill offering Windows without the powershell rule or the form named:
 # for pwsh and for powershell alike; jira-task-qa's win/* pre-approved gh.ps1, which its POSIX rules don't.
 WX="${UX%/posix}/win"
 rm -rf "$LAB/allow-win2"; mkdir -p "$LAB/allow-win2/w"
-printf -- '---\nname: w\nallowed-tools: Bash(bash "%s/jira.sh" *), Bash(bash "%s/pr_base.sh" *), Bash(bash "%s/instance.sh" *), Bash(pwsh -NoProfile -File "%s/jira.ps1" *), Bash(pwsh -NoProfile -File "%s/gh.ps1" *), Bash(powershell -NoProfile -File "%s/jira.ps1" *)\n---\nWindows (`…/win/X.ps1`): `pwsh -NoProfile -File "%s/<X>.ps1" …`.\n' \
+printf -- '---\nname: w\nallowed-tools: Bash(bash "%s/jira.sh" *), Bash(bash "%s/pr_base.sh" *), Bash(bash "%s/repos.sh" *), Bash(pwsh -NoProfile -File "%s/jira.ps1" *), Bash(pwsh -NoProfile -File "%s/gh.ps1" *), Bash(powershell -NoProfile -File "%s/jira.ps1" *)\n---\nWindows (`…/win/X.ps1`): `pwsh -NoProfile -File "%s/<X>.ps1" …`.\n' \
   "$UX" "$UX" "$UX" "$WX" "$WX" "$WX" "$WX" > "$LAB/allow-win2/w/SKILL.md"
-is "  …Windows rules that aren't the POSIX ones' twins: gh.ps1 extra, pr_base.ps1 missing, per shell (instance.sh has no twin)" \
+is "  …Windows rules that aren't the POSIX ones' twins: gh.ps1 extra, pr_base.ps1 missing, per shell (repos.sh has no twin)" \
   "$(python3 "$ROOT/scripts/lib/skill_allow_check.py" "$LAB/allow-win2" | sed -n 's/^w: Windows rules aren.t the POSIX rules. twins //p' | paste -sd'|' -)" \
   "(pwsh): extra gh; missing pr_base|(powershell): missing pr_base"
 is "14. jira-task-qa's Windows rules name its scripts, never win/* (JSW-115: it pre-approved gh.ps1)" \

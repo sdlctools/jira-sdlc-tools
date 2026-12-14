@@ -187,14 +187,15 @@ every project, so the web app and a project's own `./stack` call one script.
 
 - **`playground <name>`**, from the main checkout: `<WORKTREES_DIR>/worktree-playground-<name>` on `playground/<name>`,
   cut from `origin/<base>` (`--base`, default `DEFAULT_BASE_BRANCH`), and in every member `playground/<name>` from
-  `origin/<its own base>`; each repo's `branch.<b>.parentbranch` is its base, and no branch tracks anything. Then its
-  instance, as an issue worktree's (`instance.sh assign playground-<name>`, claimed by the checkout's path), when
-  `./stack` follows the stack contract, and the project's `.jst/bootstrap.sh` with the `JST_*` variables
-  (`JST_ISSUE_KEY` empty); the bootstrap's output goes to stderr, its `{"urls": …}` line comes back as `urls=`. Nothing
+  `origin/<its own base>`; each repo's `branch.<b>.parentbranch` is its base, and no branch tracks anything. With a
+  `./stack` under the stack contract 3, `./stack clone` makes all that and records its instance (the lowest free N of
+  `PLAYGROUND_RANGE`), then `./stack start --instance N` starts it (no hook for a stack project): its output goes to
+  stderr, its `{"instance": N, "urls": …}` line comes back as `urls=`. A project with no stack runs its
+  `.jst/bootstrap.sh` with the `JST_*` variables (`JST_ISSUE_KEY` empty) instead. Nothing
   is pushed, no PR is opened, Jira isn't touched. A name is lowercase letters, digits and single hyphens (50 at most).
   It refuses, making nothing, when the name is invalid, the branch exists in any repo (locally or on its origin), the
-  worktree's folder exists, or it isn't run from the main checkout. A playground whose instance couldn't be claimed
-  (the range is full) or whose bootstrap failed is made all the same, exit 3, `reason=` saying why.
+  worktree's folder exists, or it isn't run from the main checkout. A playground whose clone failed after making the
+  worktree, or whose start (or bootstrap) failed, is made all the same, exit 3, `reason=` saying why.
 - **`diff [--fetch]`**, in a playground's worktree (or any): per repo, its commits ahead of `origin/<base>`, the files
   they change since the merge base, and its uncommitted paths (the root's member pointers and untracked `.jst/` files,
   `ensure_local_env`'s copies, aren't work). `--fetch` fetches each base first. A repo it can't read is `error=` and

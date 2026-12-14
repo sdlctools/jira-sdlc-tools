@@ -829,33 +829,42 @@ if (-not $WorktreesDir) {
         "$wdFix, then $Rerun."
 }
 
+# The stack contract's marker (line 2 of ./stack): a project with a contract-3 stack has no per-checkout hook, and the
+# executor, the reviewer's cleanup, the QA skill and the app run ./stack themselves (JSW-133). Older markers are
+# refused: no compatibility, /stack:build regenerates them.
+$StackPath = Join-Path $CfgRoot 'stack'
+$stackLine2 = ''
+if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
+    $stackLine2 = [string](Get-Content -LiteralPath $StackPath -TotalCount 2 | Select-Object -Skip 1 -First 1)
+}
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
-# tracked hook a project writes to turn a fresh worktree into a *runnable*
-# instance: clone the database, pick per-instance ports, install deps. See
-# project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies
-# (which carries three worked examples). Optional by design, so
-# it is INFO either way — never WARN or FAIL, because most projects won't have
-# one. This script only REPORTS it: jira-task-executor step 1 is what runs it,
-# which keeps a broken hook visible in that run's transcript instead of
-# swallowed in here, and keeps this script side-effect-free and role-agnostic.
+# tracked hook a project with no stack writes to turn a fresh worktree into a
+# *runnable* instance: clone the database, pick per-instance ports, install deps.
+# See project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies.
+# Optional by design, so it is INFO either way. This script only REPORTS it:
+# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CfgDir (this
 # checkout's .jst/), not the main checkout.
 $BootstrapFile = if ($OS -eq 'windows') { 'bootstrap.ps1' } else { 'bootstrap.sh' }
 $BootstrapPath = Join-Path $CfgDir $BootstrapFile
-if (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
+if ($stackLine2 -eq '# stack-contract: 3') {
+    # no row
+} elseif (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
     Add-Row bootstrap INFO "$BootstrapPath (present — jira-task-executor runs it in step 1)"
 } else {
     Add-Row bootstrap INFO "no .jst/$BootstrapFile (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
 }
 
-# The stack (onboarding: jst-survey writes .jst/STACK.md, jst-stack builds ./stack
-# against stack contract v2; skills/_shared/stack/). Optional, so INFO — WARN only
-# for a contract stack this script can't read, or an instance number another
-# checkout holds. Never runs ./stack: reading files and the owner record only.
-# A `toolchain` project gets no ./stack by design, only the bootstrap hook.
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
+# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
+# for a contract stack this script can't read, or one under an older marker.
+# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
+# own (./stack status --instance auto), so there is no instance row (JSW-133).
+# A `toolchain` project gets no ./stack by design (/stack:build's STACK SKIPPED).
 # Twin of the posix block: same rows, same text.
 $sdPattern = ''
-$StackDocPath = Join-Path $CfgRoot '.jst/STACK.md'
+$StackDocPath = Join-Path $CfgRoot 'stack.d/STACK.md'
 if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
     $sdLines = Get-Content -LiteralPath $StackDocPath
     $sdLayout = ''
@@ -864,15 +873,17 @@ if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
     $l = $sdLines | Where-Object { $_ -match '^\| *Run pattern *\|' } | Select-Object -First 1
     if ($l -and $l -match '`([a-z-]+)`') { $sdPattern = $Matches[1] }
     $sdL = if ($sdLayout) { $sdLayout } else { '?' }; $sdP = if ($sdPattern) { $sdPattern } else { '?' }
-    Add-Row stack_doc INFO ".jst/STACK.md (layout $sdL, pattern $sdP)"
+    # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
+    $sdMembers = ''
+    $l = $sdLines | Where-Object { $_ -match '^Members:' } | Select-Object -First 1
+    if ($l) { $sdMembers = (($l -replace '^Members:\s*', '') -replace '[ \t]+', ' ').TrimEnd(' ') }
+    $sdM = if ($sdMembers) { $sdMembers } else { 'not recorded: rerun /stack:survey' }
+    Add-Row stack_doc INFO "stack.d/STACK.md (layout $sdL, pattern $sdP, members $sdM)"
 } else {
-    Add-Row stack_doc INFO "no .jst/STACK.md (optional — /jira-sdlc:jst-survey writes it, then /jira-sdlc:jst-stack builds the stack from it)"
+    Add-Row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
 }
-$StackContract = $false
-$StackPath = Join-Path $CfgRoot 'stack'
 if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
-    $stackLine2 = (Get-Content -LiteralPath $StackPath -TotalCount 2 | Select-Object -Skip 1 -First 1)
-    if ($stackLine2 -eq '# controlfreak-stack-contract: 2') {
+    if ($stackLine2 -eq '# stack-contract: 3') {
         $ScConf = Join-Path $CfgRoot 'stack.d/resources.conf'
         $scVals = @{}
         if (Test-Path -LiteralPath $ScConf -PathType Leaf) {
@@ -882,50 +893,23 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
         }
         $ScPrefix = $scVals['NAME_PREFIX']; $ScIssues = $scVals['ISSUE_RANGE']; $ScPgs = $scVals['PLAYGROUND_RANGE']; $ScJobs = $scVals['JOB_RANGE']; $ScTrials = $scVals['TRIAL_RANGE']
         if ($ScPrefix -and $ScIssues -and $ScPgs -and $ScJobs -and $ScTrials) {
-            $StackContract = $true
-            Add-Row stack INFO "./stack (stack contract 2) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
+            Add-Row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
         } else {
             Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
-                "fix stack.d/resources.conf (or rerun /jira-sdlc:jst-stack), then $Rerun."
+                "fix stack.d/resources.conf (or rerun /stack:build), then $Rerun."
         }
-    } elseif ($stackLine2 -match '^# controlfreak-stack-contract: ([0-9]+)$') {
-        Add-Row stack WARN "./stack follows stack contract $($Matches[1]), not 2 (no clone, discard or update; no instance ranges): the executor starts no instance with it" `
-            "rerun /jira-sdlc:jst-stack to regenerate it, then $Rerun."
+    } elseif ($stackLine2 -match '^# ([a-z]+-)?stack-contract: ([0-9]+)$') {   # an older marker, under any name
+        Add-Row stack WARN "./stack follows the old stack contract $($Matches[2]), not 3: no instance is started with it (no compatibility)" `
+            "regenerate it with the stack plugin's /stack:build, then $Rerun."
     } else {
-        Add-Row stack INFO "./stack without the contract marker (the project's own: the executor starts no instance with it)"
+        Add-Row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
     }
 } elseif ($sdPattern -eq 'toolchain' -and (Test-Path -LiteralPath $BootstrapPath -PathType Leaf)) {
     Add-Row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BootstrapFile sets up each worktree)"
 } elseif ($sdPattern -eq 'toolchain') {
-    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — /jira-sdlc:jst-stack writes .jst/bootstrap.sh"
+    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — the project adds one"
 } else {
-    Add-Row stack INFO "no ./stack (optional — /jira-sdlc:jst-stack builds one from .jst/STACK.md)"
-}
-if ($StackContract -and $IsWt -and $BrKey) {
-    if ($OS -eq 'windows') {
-        Add-Row instance INFO "not on Windows (stack contract v2 is bash: run the stack under WSL)"
-    } else {
-        # Off Windows, bash is there: the claim comes from the posix instance.sh lookup, so
-        # the two ports can never disagree on N. Never the key's hash: two keys can share it (JSW-31).
-        $instSh = Join-Path $PSScriptRoot '../posix/instance.sh'
-        $inN = ''; $inClaims = ''
-        $out = & bash $instSh lookup --checkout $CfgRoot --conf $ScConf 2>$null
-        $inRc = $LASTEXITCODE
-        foreach ($o in @($out)) {
-            if ($o -match '^instance=(.+)$') { $inN = $Matches[1] }
-            if ($o -match '^claims=(.+)$') { $inClaims = $Matches[1] }
-        }
-        if ($inClaims) {
-            Add-Row instance WARN "this worktree holds N=$inClaims (instance.sh lookup)" `
-                "release the one it doesn't use (instance.sh release <N>, after ./stack teardown --instance <N>), then $Rerun."
-        } elseif ($inRc -ne 0 -or -not $inN) {
-            Add-Row instance WARN "no answer from instance.sh lookup (exit $inRc)" "check stack.d/resources.conf, then $Rerun."
-        } elseif ($inN -eq 'none') {
-            Add-Row instance INFO "no instance yet (jira-task-executor assigns one in step 1)"
-        } else {
-            Add-Row instance INFO "N=$inN (this worktree's claim) · ./stack status --instance $inN"
-        }
-    }
+    Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 }
 
 Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"

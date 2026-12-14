@@ -10,7 +10,7 @@
 #   2. Markers: each `literal:` is in a source verbatim; each case that reads something
 #      matches a `shape:`, and a `reads=-` case (a near-miss, no marker) matches none.
 #   3. Scripts: every case is the script's real output, through the real script, on
-#      scratch fixtures (no credentials, no network): instance.sh, stack-resources.sh,
+#      scratch fixtures (no credentials, no network): the stack plugin's stack-resources.sh,
 #      jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's versions and the credential
 #      profile here; repos.sh's verbs in check-repos.sh, the story machine's (next, story) in
 #      check-machine.sh, statuscheck's credentials row and gh.sh's merge refusal in
@@ -63,6 +63,9 @@ hdr() { sed -n "s/^# $2: //p" "$CONTRACTS_DIR/$1.txt"; }   # hdr <contract> <key
 cases() { sed -n 's/^=== \([^ ]*\).*/\1/p' "$CONTRACTS_DIR/$1.txt"; }
 attr() { sed -n "s/^=== $2 .*$3=\([^ ]*\).*/\1/p" "$CONTRACTS_DIR/$1.txt"; }   # attr <contract> <case> <key>
 src() { printf '%s\n' "${1%% (*}"; }   # a source's path without its "(verbs)"
+# spath <source> — where a source is: one under plugins/ is the repo's (the stack plugin's skills, JSW-132), any other
+# jira-sdlc's
+spath() { case "$1" in plugins/*) printf '%s/%s\n' "$ROOT" "$1" ;; *) printf '%s/%s\n' "$PLUGIN" "$1" ;; esac; }
 
 # --- 1. well formed ----------------------------------------------------------------
 echo "1. the contract files are well formed"
@@ -80,11 +83,11 @@ for f in "$CONTRACTS_DIR"/*.txt; do
     [ -n "$s" ] || continue
     s=$(src "$s")
     if planned "$n"; then   # its source comes with the step that builds it, and only then carries the line
-      if [ -f "$PLUGIN/$s" ] && grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then
+      if [ -f "$(spath "$s")" ] && grep -qF "contract: $n (contracts/$n.txt)" "$(spath "$s")"; then
         no "$n: planned, but $s carries its contract: line (drop '# planned:': its cases are checked from now on)"
       else ok "$n: planned, source $s to come"; fi
-    elif [ ! -f "$PLUGIN/$s" ]; then no "$n: source $s doesn't exist"
-    elif grep -qF "contract: $n (contracts/$n.txt)" "$PLUGIN/$s"; then ok "$n: $s carries its contract: line"
+    elif [ ! -f "$(spath "$s")" ]; then no "$n: source $s doesn't exist"
+    elif grep -qF "contract: $n (contracts/$n.txt)" "$(spath "$s")"; then ok "$n: $s carries its contract: line"
     else no "$n: $s has no 'contract: $n (contracts/$n.txt)' line"; fi
   done <<< "$(hdr "$n" source)"
   if [ "$kind" != marker ]; then
@@ -120,7 +123,7 @@ done
 # The other way round: a `contract:` line names a file that exists.
 while IFS=: read -r file _ name; do
   [ -f "$CONTRACTS_DIR/$name.txt" ] || no "${file#"$ROOT"/}: 'contract: $name' names no contract file"
-done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" --exclude-dir=contracts | sed -E 's/^([^:]*):[0-9]+:contract: ([a-z0-9-]+) .*/\1::\2/')
+done < <(grep -rnoE 'contract: [a-z0-9-]+ \(contracts/' "$PLUGIN" "$ROOT/plugins/stack" --exclude-dir=contracts | sed -E 's/^([^:]*):[0-9]+:contract: ([a-z0-9-]+) .*/\1::\2/')
 
 # --- 2. markers ------------------------------------------------------------------------
 echo "2. markers: literals in their sources, cases against their shapes"
@@ -128,7 +131,7 @@ bare() { sed -E 's/^[[:space:]]*([-*+>][[:space:]]+|[0-9]+[.)][[:space:]]+)?//; 
 for n in "${NAMES[@]}"; do
   kind=$(hdr "$n" kind)
   [ "$kind" = marker ] || [ "$kind" = record ] || continue
-  srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$PLUGIN/$(src "$s")"); done <<< "$(hdr "$n" source)"
+  srcs=(); while IFS= read -r s; do [ -n "$s" ] && srcs+=("$(spath "$(src "$s")")"); done <<< "$(hdr "$n" source)"
   while IFS= read -r lit; do
     [ -n "$lit" ] || continue
     planned "$n" && { ok "$n: planned, literal '$lit' to come"; continue; }
@@ -160,34 +163,14 @@ done
 # --- 3. scripts, on scratch fixtures ----------------------------------------------------
 echo "3. scripts: their real output, case by case"
 
-# instance.sh — a scratch conf whose prefix nothing else uses, two checkouts.
-PREFIX=jstcontract   # the claims live under the scratch HOME; no container or listener uses it
-conf() { printf 'NAME_PREFIX=%s\nISSUE_RANGE=%s\nPLAYGROUND_RANGE=%s\nJOB_RANGE=%s\nTRIAL_RANGE=%s\n' "$PREFIX" "$2" "$3" "$4" "$5" > "$1"; }
-CONF="$LAB/resources.conf"; conf "$CONF" 64-127 128-191 192-223 224-239
-SMALL="$LAB/small.conf"; conf "$SMALL" 1-1 2-3 4-7 8-15
-mkdir -p "$LAB/co/one" "$LAB/co/two" "$LAB/co/three"
-inst() { (cd "$LAB" && bash "$P/instance.sh" "$@"); }
-contract_run instance lookup-none inst lookup --checkout "$LAB/co/one" --conf "$CONF"
-contract_run instance assign inst assign JSW-27 --checkout "$LAB/co/one" --conf "$CONF"
-contract_run instance lookup inst lookup --checkout "$LAB/co/one" --conf "$CONF"
-contract_run instance owner inst owner 91 --conf "$CONF"
-contract_run instance owner-none inst owner 7 --conf "$CONF"
-contract_run instance list inst list --conf "$CONF"
-inst assign JSW-29 --checkout "$LAB/co/two" --conf "$SMALL" >/dev/null 2>&1
-contract_run instance assign-full inst assign JSW-31 --checkout "$LAB/co/three" --conf "$SMALL"
-# a second N held by the same checkout (an instance from before the ranges, its owner file by hand)
-mkdir -p "$LAB/home/.local/state/$PREFIX/i9"; printf '%s\n' "$LAB/co/one" > "$LAB/home/.local/state/$PREFIX/i9/owner"
-contract_run instance lookup-claims inst lookup --checkout "$LAB/co/one" --conf "$CONF"
-contract_run instance release inst release 9 --conf "$CONF"
-# a playground's worktree (JSW-120: repos.sh playground) is assigned by its name, playground-<name>: PLAYGROUND_RANGE's lowest free N
-mkdir -p "$LAB/co/four"
-contract_run instance assign-playground inst assign playground-tab-layout --checkout "$LAB/co/four" --conf "$CONF"
+PREFIX=jstcontract   # the stack-resources confs' prefixes; no container or listener uses them
 
-# stack-resources.sh check — a block nothing else uses, then one that overlaps another project's.
+# the stack plugin's stack-resources.sh check (JSW-133: jira-sdlc's copy went) — a block nothing else uses, then one
+# that overlaps another project's.
 res() { printf 'NAME_PREFIX=%s\nISSUE_RANGE=2-3\nPLAYGROUND_RANGE=4-7\nJOB_RANGE=8-9\nTRIAL_RANGE=10-10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=10\n' "$1" "$2" > "$3"; }
 res "${PREFIX}a" 29100 "$LAB/a.conf"; res "${PREFIX}b" 29150 "$LAB/b.conf"; res "${PREFIX}c" 29300 "$LAB/c.conf"   # below the ephemeral range
 printf 'NAME_PREFIX=bad prefix\n' > "$LAB/bad.conf"
-sres() { (cd "$LAB" && JST_STACK_CONFS="$2" bash "$P/stack-resources.sh" check "$1"); }
+sres() { (cd "$LAB" && STACK_CONFS="$2" bash "$ROOT/plugins/stack/skills/_shared/scripts/stack-resources.sh" check "$1"); }
 contract_run stack-resources ok sres "$LAB/c.conf" "$LAB/a.conf"
 contract_run stack-resources clash sres "$LAB/a.conf" "$LAB/b.conf"
 contract_run stack-resources bad-conf sres "$LAB/bad.conf" ""

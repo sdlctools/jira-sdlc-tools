@@ -66,7 +66,10 @@ exactly how this leaked once already; a single-key `grep` can't fail that way.
 ### `.jst/bootstrap.sh` / `.jst/bootstrap.ps1` — the optional worktree hook
 
 The two env files above are required; this one is not, and **most projects
-won't have it**. Nothing warns, blocks, or fails when it's missing — the
+won't have it**. **A project with a stack never has one** (stack contract 3, JSW-133): its
+`./stack` gives each checkout its instance itself, and the executor, the reviewer's cleanup,
+the QA skill and the web app call it directly (*With a stack*, below); statuscheck prints no
+`bootstrap` row for it, and a hook there is never run. Nothing warns, blocks, or fails when it's missing — the
 `bootstrap` healthcheck row reports either way as INFO, and the executor says
 nothing about it.
 
@@ -112,33 +115,32 @@ ports use identical names:
 
 | variable | value |
 | -- | -- |
-| `JST_ISSUE_KEY` | the issue key derived from the branch, e.g. `PROJ-402`; empty in a playground's worktree (`repos.sh playground`, which runs the hook too, on `playground/<name>`) |
+| `JST_ISSUE_KEY` | the issue key derived from the branch, e.g. `PROJ-402`; empty in a playground's worktree (`repos.sh playground`, which runs the hook too, on `playground/<name>`, for a project with no stack) |
 | `JST_WORKTREE_DIR` | absolute path of *this* worktree's root (the script's working directory), not `WORKTREES_DIR` |
 | `JST_BRANCH` | the current branch, e.g. `feature/PROJ-402-some-slug` |
 | `JST_PARENT_BRANCH` | the PR base from `git config branch.<branch>.parentbranch`; empty when unset |
 | `JST_PROJECT_KEY` | `<PROJECT-KEY>` from `jira-sdlc-tools.env` |
 | `JST_MEMBERS` | the member repos on the issue branch, space-separated (`repos.sh provision`'s `provisioned=`), already checked out when the hook runs; empty for a single-repo project |
-| `JST_INSTANCE` | this worktree's instance number N, assigned and claimed by `instance.sh assign` (POSIX) when the project's `./stack` follows the stack contract; empty otherwise |
 
 Env vars rather than positional arguments so the set can grow later without
 breaking scripts already written against it — a script that ignores a variable
-it doesn't know about keeps working. A project deriving **per-instance ports
-should derive them from `JST_INSTANCE`** when it is set: it is claimed, so two
-worktrees never share it. Without a contract stack, derive them deterministically
+it doesn't know about keeps working. A project deriving **per-instance ports**
+derives them deterministically
 from `JST_ISSUE_KEY` (hash or parse the numeric part into an index; `JST_BRANCH` in a playground, where the key is empty) so the same
 worktree gets the same ports on every run, and check they are free: two keys can
 hash to the same index.
 
-**With a stack.** `/jira-sdlc:jst-survey` and `/jira-sdlc:jst-stack` write this
-hook for you: a project `./stack` against the stack contract
-(`stack/contract.md`), and a `bootstrap.sh` that is one line,
-`./stack start --instance "$JST_INSTANCE"`. The executor first assigns N
-(`instance.sh assign`, by the contract's rules: `ISSUE_RANGE`'s first + the key's
-number mod the range's size when no other checkout holds it, else the next free number,
-recorded in N's home's owner file, created exclusively), and the hook starts that
-worktree's own instance. From then on N is read from that record (`instance.sh lookup`),
-never recomputed from the key: two keys a multiple of the range's size apart share a
-number.
+**With a stack, no hook.** The stack plugin's `/stack:survey` and `/stack:build` write the
+stack for you: a project `./stack` against the stack contract 3 (the stack plugin's
+`skills/_shared/contract.md`), which hands out its own instance numbers. When `./stack`'s line 2
+is `# stack-contract: 3`, the executor runs `./stack start --instance auto --kind issue` in the
+issue's worktree (the lowest free N of `ISSUE_RANGE`, recorded in N's home's `owner` file, created
+exclusively; on a re-run, the N the worktree already holds), the QA skill reads it back with
+`./stack status --instance auto`, the reviewer's cleanup runs `./stack teardown --instance auto`
+(which frees N) before the worktree goes, and the web app does the same for a job
+(`--kind job`) and a playground (`./stack clone`, then `./stack start --instance N`). N is never
+computed from the key. A stack under an older contract is refused, with no compatibility:
+`/stack:build` regenerates it.
 
 The companion section is [Parallel instances](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies):
 its overview is how to *decide* what each worktree's instance shares versus

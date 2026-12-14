@@ -26,7 +26,7 @@
 # which). 2 — usage.
 #
 # POSIX only: a one-time tool for a machine's own checkouts, run by hand; the
-# skills never call it (no win/ twin, like instance.sh). Profiles are read from
+# skills never call it (no win/ twin, like repos.sh). Profiles are read from
 # $XDG_CONFIG_HOME/jira-sdlc/profiles (default ~/.config/jira-sdlc/profiles).
 
 set -u

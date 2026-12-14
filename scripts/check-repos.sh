@@ -39,9 +39,14 @@
 #      twin (JSW-93); cut decides through the story machine, and
 #      scripts/check-machine.sh tests it.
 #   8. playgrounds (JSW-120): playground (a workspace with a contract stack, its
-#      instance and bootstrap, and a single repo; its refusals), diff, to-issue
+#      instance recorded by its clone and started by ./stack start, and a single repo; its refusals), diff, to-issue
 #      (refusals, then renamed and pushed, members first), and what
 #      git worktree remove --force does to a member's unpushed commits.
+#   9. deliver (JSW-132): a tool's local branch (the stack plugin's stack/build) pushed and given its PRs from the
+#      main checkout, a member it moved first; again (the PRs exist), a new commit, a diverged branch refused under an
+#      open PR and replaced once it merged (origin's tip that PR's head), a single repo, and the refusals: any branch
+#      but stack/survey and stack/build, a diverged branch no merged or closed PR ended on, nothing to deliver, a
+#      non-member's unpushed pointer; and a pointer the base moved, measured from the merge base.
 #
 # Builds throwaway repos in $TMPDIR with local bare remotes. No credentials,
 # and no network beyond what statuscheck's own gh/Jira rows do (GITHUB_PAT_TOKEN
@@ -294,7 +299,7 @@ else
     done
     # Allowed: the new table is the old one, plus exactly one repo_strategy row
     # when the base predates it (JST-322) — once the base has the row, nothing.
-    local stack_none='^\| (stack_doc \| INFO \| no \.jst/STACK\.md|stack \| INFO \| no \./stack) '
+    local stack_none='^\| (stack_doc \| INFO \| no (\.jst|stack\.d)/STACK\.md|stack \| INFO \| no \./stack) '
     # JSW-86: the story machine's requirement rows, git_version and jq, each exactly once (added when the base predates them).
     local machine_rows='^\| (git_version|jq) \| '
     # JSW-89: the CI gate's two rows, ci_required and ci_required_features, each exactly once (INFO: none declared here).
@@ -402,7 +407,7 @@ setmembers "$LAB/single" "app"
 golden "invalid: no .gitmodules" "$LAB/single" strategy \
   "strategy=submodules\nroot=<LAB>/single\nmembers=\npinned=\nerror=JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project\nexit=2"
 setmembers "$LAB/single" ""
-golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue\nexit=2"
+golden "usage: no verb" "$M" "" "repos: a verb is required — one of: strategy, list, prs, conflicts, resolutions, since, land, provision, sync, push, open-prs, remove-check, cut, next, story, advance, lease, record, refresh, dismiss, fixes, release-hold, merge, relink, playground, diff, to-issue, deliver\nexit=2"
 golden "usage: outside a repo" "$LAB/norepo" strategy "repos: not inside a git repository\nexit=2"
 setmembers "$M" "app server"
 
@@ -558,6 +563,7 @@ case "$1 $2" in
     n=99; [ -f "$D/next" ] && n=$(cat "$D/next")
     mkdir -p "$D/body"; cp "$(opt --body-file "$@")" "$D/body/${s//\//_}#$n"
     u="https://github.com/$s/pull/$n"
+    case " $* " in *" --draft "*) echo "$s#$n" >> "$D/drafts" ;; esac
     printf '%s\tOPEN\t%s\t%s\n' "$n" "$b" "$u" >> "$D/prs/$(key "$s" "$h")"
     echo "$u"; exit 0 ;;
 esac
@@ -1190,25 +1196,34 @@ is "  …server's origin has the story's branch (from its base) and the feature'
 fi   # section 7
 
 # --- 8. playgrounds: playground, diff, to-issue (JSW-120) -------------------------------------------------------------
-# A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance claimed (a
-# stack under the contract, a scratch HOME) and the bootstrap run; diff per repo; to-issue renames it into an issue's.
+# A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance recorded (a
+# stack under the contract, a scratch HOME) and started (./stack start, no hook: JSW-133); diff per repo; to-issue renames
+# it into an issue's.
 if runs; then
 echo "repos.sh — playground, diff, to-issue (fake gh, real git)"
 PGHOME="$LAB/pghome"; mkdir -p "$PGHOME"
 pgrp() { HOME="$PGHOME" rp "$@"; }      # the instance's claims under a scratch HOME
 pgrpc() { HOME="$PGHOME" rpc "$@"; }
 ns="pg"; mk5 "$ns" none; PM="$LAB/$ns/main"; PWT="$LAB/$ns/wts"; mkdir -p "$PWT"
-# The project's stack under the contract (a resources.conf no other check uses) and a bootstrap that says what it got.
-# Its clone is the contract's (stack contract 2, item 410): playground/<name> in the root and every member from origin,
-# the worktree in CF_WORKTREES_DIR, PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively),
-# its last stdout line the playground; FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed).
+# The project's stack under the contract (a resources.conf no other check uses). Its clone is the contract's (stack
+# contract 3): playground/<name> in the root and every member from origin, the worktree in STACK_WORKTREES_DIR,
+# PLAYGROUND_RANGE's lowest free N recorded in its home's owner file (exclusively), its last stdout line the playground;
+# FAKE_CLONE_FAIL fails its bootstrap step (the worktree stands, the line printed). Its start says what it got and ends
+# on the contract's {"instance": N, "urls": …} line; FAKE_START_FAIL fails it.
 cat > "$PM/stack" <<'STACK'
 #!/usr/bin/env bash
-# controlfreak-stack-contract: 2
+# stack-contract: 3
 set -u
+if [ "${1:-}" = start ]; then
+  [ "${2:-}" = --instance ] || exit 2
+  echo "start: instance=$3 in $(basename "$PWD")" >&2
+  echo "::step::Start the services" >&2
+  [ -z "${FAKE_START_FAIL:-}" ] || { echo "start: failing on purpose" >&2; echo "::step-failed::Start the services (exit 1)" >&2; exit 1; }
+  printf '{"instance": %s, "urls": {"web app": "http://i%s.localhost:1"}}\n' "$3" "$3"; exit 0
+fi
 [ "${1:-}" = clone ] || exit 2
 name=$2 base=development; [ "${3:-}" = --base ] && base=$4
-b="playground/$name" wt="${CF_WORKTREES_DIR:?}/worktree-playground-$name"
+b="playground/$name" wt="${STACK_WORKTREES_DIR:?}/worktree-playground-$name"
 for m in . $(git config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}'); do
   ! git -C "$m" show-ref -q --verify "refs/heads/$b" || { echo "refused: the branch $b already exists in $m" >&2; exit 2; }
 done
@@ -1230,12 +1245,8 @@ exit $rc
 STACK
 chmod +x "$PM/stack"
 mkdir -p "$PM/stack.d"; printf 'NAME_PREFIX=jstpg\nISSUE_RANGE=64-127\nPLAYGROUND_RANGE=128-191\nJOB_RANGE=192-223\nTRIAL_RANGE=224-239\n' > "$PM/stack.d/resources.conf"
-cat > "$PM/.jst/bootstrap.sh" <<'BOOT'
-#!/usr/bin/env bash
-echo "boot: key=[$JST_ISSUE_KEY] branch=$JST_BRANCH parent=$JST_PARENT_BRANCH members=[$JST_MEMBERS] instance=$JST_INSTANCE"
-[ -z "${FAKE_BOOT_FAIL:-}" ] || { echo "boot: failing on purpose" >&2; exit 1; }
-echo "{\"urls\": {\"web app\": \"http://i$JST_INSTANCE.localhost:1\"}}"
-BOOT
+# A hook a stack project may still carry: never run (no hook for a stack project, JSW-133).
+printf '#!/usr/bin/env bash\necho "boot: ran" >&2; exit 9\n' > "$PM/.jst/bootstrap.sh"
 git -C "$PM" add stack stack.d .jst/bootstrap.sh; git -C "$PM" commit -qm "the stack"; git -C "$PM" push -q origin development
 withtok "$PM"; printf 'WORKTREES_DIR=%s\n' "$PWT" >> "$PM/.jst/jira-sdlc-tools.local.env"
 PG="$PWT/worktree-playground-tab-layout"; PB=playground/tab-layout
@@ -1247,8 +1258,9 @@ is "  …each repo's parentbranch its base" \
 is "  …tracking nothing, pushed nowhere" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && echo tracks; git -C "$d" ls-remote --heads origin "$PB"; done | wc -l | tr -d ' ')" 0
 is "  …the main checkout's members didn't move" "$(git -C "$PM/app" branch --show-current)" development
-is "  …its instance recorded for the worktree's path" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
+# owned_by <checkout>: the Ns whose owner file names it (./stack's own record, stack contract 3)
+owned_by() { grep -lx "$(readlink -f "$1")" "$PGHOME/.local/state/jstpg"/i*/owner 2>/dev/null | sed 's|.*/i\([0-9]*\)/owner|\1|' | paste -sd' ' -; }
+is "  …its instance recorded for the worktree's path" "$(owned_by "$PG")" 128   # PLAYGROUND_RANGE's lowest free N
 cr repos-playground exists pgrpc "$PM" playground tab-layout
 cr repos-playground invalid-name pgrpc "$PM" playground Tab_Layout
 cr repos-playground not-main pgrpc "$PG" playground other
@@ -1281,14 +1293,13 @@ is "  …on every origin, tracked" \
   "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" rev-parse --abbrev-ref '@{u}'; done | paste -sd' ' -)" \
   "origin/feature/XX-1-x origin/feature/XX-1-x origin/feature/XX-1-x"
 is "  …no playground branch left" "$(for d in "$PG" "$PG/app" "$PG/server"; do git -C "$d" branch --list "$PB"; done)" ""
-is "  …the instance's claim stays" "$(cd "$PG" && HOME="$PGHOME" bash "$ROOT/$SCRIPTS/posix/instance.sh" lookup | head -1)" \
-  "instance=128"   # PLAYGROUND_RANGE's lowest free N (stack contract 2)
+is "  …the instance's record stays" "$(owned_by "$PG")" 128
 is "  …and the issue's own verbs take it: provision" "$(pgrp "$PG" provision)" "$(printf 'provisioned=app server\npinned=\nexit=0')"
-# A bootstrap that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
+# A start that fails leaves the playground made (exit 3); git worktree remove --force then loses a member's
 # playground commits: its git dir is inside the worktree's (the web app's Discard says so, JSW-122).
-FAKE_BOOT_FAIL=1 cr repos-playground bootstrap-failed pgrpc "$PM" playground scratch
+FAKE_START_FAIL=1 cr repos-playground start-failed pgrpc "$PM" playground scratch
 PS="$PWT/worktree-playground-scratch"
-# ./stack clone failing after the worktree (its bootstrap step): made, not ready, no bootstrap run (exit 3); refused (its
+# ./stack clone failing after the worktree (its bootstrap step): made, not ready, nothing started (exit 3); refused (its
 # reason relayed): nothing made (exit 1).
 FAKE_CLONE_FAIL=1 cr repos-playground clone-failed pgrpc "$PM" playground broken
 is "  …the clone's worktree stands" "$(git -C "$PWT/worktree-playground-broken" branch --show-current)" playground/broken
@@ -1308,8 +1319,9 @@ SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP
 printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
 withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
 printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
-# A ./stack under an older contract (no clone): refused, nothing made (item 410: re-run jst-stack), never the git path.
-printf '#!/usr/bin/env bash\n# controlfreak-stack-contract: 1\n' > "$SP/stack"; chmod +x "$SP/stack"
+# A ./stack under an older contract: refused, nothing made (no compatibility: /stack:build regenerates it), never the
+# git path.
+printf '#!/usr/bin/env bash\n# stack-contract: 2\n' > "$SP/stack"; chmod +x "$SP/stack"
 cr repos-playground old-stack pgrpc "$SP" playground tab-layout
 is "  …nothing made" "$([ -e "$LAB/solopg-wts/worktree-playground-tab-layout" ] && echo there; git -C "$SP" branch --list "$PB")" ""
 rm -f "$SP/stack"
@@ -1324,6 +1336,140 @@ is "single: to-issue --push renames and pushes the root" "$(pgrp "$SPG" to-issue
   "$(printf 'from=%s\nbranch=feature/XX-2-solo\nbase=development\nrenamed=.\npushed=.\nexit=0' "$PB")"
 is "  …it's on the origin" "$(git -C "$SPG" ls-remote --heads origin feature/XX-2-solo | wc -l | tr -d ' ')" 1
 fi   # section 8
+
+# --- 9. deliver (JSW-132) ---------------------------------------------------------------------------------------------
+# A tool's local branch (the stack plugin's stack/build), never pushed, delivered from the main checkout: members whose
+# pointer it moved first (their own stack/build, into their own base), the root last; again: the PRs exist; a diverged
+# origin branch replaced once its PR merged (its tip that PR's head), refused while one is open, or when no merged or
+# closed PR ended on it; a single repo; the refusals (any other branch, nothing to deliver, a non-member's pointer); the
+# merge base, not the base's tip; a member set to ignore = all still delivered.
+if runs; then
+echo "repos.sh — deliver (fake gh, real git)"
+ns="dl"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"; SB=stack/build
+withtok "$DM"
+git -C "$DM" submodule update -q --init
+git -C "$DM" worktree add -q -b "$SB" "$DW" development
+mkdir -p "$DW/stack.d"; echo "# stack" > "$DW/stack.d/README.md"; git -C "$DW" add stack.d; git -C "$DW" commit -qm "stack build: new stack"
+rmdir "$DW/app" 2>/dev/null; git -C "$DM/app" worktree add -q -B "$SB" "$DW/app" "$(git -C "$DW" ls-tree HEAD -- app | awk '{print $3}')"
+echo hook > "$DW/app/hook.sh"; git -C "$DW/app" add hook.sh; git -C "$DW/app" commit -qm "stack build: app's hook"
+git -C "$DW" add app; git -C "$DW" commit -qm "stack build: app at its stack/build"
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited" "$FGH/drafts"; echo 21 > "$FGH/next"
+printf 'The stack, built.\n' > "$LAB/$ns/body.md"
+cr repos-deliver delivered rpc "$DM" deliver --branch "$SB" --title "stack build: new stack" --body-file "$LAB/$ns/body.md"
+is "  …app's PR into its base, then the root's (in that order)" "$(cut -d' ' -f1-3 "$FGH/created" | paste -sd';' -)" \
+  "$ns/app development $SB;$ns/parent development $SB"
+is "  …each branch on its origin, the local one's commit" \
+  "$(for d in "$DM" "$DM/app"; do [ "$(git -C "$d" ls-remote origin "refs/heads/$SB" | cut -f1)" = "$(git -C "$d" rev-parse "$SB")" ] && echo on; done | paste -sd' ' -)" "on on"
+is "  …server, whose pointer didn't move, takes no part" "$(git -C "$DM/server" ls-remote --heads origin "$SB" | wc -l | tr -d ' ')" 0
+cr repos-deliver again rpc "$DM" deliver --branch "$SB" --title "stack build: new stack" --body-file "$LAB/$ns/body.md"
+is "  …nothing created again" "$(wc -l < "$FGH/created" | tr -d ' ')" 2
+# A run continued on the branch (state=continue): its new commit fast-forwards the open PR's branch.
+echo more >> "$DW/stack.d/README.md"; git -C "$DW" commit -qam "stack build: more"
+is "deliver: a new commit on the branch updates the open PRs" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | sed -n '4,5p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf 'app\texists .\texists')"
+is "  …origin's branch is the local one" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
+# Someone's commit on the open PR's branch, and the local branch cut again (diverged): refused while the PR is open.
+git -C "$DM" fetch -q origin "$SB"; git -C "$DM" worktree add -q --detach "$LAB/$ns/other" "origin/$SB"
+echo theirs > "$LAB/$ns/other/theirs.txt"; git -C "$LAB/$ns/other" add theirs.txt; git -C "$LAB/$ns/other" commit -qm theirs
+git -C "$LAB/$ns/other" push -q origin "HEAD:refs/heads/$SB"
+git -C "$DW" reset -q --hard HEAD~1   # the local branch now lacks origin's two commits: diverged once it moves on
+echo other > "$DW/stack.d/other.md"; git -C "$DW" add stack.d/other.md; git -C "$DW" commit -qm "stack build: other"
+cr repos-deliver diverged-open rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+is "  …nothing of the root pushed: origin's branch is theirs" \
+  "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$LAB/$ns/other" rev-parse HEAD)"
+# The PRs merged (the last delivery), origin's branch their head: the diverged branch is replaced, and new PRs opened.
+echo 22 > "$FGH/next"; mkdir -p "$FGH/heads"
+for r in app parent; do sed -i 's/\tOPEN\t/\tMERGED\t/' "$FGH/prs/$(printf '%s@%s' "${ns}_$r" "${SB//\//%}")"; done
+git -C "$LAB/$ns/other" rev-parse HEAD > "$FGH/heads/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}")"
+cr repos-deliver replaced rpc "$DM" deliver --branch "$SB" --title "stack build: again" --body-file "$LAB/$ns/body.md" --draft
+is "  …origin's branch is the local one again" "$(git -C "$DM" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM" rev-parse "$SB")"
+is "  …the new PRs are drafts" "$(paste -sd' ' "$FGH/drafts" 2>/dev/null)" "$ns/app#22 $ns/parent#22"
+# The refusals: no local branch, an issue's branch, a base, its PRs unknown.
+cr repos-deliver no-branch rpc "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md"
+is "deliver: an issue's branch is a usage error" "$(rp "$DM" deliver --branch "$E" --title t --body-file "$LAB/$ns/body.md")" "exit=2"
+# The reviewer's reproduction (JSW-132 round 2): a stale local base, delivered, rewound origin's. Any branch but the
+# stack plugin's two is refused before anything is read.
+devtip=$(git -C "$DM" ls-remote origin refs/heads/development | cut -f1)
+for b in development main stack/other; do
+  is "deliver: --branch $b is a usage error" "$(rp "$DM" deliver --branch "$b" --title t --body-file "$LAB/$ns/body.md")" "exit=2"
+done
+is "  …origin's development untouched" "$(git -C "$DM" ls-remote origin refs/heads/development | cut -f1)" "$devtip"
+echo "gh: HTTP 502" > "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
+cr repos-deliver unknown rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+rm -f "$FGH/prs/$(printf '%s@%s' "${ns}_parent" "${SB//\//%}").error"
+# A branch pushed some other way (no PR from it ever) that the local one lacks: refused, never replaced.
+rm -f "$FGH/prs/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+git -C "$DM/app" fetch -q origin "$SB"; git -C "$DM/app" worktree add -q --detach "$LAB/$ns/app-other" "origin/$SB"
+echo theirs > "$LAB/$ns/app-other/theirs.txt"; git -C "$LAB/$ns/app-other" add theirs.txt; git -C "$LAB/$ns/app-other" commit -qm theirs
+git -C "$LAB/$ns/app-other" push -q origin "HEAD:refs/heads/$SB"
+cr repos-deliver diverged-no-pr rpc "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md"
+is "  …app's origin branch is still theirs" "$(git -C "$DM/app" ls-remote origin "refs/heads/$SB" | cut -f1)" \
+  "$(git -C "$LAB/$ns/app-other" rev-parse HEAD)"
+# Its PR closed, but someone pushed after it ended: origin's tip isn't that PR's head, so still refused.
+printf '30\tCLOSED\tdevelopment\thttps://github.com/%s/app/pull/30\n' "$ns" > "$FGH/prs/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+git -C "$LAB/$ns/app-other" rev-parse HEAD~1 > "$FGH/heads/$(printf '%s@%s' "${ns}_app" "${SB//\//%}")"
+is "deliver: a closed PR's branch moved since: refused" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | grep -E '^(error|exit)=' | paste -sd' ' -)" \
+  "error=app: origin's stack/build has commits the local one lacks, and isn't a merged or closed PR's head: replace or delete it by hand, nothing of it pushed exit=1"
+# Nothing to deliver: a branch with no commit its base lacks (a re-run that changed nothing).
+git -C "$DM" branch -q --no-track stack/survey origin/development
+cr repos-deliver nothing rpc "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md"
+git -C "$DM" branch -q -D stack/survey
+# Measured from the merge base: the base moved app's pointer during the run, and app's local stack/survey is a stale,
+# unmerged one. The branch didn't move app, so app takes no part (measured from the base's tip, it would be pushed).
+old=$(git -C "$DM" rev-parse origin/development)
+git -C "$DM/app" switch -q development; echo base > "$DM/app/base.txt"; git -C "$DM/app" add base.txt
+git -C "$DM/app" commit -qm "base moves app"; git -C "$DM/app" push -q origin development
+git -C "$DM/app" branch stack/survey HEAD~1; git -C "$DM/app" switch -q stack/survey
+echo stale > "$DM/app/stale.txt"; git -C "$DM/app" add stale.txt; git -C "$DM/app" commit -qm stale; git -C "$DM/app" switch -q development
+git -C "$DM" add app; git -C "$DM" commit -qm "app moved"; git -C "$DM" push -q origin development
+git -C "$DM" worktree add -q -b stack/survey "$LAB/$ns/wt-survey" "$old"
+mkdir -p "$LAB/$ns/wt-survey/stack.d"; echo "# survey" > "$LAB/$ns/wt-survey/stack.d/STACK.md"
+git -C "$LAB/$ns/wt-survey" add stack.d; git -C "$LAB/$ns/wt-survey" commit -qm "stack survey"
+echo 40 > "$FGH/next"
+is "deliver: the base's pointer move isn't the branch's: the root alone" \
+  "$(rp "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | sed -n '4,$p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf '.\tcreated exit=0')"
+is "  …app's stale stack/survey stays local" "$(git -C "$DM/app" ls-remote --heads origin stack/survey | wc -l | tr -d ' ')" 0
+# A submodule outside JST_MEMBERS moved to a commit its origin lacks: refused before anything is pushed (it can't be
+# delivered, and the root's push would be refused after the members' were).
+sed -i 's/^JST_MEMBERS = .*/JST_MEMBERS = app/' "$DM/.jst/jira-sdlc-tools.env"
+git -C "$DM/server" commit -q --allow-empty -m "server, unpushed"
+git -C "$LAB/$ns/wt-survey" update-index --cacheinfo "160000,$(git -C "$DM/server" rev-parse HEAD),server"
+git -C "$LAB/$ns/wt-survey" commit -qm "stack survey: server"
+before=$(git -C "$DM" ls-remote origin refs/heads/stack/survey | cut -f1)
+is "deliver: a non-member's unpushed pointer is refused, nothing delivered" \
+  "$(rp "$DM" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | sed 's/records [0-9a-f]*/records <sha>/')" \
+  "$(printf "error=server: stack/survey records <sha>, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered\nexit=1")"
+is "  …the root's branch untouched" "$(git -C "$DM" ls-remote origin refs/heads/stack/survey | cut -f1)" "$before"
+git -C "$DM" checkout -q -- .jst/jira-sdlc-tools.env
+# A member git is told to ignore (submodule.app.ignore = all, JSW-132 round 2's finding): its pointer still moved, so
+# it is still delivered, first (the JSW-104 rule: a pointer move is read with --ignore-submodules=none).
+ns="dlig"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"
+withtok "$DM"
+git -C "$DM" submodule update -q --init
+git -C "$DM" worktree add -q -b "$SB" "$DW" development
+rmdir "$DW/app" 2>/dev/null; git -C "$DM/app" worktree add -q -B "$SB" "$DW/app" "$(git -C "$DW" ls-tree HEAD -- app | awk '{print $3}')"
+echo hook > "$DW/app/hook.sh"; git -C "$DW/app" add hook.sh; git -C "$DW/app" commit -qm "stack build: app's hook"
+git -C "$DW" add app; git -C "$DW" commit -qm "stack build: app at its stack/build"
+git -C "$DM" config submodule.app.ignore all
+clearfgh; rm -rf "$FGH/body" "$FGH/created" "$FGH/edited" "$FGH/drafts"; echo 50 > "$FGH/next"
+printf 'The stack, built.\n' > "$LAB/$ns/body.md"
+is "deliver: a member set to ignore = all is still delivered, then the root" \
+  "$(rp "$DM" deliver --branch "$SB" --title t --body-file "$LAB/$ns/body.md" | sed -n '4,$p' | cut -f1,4 | paste -sd' ' -)" \
+  "$(printf 'app\tcreated .\tcreated exit=0')"
+is "  …app's branch on its origin, the local one's commit" \
+  "$(git -C "$DM/app" ls-remote origin "refs/heads/$SB" | cut -f1)" "$(git -C "$DM/app" rev-parse "$SB")"
+# A single repo: the root alone.
+echo 22 > "$FGH/next"
+DS="$LAB/dlsolo"; git clone -q git@github.com:acme/solo.git "$DS"; mkdir -p "$DS/.jst"
+printf 'DEFAULT_BASE_BRANCH=development\n' > "$DS/.jst/jira-sdlc-tools.env"; withtok "$DS"
+printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path info/exclude)"
+git -C "$DS" switch -qc stack/survey; mkdir -p "$DS/stack.d"; echo "# survey" > "$DS/stack.d/STACK.md"
+git -C "$DS" add stack.d; git -C "$DS" commit -qm "stack survey: stack.d/STACK.md"; git -C "$DS" switch -q development
+cr repos-deliver single rpc "$DS" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file "$LAB/$ns/body.md"
+fi   # section 9
 
 unset GIT_CONFIG_GLOBAL
 

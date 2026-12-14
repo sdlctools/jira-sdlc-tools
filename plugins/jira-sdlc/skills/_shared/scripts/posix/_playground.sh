@@ -4,14 +4,15 @@
 #
 # A playground is a worktree with no issue: live work first, an issue after (Convert to issue). `playground <name>`
 # makes it from the main checkout (playground/<name> in the root and every member, nothing pushed, no PR, no Jira):
-# through the project's ./stack clone when it follows the stack contract (item 410: the stack makes the worktree and
-# its instance; this adds jira-sdlc's part, the parentbranch config and the local env), else in git here; then it runs
-# the project's bootstrap; `diff` says what a worktree changed against each repo's base;
+# through the project's ./stack clone when it follows the stack contract 3 (the stack makes the worktree and records
+# its instance; this adds jira-sdlc's part, the parentbranch config and the local env, then starts the instance with
+# ./stack start --instance N, JSW-133), else in git here, then the project's .jst/bootstrap.sh (a project with no
+# stack); `diff` says what a worktree changed against each repo's base;
 # `to-issue <KEY> <slug>` renames its branches in place to the issue's. The formats are contracts/repos-playground.txt,
 # repos-diff.txt and repos-to-issue.txt.
 
 PG_NAME_RE='[a-z0-9]+(-[a-z0-9]+)*'   # a playground's name, a slug's: lowercase letters, digits, single hyphens
-STACK_MARKER='# controlfreak-stack-contract: 2'   # ./stack's second line, as statuscheck's stack row reads it
+STACK_MARKER='# stack-contract: 3'   # ./stack's second line, as statuscheck's stack row reads it
 
 # first_err — the first non-blank line git wrote to ERRF.
 first_err() { awk 'NF{print; exit}' "$ERRF"; }
@@ -95,16 +96,16 @@ v_playground() {
   [ ! -e "$PG_WT" ] || fail "$PG_WT already exists: pick another name, or remove that worktree"
   [ -n "$ROOT_BASE" ] || fail "no base: DEFAULT_BASE_BRANCH is unset, pass --base <b>"
 
-  # A ./stack that isn't under the stack contract (2) has no clone: refused, never the git path (item 410: the project
-  # regenerates its stack). The git path is only for a project with no ./stack at all.
+  # A ./stack that isn't under the stack contract 3 is refused, never the git path (no compatibility: the project
+  # regenerates its stack with the stack plugin's /stack:build). The git path is only for a project with no ./stack.
   if [ -e "$ROOT/stack" ] && { [ "$(sed -n 2p "$ROOT/stack" 2>/dev/null)" != "$STACK_MARKER" ] || [ ! -x "$ROOT/stack" ]; }; then
-    fail "this project's stack predates clone and discard (its ./stack isn't under the stack contract 2): re-run jst-stack"
+    fail "this project's ./stack isn't under the stack contract 3: regenerate it with the stack plugin's /stack:build"
   fi
   if [ -e "$ROOT/stack" ]; then
-    # The project's stack makes it (stack contract 2, item 410): ./stack clone, in the project's worktrees folder; its
+    # The project's stack makes it (stack contract 3): ./stack clone, in the project's worktrees folder; its
     # progress on stderr, its last stdout line the playground. Refused (exit 2): nothing made, its reason relayed.
     ilog="$ERRF.clone"
-    out=$(cd "$ROOT" && CF_WORKTREES_DIR="$wtdir" ./stack clone "$name" --base "$ROOT_BASE" 2>"$ilog" </dev/null); rc=$?
+    out=$(cd "$ROOT" && STACK_WORKTREES_DIR="$wtdir" ./stack clone "$name" --base "$ROOT_BASE" 2>"$ilog" </dev/null); rc=$?
     cat "$ilog" >&2
     line=$(printf '%s\n' "$out" | grep -E '^\{"playground":' | tail -1)
     if [ -z "$line" ]; then
@@ -119,15 +120,27 @@ v_playground() {
     # jira-sdlc's part. The worktree stands from here on: a failure is "made, not ready" (exit 3, Discard removes it),
     # never error= ("nothing made").
     if ! pg_after_clone "$mem" && [ -z "$reason" ]; then boot=skipped; reason="made, but $PG_REASON"; fi
+    # The instance the clone recorded, started by the stack itself (no hook for a stack project, JSW-133): its output
+    # on stderr, its last line, {"instance": N, "urls": …}, relayed.
+    if [ "$boot" != skipped ]; then
+      ilog="$ERRF.start"
+      ( cd "$PG_WT" && ./stack start --instance "$inst" ) > "$ilog" 2>&1 < /dev/null; rc=$?
+      cat "$ilog" >&2
+      out=$(grep -E '^\{"instance":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out
+      key=$(sed -n 's/^::step-failed::\(.*\) (exit [0-9]*)$/\1/p' "$ilog" | tail -1)
+      rm -f "$ilog"
+      if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason="./stack start --instance $inst exited $rc${key:+ at \"$key\"} (its output is above, on stderr)"; fi
+    fi
   else
     pg_make "$wtdir" "$mem"; members=$PG_MEMBERS
   fi
 
-  # The project's bootstrap (it starts the instance), its output on stderr, its {"urls": …} line relayed.
-  if [ "$boot" != skipped ] && [ -f "$PG_WT/.jst/bootstrap.sh" ]; then
+  # A project with no stack: its bootstrap (it may start an instance), its output on stderr, its {"urls": …} line
+  # relayed.
+  if [ ! -e "$ROOT/stack" ] && [ "$boot" != skipped ] && [ -f "$PG_WT/.jst/bootstrap.sh" ]; then
     ilog="$ERRF.boot"
     ( cd "$PG_WT" && JST_ISSUE_KEY="" JST_WORKTREE_DIR="$PG_WT" JST_BRANCH="$PG_BRANCH" JST_PARENT_BRANCH="$ROOT_BASE" \
-        JST_PROJECT_KEY="$(cfg 'PROJECT[-_]KEY' || true)" JST_MEMBERS="$members" JST_INSTANCE="${inst#-}" \
+        JST_PROJECT_KEY="$(cfg 'PROJECT[-_]KEY' || true)" JST_MEMBERS="$members" \
         bash .jst/bootstrap.sh ) > "$ilog" 2>&1 < /dev/null; rc=$?
     cat "$ilog" >&2
     out=$(grep -E '^\{"urls":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out

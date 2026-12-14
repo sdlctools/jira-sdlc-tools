@@ -10,8 +10,8 @@
 #   2. python3 -m json.tool                  (manifests are well-formed JSON;
 #      a fallback that doesn't depend on the claude CLI at all)
 # The skills themselves are prompt files with no build step, so there is
-# nothing to compile. The second job, contracts, is the one test suite that
-# runs here (JSW-60): scripts/check-contracts.sh checks that the scripts the
+# nothing to compile. The stack job runs the stack plugin's checks
+# (scripts/check-stack.sh, JSW-131). The contracts job (JSW-60): scripts/check-contracts.sh checks that the scripts the
 # jira-sdlc web app parses still print what their contract files under
 # plugins/jira-sdlc/skills/_shared/contracts/ say, and the skills still name
 # their markers. It needs no secrets (scratch repos, a fake gh and curl, no
@@ -69,6 +69,20 @@ jobs:
         run: |
           python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
           python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
+          python3 -m json.tool plugins/stack/.claude-plugin/plugin.json > /dev/null
+
+  stack:
+    # The stack plugin's checks (JSW-131): ./stack's own instance numbers on the example's stack (lowest free N per
+    # kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming it), its
+    # clone and discard, stack-worktree.sh, stack-resources.sh, and the example's whole trial, with Node faked. No
+    # secrets, no network, no Docker. About 15 s locally.
+    name: The stack plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-stack.sh
+        run: bash scripts/check-stack.sh
 
   machine-part:
     # check-machine.sh's default run (the story machine's checks, item 221), one job per part (JSW-91 round 3): whole,
