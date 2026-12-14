@@ -4,8 +4,8 @@
 # │  worktrees, implement each piece in parallel, then review the set as     │
 # │  one unit. This workflow runs its jira-task-reviewer skill.              │
 # │                                                                          │
-# │  Repo:  https://github.com/kantorv/jira-sdlc-tools                       │
-# │  Docs:  https://kantorv.github.io/jira-sdlc-tools/docs/applications      │
+# │  Repo:  https://github.com/sdlctools/plugins                             │
+# │  Docs:  https://sdlctools.github.io/plugins/docs/applications            │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
 # Demo — Muse Code (muse) jira-task-reviewer on a PR, dispatched manually.
@@ -275,8 +275,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          muse plugins marketplace add jira-sdlc-tools https://github.com/kantorv/jira-sdlc-tools.git
-          muse plugins install jira-sdlc@jira-sdlc-tools
+          muse plugins marketplace add sdlctools https://github.com/sdlctools/plugins.git
+          muse plugins install jira-sdlc@sdlctools
 
       - name: Enable the reviewer skill for headless invocation (runner only)
         # Flips plugin:jira-sdlc:jira-task-reviewer to model-invocable in the

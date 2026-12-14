@@ -8,10 +8,10 @@ sidebar_label: CI / GitHub Actions
 > `.github/workflows/` at the **marketplace repo root** (not inside the
 > plugin) — they automate the release policy in [SDLC.md](SDLC.md) and the
 > Jira issue transitions the `jira-sdlc` skills assume. It complements
-> [AGENTS.md → Releasing](https://github.com/kantorv/jira-sdlc-tools/blob/main/AGENTS.md); this file is the CI-side
+> [AGENTS.md → Releasing](https://github.com/sdlctools/plugins/blob/main/AGENTS.md); this file is the CI-side
 > reference, AGENTS.md is the authoring-side one. For the **user-facing** lab
 > channel (how to install it, what extra skills it carries), see
-> [LAB-CHANNEL.md](https://github.com/kantorv/jira-sdlc-tools/blob/lab/LAB-CHANNEL.md)
+> [LAB-CHANNEL.md](https://github.com/sdlctools/plugins/blob/lab/LAB-CHANNEL.md)
 > — that doc lives on the `lab` branch. Everything project-specific is a
 > secret or a `<TOKEN>` from `jira-sdlc-tools.env`, never a literal.
 
@@ -27,7 +27,7 @@ thing that genuinely gets built is the documentation site in `website/`.
 
 `.github/workflows/` holds **only what this repo runs**. The demo and Jira
 transition workflows shipped for other projects to copy live in
-[`docs/github-automations/example-workflows/`](https://github.com/kantorv/jira-sdlc-tools/tree/main/docs/github-automations/example-workflows)
+[`docs/github-automations/example-workflows/`](https://github.com/sdlctools/plugins/tree/main/docs/github-automations/example-workflows)
 and never run here (JST-319). Two of them are also used by this repo's own flow,
 so each has a **byte-identical** copy in `.github/workflows/`:
 `jira_issue_transition_on_merge.yml` and
@@ -42,8 +42,8 @@ it over the other.
 | `docs.yml` | push to `main` touching `docs/**`, `website/**` or itself; `workflow_dispatch` | Builds the Docusaurus site in `website/` and deploys it to GitHub Pages. See [The docs site](#the-docs-site). |
 | `update_lab.yml` | push to `development` or `lab`; `workflow_dispatch` (from `release.yml` after a back-merge) | Merges `development`→`lab` to keep the lab channel current, stamps the plugin manifests with a `X.Y.Z-lab.N` version **on the branch**, and tags the build `vX.Y.Z-lab.N`. See [Tagging Mechanics](#tagging-mechanics). |
 | `markdown-canonicalize.yml` | push / PR touching `**.md` | Runs `cedit md canonicalize --check` on every changed Markdown file and fails on any that isn't canonical. |
-| [`jira_issue_transition_on_merge.yml`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.github/workflows/jira_issue_transition_on_merge.yml) | PR closed (merged) on an issue branch | Advances the issue **→ Done**. |
-| [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.github/workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) | manual `workflow_dispatch` from an issue branch | Runs `jira-task-reviewer` on that branch's open PR (FCC + NVIDIA NIM, model chosen at dispatch). See [Manual dispatch](../github-automations/manual-dispatch/manual-dispatch.md). |
+| [`jira_issue_transition_on_merge.yml`](https://github.com/sdlctools/plugins/blob/main/.github/workflows/jira_issue_transition_on_merge.yml) | PR closed (merged) on an issue branch | Advances the issue **→ Done**. |
+| [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](https://github.com/sdlctools/plugins/blob/main/.github/workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) | manual `workflow_dispatch` from an issue branch | Runs `jira-task-reviewer` on that branch's open PR (FCC + NVIDIA NIM, model chosen at dispatch). See [Manual dispatch](../github-automations/manual-dispatch/manual-dispatch.md). |
 
 ### How the pieces connect
 
@@ -52,7 +52,7 @@ it over the other.
   back-merge + cleanup. The version lives in the **branch name**, read back
   by `release.yml` — no PR label, no `VERSION` file. Full policy in
   [SDLC.md](SDLC.md); order-of-operations in
-  [AGENTS.md → Releasing](https://github.com/kantorv/jira-sdlc-tools/blob/main/AGENTS.md).
+  [AGENTS.md → Releasing](https://github.com/sdlctools/plugins/blob/main/AGENTS.md).
 - **Docs path:** `docs/**` and `website/**` changes landing on `main` publish
   themselves through `docs.yml`; a *release* additionally cuts a versioned
   snapshot and has to ask for the run explicitly, because the push that carries
@@ -101,7 +101,7 @@ ______________________________________________________________________
 ## The docs site
 
 `docs/**` is published to
-`https://kantorv.github.io/jira-sdlc-tools/docs/<slug>` by **`docs.yml`**,
+`https://sdlctools.github.io/plugins/docs/<slug>` by **`docs.yml`**,
 which builds the Docusaurus site in `website/` and deploys it to GitHub Pages.
 Two jobs: `build` (checkout → Node 22 → `npm ci` → `npm run build` →
 `upload-pages-artifact` from `website/build`) and `deploy`
@@ -122,14 +122,14 @@ Four settings in it are load-bearing rather than stylistic:
 set by a person once. Until it is, `actions/deploy-pages` fails with
 `Get Pages site failed` — an error that never mentions enabling Pages, and that
 no YAML change fixes. Check it with
-`gh api repos/kantorv/jira-sdlc-tools/pages` (a 404 means not enabled).
+`gh api repos/sdlctools/plugins/pages` (a 404 means not enabled).
 
 That same click creates the `github-pages` environment with a **deployment
 branch policy allowing exactly one ref — the default branch**. It is invisible
 until something tries to deploy from another ref:
 
 ```bash
-gh api repos/kantorv/jira-sdlc-tools/environments/github-pages/deployment-branch-policies
+gh api repos/sdlctools/plugins/environments/github-pages/deployment-branch-policies
 ```
 
 ### Why the release *dispatches* this workflow
@@ -267,7 +267,7 @@ snapshot commit sitting directly on top of it (see
 
 A continuously-updated pre-release channel, minted by `update_lab.yml`. For
 the user-facing side (install commands, the two lab-only skills), see
-[LAB-CHANNEL.md](https://github.com/kantorv/jira-sdlc-tools/blob/lab/LAB-CHANNEL.md).
+[LAB-CHANNEL.md](https://github.com/sdlctools/plugins/blob/lab/LAB-CHANNEL.md).
 Format:
 
 ```

@@ -1,10 +1,10 @@
 ---
-title: jira-sdlc-tools
+title: sdlctools plugins
 description: An SDLC layer for AI coding assistants — the Jira API, the Gitflow model, and git worktrees as isolated per-issue workspaces.
 hide_table_of_contents: true
 ---
 
-# jira-sdlc-tools
+# sdlctools plugins
 
 An SDLC layer for AI coding assistants — the Jira API, the Gitflow model, and
 git worktrees as isolated per-issue workspaces.
@@ -111,4 +111,4 @@ transition and comment on issues. Read
 point it at a project you are comfortable having changed.
 
 Source, issues and releases live on
-[GitHub](https://github.com/kantorv/jira-sdlc-tools).
+[GitHub](https://github.com/sdlctools/plugins).

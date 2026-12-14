@@ -85,8 +85,8 @@ dependencies. The plugin creates N worktrees; it can't know what your stack
 needs to become N running instances, so this script is where your project
 writes that down once instead of it living in one developer's head. To draft
 one, start from the shipped example pair,
-[`bootstrap.example.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/examples/bootstrap.example.sh) /
-[`bootstrap.example.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/examples/bootstrap.example.ps1).
+[`bootstrap.example.sh`](https://github.com/sdlctools/plugins/blob/main/docs/examples/bootstrap.example.sh) /
+[`bootstrap.example.ps1`](https://github.com/sdlctools/plugins/blob/main/docs/examples/bootstrap.example.ps1).
 
 It's **tracked**, unlike the gitignored `jira-sdlc-tools.local.env`, and that's
 the point: a linked worktree is born with it, with no copy step to arrange (the
@@ -147,12 +147,12 @@ exclusively; on a re-run, the N the worktree already holds), the QA skill reads 
 computed from the key. A stack under an older contract is refused, with no compatibility:
 `/stack:build` regenerates it.
 
-The companion section is [Parallel instances](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies):
+The companion section is [Parallel instances](https://sdlctools.github.io/plugins/docs/running-multiple-copies):
 its overview is how to *decide* what each worktree's instance shares versus
 isolates (database, cache, storage, queue, ports), and it carries three worked
-examples — a [Python toolchain](https://kantorv.github.io/jira-sdlc-tools/docs/parallel-instances/python),
-a [React / Vite SPA](https://kantorv.github.io/jira-sdlc-tools/docs/parallel-instances/react)
-and a [multi-service docker-compose stack](https://kantorv.github.io/jira-sdlc-tools/docs/parallel-instances/docker-compose).
+examples — a [Python toolchain](https://sdlctools.github.io/plugins/docs/parallel-instances/python),
+a [React / Vite SPA](https://sdlctools.github.io/plugins/docs/parallel-instances/react)
+and a [multi-service docker-compose stack](https://sdlctools.github.io/plugins/docs/parallel-instances/docker-compose).
 This script is where your project records the answer it landed on, in runnable
 form.
 
@@ -174,7 +174,7 @@ without it halts rather than running half-configured.
 | `<DEFAULT_BASE_BRANCH>` | The branch new top-level work starts from when there's no parent context yet. | `development` |
 | `<PRODUCTION_BRANCH>` | The production branch that hotfixes branch from and target. | `main` |
 | `<JIRA_ACCOUNT_URL>` | Your Jira Cloud site URL (the `*.atlassian.net` domain). It belongs to the **project**, not to an account: one Atlassian account (all three roles) works on several sites, so a credential profile carries no site. `jira.sh` uses it to resolve the cloud id (from `_edge/tenant_info`), and it is the only source for issue browse links — see below. `jira-sdlc-tools.local.env` may still set it (overriding this one), which is where projects set up before JSW-37 keep it. | `your-site.atlassian.net` |
-| `<STATUS_TODO>` | Status used for newly created issues. No skill reads or transitions to this value — it exists so it can be documented/offered as the default landing status, and so the optional `jira_issue_transition_on_branch.yml` GitHub Action (see https://kantorv.github.io/jira-sdlc-tools/docs/state-transitions-with-github-actions) has a value to mirror into its hardcoded `SOURCE=` literal, since that workflow can't read this file. | `To Do` |
+| `<STATUS_TODO>` | Status used for newly created issues. No skill reads or transitions to this value — it exists so it can be documented/offered as the default landing status, and so the optional `jira_issue_transition_on_branch.yml` GitHub Action (see https://sdlctools.github.io/plugins/docs/state-transitions-with-github-actions) has a value to mirror into its hardcoded `SOURCE=` literal, since that workflow can't read this file. | `To Do` |
 | `<STATUS_IN_PROGRESS>` | Status `jira-task-executor` transitions an issue to when it starts work. | `In Progress` |
 | `<STATUS_IN_REVIEW>` | Status used when a PR is opened and under review. | `In Review` |
 | `<STATUS_DONE>` | Final status reached when PRs are merged (typically by GitHub-for-Jira automation when a PR is merged into the base/parent branch). No skill transitions to this state, nor asks to (stories-spec D9): once merged, `repos.sh advance` prints a "ready for Done" notice, and the move is yours (by hand, or a manual `jira.sh issue transition <KEY> --to "<STATUS_DONE>"`) or your project's automation's. Must match your workflow's real status name exactly. | `Done` |
@@ -184,7 +184,7 @@ without it halts rather than running half-configured.
 | Token | What it is | Example |
 | -- | -- | -- |
 | `<JST_CREDENTIALS>` | The name of the machine's **credential profile** this project runs on (*Credentials* below). It names no secret, so it is tracked; `jira-sdlc-tools.local.env` may override it. Unset: the project's own credentials, else the machine default profile. | `sdlctools` |
-| `<JST_MEMBERS>` | For a project that holds its repos as **git submodules** of a parent repo: the submodule paths that take part in issues, space-separated, as `git submodule status` prints them (not the `.gitmodules` section names). Unset or empty means a single-repo project, exactly as before, even when the repo has submodules. Every unlisted submodule (a vendored library, say) stays pinned and never gets an issue branch. Listing members explicitly, rather than taking every submodule, is deliberate: a missing setting can't change how an existing project behaves. `repos.sh` reads it, and statuscheck's `repo_strategy` row shows the result on every run — FAIL when a listed path isn't a top-level submodule — with one `member_repo[<path>]` row per member. An issue is done when its workspace **landing PR** merges, not its first member PR: scope any merge → Done automation (GitHub for Jira, a Jira rule) to the parent repo. Design: https://kantorv.github.io/jira-sdlc-tools/docs/submodules | `threejs-skeleton threejs-skeleton-server` |
+| `<JST_MEMBERS>` | For a project that holds its repos as **git submodules** of a parent repo: the submodule paths that take part in issues, space-separated, as `git submodule status` prints them (not the `.gitmodules` section names). Unset or empty means a single-repo project, exactly as before, even when the repo has submodules. Every unlisted submodule (a vendored library, say) stays pinned and never gets an issue branch. Listing members explicitly, rather than taking every submodule, is deliberate: a missing setting can't change how an existing project behaves. `repos.sh` reads it, and statuscheck's `repo_strategy` row shows the result on every run — FAIL when a listed path isn't a top-level submodule — with one `member_repo[<path>]` row per member. An issue is done when its workspace **landing PR** merges, not its first member PR: scope any merge → Done automation (GitHub for Jira, a Jira rule) to the parent repo. Design: https://sdlctools.github.io/plugins/docs/submodules | `threejs-skeleton threejs-skeleton-server` |
 
 **The story machine's keys** (`repos.sh next`, `story`, `advance`; `stories-spec.md` §10, §12), all optional, in the
 same file (a local env may override each, as any plain key):
@@ -288,7 +288,7 @@ every repo:
 - **What:** the seven keys and `PROFILE_GITHUB_OWNERS` (the GitHub owners its
   PAT is for, space-separated). No site: `JIRA_ACCOUNT_URL` stays the project's.
   Template:
-  [`credential-profile.env.example`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/templates/credential-profile.env.example).
+  [`credential-profile.env.example`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/templates/credential-profile.env.example).
 - **Mode 0600.** A profile group or others can read is refused, with the
   `chmod` to run (POSIX only: on Windows `%APPDATA%` is the user's own).
 - **Naming one:** `JST_CREDENTIALS = <name>` in `.jst/jira-sdlc-tools.env`

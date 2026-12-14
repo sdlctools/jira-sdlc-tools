@@ -4,7 +4,7 @@ The skills target the Claude skills spec, so `jira-sdlc` also works —
 natively or through the [Agent Skills](https://agentskills.io)
 adaptation — in a growing set of other AI coding assistants: Cursor, Kilo
 Code, Codex, Antigravity, OpenCode, Grok Build, Pi,
-Kimi Code, and Muse Code. See [**Platform Compatibility Matrix**](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md) for the
+Kimi Code, and Muse Code. See [**Platform Compatibility Matrix**](https://github.com/sdlctools/plugins/blob/main/INTEGRATIONS.md) for the
 platform-by-platform table — each one's spec, wiring, integration status,
 and a link to its detailed doc.
 
@@ -23,5 +23,5 @@ and a link to its detailed doc.
 
 **Compatibility:** ✅ works — verified in a live session · ⚠️ caution — works
 with caveats, not run end-to-end here · ❌ not compatible · ❔ not tested — not
-yet exercised in this environment. See [Platform Compatibility Matrix](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md) for the
+yet exercised in this environment. See [Platform Compatibility Matrix](https://github.com/sdlctools/plugins/blob/main/INTEGRATIONS.md) for the
 full status legend.

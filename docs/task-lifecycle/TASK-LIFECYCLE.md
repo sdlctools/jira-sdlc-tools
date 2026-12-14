@@ -32,7 +32,7 @@ flowchart LR
    - runs the shared discovery healthcheck first (`statuscheck.sh --role assigner`) — any FAIL stops the run
    - investigates the codebase
    - asks clarifying questions
-   - settles the scope — a single issue, or, when the request splits into logically different pieces and you say so, a **story**: features with "depends on" edges ([stories](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md))
+   - settles the scope — a single issue, or, when the request splits into logically different pieces and you say so, a **story**: features with "depends on" edges ([stories](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md))
    - files the Jira issues (and the story's edges as Jira `Blocks` links)
    - provisions a git branch and worktree for each issue that can start now — a story's blocked features get theirs later, cut from the story's branch once what they depend on has merged
    - records the PR target branch the later phases build on

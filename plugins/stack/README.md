@@ -18,8 +18,8 @@ The marker is the last line of each run, for a host that runs the skills headles
 ## Using it
 
 ```bash
-claude plugin marketplace add sdlctools/jira-sdlc-tools
-claude plugin install stack@jira-sdlc-tools
+claude plugin marketplace add sdlctools/plugins
+claude plugin install stack@sdlctools
 ```
 
 Then, from the project's root (a workspace's root, with member repos):

@@ -1,7 +1,7 @@
 # website/
 
 The [Docusaurus](https://docusaurus.io) site that publishes this repo's
-documentation to <https://kantorv.github.io/jira-sdlc-tools/>.
+documentation to <https://sdlctools.github.io/plugins/>.
 
 The site reads the docs; it does not own them. Pages live in `../docs` at the
 repo root (`docs.path` in `docusaurus.config.js`), where contributors and
@@ -14,7 +14,7 @@ Requires Node 20+ (CI pins 22; 24 is what this was written on).
 
 ```bash
 npm ci          # install exactly the locked dependency tree
-npm start       # dev server with hot reload, at /jira-sdlc-tools/
+npm start       # dev server with hot reload, at /plugins/
 npm run build   # production build into website/build/
 npm run serve   # serve website/build/ as it will be published
 npm run clear   # drop the .docusaurus/ cache when the dev server gets confused
@@ -34,7 +34,7 @@ listed in `scripts/docs-url-map.json` and URLs built from them ship inside the
 plugin, so a slug that has been released is not renamed.
 
 `url`, `baseUrl` and `docs.routeBasePath` in `docusaurus.config.js` must keep
-producing `https://kantorv.github.io/jira-sdlc-tools/docs` for the same reason.
+producing `https://sdlctools.github.io/plugins/docs` for the same reason.
 
 ## Notes
 

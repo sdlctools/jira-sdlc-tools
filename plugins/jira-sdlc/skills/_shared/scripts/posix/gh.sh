@@ -33,7 +33,7 @@
 #
 # PowerShell twin: ../win/gh.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Docs:
-# https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login
+# https://sdlctools.github.io/plugins/docs/gh-pat-session-login
 #
 # contract: gh (contracts/gh.txt): read by jira-sdlc-web core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal).
 # contract: gh-merge (contracts/gh-merge.txt): pr merge: run by repos.sh merge (machine/merge.sh), never parsed by the app (JSW-92).

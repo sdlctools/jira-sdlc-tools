@@ -1,6 +1,6 @@
-# jira-sdlc-tools
+# jira-sdlc
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/LICENSE)
 
 A Claude Code plugin with three skills — **`jira-task-assigner`**,
 **`jira-task-executor`**, and **`jira-task-reviewer`** — that turn a
@@ -19,7 +19,7 @@ passes and flags what doesn't for the human to fix, and never merges anything
 - [Quick start](#quick-start)
 - [How the three skills relate](#how-the-three-skills-relate)
 - [Core concepts](#core-concepts)
-  - [Running multiple copies across worktrees](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies)
+  - [Running multiple copies across worktrees](https://sdlctools.github.io/plugins/docs/running-multiple-copies)
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Repository layout](#repository-layout)
@@ -57,16 +57,16 @@ Between the executor and the reviewer, an optional QA run:
 
 | Skill | Runs | Does |
 | -- | -- | -- |
-| `jira-task-qa` | After the executor, in the issue's worktree, when its run report names a `QA plan:` | Follows the executor's QA plan (`docs/qa/<KEY>.md`) in Chrome through Claude in Chrome, on the issue's instance: checks the plan covers every acceptance criterion, records each step as pass, fail or couldn't perform with screenshots and a GIF, and ends with a report and a `QA PASSED` / `FAILED` / `INCOMPLETE` / `NOT NEEDED` marker the reviewer reads. Never edits code or posts anywhere. Claude Code only (`--chrome`). See [QA](https://kantorv.github.io/jira-sdlc-tools/docs/task-lifecycle-qa). |
+| `jira-task-qa` | After the executor, in the issue's worktree, when its run report names a `QA plan:` | Follows the executor's QA plan (`docs/qa/<KEY>.md`) in Chrome through Claude in Chrome, on the issue's instance: checks the plan covers every acceptance criterion, records each step as pass, fail or couldn't perform with screenshots and a GIF, and ends with a report and a `QA PASSED` / `FAILED` / `INCOMPLETE` / `NOT NEEDED` marker the reviewer reads. Never edits code or posts anywhere. Claude Code only (`--chrome`). See [QA](https://sdlctools.github.io/plugins/docs/task-lifecycle-qa). |
 
 A fourth skill sits outside that lifecycle and runs before it:
 
 | Skill | Runs | Does |
 | -- | -- | -- |
-| `jst-install` | Once per project, before the first assigner run | Sets up: walks [Step-by-step installation](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation) — local tooling, GitHub repo prep, Jira board prep, healthcheck — verifying each with `statuscheck` before advancing. Writes the team-shared `.jst/jira-sdlc-tools.env`; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env`. |
+| `jst-install` | Once per project, before the first assigner run | Sets up: walks [Step-by-step installation](https://sdlctools.github.io/plugins/docs/step-by-step-installation) — local tooling, GitHub repo prep, Jira board prep, healthcheck — verifying each with `statuscheck` before advancing. Writes the team-shared `.jst/jira-sdlc-tools.env`; never reads or writes the secrets in `.jst/jira-sdlc-tools.local.env`. |
 
 A project's running instances come from a second plugin of this marketplace, **stack**
-([its README](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/stack/README.md)): `/stack:survey` writes
+([its README](https://github.com/sdlctools/plugins/blob/main/plugins/stack/README.md)): `/stack:survey` writes
 `stack.d/STACK.md` (the project's members, components, and what each worktree shares with the main checkout versus
 gets its own copy of), `/stack:build` builds `./stack` from it and tries it end to end. Each commits on a local branch
 (`stack/survey`, `stack/build`) and never pushes: jira-sdlc delivers the branch with its own credentials,
@@ -88,8 +88,8 @@ And one for a project managed by the jira-sdlc web app:
 ## Quick start
 
 ```
-/plugin marketplace add kantorv/jira-sdlc-tools
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin marketplace add sdlctools/plugins
+/plugin install jira-sdlc@sdlctools
 ```
 
 Set the project up — `/jira-sdlc:jst-install` walks it with you, or do it by
@@ -166,11 +166,11 @@ subagents — can implement different pieces at the same time without
 switching branches out from under each other in a single checkout.
 Worktrees isolate the *source tree*, but not anything the running app
 touches outside it (a database, cache, storage, or port) — see
-[Running multiple copies across worktrees](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies)
+[Running multiple copies across worktrees](https://sdlctools.github.io/plugins/docs/running-multiple-copies)
 for how to decide, per external asset, whether each worktree's instance
 shares it or gets its own. A project records the answer it landed on in
-an optional, tracked [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
-hook ([example](https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/examples/bootstrap.example.sh)); when it exists,
+an optional, tracked [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
+hook ([example](https://github.com/sdlctools/plugins/blob/main/docs/examples/bootstrap.example.sh)); when it exists,
 `jira-task-executor` runs it in the worktree it's about to work in — once
 per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 3)
 needs no hook: the executor runs `./stack start --instance auto --kind issue` instead.
@@ -194,7 +194,7 @@ these features in this order. Then:
   state and next action (`repos.sh next`, `repos.sh story` for a story and its
   features) and `repos.sh advance` does what's due: cuts ready features,
   refreshes, the story's worktree, the lander
-  ([the stories spec](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md), §19).
+  ([the stories spec](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md), §19).
   A story without edges is one whose features all run in parallel. Works with
   member repos (Linux and macOS).
 
@@ -202,7 +202,7 @@ these features in this order. Then:
 default. When you *explicitly* ask for an emergency production fix, the
 assigner instead cuts a single-issue `hotfix/` branch from
 `origin/<PRODUCTION_BRANCH>` and points its PR at production
-([SDLC.md](https://kantorv.github.io/jira-sdlc-tools/docs/sdlc) §4) — urgency wording alone won't trigger it, and it
+([SDLC.md](https://sdlctools.github.io/plugins/docs/sdlc) §4) — urgency wording alone won't trigger it, and it
 confirms with you before creating anything. The cut comes from the fetched
 remote ref, so you can invoke it from either the base branch or the production
 branch; production is never required to be checked out.
@@ -249,7 +249,7 @@ of a workspace repo can list them in `JST_MEMBERS`: one issue then spans
 them, with one branch name and one PR per member; once they merge, the
 workspace's member pointers are landed by the lander (`repos.sh next` names
 it), never by the reviewer. Single-step planned work only, for now.
-[Submodules](https://kantorv.github.io/jira-sdlc-tools/docs/submodules) has
+[Submodules](https://sdlctools.github.io/plugins/docs/submodules) has
 setup and the full story.
 
 ## Prerequisites
@@ -302,12 +302,12 @@ setup and the full story.
 
 ### Option A — Plugin + marketplace (recommended)
 
-1. Add the marketplace at `kantorv/jira-sdlc-tools` and install the
+1. Add the marketplace at `sdlctools/plugins` and install the
    plugin:
 
    ```
-   /plugin marketplace add kantorv/jira-sdlc-tools
-   /plugin install jira-sdlc@jira-sdlc-tools
+   /plugin marketplace add sdlctools/plugins
+   /plugin install jira-sdlc@sdlctools
    ```
 
 2. Fill in `.jst/jira-sdlc-tools.env` in the project root — see
@@ -348,7 +348,7 @@ cp -r plugins/jira-sdlc/skills/* ~/.claude/skills/   # personal, all projects
 cp -r plugins/jira-sdlc/skills/* .claude/skills/     # project-level, commit it to your repo
 ```
 
-Run from the root of your `kantorv/jira-sdlc-tools` clone.
+Run from the root of your `sdlctools/plugins` clone.
 
 Invocation is then the bare form: `/jira-task-assigner`,
 `/jira-task-executor`, `/jira-task-reviewer`, `/jst-install` — there's no
@@ -362,7 +362,7 @@ for exactly this reason.
 ## Repository layout
 
 ```
-jira-sdlc-tools/                # marketplace root (this repo)
+plugins/                        # marketplace root (this repo)
 ├── .claude-plugin/
 │   └── marketplace.json           # single-plugin marketplace manifest
 └── plugins/
@@ -411,7 +411,7 @@ jira-sdlc-tools/                # marketplace root (this repo)
         └── README.md
 ```
 
-The marketplace root (`jira-sdlc-tools/`) hosts `marketplace.json`; `plugins/jira-sdlc/`
+The marketplace root (`plugins/`) hosts `marketplace.json`; `plugins/jira-sdlc/`
 is the plugin root Claude Code copies on install. `_shared/` lives inside it
 deliberately — see [Installation](#installation) for why that matters.
 
@@ -619,11 +619,11 @@ Deliberately never automated, regardless of how routine a run looks:
   **running app instance**. Anything the app touches outside its source
   (a database, cache, storage, queue, or port) is shared across worktrees
   by default and can collide when several run at once — see
-  [Running multiple copies across worktrees](https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies)
+  [Running multiple copies across worktrees](https://sdlctools.github.io/plugins/docs/running-multiple-copies)
   for the per-asset share-vs-isolate decision (and the Django database
   worked example). Projects that need per-worktree provisioning put it in
   an optional
-  [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook),
+  [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook),
   which the executor runs per worktree, or a `./stack` from the stack plugin
   (`/stack:survey`, `/stack:build`), which the executor starts per worktree —
   jira-sdlc itself still ships nothing that provisions an instance; it only runs
@@ -694,7 +694,7 @@ inside `jira-task-assigner` and `jira-task-reviewer` hardcode the
 
 ## The branching model this assumes
 
-[`docs/SDLC.md`](https://kantorv.github.io/jira-sdlc-tools/docs/sdlc) is the full branching and release policy
+[`docs/SDLC.md`](https://sdlctools.github.io/plugins/docs/sdlc) is the full branching and release policy
 these skills were written against: `main` / `development` /
 `feature/*` / `hotfix/*` / `release/*` branches, a two-week sprint
 cadence with a feature-freeze cut, an emergency hotfix flow that bypasses
@@ -723,7 +723,7 @@ concrete before/after scenario in the PR description goes a long way.
 
 ## License
 
-[Apache License 2.0](LICENSE) (SPDX `Apache-2.0`); see also [NOTICE](NOTICE).
+[Apache License 2.0](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/LICENSE) (SPDX `Apache-2.0`); see also [NOTICE](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/NOTICE).
 
 Copyright 2026 The sdlctools authors
 

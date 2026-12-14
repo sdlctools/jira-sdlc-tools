@@ -10,9 +10,9 @@ Uses the native Claude skills specification via Muse Code's own plugin marketpla
 
 ## Prerequisites
 
-- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
+- Jira auth configured — per-request Basic auth from `.jst/jira-sdlc-tools.local.env`, no login step (see [jira-api-reference.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §9)
 - `gh` (GitHub CLI) authenticated
-- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` in your **project** root — see [project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
+- `.jst/jira-sdlc-tools.env` and `.jst/jira-sdlc-tools.local.env` in your **project** root — see [project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md)
 - Meta's Muse Code CLI installed (`muse` on `PATH`) and logged in (`muse login`), with an active subscription — `muse usage` shows the allowance. Written against **Muse Code 1.4.13** (`1.4.13-R6996.1`) on Linux.
 - Muse's credentials live in `~/.config/muse/auth.json`. Never print or paste that file.
 
@@ -31,8 +31,8 @@ Muse Code reads Claude Code plugin bundles natively, so the install mirrors Clau
 2. Register this repo as a marketplace and install the plugin from it:
 
    ```bash
-   muse plugins marketplace add jira-sdlc-tools </PATH-OR-GIT-URL>   # the repo root, which holds .claude-plugin/marketplace.json
-   muse plugins install jira-sdlc@jira-sdlc-tools
+   muse plugins marketplace add sdlctools </PATH-OR-GIT-URL>   # the repo root, which holds .claude-plugin/marketplace.json
+   muse plugins install jira-sdlc@sdlctools
    ```
 
    Replace `</PATH-OR-GIT-URL>` with the absolute path to a local clone, or with the repo's git URL. Muse snapshots the marketplace, then copies the whole plugin root into its own cache (`~/.local/share/muse/plugins/cache/local/jira-sdlc/<hash>/package/`). `_shared/` arrives intact, next to the four skill folders.
@@ -74,20 +74,20 @@ The first run in a directory asks whether to trust the workspace. Trusting only 
 - **The cache is a snapshot — updating it is verified (0.9.0 → 0.9.1).** Like Claude Code, Muse copies the plugin at install time, so edits to your clone don't reach it. The verified refresh is:
 
   ```bash
-  muse plugins marketplace update jira-sdlc-tools
+  muse plugins marketplace update sdlctools
   muse plugins update jira-sdlc
   ```
 
-  Then restart `muse`: a running TUI keeps the cache it started with, so the new version only loads in a fresh session. **The already-configured trap:** re-running `muse plugins marketplace add jira-sdlc-tools <git-url>` while a marketplace of that name already exists is a no-op (`already configured`) — it does not change the source. When the existing source is a local directory (here a JST worktree still at 0.9.0), the snapshot stays on that directory and the update never sees the git remote. Remove and re-add it with the intended source instead, then refresh and update:
+  Then restart `muse`: a running TUI keeps the cache it started with, so the new version only loads in a fresh session. **The already-configured trap:** re-running `muse plugins marketplace add sdlctools <git-url>` while a marketplace of that name already exists is a no-op (`already configured`) — it does not change the source. When the existing source is a local directory (here a JST worktree still at 0.9.0), the snapshot stays on that directory and the update never sees the git remote. Remove and re-add it with the intended source instead, then refresh and update:
 
   ```bash
-  muse plugins marketplace remove jira-sdlc-tools
-  muse plugins marketplace add jira-sdlc-tools git@github.com:kantorv/jira-sdlc-tools.git
-  muse plugins marketplace update jira-sdlc-tools
+  muse plugins marketplace remove sdlctools
+  muse plugins marketplace add sdlctools git@github.com:sdlctools/plugins.git
+  muse plugins marketplace update sdlctools
   muse plugins update jira-sdlc
   ```
 
-  Check the result with `muse plugins marketplace list` (the source should read `git@github.com:kantorv/jira-sdlc-tools.git`) and `muse plugins list` (the version should read `0.9.1`), then restart `muse`. That sequence moved a live install from 0.9.0 to 0.9.1 (**Verified**).
+  Check the result with `muse plugins marketplace list` (the source should read `git@github.com:sdlctools/plugins.git`) and `muse plugins list` (the version should read `0.9.1`), then restart `muse`. That sequence moved a live install from 0.9.0 to 0.9.1 (**Verified**).
 
 - **Two skill forms inside this plugin's own repo (Verified).** After reinstall, typing a skill name in this repo shows two forms: an unprefixed project skill discovered in the workspace, and the namespaced `/jira-sdlc:` form from the installed plugin cache. They are different copies — the workspace copy tracks your checkout, the namespaced copy tracks the installed cache — so pick the namespaced form when you mean the installed plugin, and expect edits to one not to appear in the other until the cache is refreshed and `muse` is restarted.
 

@@ -155,7 +155,7 @@ each holds a single manifest. Don't merge them into one.
 ## The published docs URL scheme
 
 `docs/**` is published to
-`https://kantorv.github.io/jira-sdlc-tools/docs/<slug>`, and
+`https://sdlctools.github.io/plugins/docs/<slug>`, and
 `scripts/docs-url-map.json` is the single source of truth for every slug. Two
 things about it are load-bearing:
 

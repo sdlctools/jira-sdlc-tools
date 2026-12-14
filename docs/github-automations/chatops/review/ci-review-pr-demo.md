@@ -81,8 +81,8 @@ healthcheck demands, then invoke it bare:
 ```bash
 # the skills come from the marketplace, not from either checkout —
 # external consumers: swap the URL for your own fork or clone
-claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-claude plugin install jira-sdlc@jira-sdlc-tools
+claude plugin marketplace add https://github.com/sdlctools/plugins.git
+claude plugin install jira-sdlc@sdlctools
 
 claude --dangerously-skip-permissions \
   --model "$DEFAULT_REVIEWER_MODEL" \

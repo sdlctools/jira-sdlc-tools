@@ -58,7 +58,7 @@ A **story** is one piece of work too big for one issue: a Jira Story whose featu
   `development` **once**, through its own PR.
 
 The design, with its states and every refresh point, is
-[`stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md) (§4, §7, §9).
+[`stories-spec.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md) (§4, §7, §9).
 
 ______________________________________________________________________
 

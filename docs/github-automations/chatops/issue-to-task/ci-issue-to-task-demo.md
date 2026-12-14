@@ -57,8 +57,8 @@ free-form description:
 ```bash
 # the skills come from the marketplace, not from this checkout —
 # external consumers: swap the URL for your own fork or clone
-claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-claude plugin install jira-sdlc@jira-sdlc-tools
+claude plugin marketplace add https://github.com/sdlctools/plugins.git
+claude plugin install jira-sdlc@sdlctools
 
 claude --dangerously-skip-permissions \
   -p "/jira-sdlc:jira-task-assigner $(cat "$RUNNER_TEMP/assigner-prompt.txt")"

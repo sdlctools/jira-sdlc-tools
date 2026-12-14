@@ -100,7 +100,7 @@ what a divergent branch can corrupt; share what it can only read.
 ## Setting it up — the worktree hook
 
 The decisions above are prose until something runs them. The optional
-[`.jst/bootstrap.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
+[`.jst/bootstrap.sh`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
 (POSIX) / `.jst/bootstrap.ps1` (Windows) hook is where a project writes
 them down in *runnable* form: it sits in your project's `.jst/` folder,
 it's tracked, and `jira-task-executor` runs it in its **step 1** — once
@@ -239,5 +239,5 @@ the values.
 The section is built to grow: a new stack gets a **new sibling page**
 here, with its own stable slug, rather than another section bolted onto
 an existing page. Add the page, add its entry to
-[`scripts/docs-url-map.json`](https://github.com/kantorv/jira-sdlc-tools/blob/main/scripts/docs-url-map.json),
+[`scripts/docs-url-map.json`](https://github.com/sdlctools/plugins/blob/main/scripts/docs-url-map.json),
 and add a row to the table above.

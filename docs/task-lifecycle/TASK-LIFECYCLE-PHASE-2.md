@@ -12,7 +12,7 @@ Triggered **once per leaf issue** — a single issue, or one feature of a story
 the worktrees that exist: the ones the assigner set up, and a story's
 features that the story machine (`repos.sh advance`) cut later, once what
 they depend on had merged into the story's branch
-([`_shared/stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md)).
+([`_shared/stories-spec.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md)).
 A feature is a leaf whose base is the story's branch: its PRs target that
 branch, in every repo it touches.
 
@@ -266,7 +266,7 @@ sequenceDiagram
   (Ownership is compared by `accountId`, not by email — Jira only exposes an
   assignee's `emailAddress` to that user themselves, so an email comparison
   cannot tell "someone else's" from "unassigned". See
-  [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md` §10](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md).)
+  [`plugins/jira-sdlc/skills/_shared/jira-api-reference.md` §10](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md).)
 - **Guards before work starts, and along the way** — the worktree and
   branch are validated by the **healthcheck**, not by a separate read: its
   `worktree`, `branch` and `issue_key` rows are what establish that this is
@@ -305,4 +305,4 @@ sequenceDiagram
 
 - [Phase 1 — Plan](TASK-LIFECYCLE-PHASE-1.md)
 - [Phase 3 — Review & landing](TASK-LIFECYCLE-PHASE-3.md)
-- [jira-task-executor SKILL.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jira-task-executor/SKILL.md)
+- [jira-task-executor SKILL.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jira-task-executor/SKILL.md)

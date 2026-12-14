@@ -24,8 +24,8 @@ and PRs.
   skills name branches `feature/<KEY>-slug` precisely so this works), and the
   automation that moves an issue to `<STATUS_DONE>` on merge — no skill
   transitions to that status itself, per
-  [plugins/jira-sdlc/skills/\_shared/project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
+  [plugins/jira-sdlc/skills/\_shared/project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
 - What breaks without it, and what to do by hand instead.
-- Non-GitHub forges — see the plugin [README.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/README.md) → Known
+- Non-GitHub forges — see the plugin [README.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/README.md) → Known
   limitations: branch-to-issue linking relies on this integration
   specifically.

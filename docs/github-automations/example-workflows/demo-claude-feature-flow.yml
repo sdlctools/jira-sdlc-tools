@@ -1,12 +1,12 @@
 # ----------------------------------------------------------------------------
 # Example workflow distributed with the jira-sdlc plugin
-# (https://github.com/kantorv/jira-sdlc-tools). It ships as an example to
+# (https://github.com/sdlctools/plugins). It ships as an example to
 # copy into your own repo's .github/workflows/ and adapt — it is not
 # installed with the plugin.
 #
-#   Guide:         https://kantorv.github.io/jira-sdlc-tools/docs/applications/ci-feature-flow-demo
-#   All examples:  https://kantorv.github.io/jira-sdlc-tools/docs/applications
-#   Source:        https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/github-automations/example-workflows/demo-claude-feature-flow.yml
+#   Guide:         https://sdlctools.github.io/plugins/docs/applications/ci-feature-flow-demo
+#   All examples:  https://sdlctools.github.io/plugins/docs/applications
+#   Source:        https://github.com/sdlctools/plugins/blob/main/docs/github-automations/example-workflows/demo-claude-feature-flow.yml
 # ----------------------------------------------------------------------------
 
 # ⚠️ THIS IS A JOB-CHAINING DEMO — NOT THIS REPO'S DEVELOPMENT PROCEDURE. ⚠️
@@ -368,9 +368,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          # name (`sdlctools`, from its manifest) either way.
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Parse the prose after the trigger command
         # Free-form direction may follow the command in the triggering comment
@@ -831,9 +831,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          # name (`sdlctools`, from its manifest) either way.
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Rebuild the issue worktree
         id: worktree
@@ -1182,9 +1182,9 @@ jobs:
           # Spelled as an https:// URL rather than the `owner/repo` shorthand:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
-          # name (`jira-sdlc-tools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
-          claude plugin install jira-sdlc@jira-sdlc-tools
+          # name (`sdlctools`, from its manifest) either way.
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
+          claude plugin install jira-sdlc@sdlctools
 
       - name: Rebuild the issue worktree
         id: worktree
