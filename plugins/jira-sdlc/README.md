@@ -89,7 +89,7 @@ And one for a project managed by the jira-sdlc web app:
 
 ```
 /plugin marketplace add kantorv/jira-sdlc-tools
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin install jira-sdlc@sdlctools
 ```
 
 Set the project up — `/jira-sdlc:jst-install` walks it with you, or do it by
@@ -307,7 +307,7 @@ setup and the full story.
 
    ```
    /plugin marketplace add kantorv/jira-sdlc-tools
-   /plugin install jira-sdlc@jira-sdlc-tools
+   /plugin install jira-sdlc@sdlctools
    ```
 
 2. Fill in `.jst/jira-sdlc-tools.env` in the project root — see

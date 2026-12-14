@@ -88,8 +88,11 @@ Detailed reference for each item:
 
 ```
 /plugin marketplace add kantorv/jira-sdlc-tools
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin install jira-sdlc@sdlctools
 ```
+
+The marketplace was renamed from `jira-sdlc-tools` to `sdlctools`: if you added it under the old name, run
+`/plugin marketplace remove jira-sdlc-tools` first (it uninstalls its plugins), then the two lines above.
 
 #### Local — clone, then load with `--plugin-dir`
 
@@ -428,7 +431,7 @@ folder:
    (the directory holding `.claude-plugin/marketplace.json`):
    ```
    /plugin marketplace add ./jira-sdlc-tools
-   /plugin install jira-sdlc@jira-sdlc-tools
+   /plugin install jira-sdlc@sdlctools
    ```
    From here it behaves like the remote install — your fork is the source.
    While actively editing, use the `--plugin-dir` edit-reload loop above
@@ -479,7 +482,7 @@ To install it, suffix the marketplace repo with `@lab`:
 
 ```
 /plugin marketplace add kantorv/jira-sdlc-tools@lab
-/plugin install jira-sdlc@jira-sdlc-tools
+/plugin install jira-sdlc@sdlctools
 ```
 
 Worth knowing before you switch: the extras aren't release-gated, and they

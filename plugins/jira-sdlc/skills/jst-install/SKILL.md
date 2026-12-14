@@ -594,7 +594,7 @@ migration-driven database corrupt each other silently.
 
 Ask whether they'll want to run more than one worktree's app at a time. Yes, or
 unsure → the stack plugin closes it: a second plugin of this marketplace
-(`/plugin install stack@jira-sdlc-tools`), which a project without jira-sdlc can use
+(`/plugin install stack@sdlctools`), which a project without jira-sdlc can use
 too. `/stack:survey` reads the project and commits `stack.d/STACK.md` (its members, and
 what each worktree shares and what it gets its own copy of) on the local branch
 `stack/survey`; once that's delivered and merged, `/stack:build` builds `./stack`,
