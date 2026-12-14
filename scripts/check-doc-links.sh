@@ -24,9 +24,9 @@ cd "$(dirname "$0")/.."
 
 DOCS=docs
 OLD_DOCS=plugins/jira-sdlc/docs
-SELF_URL='https://github.com/kantorv/jira-sdlc-tools'
-RAW_URL='https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main'
-SITE_URL='https://kantorv.github.io/jira-sdlc-tools/docs'
+SELF_URL='https://github.com/sdlctools/plugins'
+RAW_URL='https://raw.githubusercontent.com/sdlctools/plugins/main'
+SITE_URL='https://sdlctools.github.io/plugins/docs'
 MAP=scripts/docs-url-map.json
 
 fails=0

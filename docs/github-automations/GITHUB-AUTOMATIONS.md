@@ -9,7 +9,7 @@ sidebar_label: Overview
 > **Scope:** this document has two jobs. §1 explains the two ways the
 > `jira-sdlc` plugin can be installed. §2 onward is a guide to the **demo
 > GitHub Actions workflows** shipped under
-> [`docs/github-automations/example-workflows/`](https://github.com/kantorv/jira-sdlc-tools/tree/main/docs/github-automations/example-workflows)
+> [`docs/github-automations/example-workflows/`](https://github.com/sdlctools/plugins/tree/main/docs/github-automations/example-workflows)
 > — worked examples of running the three skills in CI, meant to be
 > read next to the workflow files and copied into other repos. They are
 > **not** this repo's own development procedure (human-driven, see
@@ -43,14 +43,14 @@ ______________________________________________________________________
 | Mode | How it works | When to use |
 | -- | -- | -- |
 | **Claude Code marketplace plugin** | Add the marketplace, then `/plugin install jira-sdlc@<marketplace-name>` via the `/plugin` command. The three skills become available as `/jira-sdlc:jira-task-assigner`, `/jira-sdlc:jira-task-executor`, `/jira-sdlc:jira-task-reviewer`. | Default path — skills stay versioned with the marketplace release, upgrade with a reinstall. |
-| **Loose skillset** | Copy `plugins/jira-sdlc/skills/` into a project's own skills folder (e.g. `.claude/skills/`). Invoke unprefixed — `/jira-task-assigner`, etc. | When you want to fork/edit the skills directly, or the target environment doesn't support the marketplace mechanism. Note the local-dev-loop caveat in [CLAUDE.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/CLAUDE.md): a marketplace install is a cached snapshot, so edits to a clone don't show up there until reinstalled — this is why active skill development should point `--plugin-dir` at a working copy instead. |
+| **Loose skillset** | Copy `plugins/jira-sdlc/skills/` into a project's own skills folder (e.g. `.claude/skills/`). Invoke unprefixed — `/jira-task-assigner`, etc. | When you want to fork/edit the skills directly, or the target environment doesn't support the marketplace mechanism. Note the local-dev-loop caveat in [CLAUDE.md](https://github.com/sdlctools/plugins/blob/main/CLAUDE.md): a marketplace install is a cached snapshot, so edits to a clone don't show up there until reinstalled — this is why active skill development should point `--plugin-dir` at a working copy instead. |
 
 Both modes read the same configuration: `.jst/jira-sdlc-tools.env` (team-shared)
 and `.jst/jira-sdlc-tools.local.env` (machine-specific, gitignored) in the
 target project's root. See the plugin
-[README.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/README.md#installation)
+[README.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/README.md#installation)
 and
-[project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md) for what each
+[project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md) for what each
 `<TOKEN>` resolves to.
 
 ______________________________________________________________________
@@ -99,7 +99,7 @@ on have merged; you run one executor and one reviewer per feature, and its PRs
 land into the story's branch. Once every feature has merged, the story's own
 PRs are reviewed from its worktree, and the story lands into
 `<DEFAULT_BASE_BRANCH>` once. See the
-[README's usage walkthrough](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/README.md) for that version worked through
+[README's usage walkthrough](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/README.md) for that version worked through
 end to end.
 
 Either way you answer the assigner's clarifying questions, and approve or fix
@@ -362,4 +362,4 @@ ______________________________________________________________________
 | [ci-issue-to-task-demo.md](chatops/issue-to-task/ci-issue-to-task-demo.md) | Deep dive on `demo-claude-issue-to-task.yml` and its `/make-bug` twin `demo-claude-issue-to-bug.yml` |
 | [SDLC.md](../process/SDLC.md) | This repo's actual release/hotfix procedure |
 | [CI.md](../process/CI.md) | Workflow-by-workflow CI reference |
-| [project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md) | Every `<TOKEN>` resolved from `.jst/jira-sdlc-tools.env` |
+| [project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md) | Every `<TOKEN>` resolved from `.jst/jira-sdlc-tools.env` |

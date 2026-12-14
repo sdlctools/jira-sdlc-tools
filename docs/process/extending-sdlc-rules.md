@@ -37,14 +37,14 @@ six different representations, because six different consumers need it:
 | # | Layer | Lives in | Represents the rule as |
 | :- | :- | :- | :- |
 | L1 | **Policy** | [SDLC.md](SDLC.md) | Prose + tables for humans. The source of truth. |
-| L2 | **Canonical spec** | [`skills/_shared/jira-api-reference.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §12–§13 | The machine-facing interface: the regex, the prefix table, the prefix/base sanity table. |
+| L2 | **Canonical spec** | [`skills/_shared/jira-api-reference.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/jira-api-reference.md) §12–§13 | The machine-facing interface: the regex, the prefix table, the prefix/base sanity table. |
 | L3 | **Scripts** | `skills/_shared/scripts/posix/*.sh` + `win/*.ps1` | Deterministic derivation (key from branch, base from branch). **Policy-free by design** — see §5. |
 | L4 | **Skills** | the four `SKILL.md` files | Judgment: which start states are legal, which path a run takes, when to stop and ask. |
 | L5 | **CI** | `.github/workflows/*.yml` | Triggers and gates — the only layer that *enforces* anything at runtime. |
 | L6 | **Explanation** | the rest of `docs/`, incl. mermaid diagrams | Narrative + pictures for people learning the system. |
 
 Nothing keeps these six in sync automatically. There is no build step, no
-type system, and no test suite — [AGENTS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/AGENTS.md) says so
+type system, and no test suite — [AGENTS.md](https://github.com/sdlctools/plugins/blob/main/AGENTS.md) says so
 outright. **The layers drift silently, and a drifted layer looks completely
 reasonable in a diff.** That is the whole problem this guide exists to solve.
 
@@ -141,7 +141,7 @@ This is the single most valuable structural property in the CI layer.
 **Every POSIX script edit needs its `win/*.ps1` twin.** They are a contract
 pair — same args, same output, same exit codes — and Windows drifts silently
 otherwise. Re-verify with the parity procedure in
-[AGENTS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/AGENTS.md) (`STATUSCHECK_FORCE_OS=windows`, diff each
+[AGENTS.md](https://github.com/sdlctools/plugins/blob/main/AGENTS.md) (`STATUSCHECK_FORCE_OS=windows`, diff each
 port against its twin). This is not optional and not deferrable.
 
 ### 3.3 Sites that need the enumerated list

@@ -77,7 +77,7 @@ this workflow or through a trigger on the new tag.
 ## `cut-release.yml`
 
 Reprinted from this repository as of v0.8.6. If this copy and the
-[live file](https://github.com/kantorv/jira-sdlc-tools/blob/main/.github/workflows/cut-release.yml)
+[live file](https://github.com/sdlctools/plugins/blob/main/.github/workflows/cut-release.yml)
 ever differ, the live file wins.
 
 ```yaml
@@ -236,7 +236,7 @@ jobs:
 ## `release.yml`
 
 Reprinted from this repository as of v0.8.6. If this copy and the
-[live file](https://github.com/kantorv/jira-sdlc-tools/blob/main/.github/workflows/release.yml)
+[live file](https://github.com/sdlctools/plugins/blob/main/.github/workflows/release.yml)
 ever differ, the live file wins.
 
 ```yaml
@@ -656,7 +656,7 @@ so the executor adapts a known-good pipeline rather than designing one:
 
 ```text
 /jira-sdlc:jira-task-assigner "Add a release cycle to this repository, modelled
-on https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/create-a-release-cycle
+on https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle
 — a manual cut-release workflow that creates release/sprint-<X.Y.Z> from the
 base branch and opens a draft PR into the production branch, and a release
 workflow that, on merging that PR, tags vX.Y.Z, publishes a GitHub Release,

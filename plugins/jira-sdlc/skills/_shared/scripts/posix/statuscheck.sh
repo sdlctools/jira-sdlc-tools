@@ -478,7 +478,7 @@ else
     if [ "$GH_RC" -eq 4 ] && [ "${ERR#jst-gh: }" != "$ERR" ]; then
       if [ -n "$CRED_OK" ]; then
         row gh_auth FAIL "${ERR#jst-gh: }" \
-          "add GITHUB_PAT_TOKEN to $JST_CRED_WHERE (a fine-grained GitHub PAT; see .jst/$JST_LOCAL_ENV_NAME.example and https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login), then $RERUN."
+          "add GITHUB_PAT_TOKEN to $JST_CRED_WHERE (a fine-grained GitHub PAT; see .jst/$JST_LOCAL_ENV_NAME.example and https://sdlctools.github.io/plugins/docs/gh-pat-session-login), then $RERUN."
       else
         row gh_auth FAIL "${ERR#jst-gh: }" "fix the credentials row first, then $RERUN."
       fi
@@ -533,7 +533,7 @@ fi
 # The PAT's permissions (JSW-117): GitHub has no read of a fine-grained token's grants, and the only probe of a write
 # grant is a write, which statuscheck never makes (read-only, JST-331). So it names them: a missing Commit statuses
 # write fails first at the reviewer's record review, the lander or record qa (executor run 585, JSW-93).
-row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://kantorv.github.io/jira-sdlc-tools/docs/gh-pat-session-login"
+row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull requests: read/write (push, open PRs), Commit statuses: read/write (the jsw/review, jsw/land and jsw/qa records repos.sh posts) and Actions: read (the CI gate) — a fine-grained token's grants can't be read back without writing, so they aren't probed: see https://sdlctools.github.io/plugins/docs/gh-pat-session-login"
 
 # --- repo strategy and member repos (repos.sh) --------------------------------
 # Which strategy applies: single, or a parent holding member repos as git
@@ -887,7 +887,7 @@ SC_LINE2=""
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
 # tracked hook a project with no stack writes to turn a fresh worktree into a
 # *runnable* instance: clone the database, pick per-instance ports, install deps.
-# See project-config.md and https://kantorv.github.io/jira-sdlc-tools/docs/running-multiple-copies.
+# See project-config.md and https://sdlctools.github.io/plugins/docs/running-multiple-copies.
 # Optional by design, so it is INFO either way. This script only REPORTS it:
 # jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
 # row: its instances are ./stack's, and a hook there is never run.

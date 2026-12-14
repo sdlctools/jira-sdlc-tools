@@ -2,14 +2,14 @@ You will need:
 
 - **Software** — see [Software](software.md)
   - Install `git`, `gh`, and `jq`
-- **GitHub** — see [GitHub](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/github)
+- **GitHub** — see [GitHub](https://sdlctools.github.io/plugins/docs/step-by-step-installation/github)
   - Account (can be free)
   - Repository
   - fine-grained PAT scoped to the repository with the following permissions:
     - `Contents` (read/write)
     - `Pull requests` (read/write)
     - `Meta` (read) - added automatically
-- **Jira** — see [Jira](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/jira)
+- **Jira** — see [Jira](https://sdlctools.github.io/plugins/docs/step-by-step-installation/jira)
   - Account (can be free)
   - Space with a Board (you will have a `Project Key`, e.g. `XYZ`)
   - Four configured workflow statuses (names can differ):
@@ -25,7 +25,7 @@ You will need:
     - `read:jira-user`
     - `read:jira-work`
     - `write:jira-work`
-- **Coding Assistant** — see [Coding Assistant](https://kantorv.github.io/jira-sdlc-tools/docs/step-by-step-installation/coding-assistant)
+- **Coding Assistant** — see [Coding Assistant](https://sdlctools.github.io/plugins/docs/step-by-step-installation/coding-assistant)
   - Claude or any other compatible solution
     (see [Platform Compatibility Matrix](../coding-assistant/index.mdx#platform-compatibility-matrix))
 

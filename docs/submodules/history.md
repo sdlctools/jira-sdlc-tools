@@ -15,7 +15,7 @@ Its terms are the session's: "the parent-and-sub-tasks track" is what it called 
 story machine (`repos.sh next`, `story`, `advance`; the old `plan` and `gate` were deleted in JSW-93), and since
 then `repos.sh` runs on Linux and macOS only (its PowerShell port retired). For what runs now, read
 [`repos.sh`](./repos-sh.md) and
-[`stories-spec.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
+[`stories-spec.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md).
 
 |  |  |
 | -- | -- |

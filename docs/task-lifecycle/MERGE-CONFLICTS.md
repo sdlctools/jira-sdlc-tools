@@ -35,7 +35,7 @@ line lists the files a human must resolve, whatever is granted. A story whose
 branch conflicts with `development` doesn't pause: the machine creates a
 **refresh feature** ("Refresh: development into the story"), resolved like any
 feature's conflict and merged into the story's branch
-([stories-spec.md §8](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md)).
+([stories-spec.md §8](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/stories-spec.md)).
 
 `repos.sh conflicts` gives the rows behind it, one per repo and base (or another
 issue's branch): `repo against result files sensitive recipe`.
@@ -125,9 +125,9 @@ After either resolution it runs the resolution review as a fresh run, then
 resumes a landing that was waiting, or offers Merge again.
 
 What it reads is in contract files, each with its error forms: the machine and
-`conflicts` ([`repos-next.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt),
-[`repos-conflicts.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-conflicts.txt)), the merge screen's `sync`
-and `push` ([`repos-sync.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-sync.txt)), resolve mode's note and
-markers ([`resolve-markers.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/resolve-markers.txt)) and the resolution
-review's note ([`reviewer-note.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/reviewer-note.txt)) and its verdict
-([`record-review.txt`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt)).
+`conflicts` ([`repos-next.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-next.txt),
+[`repos-conflicts.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-conflicts.txt)), the merge screen's `sync`
+and `push` ([`repos-sync.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/repos-sync.txt)), resolve mode's note and
+markers ([`resolve-markers.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/resolve-markers.txt)) and the resolution
+review's note ([`reviewer-note.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/reviewer-note.txt)) and its verdict
+([`record-review.txt`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/contracts/record-review.txt)).

@@ -18,7 +18,7 @@ The marker is the last line of each run, for a host that runs the skills headles
 ## Using it
 
 ```bash
-claude plugin marketplace add sdlctools/jira-sdlc-tools
+claude plugin marketplace add sdlctools/plugins
 claude plugin install stack@sdlctools
 ```
 

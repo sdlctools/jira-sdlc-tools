@@ -1,12 +1,12 @@
 # ----------------------------------------------------------------------------
 # Example workflow distributed with the jira-sdlc plugin
-# (https://github.com/kantorv/jira-sdlc-tools). It ships as an example to
+# (https://github.com/sdlctools/plugins). It ships as an example to
 # copy into your own repo's .github/workflows/ and adapt — it is not
 # installed with the plugin.
 #
-#   Guide:         https://kantorv.github.io/jira-sdlc-tools/docs/applications/ci-issue-to-task-demo
-#   All examples:  https://kantorv.github.io/jira-sdlc-tools/docs/applications
-#   Source:        https://github.com/kantorv/jira-sdlc-tools/blob/main/docs/github-automations/example-workflows/demo-claude-issue-to-task.yml
+#   Guide:         https://sdlctools.github.io/plugins/docs/applications/ci-issue-to-task-demo
+#   All examples:  https://sdlctools.github.io/plugins/docs/applications
+#   Source:        https://github.com/sdlctools/plugins/blob/main/docs/github-automations/example-workflows/demo-claude-issue-to-task.yml
 # ----------------------------------------------------------------------------
 
 # Demo — turn a GitHub issue into a Jira task via a `/make-task` comment,
@@ -303,7 +303,7 @@ jobs:
           # the shorthand tries SSH first and only falls back to HTTPS once that
           # fails, and a runner has no SSH key for github.com. Same marketplace
           # name (`sdlctools`, from its manifest) either way.
-          claude plugin marketplace add https://github.com/kantorv/jira-sdlc-tools.git
+          claude plugin marketplace add https://github.com/sdlctools/plugins.git
           claude plugin install jira-sdlc@sdlctools
 
       - name: Parse the prose after the trigger command

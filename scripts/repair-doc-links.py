@@ -141,6 +141,10 @@ def rewrite_target(src: str, target: str) -> str:
         inside_docs = resolved.startswith(NEW_DOCS)
         if inside_docs and resolved not in UNPUBLISHED:
             rel = posixpath.relpath(resolved, posixpath.dirname(src))
+            # `./x.md` and `x.md` are the same link: keep the form it has, or this
+            # fights gen-doc-tree.py, which writes the `./` form between its markers.
+            if posixpath.normpath(raw_path) == rel:
+                return target
             return rel + frag
         return absolute(resolved, frag)
 

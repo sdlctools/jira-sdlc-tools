@@ -31,7 +31,7 @@ the issue key is derived from the current branch (see Discovery below).
   directory instead, which puts the scripts at `../_shared/scripts/posix/`
   relative to it on every platform. If even that isn't derivable, the
   platform-by-platform skills locations are in
-  [INTEGRATIONS.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/INTEGRATIONS.md)
+  [INTEGRATIONS.md](https://github.com/sdlctools/plugins/blob/main/INTEGRATIONS.md)
   → "Locating the shared scripts".
 - **Scripts run by their literal path, never through a variable**:
   `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/<X>.sh" …`, as the

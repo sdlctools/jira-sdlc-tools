@@ -12,13 +12,13 @@ command that verifies most of the list for you.
 
 This is the tickable version of the pages above. Guided version of it:
 `/jira-sdlc:jst-install`
-([`SKILL.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md)), which ticks these items off
+([`SKILL.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md)), which ticks these items off
 with you and runs the healthcheck between stages.
 
 ## Semi-automated setup
 
 Run this skill: `/jira-sdlc:jst-install`
-([`SKILL.md`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md))
+([`SKILL.md`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/jst-install/SKILL.md))
 for a guided installation of this file. You will still need to create or confirm the existence of some folders, edit files, and install some tools yourself.
 
 ## Your PC
@@ -48,7 +48,7 @@ Helper tools — which ones depends on your OS:
   `grep`/`sed`), and `jira.sh`, `repos.sh` and the story machine require it outright.
   [jqlang.github.io/jq](https://jqlang.github.io/jq/download/)
 - [ ] **Linux / macOS: `python3`** — recommended (required by the
-  [lab channel](https://github.com/kantorv/jira-sdlc-tools/blob/main/README.md#lab-channel)).
+  [lab channel](https://github.com/sdlctools/plugins/blob/main/README.md#lab-channel)).
   [python.org/downloads](https://www.python.org/downloads/)
 
 Verify in one go — **macOS / Linux**:
@@ -138,11 +138,11 @@ git --version; gh --version; $PSVersionTable.PSVersion
   every other check when it's missing.
 - [ ] **`.jst/jira-sdlc-tools.env` exists** — team-shared
   settings, committed. Copy
-  [`.jst/jira-sdlc-tools.env`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.jst/jira-sdlc-tools.env) from this
+  [`.jst/jira-sdlc-tools.env`](https://github.com/sdlctools/plugins/blob/main/.jst/jira-sdlc-tools.env) from this
   repo and fill in the blanks.
 - [ ] **`.jst/jira-sdlc-tools.local.env` exists** —
   machine-specific settings *and secrets*. Copy
-  [`.jst/jira-sdlc-tools.local.env.example`](https://github.com/kantorv/jira-sdlc-tools/blob/main/.jst/jira-sdlc-tools.local.env.example).
+  [`.jst/jira-sdlc-tools.local.env.example`](https://github.com/sdlctools/plugins/blob/main/.jst/jira-sdlc-tools.local.env.example).
 - [ ] **`.jst/jira-sdlc-tools.local.env` is gitignored.** It holds your raw Jira
   token and GitHub PAT, so committing it leaks both. The rule goes *inside*
   `.jst/`, not in your root `.gitignore` — it then travels with any copy of
@@ -188,7 +188,7 @@ git --version; gh --version; $PSVersionTable.PSVersion
 
 Two files, both in the `.jst/` folder at **your project's** root — never in
 this toolkit's. Every `<TOKEN>` in the skills resolves from them. Full per-variable reference:
-[project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
+[project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md).
 
 **`.jst/jira-sdlc-tools.env`** — team-shared, committed:
 
@@ -238,23 +238,23 @@ Rather than re-reading the list, run the healthcheck from your **main
 repository** — it's the same script the skills run before they do anything, and
 it confirms both credentials, your settings, and the platform in one pass. The
 settings it reads are documented in
-[project-config.md](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md); how it checks the
+[project-config.md](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md); how it checks the
 PAT without ever logging `gh` in is in
 [What the healthcheck does](../github/GH-PAT-SESSION-LOGIN.md#what-the-healthcheck-does).
 
 **Linux / macOS** (bash) — read it first:
-[`statuscheck.sh`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
+[`statuscheck.sh`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh)
 
 ```bash
-curl -fsSL "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh" -o statuscheck.sh
+curl -fsSL "https://raw.githubusercontent.com/sdlctools/plugins/main/plugins/jira-sdlc/skills/_shared/scripts/posix/statuscheck.sh" -o statuscheck.sh
 bash statuscheck.sh --role executor   # --role is required: assigner|executor|reviewer
 ```
 
 **Windows** (PowerShell 7+ `pwsh`, or 5.1 `powershell`) — read it first:
-[`statuscheck.ps1`](https://github.com/kantorv/jira-sdlc-tools/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
+[`statuscheck.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1)
 
 ```powershell
-iwr -UseBasicParsing "https://raw.githubusercontent.com/kantorv/jira-sdlc-tools/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
+iwr -UseBasicParsing "https://raw.githubusercontent.com/sdlctools/plugins/main/plugins/jira-sdlc/skills/_shared/scripts/win/statuscheck.ps1" -OutFile statuscheck.ps1
 # --role is required: assigner|executor|reviewer
 pwsh -File statuscheck.ps1 --role executor        # PowerShell 7+
 powershell -File statuscheck.ps1 --role executor  # PowerShell 5.1
