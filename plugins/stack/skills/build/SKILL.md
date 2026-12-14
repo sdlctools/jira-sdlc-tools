@@ -167,7 +167,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" --ref <sha>
 
 It prints a table (step | result | detail), the logs' folder, and `TRIAL PASSED` or
 `TRIAL FAILED: <step>`. It takes minutes: to follow it while it runs, watch its logs with Monitor
-(pre-approved, as the call is; a shell loop of your own would stop for a prompt). After the instance's lifecycle it tries the main checkout's verbs in a
+(pre-approved, as the call is). Monitor is for watching the trial, and only that: every other command
+of the build goes through its anchored rules (the scripts above by their literal path), never Monitor. After the instance's lifecycle it tries the main checkout's verbs in a
 scratch main checkout at `<sha>` (scratch origins): `clone`, `discard` refusing unpushed work then
 `--confirm`, and `update` pulling a new commit, then nothing.
 

@@ -480,6 +480,17 @@ sb member "$WB" lib; rc=$?
 is "member after a reset (detached at the recorded commit): switched" "$rc:$(cat "$LAB/sb.out")" "0:member=lib action=switched sha=$M2"
 sb member "$WB" lib; rc=$?
 is "member again (a continuing run, on stack/build): kept" "$rc:$(cat "$LAB/sb.out")" "0:member=lib action=kept sha=$M2"
+# Review run 747, finding 1: a member commit the root never recorded, then the worktree run again (its member detached
+# at the recorded commit): making stack/build there would leave that commit on no ref, so it is refused, kept.
+echo unrecorded > "$WB/lib/unrecorded.txt"; git -C "$WB/lib" add unrecorded.txt; git -C "$WB/lib" commit -qm unrecorded
+U=$(git -C "$WB/lib" rev-parse HEAD)
+xw; rc=$?
+is "a member commit the root never recorded, the worktree run again: the member detached at the recorded commit" \
+  "$rc:$(git -C "$WB/lib" branch --show-current):$(git -C "$WB/lib" rev-parse HEAD)" "0::$M2"
+sb member "$WB" lib; rc=$?
+is "  …member: refused (exit 2), its stack/build kept, the member left detached" \
+  "$rc:$(grep -c 'holds commits neither' "$LAB/sb.err"):$(git -C "$X/main/lib" rev-parse stack/build):$(git -C "$WB/lib" branch --show-current)" "2:1:$U:"
+git -C "$X/main/lib" branch -q -f stack/build "$M2"; git -C "$WB/lib" switch -q stack/build
 sb member "$WB" nope; rc=$?
 is "member at a path the root records no submodule at: refused (exit 2)" "$rc:$(grep -c 'records no submodule there' "$LAB/sb.err")" 2:1
 git -C "$WB/lib" switch -q -c elsewhere
@@ -490,7 +501,7 @@ git -C "$X/main/lib" worktree remove --force "$WB/lib"
 STRAY=$(git -C "$X/main/lib" commit-tree -p "$M2" -m stray "$(git -C "$X/main/lib" rev-parse "$M2^{tree}")")
 git -C "$X/main/lib" branch -q -f stack/build "$STRAY"
 sb member "$WB" lib; rc=$?
-is "member whose stack/build holds a commit nothing else has: refused (exit 2), the branch kept" \
+is "member (not checked out) whose stack/build holds a commit nothing else has: refused (exit 2), the branch kept" \
   "$rc:$(grep -c 'holds commits neither' "$LAB/sb.err"):$(git -C "$X/main/lib" rev-parse stack/build):$([ -e "$WB/lib/.git" ] && echo made)" "2:1:$STRAY:"
 git -C "$X/main/lib" branch -q -f stack/build "$M2"
 git clone -q "$X/main/lib" "$WB/lib" 2>/dev/null

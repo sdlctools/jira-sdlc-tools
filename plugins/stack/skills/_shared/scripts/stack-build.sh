@@ -15,8 +15,10 @@
 #                                        nor its origin has (an earlier build's, never delivered: kept, not reset)
 #   member, checked out in <W> already   an earlier run's (stack-worktree.sh put it at the recorded commit, or kept its
 #                                        stack/build when continuing): on stack/build, kept; detached, stack/build is
-#                                        made where it is (git switch -C). On another branch, or a checkout that isn't
-#                                        a worktree of the main checkout's member (git submodule update in <W>): refused
+#                                        made where it is (git switch -C), refused as above when that would drop its
+#                                        commits (a member commit the root never recorded, then the worktree reset).
+#                                        On another branch, or a checkout that isn't a worktree of the main
+#                                        checkout's member (git submodule update in <W>): refused
 #
 # Output, key=value lines. copy: copied=stack.d/lib.sh stack.d/main.sh. member: one line per member, in order,
 # member=<path> action=added|switched|kept sha=<its HEAD now>.
@@ -54,6 +56,18 @@ fi
 # common <dir> — the git common dir of the repo <dir> is a checkout of (its worktrees share it).
 common() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
 
+# keep <m> <dir> <target> — refuse when moving the member's stack/build to <target> would leave commits on no ref:
+# its stack/build holds commits neither <target> nor its origin has (an earlier build's, never delivered: kept, not
+# reset). <dir> is any checkout of the member's repo (they share its branches).
+keep() {
+  local old
+  old=$(git -C "$2" rev-parse -q --verify "refs/heads/stack/build^{commit}")
+  if [ -n "$old" ] && ! git -C "$2" merge-base --is-ancestor "$old" "$3" 2>/dev/null \
+     && [ -z "$(git -C "$2" for-each-ref --contains "$old" refs/remotes/origin 2>/dev/null)" ]; then
+    refuse "$1: its stack/build ($old) holds commits neither $3 nor its origin has: deliver or delete it first (git -C $MAIN/$1 branch -D stack/build)"
+  fi
+}
+
 for m in "$@"; do
   m=${m%/}
   rec=$(git -C "$W" ls-tree HEAD -- "$m" | awk '$1 == "160000" {print $3}')
@@ -67,7 +81,9 @@ for m in "$@"; do
     cur=$(git -C "$W/$m" branch --show-current)
     case $cur in
       stack/build) action=kept ;;
-      "") git -C "$W/$m" switch -q -C stack/build >/dev/null 2>&1 || refuse "$m: can't make stack/build in $W/$m (checked out elsewhere?)"
+      "") head=$(git -C "$W/$m" rev-parse -q --verify "HEAD^{commit}") || refuse "$m: can't read $W/$m's HEAD"
+          keep "$m" "$W/$m" "$head"
+          git -C "$W/$m" switch -q -C stack/build >/dev/null 2>&1 || refuse "$m: can't make stack/build in $W/$m (checked out elsewhere?)"
           action=switched ;;
       *) refuse "$W/$m is on $cur, not stack/build: switch it back, or remove it" ;;
     esac
@@ -77,11 +93,7 @@ for m in "$@"; do
     fi
     git -C "$MAIN/$m" cat-file -e "$rec^{commit}" 2>/dev/null || git -C "$MAIN/$m" fetch -q origin >/dev/null 2>&1
     git -C "$MAIN/$m" cat-file -e "$rec^{commit}" 2>/dev/null || refuse "$m: $rec, which $W records, isn't in $MAIN/$m's repo or its origin"
-    old=$(git -C "$MAIN/$m" rev-parse -q --verify "refs/heads/stack/build^{commit}")
-    if [ -n "$old" ] && ! git -C "$MAIN/$m" merge-base --is-ancestor "$old" "$rec" 2>/dev/null \
-       && [ -z "$(git -C "$MAIN/$m" for-each-ref --contains "$old" refs/remotes/origin 2>/dev/null)" ]; then
-      refuse "$m: its stack/build ($old) holds commits neither $rec nor its origin has: deliver or delete it first (git -C $MAIN/$m branch -D stack/build)"
-    fi
+    keep "$m" "$MAIN/$m" "$rec"
     git -C "$MAIN/$m" worktree add -q -B stack/build "$W/$m" "$rec" >/dev/null 2>&1 \
       || refuse "$m: can't add its worktree at $W/$m on stack/build (stack/build checked out elsewhere?)"
     action=added
