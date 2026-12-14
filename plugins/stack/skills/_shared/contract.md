@@ -25,8 +25,7 @@ There is no compatibility with versions 1 and 2: a stack under an older marker i
 ```text
 ./stack                    the tool: bash, executable, the verbs below
 stack.d/resources.conf     the stack's host resources (below); read by ./stack and by callers
-stack.d/STACK.md           the survey's document (stack-doc-template.md); its Members: line is read by ./stack and callers,
-                           its Host hooks: line by /stack:build (A host's per-checkout hooks, below)
+stack.d/STACK.md           the survey's document (stack-doc-template.md); its Members: line is read by ./stack and callers
 stack.d/README.md          what the stack decided and why (readme-spec.md)
 stack.d/…                  anything else the tool needs (helpers, compose files)
 ```
@@ -131,7 +130,8 @@ block, the highest N's ports fit in it (`highest N × PORTS_PER_INSTANCE ≤ POR
 `SUBNET`, the highest N is 254 at most. A stack refuses any other file (exit 2, naming the key and
 the fix) before touching anything. `stack-resources.sh check` also checks it against every other
 `stack.d/resources.conf` on the machine (`STACK_CONFS`, or found by path): no shared prefix, port or
-subnet; and it fails a `PORTS_PER_INSTANCE` that isn't a power of two.
+subnet; and it fails a `PORTS_PER_INSTANCE` that isn't a power of two, and another file whose `PORT_BASE` or `PORT_COUNT`
+isn't a number (`other_conf`, naming it: its block can't be compared).
 
 **The default layout**, which `stack-resources.sh propose` writes:
 
@@ -234,26 +234,6 @@ main_worktree() {
 want (`WITH_FACEKIT=1`, `TTS_DEVICE=cuda:0`) is a variable the stack reads with a default
 (`${WITH_FACEKIT:-0}`), never a separate verb or a file edit; `status` says which way it
 went. Names are upper case and never `STACK_*`, which are the contract's.
-
-## A host's per-checkout hooks
-
-A host that set a checkout up with files of its own (jira-sdlc's `.jst/bootstrap.sh` and
-`.jst/teardown.sh`, run in each issue's worktree) calls `./stack` instead once the stack is this
-contract's: the stack has **no hooks**. The host says which files those are with
-**`STACK_HOST_HOOKS`**, space-separated paths relative to the project root, given to `/stack:survey`
-and `/stack:build`:
-
-- the survey records them on one line of `stack.d/STACK.md`, under *Changes to the existing stack*,
-  as `stack-hooks.sh line` prints it: `Host hooks: delete <path> …` (the named files the base
-  tracks), or `Host hooks: keep`;
-- the build moves what they did into `./stack` and **deletes** them (`stack-hooks.sh delete`: the
-  files that line names, and `STACK_HOST_HOOKS`'s) in its own commit, rather than keeping or
-  wrapping them.
-
-Unset, and no such line, a host's files are left as the project has them. **A `toolchain` project keeps
-them**: it gets no `./stack`, so the host still runs them. The survey writes `Host hooks: keep` for it
-(`stack-hooks.sh line --toolchain`), and `stack-hooks.sh delete` deletes nothing unless `./stack` carries
-this contract's marker. Each path is a file's name, taken literally (never a glob).
 
 ## Rules
 

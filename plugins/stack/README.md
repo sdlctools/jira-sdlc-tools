@@ -46,7 +46,6 @@ is needed:
 | `STACK_CONFS` | build | other projects' `stack.d/resources.conf`, colon-separated | `find ~ -maxdepth 5 -path '*/stack.d/resources.conf'` |
 | `STACK_PREFIX` | build | the `NAME_PREFIX` to propose | the repo's name, lower case |
 | `STACK_TRIAL` | build | `yes` or `no`: run the trial without asking | asked |
-| `STACK_HOST_HOOKS` | both | the host hook option: a host's per-checkout hook files (space-separated paths from the project root, e.g. jira-sdlc's `.jst/bootstrap.sh .jst/teardown.sh`), which the host stops calling on a contract-3 stack: the survey records them (`Host hooks: delete …`), the build deletes them in its commit; a `toolchain` project (no `./stack`) keeps them | left as the project has them |
 
 ## What `./stack` does (stack contract 3)
 
@@ -74,8 +73,8 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | `skills/_shared/survey-method.md`, `stack-doc-template.md` | how the survey reads a repo, and its document |
 | `skills/_shared/writing-guide.md`, `readme-spec.md`, `host.md`, `patterns/` | how the build writes a stack, per run pattern |
 | `skills/_shared/examples/vite-spa/` | a complete small stack: copy its `stack.d/lib.sh` and `main.sh` |
-| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-hooks.sh` (a host's hook files: the survey's line, the build's deletion), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
+| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
-numbering, clone and discard, the scripts (propose's layout and block, the host hook option), and the example's whole
+numbering, clone and discard, the scripts (propose's layout and block), and the example's whole
 trial, with Node faked).

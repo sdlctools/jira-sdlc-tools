@@ -15,7 +15,8 @@
 #         block is its own instances (not a clash); --keep-base tries its PORT_BASE (and SUBNET) first.
 #   stack-resources.sh check [<conf>] [--other <conf>]...
 #       → a markdown table (check | status | detail); exit 1 on any FAIL (keys: the ranges too, as the stack
-#         reads them; port_block: PORTS_PER_INSTANCE a power of two, the highest N's ports fit the block)
+#         reads them; port_block: PORTS_PER_INSTANCE a power of two, the highest N's ports fit the block;
+#         other_conf: another project's file whose PORT_BASE or PORT_COUNT isn't a number, one row each, naming it)
 #
 # Other projects: each --other <conf>, plus every path in $STACK_CONFS
 # (colon-separated; a host sets it from what it knows, e.g. the jira-sdlc web app from its
@@ -27,13 +28,14 @@
 # Exit 0 done / all OK; 1 a FAIL (check) or nothing free (propose); 2 usage or a
 # bad resources.conf. The contract: ../contract.md (the stack plugin's skills/_shared/contract.md).
 #
-# check's table is read by hosts (the jira-sdlc web app): its rows and their names are kept as they are.
+# check's table is read by hosts (the jira-sdlc web app): its rows and their names are kept as they are (other_conf
+# added, JSW-136).
 # contract: stack-resources (contracts/stack-resources.txt): in the jira-sdlc plugin; read by its web app's Resources page.
 
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The default layout (stack contract 3): 0 is the main checkout, 1 spare.
 declare -A DEFAULT_RANGE=([ISSUE]=16-31 [PLAYGROUND]=8-15 [JOB]=4-7 [TRIAL]=2-3)
@@ -65,16 +67,27 @@ ephemeral_low=$(awk '{print $1}' /proc/sys/net/ipv4/ip_local_port_range 2>/dev/n
 # pow2_up <n> — the smallest power of two >= n (1 for n <= 1).
 pow2_up() { local p=1; while [ "$p" -lt "$1" ]; do p=$((p * 2)); done; printf '%s\n' "$p"; }
 
+# A port number as the contract writes it: a positive decimal integer (bash reads 'abc' as a variable and 08 as bad
+# octal, and an arithmetic expansion of either ends the script).
+DEC='^[1-9][0-9]{0,8}$'
+
 # Other projects' blocks ("first last prefix") and subnets ("a.b prefix"). The target (check) and the project's
-# current file (propose --current) are the project's own, never another's.
-other_blocks=() other_subnets=() other_prefixes=()
+# current file (propose --current) are the project's own, never another's. Another file whose PORT_BASE or PORT_COUNT
+# isn't a number has a block nobody can compare: bad_others names it (check's other_conf FAIL row, propose's refusal).
+other_blocks=() other_subnets=() other_prefixes=() bad_others=()
 for o in "${OTHERS[@]}"; do
   [ "$(readlink -f "$o")" = "$(readlink -f "${TARGET:-/nonexistent}")" ] && continue
   [ "$(readlink -f "$o")" = "$(readlink -f "${CURRENT:-/nonexistent}")" ] && continue
   stack_conf "$o" 2>/dev/null || continue
   other_prefixes+=("${CONF[NAME_PREFIX]:-?}")
   if [ -n "${CONF[PORT_BASE]:-}" ] && [ -n "${CONF[PORT_COUNT]:-}" ]; then
-    other_blocks+=("${CONF[PORT_BASE]} $((CONF[PORT_BASE] + CONF[PORT_COUNT] - 1)) ${CONF[NAME_PREFIX]:-?}")
+    if ! [[ ${CONF[PORT_BASE]} =~ $DEC ]]; then
+      bad_others+=("$o: PORT_BASE (${CONF[PORT_BASE]}) is not a positive decimal integer")
+    elif ! [[ ${CONF[PORT_COUNT]} =~ $DEC ]]; then
+      bad_others+=("$o: PORT_COUNT (${CONF[PORT_COUNT]}) is not a positive decimal integer")
+    else
+      other_blocks+=("${CONF[PORT_BASE]} $((CONF[PORT_BASE] + CONF[PORT_COUNT] - 1)) ${CONF[NAME_PREFIX]:-?}")
+    fi
   fi
   [ -n "${CONF[SUBNET]:-}" ] && other_subnets+=("$(cut -d. -f1-2 <<< "${CONF[SUBNET]}") ${CONF[NAME_PREFIX]:-?}")
 done
@@ -103,11 +116,16 @@ case $VERB in
     done
     [[ $SERVICES =~ ^[1-9][0-9]{0,2}$ ]] || { echo "stack-resources: --services must be 1-999 (got '$SERVICES')" >&2; exit 2; }
     [ "$KEEP_BASE" = 0 ] || [ -n "$CURRENT" ] || { echo "stack-resources: --keep-base needs --current <conf>" >&2; exit 2; }
+    # Another project's block that can't be read: a block proposed now could overlap it.
+    for x in "${bad_others[@]}"; do echo "stack-resources: another project's resources.conf, $x: fix it, or leave it out" >&2; done
+    [ ${#bad_others[@]} -eq 0 ] || exit 2
     # The project's current file: its block is where its own instances listen, its base the one --keep-base tries.
     own_first="" own_last="" cur_base="" cur_subnet=""
     if [ -n "$CURRENT" ]; then
       stack_conf "$CURRENT" || exit 2
       if [ -n "${CONF[PORT_BASE]:-}" ] && [ -n "${CONF[PORT_COUNT]:-}" ]; then
+        [[ ${CONF[PORT_BASE]} =~ $DEC && ${CONF[PORT_COUNT]} =~ $DEC ]] \
+          || { echo "stack-resources: $CURRENT: PORT_BASE (${CONF[PORT_BASE]}) and PORT_COUNT (${CONF[PORT_COUNT]}) must be positive decimal integers" >&2; exit 2; }
         own_first=${CONF[PORT_BASE]} own_last=$((CONF[PORT_BASE] + CONF[PORT_COUNT] - 1)) cur_base=${CONF[PORT_BASE]}
       fi
       cur_subnet=${CONF[SUBNET]:-}
@@ -168,8 +186,8 @@ case $VERB in
     for x in "${other_prefixes[@]}"; do [ "$x" = "$own" ] && row name_prefix FAIL "$own is also another project's"; done
     if [ -n "${CONF[PORT_BASE]:-}" ]; then
       first=${CONF[PORT_BASE]} per=${CONF[PORTS_PER_INSTANCE]:-1} count=${CONF[PORT_COUNT]:-}
-      # Each value is checked before any arithmetic: bash reads 'abc' as a variable and 08 as bad octal, and ends check.
-      dec='^[1-9][0-9]{0,8}$'
+      # Each value is checked before any arithmetic (DEC, above).
+      dec=$DEC
       if ! [[ $first =~ $dec ]]; then row port_block FAIL "PORT_BASE ($first) is not a positive decimal integer"
       elif ! [[ $per =~ $dec ]] || [ $((per & (per - 1))) != 0 ]; then
         row port_block FAIL "PORTS_PER_INSTANCE ($per) is not a power of two: the long-running services rounded up (1, 2, 4, 8, …)"
@@ -189,6 +207,7 @@ case $VERB in
       c=$(subnet_clash "$ab" "$own")
       if [ -n "$c" ]; then row subnet FAIL "${CONF[SUBNET]} is also $c's"; else row subnet OK "${CONF[SUBNET]}"; fi
     fi
+    for x in "${bad_others[@]}"; do row other_conf FAIL "$x: its block can't be compared"; done
     row others INFO "${#other_prefixes[@]} other project(s) compared${other_prefixes[*]:+: ${other_prefixes[*]}}"
     exit "$fail"
     ;;

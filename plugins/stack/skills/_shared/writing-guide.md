@@ -58,14 +58,9 @@ Most projects are a mix: take the closest page and add what the document says be
   changes no range, so the file stays as it is.
 - **A per-checkout setup script** (a host's hook, such as jira-sdlc's `.jst/bootstrap.sh` and
   `.jst/teardown.sh`): everything it did that the document keeps moves into `./stack`'s
-  `bootstrap`/`start`/`teardown`, so nothing is lost; the stack has no hooks. Then what happens to the
-  file is the host's call, through the **host hook option** (the contract's *A host's per-checkout
-  hooks*): when `stack.d/STACK.md` has `Host hooks: delete <path> …`, or `STACK_HOST_HOOKS` names
-  them, delete them in the build's commit with `stack-hooks.sh delete` (never keep or wrap them: the
-  host stops calling them once the stack is this contract's). Otherwise (`Host hooks: keep`, or no
-  line, and the option unset) leave them as the project has them. A `toolchain` project gets no
-  `./stack`, so it keeps them whatever the option says (`stack-hooks.sh delete` deletes nothing
-  without the marker).
+  `bootstrap`/`start`/`teardown`, so nothing is lost; the stack has no hooks. Leave the script itself
+  alone, never deleted, kept or wrapped: it is the host's, and the host stops calling it once the stack
+  is this contract's.
 - **A hard-coded port or URL in the app** an instance can't run with: the smallest change that
   reads it from the environment and keeps the default, in the same commit; say so in the README
   and the report.

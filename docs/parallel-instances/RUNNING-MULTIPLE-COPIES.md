@@ -169,8 +169,8 @@ Anything per-instance — ports, subnets, container names, data
 directories — should be a function of a single **instance index `N`**,
 and the same worktree must keep its `N` on every run. A stack under the
 stack contract 3 does this itself: each kind of checkout has its own aligned
-range in `stack.d/resources.conf` (issues `64-127`, playgrounds `128-191`,
-jobs `192-223`, the trial `224-239`), `./stack start --instance auto --kind issue`
+range in `stack.d/resources.conf` (by default issues `16-31`, playgrounds `8-15`,
+jobs `4-7`, the trial `2-3`), `./stack start --instance auto --kind issue`
 takes the lowest free `N` of the issues' range, and the record is the `owner`
 file in `N`'s home, created exclusively, so two worktrees starting at once
 can't take the same one. Anything that later needs the worktree's `N` (a

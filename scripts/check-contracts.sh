@@ -170,10 +170,12 @@ PREFIX=jstcontract   # the stack-resources confs' prefixes; no container or list
 res() { printf 'NAME_PREFIX=%s\nISSUE_RANGE=2-3\nPLAYGROUND_RANGE=4-7\nJOB_RANGE=8-9\nTRIAL_RANGE=10-10\nPORT_BASE=%s\nPORT_COUNT=100\nPORTS_PER_INSTANCE=8\n' "$1" "$2" > "$3"; }
 res "${PREFIX}a" 29100 "$LAB/a.conf"; res "${PREFIX}b" 29150 "$LAB/b.conf"; res "${PREFIX}c" 29300 "$LAB/c.conf"   # below the ephemeral range
 printf 'NAME_PREFIX=bad prefix\n' > "$LAB/bad.conf"
+printf 'NAME_PREFIX=%sd\nPORT_BASE=abc\nPORT_COUNT=100\n' "$PREFIX" > "$LAB/d.conf"   # item 504: a block nobody can read
 sres() { (cd "$LAB" && STACK_CONFS="$2" bash "$ROOT/plugins/stack/skills/_shared/scripts/stack-resources.sh" check "$1"); }
 contract_run stack-resources ok sres "$LAB/c.conf" "$LAB/a.conf"
 contract_run stack-resources clash sres "$LAB/a.conf" "$LAB/b.conf"
 contract_run stack-resources bad-conf sres "$LAB/bad.conf" ""
+contract_run stack-resources bad-other sres "$LAB/c.conf" "$LAB/d.conf"
 
 # jira.sh — a project with dummy credentials, the site's cloud id cached, and a fake curl
 # that answers as Jira does: the status code on stdout (-w), the body in the -o file. The
