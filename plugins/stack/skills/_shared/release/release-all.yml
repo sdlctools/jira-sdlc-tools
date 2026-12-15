@@ -1,19 +1,22 @@
 # Release all: a workspace's whole release (JSW-143), the same file in every workspace that runs it. Manual dispatch,
 # and starting it is the decision: for each member that releases with the workspace (stack.d/STACK.md's
 # `Release members:` line, in that order), when the commit development pins isn't in the member's latest release, it
-# runs that member's own cut-release.yml, merges the member's release PR, and waits for the member's release.yml to
-# tag it. A member already released is skipped. The first member that fails stops it, before the workspace's cut.
-# Then it runs this workspace's cut (cut-release.yml), which pins every member at its release and opens the workspace's
-# release PR, listing each member's version, for a person to merge.
+# cuts that member here, as the member's own cut-release.yml would (its latest tag plus the bump, release/X.Y.Z pushed
+# from the member's development, a PR into main with the cut's text), merges that PR, which starts the member's own
+# release.yml, and waits for it to tag the release. Starting no workflow in a member, it works on a member's first
+# release too, before its default branch has a cut-release.yml. A member already released is skipped. The first member
+# that fails stops it, before the workspace's cut. Then it runs this workspace's cut (cut-release.yml), which pins every
+# member at its release and opens the workspace's release PR, listing each member's version, for a person to merge.
 #
-# Credential: one fine-grained token, the RELEASE_MEMBERS_TOKEN secret (Contents, Pull requests and Actions: write, on
-# the member repos and this one): it runs the members' workflows and merges their PRs, and the cut pushes and opens the
-# workspace's PR with it, so that PR's checks run. Without it, only members already released pass; the cut then uses
-# the built-in token, and its PR says its content passed CI on development.
+# Credential: one fine-grained token, the RELEASE_MEMBERS_TOKEN secret (Contents and Pull requests: write, and Actions:
+# read, on the member repos and this one): it pushes each member's release branch, opens and merges its PR, and reads
+# its runs to name a failed release; the cut pushes and opens the workspace's PR with it, so that PR's checks run.
+# Without it, only members already released pass; the cut then uses the built-in token, and its PR says its content
+# passed CI on development.
 #
 # The logic is .github/release/release.sh; this file only calls it. Written by the stack plugin's /stack:release
 # (skills/_shared/release/) in a workspace: change the plugin's copy, never this one. Each member runs the plugin's
-# cut-release.yml and release.yml too.
+# cut-release.yml and release.yml too (its release.yml tags what this workflow merges).
 # Docs: https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle
 name: Release all
 

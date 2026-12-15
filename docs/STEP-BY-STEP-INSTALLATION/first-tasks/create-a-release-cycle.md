@@ -119,10 +119,15 @@ released members, and its release notes list each member's version.
 - **Release all** (`release-all.yml`, Actions → Release all) does the whole
   set: for each member that releases with the workspace (the Release section's
   `Release members:` line, in order) whose pinned commit isn't in its latest
-  release, it runs that member's own Cut release, merges the member's release
-  PR (starting the action is the decision) and waits for the member's
-  `release.yml` to tag it; a member already released is skipped, and the first
-  member that fails stops it before the workspace's cut. Then it runs the
+  release, it cuts that member itself, as the member's own Cut release would
+  (its latest tag plus the bump, `release/<X.Y.Z>` pushed from the member's
+  `development`, a release PR into `main` with the cut's text), merges that PR
+  (starting the action is the decision), which starts the member's own
+  `release.yml`, and waits for it to tag the release. It starts no workflow in
+  a member, so it works on a member's first release too, before its default
+  branch has a `cut-release.yml`. A member already released is skipped, and
+  the first member that fails stops it before the workspace's cut (a failed
+  `release.yml` is named by its run). Then it runs the
   workspace's cut, whose release PR lists every member's version, for you to
   merge. Its bump defaults to the Release section's `Release bump:`.
 - **Or release the members by hand**, each with its own pair (the same
@@ -130,12 +135,14 @@ released members, and its release notes list each member's version.
 - **`development` keeps its own pins.** The back-merge after a release keeps
   every gitlink at `development`'s, so a release's pins never reach it and the
   next merge has no submodule conflict to resolve.
-- **The cut only reads the members**; Release all writes to them through each
-  member's own workflows.
+- **The cut only reads the members**; Release all writes to them: a release
+  branch and a merged release PR each, the tag left to the member's own
+  `release.yml`.
 - **`RELEASE_MEMBERS_TOKEN`**, one fine-grained token as a repository secret
-  of the workspace: Contents, Pull requests and Actions: write, on the member
-  repositories and the workspace. Release all needs it to release a member
-  (with the built-in token it can only skip released ones); the cut pushes and
+  of the workspace: Contents and Pull requests: write, and Actions: read, on
+  the member repositories and the workspace. Release all needs it to release a
+  member (with the built-in token it can only skip released ones), and reads
+  the members' runs with it to name a failed release; the cut pushes and
   opens the workspace's release PR with it, so the PR's checks run (the
   workspace's contracts check, on the exact set of released members); and it
   reads private members' tags.

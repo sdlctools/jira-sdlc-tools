@@ -391,8 +391,9 @@ bash scripts/check-machine.sh --sweep [<name>…]
 # (plugins/stack/skills/_shared/release/) on scratch repos: the next version, the branch-name parser (release/X.Y.Z,
 # the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members pinned at their releases (a tag that
 # contains the pin, one that doesn't, none), member-versions and member-states, the back-merge keeping development's
-# gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member's cut
-# dispatched, its PR merged, its tag awaited, a released one skipped, a failure stopping it), cut-body; this repo's
+# gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member cut
+# here, no member workflow started, its PR merged, its tag awaited, a released one skipped, a failure stopping it, a
+# failed release.yml named), cut-body, the usage's Environment lines; this repo's
 # .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
 # A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
 # release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
@@ -745,5 +746,6 @@ Auth: the default `GITHUB_TOKEN` suffices while `main`/`development` are
 unprotected (the workflows push tags, delete branches, create releases, and
 push the back-merge with it). A workspace whose members are private reads their
 tags with a `RELEASE_MEMBERS_TOKEN` secret, which a workspace's `release-all.yml`
-also needs to release its members (Contents, Pull requests and Actions: write on
-them and the workspace).
+also needs to release its members (Contents and Pull requests: write, Actions:
+read, on them and the workspace): it cuts each member itself, so it starts no
+workflow there and needs no Actions write.

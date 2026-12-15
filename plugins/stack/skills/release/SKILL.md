@@ -58,11 +58,12 @@ In **one** `AskUserQuestion` (recommendation first), only what the Release secti
 | -- | -- | -- |
 | The default bump, for `release-all.yml` (each run may override it) | `minor`, `patch`, `major` | `minor` |
 | Which members release with the workspace (multi-select; workspaces only) | each path of the `Members:` line | all of them |
-| The credential | a `RELEASE_MEMBERS_TOKEN` secret; the built-in token | a workspace: the secret (releasing a member runs its workflows and merges its PR in another repo, which the built-in token can't); a single repo: the built-in token |
+| The credential | a `RELEASE_MEMBERS_TOKEN` secret; the built-in token | a workspace: the secret (releasing a member pushes its release branch and opens and merges its PR in another repo, which the built-in token can't); a single repo: the built-in token |
 
-What the secret is (say it in the question): one fine-grained token, Contents, Pull requests and Actions: write on the
-member repos and this one; with it, the cut pushes and opens the release PR with it, so that PR's checks run; without
-it, the built-in token, and the PR body says its content passed CI on the base. A member not chosen still has its pins
+What the secret is (say it in the question): one fine-grained token, Contents and Pull requests: write and Actions:
+read, on the member repos and this one (Release all cuts each member itself: it starts no workflow there, so a member's
+first release needs no Actions write); with it, the cut pushes and opens the release PR with it, so that PR's checks
+run; without it, the built-in token, and the PR body says its content passed CI on the base. A member not chosen still has its pins
 checked by the workspace's cut, which fails naming it until it is released by hand. No answer can come (headless,
 refused) → the recommendations, marked *(assumed)*.
 
@@ -83,8 +84,8 @@ refused) → the recommendations, marked *(assumed)*.
    `copied=` lists what it wrote (`release-all.yml` when the `Members:` line names members), `error=` (exit 2) → stop
    and report it.
 
-3. **Each member that releases with the workspace** runs the same pair (release-all dispatches the member's own
-   `cut-release.yml`):
+3. **Each member that releases with the workspace** runs the same pair (release-all cuts the member itself, and the
+   member's own `release.yml` tags the release it merges):
 
    ```bash
    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-release.sh" member "<W>" <member> …

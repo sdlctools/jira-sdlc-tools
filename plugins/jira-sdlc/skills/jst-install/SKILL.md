@@ -354,7 +354,7 @@ workflows unchanged (into each member that releases with the workspace too) and 
 back to it after 4e's survey is delivered. It never pushes: deliver its branch as 4e's,
 `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/release --title "stack release: the release workflows" --body-file <a file saying what it is>`
 (members first), or the web app's Stack tab runs it (Release) and delivers it. Its report lists the settings the user
-changes by hand (Actions may open PRs; the `RELEASE_MEMBERS_TOKEN` secret when chosen; other branch names than
+changes by hand (Actions may open PRs; the `RELEASE_MEMBERS_TOKEN` secret when chosen: Contents and Pull requests write and Actions read, on the members and this repo; other branch names than
 `development` and `main` in the copies). A repo's own release steps are its own workflows `on: workflow_run` of
 Release (https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
 
