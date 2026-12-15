@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# check-release.sh — the generic release workflows' logic (JSW-141): plugins/jira-sdlc/skills/_shared/release/release.sh,
-# which cut-release.yml and release.yml only call, tested here on scratch repos instead of on a real release run.
+# check-release.sh — the generic release workflows' logic (JSW-141; the stack plugin's since JSW-143):
+# plugins/stack/skills/_shared/release/release.sh, which cut-release.yml, release.yml and release-all.yml only call,
+# tested here on scratch repos instead of on a real release run.
 #
 #   1. next-version: the latest tag + patch|minor|major; no tag is 0.1.0; a bad bump or tag is refused.
 #   2. parse-branch: release/X.Y.Z and the old release/sprint-X.Y.Z name their version (its level against the latest
@@ -11,22 +12,32 @@
 #   4. pin-members, in a scratch workspace with relative member URLs: a member whose latest tag contains its pin, one
 #      whose latest tag doesn't, one with no tag: refused, naming the last two only, nothing changed; once they are
 #      released, every gitlink moves to its tag in one commit; a member already at its tag stays; no submodules: nothing.
-#   5. member-versions: each member's release, or untagged with its commit.
+#   5. member-versions: each member's release, or untagged with its commit. member-states: released or unreleased.
 #   6. back-merge: main (the release's pins) into development (its own pins, moved on since): development's gitlinks
 #      unchanged, main's other changes merged, pushed; up to date: nothing; a conflict outside the gitlinks: a sync
 #      branch from main pushed, development untouched.
-#   7. The plugins repo runs the pair it ships: .github/workflows/{cut-release,release}.yml and .github/release/release.sh
-#      are byte-identical to skills/_shared/release/'s; actionlint (when installed) is clean on the templates.
+#   7. The plugins repo runs the pair the stack plugin ships: .github/workflows/{cut-release,release}.yml and
+#      .github/release/release.sh are byte-identical to plugins/stack/skills/_shared/release/'s, and nothing under
+#      plugins/jira-sdlc/ holds a copy (JSW-143); actionlint (when installed) is clean on the templates.
 #   8. No release hooks and no lab channel (JSW-142): release.yml runs no .github/release/<hook>/ action and asks for no
 #      actions: write; this repo has no before-tag/ or after-release/ hook and no update_lab.yml; its own release step,
 #      the docs snapshot, is docs-snapshot.yml on workflow_run of Release.
+#   9. A workspace's release-all (JSW-143), with a fake gh over scratch member remotes: release-config (stack.d/STACK.md's
+#      Release section, its defaults, its refusals); release-members releasing each unreleased member in order (its cut
+#      dispatched, its PR merged, its tag awaited), skipping a released one, taking an open release PR as it is; a
+#      failed cut stops it before the next member, and so does a tag that never comes; no token: refused for an
+#      unreleased member, fine when all are released; then pin-members pins them all. cut-body: each member's version,
+#      and without the token, that the content passed CI on the base. release-all.yml calls cut-release.yml once the
+#      members job succeeds, with the secrets.
 #
-#   bash scripts/check-release.sh      (from the repo root; bash, git and awk; a few seconds)
+#   bash scripts/check-release.sh                  (from the repo root; bash, git and awk; a few seconds)
+#   bash scripts/check-release.sh --copies <repo>…  only: each repo's .github copies byte-identical to the templates
+#                                                  (release-all.yml too, in a repo with submodules)
 #
 # Exit 0 every check passed; 1 at least one failed, named on stdout.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TPL="$ROOT/plugins/jira-sdlc/skills/_shared/release"
+TPL="$ROOT/plugins/stack/skills/_shared/release"
 R="$TPL/release.sh"
 L=$(mktemp -d); trap 'rm -rf "$L"' EXIT
 export GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@localhost GIT_COMMITTER_NAME=check GIT_COMMITTER_EMAIL=check@localhost
@@ -39,6 +50,23 @@ no() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$3', got '$2')"; fi; }
 # run <args…>: release.sh's stdout in OUT, stderr in ERR, exit in RC
 run() { OUT=$("$R" "$@" 2>"$L/err"); RC=$?; ERR=$(cat "$L/err"); }
+
+# copies <repo>: its .github copies are the templates', byte for byte (release-all.yml too, in a workspace)
+copies() {
+  local repo=$1 f files="workflows/cut-release.yml workflows/release.yml release/release.sh"
+  [ -f "$repo/.gitmodules" ] && files+=" workflows/release-all.yml"
+  for f in $files; do
+    if cmp -s "$TPL/$(basename "$f")" "$repo/.github/$f"; then ok "$(basename "$repo")/.github/$f is the template's"
+    else no "$(basename "$repo")/.github/$f differs from plugins/stack/skills/_shared/release/$(basename "$f") (cp the template over it)"; fi
+  done
+  [ -x "$repo/.github/release/release.sh" ] && ok "$(basename "$repo")/.github/release/release.sh is executable" \
+    || no "$(basename "$repo")/.github/release/release.sh must be executable (chmod +x)"
+}
+if [ "${1:-}" = --copies ]; then
+  shift; [ $# -ge 1 ] || { echo "usage: check-release.sh --copies <repo>…" >&2; exit 2; }
+  for r in "$@"; do copies "$(cd "$r" && pwd)"; done
+  echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]; exit
+fi
 
 echo "== 1. next-version"
 for c in ":minor:0.1.0" "v0.10.0:minor:0.11.0" "v0.10.0:patch:0.10.1" "v0.10.0:major:1.0.0" "v1.9.9:minor:1.10.0" \
@@ -139,12 +167,16 @@ is "run again: nothing to move, no commit" "$RC $(git -C "$L/ws" rev-parse HEAD)
 git init -q "$L/single"; git -C "$L/single" commit -q --allow-empty -m one
 OUT=$(cd "$L/single" && "$R" pin-members 0.1.0 2>&1); is "no submodules: nothing" "$? '$OUT'" "0 ''"
 
-echo "== 5. member-versions"
+echo "== 5. member-versions, member-states"
 run_ws member-versions
 is "each member's release" "$RC $(echo $OUT)" "0 mem-a v1.3.0 mem-b v2.1.0 mem-c v0.1.0"
+run_ws member-states
+is "  …each one released" "$RC $(echo $OUT)" "0 mem-a released v1.3.0 mem-b released v2.1.0 mem-c released v0.1.0"
 git -C "$L/ws" switch -q development
 run_ws member-versions
 is "a pin with no release: untagged, its commit" "$(echo $OUT)" "mem-a v1.2.0 mem-b v2.1.0 mem-c untagged $C_PIN"
+run_ws member-states
+is "  …a pin under its latest tag is released (mem-c's v0.1.0 contains it)" "$RC $(echo $OUT)" "0 mem-a released v1.3.0 mem-b released v2.1.0 mem-c released v0.1.0"
 
 echo "== 6. back-merge"
 # main = development as it was, then the release branch merged into it (the pins at the tags) and a file of its own.
@@ -185,12 +217,12 @@ is "  …development untouched" "$(git -C "$L/ws" rev-parse origin/development)"
 is "  …the sync branch is main" "$(git -C "$L/ws" rev-parse origin/sync/main-to-development-v0.1.1)" "$(git -C "$L/ws" rev-parse origin/main)"
 case $ERR in *"conflicts on: DEV"*) ok "  …naming the file" ;; *) no "  …naming the file (got: $ERR)" ;; esac
 
-echo "== 7. the plugins repo runs the pair it ships"
-for f in workflows/cut-release.yml workflows/release.yml release/release.sh; do
-  if cmp -s "$TPL/$(basename "$f")" "$ROOT/.github/$f"; then ok ".github/$f is the template's"
-  else no ".github/$f differs from skills/_shared/release/$(basename "$f") (cp the template over it)"; fi
-done
-[ -x "$ROOT/.github/release/release.sh" ] && [ -x "$R" ] && ok "release.sh is executable in both places" || no "release.sh must be executable (chmod +x)"
+echo "== 7. the plugins repo runs the pair the stack plugin ships"
+copies "$ROOT"
+[ -x "$R" ] && ok "the template release.sh is executable" || no "plugins/stack/skills/_shared/release/release.sh must be executable (chmod +x)"
+[ ! -e "$ROOT/.github/workflows/release-all.yml" ] && ok "no release-all.yml here (not a workspace)" || no "release-all.yml is a workspace's: this repo has no members"
+stray=$(find "$ROOT/plugins/jira-sdlc" \( -name release.sh -o -name cut-release.yml -o -name release.yml -o -name release-all.yml \) 2>/dev/null)
+[ -z "$stray" ] && ok "nothing under plugins/jira-sdlc/ holds a copy (JSW-143)" || no "plugins/jira-sdlc/ holds a copy: ${stray//$ROOT\//}"
 if command -v actionlint >/dev/null 2>&1; then
   if A=$(cd "$L" && mkdir -p tpl/.github/workflows && cp "$TPL"/*.yml tpl/.github/workflows/ && cd tpl && git init -q && actionlint 2>&1); then
     ok "actionlint: the templates are clean"
@@ -209,6 +241,133 @@ if [ -f "$SNAP" ] && grep -qE '^  workflow_run:' "$SNAP" && grep -qE 'workflows:
    && grep -qE '^  workflow_dispatch:' "$SNAP" && grep -q "conclusion == 'success'" "$SNAP"; then
   ok "docs-snapshot.yml runs on a successful Release run, and by dispatch"
 else no "docs-snapshot.yml must run on workflow_run of Release (success only) and on workflow_dispatch"; fi
+
+echo "== 9. a workspace's release-all: release-config, release-members, cut-body"
+# A fake gh over the member remotes under $L/r9 (slug owner/repo = r9/<name>): a cut-release dispatch cuts
+# release/<next> from development in the remote and opens its PR; a merge tags v<next> there, as release.yml does.
+# FAKE_GH_CUT_FAIL=<slug>: the cut fails (a failed run, no PR); FAKE_GH_NO_TAG=<slug>: the merge tags nothing.
+mkdir -p "$L/fakebin" "$L/gh"
+cat > "$L/fakebin/gh" <<'GH'
+#!/usr/bin/env bash
+echo "gh $*" >> "$FAKE_GH_DIR/log"
+[ -n "${GH_TOKEN:-}" ] || { echo "gh: no GH_TOKEN" >&2; exit 4; }
+verb="$1 $2"; shift 2
+slug="" head="" bump="" n=""
+while [ $# -gt 0 ]; do
+  case $1 in -R) slug=$2; shift 2 ;; --head) head=$2; shift 2 ;; -f) bump=${2#bump=}; shift 2 ;;
+    --base|--state|--json|--jq|--ref|--workflow|--limit) shift 2 ;; --merge) shift ;; *) n=$1; shift ;; esac
+done
+remote="$FAKE_GH_ROOT/$slug.git"; st="$FAKE_GH_DIR/${slug//\//_}"
+case $verb in
+  "pr list") [ -f "$st.pr" ] && [ "$(cut -d' ' -f2 "$st.pr")" = "$head" ] && [ ! -f "$st.merged" ] && cut -d' ' -f1 "$st.pr"; exit 0 ;;
+  "run list") [ -f "$st.failed" ] && cat "$st.failed"; exit 0 ;;
+  "workflow run")
+    if [ "${FAKE_GH_CUT_FAIL:-}" = "$slug" ]; then echo "https://github.com/$slug/actions/runs/9" > "$st.failed"; exit 0; fi
+    prev=$("$FAKE_GH_RELEASE_SH" latest-tag "$remote"); next=$("$FAKE_GH_RELEASE_SH" next-version "$prev" "$bump")
+    git --git-dir="$remote" branch -f "release/$next" development
+    echo "$((RANDOM % 900 + 100)) release/$next $next" > "$st.pr"; rm -f "$st.merged"; exit 0 ;;
+  "pr ready") exit 0 ;;
+  "pr merge")
+    [ "$(cut -d' ' -f1 "$st.pr")" = "$n" ] || { echo "no PR $n" >&2; exit 1; }
+    touch "$st.merged"
+    [ "${FAKE_GH_NO_TAG:-}" = "$slug" ] || git --git-dir="$remote" tag "v$(cut -d' ' -f3 "$st.pr")" "release/$(cut -d' ' -f3 "$st.pr")"
+    exit 0 ;;
+esac
+echo "fake gh: $verb not faked" >&2; exit 9
+GH
+chmod +x "$L/fakebin/gh"
+export FAKE_GH_DIR="$L/gh" FAKE_GH_ROOT="$L" FAKE_GH_RELEASE_SH="$R"
+mkdir -p "$L/r9"
+for m in x y z p q; do
+  git init -q -b development "$L/s9-$m"; commit "$L/s9-$m" "$m one" >/dev/null
+  git init -q --bare -b development "$L/r9/$m.git"
+done
+git -C "$L/s9-x" tag v1.0.0; X_PIN=$(git -C "$L/s9-x" rev-parse HEAD)          # released: skipped
+git -C "$L/s9-y" tag v0.2.0; Y_PIN=$(commit "$L/s9-y" "y two")                   # past its tag: released as v0.3.0
+Z_PIN=$(git -C "$L/s9-z" rev-parse HEAD)                                           # no tag: released as v0.1.0
+P_PIN=$(git -C "$L/s9-p" rev-parse HEAD); Q_PIN=$(git -C "$L/s9-q" rev-parse HEAD)
+for m in x y z p q; do git -C "$L/s9-$m" push -q --tags "$L/r9/$m.git" development; done
+git init -q --bare -b development "$L/r9/ws.git"
+git init -q -b development "$L/ws9"; git -C "$L/ws9" remote add origin "$L/r9/ws.git"
+for m in x y z p q; do
+  git -C "$L/ws9" submodule add -q "../$m.git" "mem-$m" 2>/dev/null || git -C "$L/ws9" submodule add -q "$L/r9/$m.git" "mem-$m"
+  git -C "$L/ws9" config -f .gitmodules "submodule.mem-$m.url" "../$m.git"
+done
+for m in x y z p q; do v=$(echo "$m" | tr a-z A-Z)_PIN; git -C "$L/ws9" update-index --cacheinfo "160000,${!v},mem-$m"; done
+git -C "$L/ws9" add .gitmodules; git -C "$L/ws9" commit -q -m workspace; git -C "$L/ws9" push -q origin development
+run9() { OUT=$(cd "$L/ws9" && PATH="$L/fakebin:$PATH" "$R" "$@" 2>"$L/err"); RC=$?; ERR=$(cat "$L/err"); }
+
+run9 release-config
+is "release-config with no document: minor, every member" "$RC $(echo $OUT)" "0 bump=minor members=mem-x mem-y mem-z mem-p mem-q"
+mkdir -p "$L/ws9/stack.d"
+printf '# Stack\n\n## Release\n\nRelease bump: patch\nRelease members: mem-y mem-x\n' > "$L/ws9/stack.d/STACK.md"
+run9 release-config
+is "  …the Release section's two lines" "$RC $(echo $OUT)" "0 bump=patch members=mem-y mem-x"
+printf 'Release bump: huge\n' > "$L/ws9/stack.d/STACK.md"; run9 release-config
+is "  …a bad bump refused" "$RC" 1
+printf 'Release members: mem-x mem-nope\n' > "$L/ws9/stack.d/STACK.md"; run9 release-config
+is "  …a member it doesn't pin refused" "$RC" 1
+case $ERR in *mem-nope*) ok "  …naming it" ;; *) no "  …naming it (got: $ERR)" ;; esac
+printf 'Release members: none\n' > "$L/ws9/stack.d/STACK.md"; run9 release-config
+is "  …none: no member" "$RC $(echo $OUT)" "0 bump=minor members="
+rm -rf "$L/ws9/stack.d"
+
+export GH_TOKEN=fake RELEASE_WAIT_S=2 RELEASE_POLL_S=1
+: > "$L/gh/log"
+run9 release-members minor mem-x mem-y mem-z
+is "release-members: x skipped, y and z released, in order" "$RC $(echo $OUT)" "0 mem-x skipped v1.0.0 mem-y released v0.3.0 mem-z released v0.1.0"
+is "  …no cut for the released one" "$(grep -c 'workflow run.*r9/x' "$L/gh/log")" 0
+is "  …a cut dispatched for each other, with the bump" "$(grep -c 'workflow run cut-release.yml -R r9/[yz] --ref development -f bump=minor' "$L/gh/log")" 2
+is "  …and its PR merged" "$(grep -c 'pr merge .* -R r9/[yz] --merge' "$L/gh/log")" 2
+run9 member-states
+is "  …y and z now released" "$(echo "$OUT" | grep -E '^mem-[xyz] ' | tr '\n' ' ')" "mem-x released v1.0.0 mem-y released v0.3.0 mem-z released v0.1.0 "
+# An open release PR (a rerun after a stop) is taken as it is, no second cut.
+git --git-dir="$L/r9/p.git" branch release/0.1.0 development; echo "321 release/0.1.0 0.1.0" > "$L/gh/r9_p.pr"
+: > "$L/gh/log"
+run9 release-members minor mem-p
+is "an open release PR: merged, no new cut" "$RC $(echo $OUT) $(grep -c 'workflow run' "$L/gh/log")" "0 mem-p released v0.1.0 0"
+# A failed cut stops it before the next member; so does a tag that never comes.
+Q2=$(commit "$L/s9-q" "q two"); git -C "$L/s9-q" push -q "$L/r9/q.git" development
+Z2=$(commit "$L/s9-z" "z two"); git -C "$L/s9-z" push -q "$L/r9/z.git" development
+git -C "$L/ws9" update-index --cacheinfo "160000,$Q2,mem-q"; git -C "$L/ws9" update-index --cacheinfo "160000,$Z2,mem-z"
+git -C "$L/ws9" commit -q -m "q and z move on"
+: > "$L/gh/log"
+OUT=$(cd "$L/ws9" && FAKE_GH_CUT_FAIL=r9/q PATH="$L/fakebin:$PATH" "$R" release-members minor mem-q mem-z 2>"$L/err"); RC=$?; ERR=$(cat "$L/err")
+is "a failed cut: stopped, exit 1" "$RC '$OUT'" "1 ''"
+case $ERR in *"mem-q"*"its cut failed: https://github.com/r9/q/actions/runs/9"*) ok "  …naming the member and its run" ;; *) no "  …naming the member and its run (got: $ERR)" ;; esac
+is "  …the next member never started" "$(grep -c 'r9/z' "$L/gh/log")" 0
+rm -f "$L/gh/r9_q.failed"
+OUT=$(cd "$L/ws9" && FAKE_GH_NO_TAG=r9/z PATH="$L/fakebin:$PATH" "$R" release-members minor mem-z mem-q 2>"$L/err"); RC=$?; ERR=$(cat "$L/err")
+is "no tag after the merge: stopped once the wait is over" "$RC '$OUT'" "1 ''"
+case $ERR in *"mem-z"*"tagging v0.2.0: nothing after 2s"*) ok "  …saying so" ;; *) no "  …saying so (got: $ERR)" ;; esac
+# No token: refused for a member that needs a release; fine when every one is released.
+OUT=$(cd "$L/ws9" && GH_TOKEN="" PATH="$L/fakebin:$PATH" "$R" release-members minor mem-x mem-q 2>"$L/err"); RC=$?; ERR=$(cat "$L/err")
+is "no token, a member to release: refused after the released one" "$RC $(echo $OUT)" "1 mem-x skipped v1.0.0"
+case $ERR in *"mem-q"*RELEASE_MEMBERS_TOKEN*) ok "  …naming the member and the secret" ;; *) no "  …naming the member and the secret (got: $ERR)" ;; esac
+OUT=$(cd "$L/ws9" && GH_TOKEN="" PATH="$L/fakebin:$PATH" "$R" release-members minor mem-x mem-y 2>&1); RC=$?
+is "no token, every member released: fine" "$RC $(echo $OUT)" "0 mem-x skipped v1.0.0 mem-y skipped v0.3.0"
+run9 release-members minor mem-nope; is "an unknown member refused" "$RC" 1
+# Released, the workspace's cut pins them all.
+OUT=$(cd "$L/ws9" && PATH="$L/fakebin:$PATH" "$R" release-members minor mem-q mem-z 2>&1); RC=$?
+is "then q and z released" "$RC $(echo $OUT)" "0 mem-q released v0.1.0 mem-z released v0.2.0"
+git -C "$L/ws9" switch -q -c release/0.1.0
+OUT=$(cd "$L/ws9" && "$R" pin-members 0.1.0 2>&1); RC=$?
+is "  …and the cut pins every member at its release" "$RC $(echo "$OUT" | awk '{ print $1 "=" $2 }' | tr '\n' ' ')" \
+  "0 mem-x=v1.0.0 mem-y=v0.3.0 mem-z=v0.2.0 mem-p=v0.1.0 mem-q=v0.1.0 "
+unset GH_TOKEN RELEASE_WAIT_S RELEASE_POLL_S
+printf 'mem-x v1.0.0 %s\nmem-y v0.3.0 %s\n' "$X_PIN" "$Y_PIN" > "$L/m.txt"
+run cut-body 0.4.0 release/0.4.0 no "$L/m.txt"
+case $OUT in *"Members, each pinned at its release:"*"- mem-x v1.0.0"*"- mem-y v0.3.0"*) ok "cut-body: each member's version" ;; *) no "cut-body: each member's version (got: $OUT)" ;; esac
+case $OUT in *"passed CI on development"*) ok "  …without the token: its content passed CI on development" ;; *) no "  …without the token, says it passed CI on development (got: $OUT)" ;; esac
+run cut-body 0.4.0 release/0.4.0 yes
+case $OUT in *"passed CI"*|*Members*) no "  …with the token, nor members: neither line (got: $OUT)" ;; *"merge it into main"*) ok "  …with the token and no members: the steps only" ;; *) no "  …the steps (got: $OUT)" ;; esac
+RA="$TPL/release-all.yml"
+if grep -q 'uses: ./.github/workflows/cut-release.yml' "$RA" && grep -q 'needs: members' "$RA" && grep -q 'secrets: inherit' "$RA" \
+   && grep -q '^  workflow_call:' "$TPL/cut-release.yml" && grep -q 'release.sh release-members' "$RA"; then
+  ok "release-all.yml: the members job, then cut-release.yml (workflow_call) with the secrets"
+else no "release-all.yml must run release-members, then call cut-release.yml (needs: members, secrets: inherit)"; fi
+c=$(grep -c 'secrets.RELEASE_MEMBERS_TOKEN || github.token' "$TPL/cut-release.yml")
+is "cut-release.yml pushes and opens its PR with RELEASE_MEMBERS_TOKEN when set" "$c" 2
 
 echo
 echo "$PASS passed, $FAIL failed"

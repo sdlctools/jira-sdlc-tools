@@ -1,0 +1,100 @@
+# Release all: a workspace's whole release (JSW-143), the same file in every workspace that runs it. Manual dispatch,
+# and starting it is the decision: for each member that releases with the workspace (stack.d/STACK.md's
+# `Release members:` line, in that order), when the commit development pins isn't in the member's latest release, it
+# runs that member's own cut-release.yml, merges the member's release PR, and waits for the member's release.yml to
+# tag it. A member already released is skipped. The first member that fails stops it, before the workspace's cut.
+# Then it runs this workspace's cut (cut-release.yml), which pins every member at its release and opens the workspace's
+# release PR, listing each member's version, for a person to merge.
+#
+# Credential: one fine-grained token, the RELEASE_MEMBERS_TOKEN secret (Contents, Pull requests and Actions: write, on
+# the member repos and this one): it runs the members' workflows and merges their PRs, and the cut pushes and opens the
+# workspace's PR with it, so that PR's checks run. Without it, only members already released pass; the cut then uses
+# the built-in token, and its PR says its content passed CI on development.
+#
+# The logic is .github/release/release.sh; this file only calls it. Written by the stack plugin's /stack:release
+# (skills/_shared/release/) in a workspace: change the plugin's copy, never this one. Each member runs the plugin's
+# cut-release.yml and release.yml too.
+# Docs: https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle
+name: Release all
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Bump level for each member it releases and the workspace (default — stack.d/STACK.md's Release bump).
+        type: choice
+        required: true
+        default: default
+        options:
+          - default
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_BASE_BRANCH: development
+  RELEASE_PRODUCTION_BRANCH: main
+
+jobs:
+  members:
+    name: Release each member development pins unreleased
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      bump: ${{ steps.config.outputs.bump }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_BASE_BRANCH }}
+
+      - name: Read the release decisions (stack.d/STACK.md's Release section)
+        id: config
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          bash .github/release/release.sh release-config > config.txt
+          cat config.txt
+          bump="$(sed -n 's/^bump=//p' config.txt)"
+          [ "${BUMP}" = default ] || bump="${BUMP}"
+          echo "bump=${bump}" >> "$GITHUB_OUTPUT"
+          echo "members=$(sed -n 's/^members=//p' config.txt)" >> "$GITHUB_OUTPUT"
+          rm -f config.txt
+
+      - name: Release the members, in order
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_MEMBERS_TOKEN }}
+          RELEASE_MEMBERS_TOKEN: ${{ secrets.RELEASE_MEMBERS_TOKEN }}
+          BUMP: ${{ steps.config.outputs.bump }}
+          MEMBERS: ${{ steps.config.outputs.members }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # the members, one word each
+          if ! bash .github/release/release.sh release-members "${BUMP}" ${MEMBERS} > released.txt 2> released.err; then
+            cat released.txt
+            while IFS= read -r line; do echo "::error::${line#release.sh: }"; done < released.err
+            exit 1
+          fi
+          cat released.txt
+          {
+            echo "## Members"
+            echo
+            awk 'NF { print "- `" $1 "` " $2 " " $3 }' released.txt
+            echo
+            echo "Next: the workspace's cut, pinning each one."
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f released.txt released.err
+
+  cut:
+    name: Cut the workspace's release
+    needs: members
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/cut-release.yml
+    with:
+      bump: ${{ needs.members.outputs.bump }}
+    secrets: inherit
