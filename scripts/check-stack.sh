@@ -20,6 +20,9 @@
 #      commit, its empty folder removed; an earlier run's put on stack/build, or kept when continuing); their refusals
 #      (the main checkout, no submodule there, another branch, a member's stack/build holding commits nothing else has,
 #      a checkout that isn't the main checkout's member's worktree).
+#      stack-release.sh (JSW-143): stack-worktree.sh release; copy (the release templates, release-all.yml in a
+#      workspace only, unchanged; refused in the main checkout, off stack/release, with no document); member (the pair put
+#      in a member on stack/release, then current once its recorded commit has it).
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
@@ -512,6 +515,45 @@ rm -rf "$WB/lib"; mkdir "$WB/lib"
 sb member "$WB" lib; rc=$?
 is "member's empty folder (git's, before it is checked out): removed, the worktree added" \
   "$rc:$(cat "$LAB/sb.out"):$(git -C "$WB" status --porcelain)" "0:member=lib action=added sha=$M2:"
+# stack-release.sh (JSW-143): /stack:release's routine steps, in its worktree on stack/release.
+TPL="$SP/release"
+srl() { bash "$SCRIPTS/stack-release.sh" "$@" >"$LAB/srl.out" 2>"$LAB/srl.err"; }
+(cd "$X/main" && bash "$SW" release --dir "$X/sw") >"$LAB/sw.out" 2>"$LAB/sw.err"; rc=$?; WR=$(swv worktree)
+is "stack-worktree.sh release: stack/release, in its own worktree" \
+  "$rc:$(swv branch):$(git -C "$WR" branch --show-current):$(basename "$WR")" "0:stack/release:stack/release:worktree-stack-release"
+srl copy "$WR"; rc=$?
+is "stack-release.sh copy in a workspace (Members: lib): the pair, release.sh and release-all.yml" \
+  "$rc:$(paste -sd' ' "$LAB/srl.out")" \
+  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh .github/workflows/release-all.yml release_all=yes"
+same=yes; for f in workflows/cut-release.yml workflows/release.yml workflows/release-all.yml release/release.sh; do
+  cmp -s "$TPL/$(basename "$f")" "$WR/.github/$f" || same=no
+done
+is "  …each one the template's, release.sh executable" "$same:$([ -x "$WR/.github/release/release.sh" ] && echo x)" yes:x
+srl copy "$X/main"; rc=$?
+is "copy into the main checkout: refused (exit 2)" "$rc:$(grep -c 'is the main checkout' "$LAB/srl.err")" 2:1
+srl copy "$WB"; rc=$?
+is "copy into a worktree on another branch (stack/build): refused (exit 2)" "$rc:$(grep -c "isn't on stack/release" "$LAB/srl.err")" 2:1
+RSHA=$(git -C "$WR" ls-tree HEAD -- lib | awk '{print $3}')
+srl member "$WR" lib; rc=$?
+is "member without the pair: put on stack/release at the recorded commit, the pair copied in" \
+  "$rc:$(cat "$LAB/srl.out"):$(git -C "$WR/lib" branch --show-current):$(cmp -s "$TPL/release.yml" "$WR/lib/.github/workflows/release.yml" && echo same)" \
+  "0:member=lib action=added sha=$RSHA:stack/release:same"
+git -C "$WR/lib" add .github; git -C "$WR/lib" commit -qm "stack release: the release workflows"
+git -C "$WR" add .github lib; git -C "$WR" commit -qm "stack release: the release workflows (workspace)"
+srl member "$WR" lib; rc=$?
+is "  …again, its recorded commit has the pair: current, left alone" "$rc:$(cat "$LAB/srl.out")" "0:member=lib action=current"
+srl member "$WR" nope; rc=$?
+is "member at a path the root records no submodule at: refused (exit 2)" "$rc:$(grep -c 'records no submodule there' "$LAB/srl.err")" 2:1
+git -C "$X/main/lib" worktree remove --force "$WR/lib"; git -C "$X/main" worktree remove --force "$WR"
+S1="$LAB/single1"; git init -q -b development "$S1"; mkdir -p "$S1/stack.d"
+printf 'Members: none\n' > "$S1/stack.d/STACK.md"; git -C "$S1" add stack.d; git -C "$S1" commit -qm survey
+(cd "$S1" && bash "$SW" release --create-dir) >"$LAB/sw.out" 2>"$LAB/sw.err"; WS1=$(swv worktree)
+srl copy "$WS1"; rc=$?
+is "copy in a single repo (Members: none): the pair and release.sh, no release-all.yml" "$rc:$(paste -sd' ' "$LAB/srl.out"):$([ -e "$WS1/.github/workflows/release-all.yml" ] && echo all)" \
+  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh release_all=no:"
+git -C "$WS1" rm -q stack.d/STACK.md
+srl copy "$WS1"; rc=$?
+is "copy with no stack.d/STACK.md: refused (exit 2), pointing at the survey" "$rc:$(grep -c 'run /stack:survey first' "$LAB/srl.err")" 2:1
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"

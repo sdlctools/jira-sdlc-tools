@@ -12,7 +12,9 @@ or *Open questions*.
 `./stack` itself take the members from it, and from nowhere else. Exactly one line, starting
 `Members: ` at the start of the line, under *Project type*: the member repos' paths (as in
 `.gitmodules`), separated by single spaces, or `none` for a single repo. A submodule that isn't a
-member (a vendored library nobody changes) isn't on it.
+member (a vendored library nobody changes) isn't on it. So are the *Release* section's
+`Release bump:` and `Release members:` lines, which `/stack:release` writes and the repo's
+`.github/release/release.sh release-config` reads.
 
 ````markdown
 # Stack: <repo name>
@@ -118,6 +120,19 @@ becomes the decision in the table it belongs to, with its reason.
 
 Observations that block nothing: docs that disagree with the code, dead config, a risk
 outside the stack. "none" otherwise.
+
+## Release
+
+/stack:release's (JSW-143): the survey writes none, and keeps one it finds as it is.
+
+| Decision | Value | Why |
+| -- | -- | -- |
+| Default bump | `minor` | release-all.yml's, when a run names none |
+| Members released with the workspace | `<paths>` / none | each one's own cut, by release-all.yml |
+| Credential | `RELEASE_MEMBERS_TOKEN` / the built-in token | the release PR's checks run only with the secret |
+
+Release bump: minor
+Release members: none
 
 ## Changes
 

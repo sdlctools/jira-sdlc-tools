@@ -257,8 +257,8 @@
 #             rebases; the instance's claim stays (it is the checkout's path). from=, branch=, base=, renamed=,
 #             pushed=; a failed push: those, then error= (exit 1).
 #   deliver   deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft] (JSW-132): the stack plugin's
-#             local branch (stack/survey or stack/build, no other: it never pushes, its host delivers), pushed and given
-#             a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
+#             local branch (stack/survey, stack/build or stack/release, JSW-143; no other: it never pushes, its host
+#             delivers), pushed and given a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
 #             whose pointer the branch moved (since it left origin/<base>: their merge base) to a commit its own <b>
 #             holds and its base lacks (that <b>, into its own base; a commit its origin holds moves the pointer alone;
 #             one neither holds, or a submodule outside JST_MEMBERS whose commit its origin lacks, is refused before
@@ -1418,8 +1418,8 @@ v_deliver() {
   # Only the stack plugin's branches: deliver may replace origin's copy of the branch, so it never takes any other
   # (an issue's is push and open-prs'; a base, or whatever a model's last line names, is nobody's to replace).
   case "$OPT_BRANCH" in
-    stack/survey|stack/build) ;;
-    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build), not $OPT_BRANCH" ;;
+    stack/survey|stack/build|stack/release) ;;
+    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build, stack/release), not $OPT_BRANCH" ;;
   esac
   git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}" >/dev/null || fail "no local branch $OPT_BRANCH in the root: nothing to deliver"
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
