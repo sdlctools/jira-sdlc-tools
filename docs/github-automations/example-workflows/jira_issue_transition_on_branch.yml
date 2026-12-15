@@ -24,8 +24,11 @@ jobs:
       - name: Extract Jira issue key
         id: jira
         shell: bash
+        # The branch name reaches the script through env, never pasted into it:
+        # a branch name is attacker-controlled text (script injection).
+        env:
+          BRANCH: ${{ github.ref_name }}
         run: |
-          BRANCH="${{ github.ref_name }}"
 
           if [[ "$BRANCH" =~ ^(feature|hotfix)/([A-Z]+-[0-9]+)- ]]; then
             echo "key=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
