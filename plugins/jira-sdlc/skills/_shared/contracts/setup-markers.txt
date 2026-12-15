@@ -2,6 +2,7 @@
 # kind: marker
 # source: plugins/stack/skills/survey/SKILL.md
 # source: plugins/stack/skills/build/SKILL.md
+# source: plugins/stack/skills/release/SKILL.md
 # parser: core/setup_runs.py (MARKER_RE, OUTCOME_OF, marker_of, trial_step)
 # literal: SURVEY WRITTEN <branch>
 # literal: SURVEY NOT WRITTEN: <reason>
@@ -10,11 +11,13 @@
 # literal: STACK WRITTEN, TRIAL FAILED: <step> <branch>
 # literal: STACK SKIPPED <branch>
 # literal: STACK NOT WRITTEN: <reason>
-# shape: ^(SURVEY WRITTEN|STACK WRITTEN|STACK SKIPPED) [^[:space:]]+$
+# literal: RELEASE WRITTEN <branch>
+# literal: RELEASE NOT WRITTEN: <reason>
+# shape: ^(SURVEY WRITTEN|STACK WRITTEN|STACK SKIPPED|RELEASE WRITTEN) [^[:space:]]+$
 # shape: ^STACK WRITTEN, TRIAL (NOT RUN|FAILED): .* [^[:space:]]+$
-# shape: ^(SURVEY NOT WRITTEN|STACK NOT WRITTEN): [^[:space:]].*$
-# what: the Stack tab's runs (JSW-132), headless `claude -p` of the stack plugin's /stack:survey and /stack:build: the
-# skill's last line is its marker, which gives the run's outcome (written, untried, trial_failed, skipped, not_written)
+# shape: ^(SURVEY NOT WRITTEN|STACK NOT WRITTEN|RELEASE NOT WRITTEN): [^[:space:]].*$
+# what: the Stack tab's runs (JSW-132), headless `claude -p` of the stack plugin's /stack:survey, /stack:build and
+# /stack:release (JSW-143): the skill's last line is its marker, which gives the run's outcome (written, untried, trial_failed, skipped, not_written)
 # and the local branch it committed on (its last word; none on a NOT WRITTEN). The skills never push: the app delivers
 # that branch (repos.sh deliver, contracts/repos-deliver.txt) and its PRs are the run's. A source path starting with
 # plugins/ is the repo's (the stack plugin), any other jira-sdlc's.
@@ -45,3 +48,15 @@ STACK NOT WRITTEN: no stack.d/STACK.md on development
 
 === in-a-sentence reads=-
 The survey is done: SURVEY WRITTEN stack/survey, once it is delivered.
+
+=== release-written reads=written
+RELEASE WRITTEN stack/release
+
+=== release-not-written reads=not_written
+RELEASE NOT WRITTEN: no stack.d/STACK.md on development
+
+=== release-nothing reads=not_written
+RELEASE NOT WRITTEN: nothing to change
+
+=== release-in-a-sentence reads=-
+Once delivered, RELEASE WRITTEN stack/release stands.

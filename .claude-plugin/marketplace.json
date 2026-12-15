@@ -3,7 +3,7 @@
   "owner": {
     "name": "Valentin Kantor"
   },
-  "description": "Marketplace for the jira-sdlc plugin — parallel, Jira-tracked feature delivery via git worktrees, with automated review and merge cascade — and the stack plugin, which gives every checkout its own running instance of the app.",
+  "description": "Marketplace for the jira-sdlc plugin — parallel, Jira-tracked feature delivery via git worktrees, with automated review and merge cascade — and the stack plugin, which gives every checkout its own running instance of the app and the project its release workflows.",
   "plugins": [
     {
       "name": "jira-sdlc",
@@ -20,12 +20,13 @@
     {
       "name": "stack",
       "source": "./plugins/stack",
-      "description": "Survey a project and build its ./stack, so every checkout runs its own instance of the app (stack contract 3).",
+      "description": "Survey a project, build its ./stack, so every checkout runs its own instance of the app (stack contract 3), and give it its release workflows.",
       "category": "development-workflow",
       "keywords": [
         "git-worktree",
         "dev-environment",
-        "instances"
+        "instances",
+        "release"
       ]
     }
   ]

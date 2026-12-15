@@ -96,9 +96,10 @@ jobs:
         run: bash scripts/check-stack.sh
 
   release:
-    # The generic release pair's logic (JSW-141): release.sh's next version, branch-name parser, member pinning and
-    # back-merge on scratch repos, and this repo's installed copies byte-identical to the plugin's templates. A few
-    # seconds; no secrets, no network.
+    # The generic release workflows' logic (JSW-141; the stack plugin's templates since JSW-143): release.sh's next
+    # version, branch-name parser, member pinning, back-merge and a workspace's release-all (a fake gh) on scratch
+    # repos, and this repo's copies byte-identical to plugins/stack/skills/_shared/release/. A few seconds; no secrets,
+    # no network.
     name: The release workflows
     runs-on: ubuntu-latest
     timeout-minutes: 5
