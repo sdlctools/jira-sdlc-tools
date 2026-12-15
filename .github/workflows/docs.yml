@@ -9,25 +9,22 @@
 # "enable Pages". Confirm with: gh api repos/<owner>/<repo>/pages (404 = not
 # enabled). Enabling it also creates the `github-pages` environment with a
 # deployment branch policy allowing exactly one ref — the default branch. That
-# policy is why release.yml *dispatches* this workflow instead of calling it as
-# a reusable workflow; see the long comment on release.yml's publish-docs job.
+# policy is why docs-snapshot.yml *dispatches* this workflow instead of calling it
+# as a reusable workflow (docs/process/CI.md -> The docs site).
 name: Docs site
 
 on:
-  # Path-filtered on purpose: without it every source-only commit on main spends
-  # a minute of CI republishing byte-identical output.
+  # Every push to main, by its own trigger (JSW-142): main moves only on a
+  # release (or a hotfix) merge, so a path filter would save nothing, and the
+  # site is then always main's.
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'website/**'
-      - '.github/workflows/docs.yml'
   # Load-bearing, not a convenience. A push made with the default GITHUB_TOKEN
   # creates NO workflow runs (GitHub suppresses them to prevent loops), so the
-  # docs:version snapshot release.yml commits would never reach the push trigger
-  # above — the release would ship and the site would silently stay on the old
-  # version. workflow_dispatch and repository_dispatch are the documented
-  # carve-out that always create a run, so release.yml asks for one explicitly.
+  # docs:version snapshot docs-snapshot.yml commits to main would never reach
+  # the push trigger above — the release would ship and the site would silently
+  # stay on the old version. workflow_dispatch is the documented carve-out that
+  # always creates a run, so docs-snapshot.yml asks for one explicitly.
   workflow_dispatch:
 
 permissions:

@@ -138,45 +138,6 @@ loads them on its own — you always invoke them explicitly:
 
 Most take an issue key: `/jira-sdlc:jira-task-executor PROJ-278`.
 
-## Switching to the lab channel
-
-Everything above installs the **main** channel: the three core skills,
-reviewed, released, and tagged. The **lab** channel is the same plugin
-sourced from the `lab` branch — never behind main, but carrying work that
-hasn't landed yet, including extra skills.
-
-> ⚠️ **Caution — lab is the bleeding edge.** It ships the newest code and
-> experimental features, and those extras aren't release-gated. They also
-> reach wider than the core three do: into your whole workspace rather than
-> a single issue's worktree, with the scripts and permissions to match. **If
-> you want a stable, released version, stay on main** — switch to lab only
-> where you're comfortable with that.
-
-**Method 1 (marketplace)** — re-add the repo with an `@lab` suffix, then
-reinstall:
-
-```
-/plugin marketplace add sdlctools/plugins@lab
-/plugin install jira-sdlc@sdlctools
-```
-
-**Method 2 / 3 (local clone)** — switch the clone to the branch, then re-run
-the copy or the `--plugin-dir` command:
-
-```bash
-git switch lab      # in an existing clone
-# or a separate checkout, so main stays available:
-git clone -b lab https://github.com/sdlctools/plugins.git plugins-lab
-```
-
-**Switching back to main** — re-add the marketplace without the suffix
-(`/plugin marketplace add sdlctools/plugins`) and reinstall, or
-`git switch main` in the clone.
-
-The lab branch's own
-[`LAB-CHANNEL.md`](https://github.com/sdlctools/plugins/blob/lab/LAB-CHANNEL.md)
-is the authority on what lab adds and its one lab-only configuration step.
-
 ## Platform-Specific Caveats and Known Gaps
 
 ### `disable-model-invocation: true`

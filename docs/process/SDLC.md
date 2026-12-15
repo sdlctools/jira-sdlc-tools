@@ -87,24 +87,26 @@ Our development cycles run in 14-day sprints. The Git workflow strictly follows 
 ### Phase 4: Production Deployment (Day 14)
 
 - The `release/*` branch is merged into `main` via a PR.
-- A snapshot of the documentation is cut for that version (`docusaurus docs:version`) and committed on `main`, so the tagged commit carries the docs as that release published them.
-- A **Semantic Version Tag** (e.g., `v0.95.4`) is applied to that commit on `main`.
+- A **Semantic Version Tag** (e.g., `v0.95.4`) is applied to the merge commit on `main`.
 - The CI/CD pipeline deploys `main` to Production.
-- The documentation site is republished so the new version appears on it.
 - `main` is merged back into `development` to ensure all QA bug fixes are synced.
 - The `release/*` branch is deleted.
+- A snapshot of the documentation is cut for that version (`docusaurus docs:version`) and committed on `main` right after the tag, the same commit brought into `development`, and the documentation site is republished so the new version appears on it.
 
-All of the above is automated by `release.yml` (see
-[CI.md](CI.md)). The one exception is below.
+The tag, the GitHub Release, the back-merge and the branch delete are
+`release.yml`'s; the docs snapshot and the site are `docs-snapshot.yml`'s, which
+runs when a Release run succeeds (see [CI.md](CI.md)). The one exception is
+below.
 
 #### Cutting the docs version by hand
 
-`release.yml` runs from the version of itself that already exists on `main`, so
-**the release that first introduces the docs-versioning step cannot run it** —
-and the same applies to any release merged before that change reaches `main`.
-That release ships without a docs snapshot unless somebody cuts one. Do it from
-`main` immediately after the release, substituting the version that was just
-tagged (no leading `v`):
+`docs-snapshot.yml` runs only after a **successful** Release run, and only from
+its copy on `main`. A Release run that failed after its tag (the back-merge, the
+branch delete) leaves the release without a snapshot: dispatch **Versioned docs
+snapshot** with the tag (`gh workflow run "Versioned docs snapshot" --ref main -f tag=v0.95.4`),
+or, when the workflow can't run at all, cut it by hand. Do it from `main`
+immediately after the release, substituting the version that was just tagged
+(no leading `v`):
 
 ```bash
 git checkout main
@@ -125,6 +127,7 @@ Two things to know while doing it:
 
 - **All three paths are committed.** An ignored snapshot is a released version that silently is not on the site; `website/.gitignore` covers build products only.
 - **That push will not republish the site on its own** if it is made with a CI token — a `GITHUB_TOKEN` push creates no workflow runs. Pushing it yourself from a laptop *does* trigger `docs.yml`. If in doubt, dispatch it explicitly: `gh workflow run "Docs site" --ref main`.
+- **Bring `development` in step** afterwards: merge `main` into it (a PR), so the next release doesn't conflict on `website/versions.json`.
 
 ______________________________________________________________________
 

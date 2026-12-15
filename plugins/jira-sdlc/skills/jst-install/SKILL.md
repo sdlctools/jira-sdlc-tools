@@ -359,8 +359,9 @@ A re-run copies them again: that is how a project takes a newer plugin's pair, s
 the copies name `development` and `main` (each file's `env:`, and `release.yml`'s trigger): other branch names from
 2d → change those lines in the copies; turn on Settings → Actions → General → "Allow GitHub Actions to create and
 approve pull requests", or neither draft PR opens; a workspace whose members are private needs a
-`RELEASE_MEMBERS_TOKEN` secret that can read them; a repo's own release steps go in its hooks,
-`.github/release/before-tag/` and `after-release/` (https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
+`RELEASE_MEMBERS_TOKEN` secret that can read them; the copies have no hooks: a repo's own release steps are its own
+workflows on their own triggers, `on: workflow_run` of Release (a tag pushed by the release starts no `push: tags`
+run; https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
 
 **2g. Gate.** Run the gate. Two rows cover the PAT from 1c and they prove
 different things: `gh_auth` only proves the token **authenticates**, while

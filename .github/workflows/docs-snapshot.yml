@@ -1,0 +1,184 @@
+# Versioned docs snapshot (JSW-142): this repo's own release step, on its own trigger. After a successful Release run
+# (the generic release.yml, which has no hooks), it cuts the Docusaurus snapshot of the new release's docs
+# (`docusaurus docs:version X.Y.Z`), commits it to main right after the tag, brings development in step with the same
+# commit, and publishes the docs site. Rerun it by dispatch, with the tag (empty: the latest release). A no-op when
+# website/versioned_docs/version-X.Y.Z already exists.
+#
+# Why these triggers. Not `push: tags: v*`: release.yml pushes the tag with GITHUB_TOKEN, and a push made with it starts
+# no workflow run. workflow_run does start, and its run is at refs/heads/main (the default branch, where this file must
+# be for the trigger to fire). It fires on every Release run, the skipped ones too (a feature PR closed into main):
+# the job's if: keeps only a success.
+#
+# The tag no longer carries its snapshot: the snapshot is the commit on main right after it. The docs it copies are the
+# tag's own (docs/ and website/sidebars.js restored from the tag when main has moved on since).
+#
+# Publishing: this workflow's push to main is made with GITHUB_TOKEN too, so docs.yml's push trigger never sees it.
+# It dispatches "Docs site" at main instead (a dispatch always starts a run, at refs/heads/main, the one ref the
+# github-pages environment allows). See docs/process/CI.md → The docs site.
+name: Versioned docs snapshot
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, vX.Y.Z (empty for the latest release)
+        required: false
+        default: ''
+
+permissions:
+  contents: write  # the snapshot commit on main and development
+  actions: write   # the Docs site dispatch
+
+concurrency:
+  group: docs-snapshot
+  cancel-in-progress: false
+
+env:
+  BASE_BRANCH: development
+  PRODUCTION_BRANCH: main
+
+jobs:
+  snapshot:
+    name: Cut the snapshot, bring development in step, publish
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Check out main (full history and tags)
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve the release
+        id: release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-}"
+          if [ -z "${tag}" ]; then
+            tag="$(bash .github/release/release.sh latest-tag origin)"
+            [ -n "${tag}" ] || { echo "::error::No vX.Y.Z release tag on origin: nothing to snapshot."; exit 1; }
+          fi
+          [[ ${tag} =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::'${tag}' is not a vX.Y.Z release tag."; exit 1; }
+          git rev-parse -q --verify "refs/tags/${tag}^{commit}" >/dev/null \
+            || { echo "::error::No tag ${tag} on origin."; exit 1; }
+          git merge-base --is-ancestor "${tag}" HEAD \
+            || { echo "::error::${tag} is not on ${PRODUCTION_BRANCH}."; exit 1; }
+          version="${tag#v}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [ -d "website/versioned_docs/version-${version}" ]; then
+            echo "::notice::website/versioned_docs/version-${version} already exists: nothing to cut."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.release.outputs.exists == 'false'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Cut the snapshot onto main
+        id: cut
+        if: steps.release.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The tag's docs, even when main has moved on since (a dispatch for an older release).
+          src=(docs website/sidebars.js)
+          moved=false
+          if ! git diff --quiet "${TAG}" HEAD -- "${src[@]}"; then
+            echo "::notice::${PRODUCTION_BRANCH} has moved past ${TAG}: snapshotting the docs as ${TAG} has them."
+            git restore --source "${TAG}" --worktree -- "${src[@]}"
+            moved=true
+          fi
+          (cd website && npm ci && npm run docusaurus -- docs:version "${VERSION}")
+          if [ "${moved}" = true ]; then
+            git restore --worktree -- "${src[@]}"
+            git clean -fdq -- docs
+          fi
+          # All three are committed, never ignored: an ignored snapshot is a release missing from the site.
+          git add website/versioned_docs website/versioned_sidebars website/versions.json
+          git commit -q -m "docs: version snapshot ${TAG}"
+          # A plain push: it fails if main moved meanwhile (rerun by dispatch), never overwrites it.
+          git push origin "HEAD:${PRODUCTION_BRANCH}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the docs site
+        if: steps.cut.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh workflow run "Docs site" --ref "${PRODUCTION_BRANCH}" --repo "${REPO}"
+
+      - name: Bring development in step
+        id: sync
+        # Even when the dispatch failed: the snapshot is on main either way.
+        if: ${{ !cancelled() && steps.cut.outcome == 'success' }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SNAPSHOT: ${{ steps.cut.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin "${BASE_BRANCH}"
+          git checkout -q -B "${BASE_BRANCH}" "origin/${BASE_BRANCH}"
+          if git merge-base --is-ancestor "${SNAPSHOT}" HEAD; then
+            echo "synced=up-to-date" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The same commit: a fast-forward when development has nothing of its own since, else a merge. Never a force
+          # push; a conflict is reported, never overwritten.
+          if ! git merge --no-edit -m "chore: merge the docs snapshot ${TAG} into ${BASE_BRANCH}" "${SNAPSHOT}"; then
+            files="$(git diff --name-only --diff-filter=U | paste -sd ' ' -)"
+            git merge --abort
+            echo "synced=conflict" >> "$GITHUB_OUTPUT"
+            echo "::error::Merging the snapshot ${SNAPSHOT} into ${BASE_BRANCH} conflicts on: ${files}. ${BASE_BRANCH} is untouched: merge ${PRODUCTION_BRANCH} into it by hand (a PR)."
+            exit 1
+          fi
+          git push origin "HEAD:${BASE_BRANCH}"
+          echo "synced=pushed" >> "$GITHUB_OUTPUT"
+
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          EXISTS: ${{ steps.release.outputs.exists }}
+          CUT: ${{ steps.cut.outcome }}
+          SNAPSHOT: ${{ steps.cut.outputs.sha }}
+          SYNCED: ${{ steps.sync.outputs.synced }}
+        run: |
+          {
+            echo "## Docs snapshot ${TAG}"
+            echo
+            if [ "${EXISTS}" = true ]; then
+              echo "- website/versioned_docs/version-${VERSION} already existed: nothing cut, nothing published"
+            elif [ "${CUT}" = success ]; then
+              echo "- snapshot: \`${SNAPSHOT}\` on ${PRODUCTION_BRANCH}, Docs site dispatched"
+              case "${SYNCED}" in
+                pushed)     echo "- ${BASE_BRANCH}: the snapshot merged in, pushed" ;;
+                up-to-date) echo "- ${BASE_BRANCH}: already had it" ;;
+                conflict)   echo "- ${BASE_BRANCH}: conflicted, untouched (merge ${PRODUCTION_BRANCH} into it by hand)" ;;
+                *)          echo "- ${BASE_BRANCH}: didn't run" ;;
+              esac
+            else
+              echo "- no snapshot (${CUT:-not run})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

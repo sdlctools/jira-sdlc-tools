@@ -47,15 +47,14 @@ Helper tools — which ones depends on your OS:
   its own. `check_assignee` uses it as its fast path (falling back to
   `grep`/`sed`), and `jira.sh`, `repos.sh` and the story machine require it outright.
   [jqlang.github.io/jq](https://jqlang.github.io/jq/download/)
-- [ ] **Linux / macOS: `python3`** — recommended (required by the
-  [lab channel](https://github.com/sdlctools/plugins/blob/main/README.md#lab-channel)).
+- [ ] **Linux / macOS: `python3`** — recommended.
   [python.org/downloads](https://www.python.org/downloads/)
 
 Verify in one go — **macOS / Linux**:
 
 ```bash
 git --version && gh --version && jq --version
-python3 --version   # lab channel only
+python3 --version   # recommended
 ```
 
 **Windows** (PowerShell) — `jq` and `python3` aren't needed here, the `.ps1`

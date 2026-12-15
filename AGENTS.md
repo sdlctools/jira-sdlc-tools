@@ -678,9 +678,9 @@ users. Don't add one back: a pinned `version` keeps users on the cached copy
 until the string changes. `claude plugin validate .` warns about it; CI allows
 that warning and no other. The branching and release policy is
 [docs/SDLC.md](docs/SDLC.md), and [docs/CI.md](docs/CI.md) is the
-workflow-by-workflow CI reference — including the tagging mechanics and the
-continuous `lab` pre-release channel (`update_lab.yml`), which this section
-doesn't cover.
+workflow-by-workflow CI reference, including the tagging mechanics. The `lab`
+pre-release channel is retired (JSW-142): its old `vX.Y.Z-lab.N` tags stay, and
+the release pickers still ignore them.
 
 **The two release workflows are the generic pair this plugin ships**
 (`plugins/jira-sdlc/skills/_shared/release/`: `cut-release.yml`, `release.yml`
@@ -690,10 +690,12 @@ project. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
 byte-identical copies, so **edit the templates, then `cp` them over** (and
 `chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and
 tests the logic on scratch repos (the next version, the branch-name parser, a
-workspace's member pinning, the back-merge). This repo's own release steps are
-its hooks, outside the generic part: `.github/release/before-tag/` (the
-versioned docs snapshot, before the tag) and `.github/release/after-release/`
-(dispatches the docs site and the lab sync). The user's guide to the pair:
+workspace's member pinning, the back-merge) and that `release.yml` runs no hooks.
+There are no release hooks (JSW-142): this repo's own release step is a workflow
+on its own trigger, `.github/workflows/docs-snapshot.yml`, which on a successful
+Release run (or a dispatch with a tag) cuts the versioned docs snapshot onto
+`main` right after the tag, brings `development` in step and dispatches the docs
+site; `docs.yml` also publishes on every push to `main`. The user's guide to the pair:
 [Create a release cycle](docs/STEP-BY-STEP-INSTALLATION/first-tasks/create-a-release-cycle.md).
 
 - **`cut-release.yml`** — manual `workflow_dispatch`. Takes a bump level
@@ -704,11 +706,12 @@ versioned docs snapshot, before the tag) and `.github/release/after-release/`
   release first). SDLC Phase 2.
 - **`release.yml`** — on a PR merge into `main` whose head is `release/*` or
   `hotfix/*`. In order: resolves the version (from the `release/*` branch
-  name, or a patch on the latest tag for `hotfix/*`) → the before-tag hook →
+  name, or a patch on the latest tag for `hotfix/*`) →
   tags `vX.Y.Z` → publishes the GitHub Release → back-merges `main` into
   `development`, keeping `development`'s member pins (opens a sync PR instead
   if it conflicts, never force-pushing) → deletes the `release/*`/`hotfix/*`
-  branch → the after-release hook. It writes no files. SDLC Phase 4 + §4.
+  branch. It writes no files. SDLC Phase 4 + §4. `docs-snapshot.yml` follows
+  it on success.
 
 Order of operations, the short version:
 
@@ -719,6 +722,8 @@ Order of operations, the short version:
 3. Mark the draft PR ready and merge it into `main`.
 4. `release.yml` tags, releases, syncs back to `development`, and deletes the
    branch automatically.
+5. On its success, `docs-snapshot.yml` cuts the docs snapshot onto `main`,
+   brings `development` in step, and publishes the docs site.
 
 Bump resolution (SDLC §5): `release/*` takes its version from the branch name
 (`release/<X.Y.Z>`; the older `release/sprint-<X.Y.Z>` still reads; malformed
