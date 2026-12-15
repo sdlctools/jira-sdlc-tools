@@ -43,7 +43,8 @@ A `hotfix/*` PR merged into `main` runs the same step 4 with a patch bump.
 
 The first release, with no `v*` tag yet, is `v0.1.0`. A release branch whose
 version isn't above the latest release fails. Tags are pure SemVer, no PR label
-is read, and prereleases (`vX.Y.Z-lab.N`) never count as the latest release.
+is read, and prereleases (any `vX.Y.Z-…` tag, such as this repository's old
+`vX.Y.Z-lab.N` builds) never count as the latest release.
 
 **The version lives only in the tag.** No file carries it and the release
 writes none: no `package.json` bump, no `VERSION` file. A Claude Code plugin
@@ -105,28 +106,33 @@ released members, and its release notes list each member's version.
   token that can read their contents. Without it the cut can't read their tags
   and fails, naming the member.
 
-## Extend it: the repository's hooks
+## Extend it: the repository's own workflows
 
 What releasing means beyond a tag and a GitHub Release (a docs snapshot, a
-deploy, a package publish) goes in the repository's own hooks, never in the
-copies. Each is a local composite action, run only when it exists:
+deploy, a package publish) is the repository's own workflow, on its own
+trigger, never a change to the copies (they have no hooks since JSW-142). Two
+GitHub rules decide the trigger:
 
-| hook | runs | inputs |
-| -- | -- | -- |
-| `.github/release/before-tag/action.yml` | on `main` at the release's merge, before the tag; what it commits and pushes to `main` is in the tagged release | `tag` (`vX.Y.Z`) |
-| `.github/release/after-release/action.yml` | once the tag is out, even when the back-merge or the branch delete after it failed | `tag`, `synced` (the back-merge's outcome: `pushed`, `up-to-date`, `conflict`) |
+- **`on: push: tags: ['v*']` never fires for these releases.** `release.yml`
+  pushes the tag with `GITHUB_TOKEN`, and a push made with it starts no
+  workflow run.
+- **`on: workflow_run` of `Release` does**, when its run completes. Keep only
+  a success (`if: github.event.workflow_run.conclusion == 'success'`): every PR
+  closed into `main` starts a Release run, skipped unless it is a release. The
+  run is at the default branch, and only the default branch's copy of the
+  workflow fires; it finds the new release as the latest `vX.Y.Z` tag
+  (`.github/release/release.sh latest-tag`). Add `workflow_dispatch` with a
+  `tag` input, to rerun it.
 
-This repository has both: its before-tag hook cuts the Docusaurus versioned
-docs snapshot (so a checked-out tag carries its own docs), and its
-after-release hook dispatches the docs site and the `lab` sync (a push made
-with `GITHUB_TOKEN` starts no workflow, so they are dispatched;
-[CI.md](../../process/CI.md) explains both). They are in
-[`.github/release/`](https://github.com/sdlctools/plugins/tree/main/.github/release).
-`release.yml` grants `actions: write` for such dispatches; its own steps don't
-use it.
+A push such a workflow makes with `GITHUB_TOKEN` starts no workflow either: to
+run another one after it (a site publish), dispatch it
+(`gh workflow run <name> --ref main`, with `permissions: actions: write`).
 
-For a deployed application, the after-release hook is where a deploy can start,
-or a workflow of its own triggered by the new tag.
+This repository has one: `docs-snapshot.yml` cuts the Docusaurus versioned docs
+snapshot after each release, commits it to `main` right after the tag, brings
+`development` in step and dispatches the docs site
+([CI.md](../../process/CI.md) explains it). It is in
+[`.github/workflows/`](https://github.com/sdlctools/plugins/blob/main/.github/workflows/docs-snapshot.yml).
 
 ## Task prompt
 
@@ -138,7 +144,8 @@ skills install it:
 repository, following
 https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle:
 copy the plugin's cut-release.yml, release.yml and release.sh unchanged, adjust
-the branch names to .jst/jira-sdlc-tools.env's if they differ, and put any
-release step of this project's own in a hook. Lint the workflows with
+the branch names to .jst/jira-sdlc-tools.env's if they differ, and make any
+release step of this project's own a workflow of its own (on: workflow_run of
+Release). Lint the workflows with
 actionlint, and list the repository settings a human must change."
 ```

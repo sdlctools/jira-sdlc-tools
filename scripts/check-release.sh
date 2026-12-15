@@ -17,6 +17,9 @@
 #      branch from main pushed, development untouched.
 #   7. The plugins repo runs the pair it ships: .github/workflows/{cut-release,release}.yml and .github/release/release.sh
 #      are byte-identical to skills/_shared/release/'s; actionlint (when installed) is clean on the templates.
+#   8. No release hooks and no lab channel (JSW-142): release.yml runs no .github/release/<hook>/ action and asks for no
+#      actions: write; this repo has no before-tag/ or after-release/ hook and no update_lab.yml; its own release step,
+#      the docs snapshot, is docs-snapshot.yml on workflow_run of Release.
 #
 #   bash scripts/check-release.sh      (from the repo root; bash, git and awk; a few seconds)
 #
@@ -190,9 +193,22 @@ done
 [ -x "$ROOT/.github/release/release.sh" ] && [ -x "$R" ] && ok "release.sh is executable in both places" || no "release.sh must be executable (chmod +x)"
 if command -v actionlint >/dev/null 2>&1; then
   if A=$(cd "$L" && mkdir -p tpl/.github/workflows && cp "$TPL"/*.yml tpl/.github/workflows/ && cd tpl && git init -q && actionlint 2>&1); then
-    ok "actionlint: the templates are clean (in a repo with no hooks)"
+    ok "actionlint: the templates are clean"
   else no "actionlint on the templates: $A"; fi
 else echo "  skip  actionlint not installed"; fi
+
+echo "== 8. no release hooks, no lab channel"
+if grep -nE 'uses: *\./|actions: *write|before-tag|after-release' "$TPL/release.yml" >/dev/null; then
+  no "release.yml still names a hook or actions: write: $(grep -nE 'uses: *\./|actions: *write|before-tag|after-release' "$TPL/release.yml" | head -3 | tr '\n' ' ')"
+else ok "release.yml runs no hook and asks for no actions: write"; fi
+for d in .github/release/before-tag .github/release/after-release .github/workflows/update_lab.yml; do
+  [ -e "$ROOT/$d" ] && no "$d is back (JSW-142 retired it)" || ok "no $d"
+done
+SNAP="$ROOT/.github/workflows/docs-snapshot.yml"
+if [ -f "$SNAP" ] && grep -qE '^  workflow_run:' "$SNAP" && grep -qE 'workflows: \[Release\]' "$SNAP" \
+   && grep -qE '^  workflow_dispatch:' "$SNAP" && grep -q "conclusion == 'success'" "$SNAP"; then
+  ok "docs-snapshot.yml runs on a successful Release run, and by dispatch"
+else no "docs-snapshot.yml must run on workflow_run of Release (success only) and on workflow_dispatch"; fi
 
 echo
 echo "$PASS passed, $FAIL failed"
