@@ -404,7 +404,7 @@ done
 cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template: the repo-root copy is identical" \
   || no "env-template: .jst/jira-sdlc-tools.local.env.example differs from the plugin's template (AGENTS.md: they stay identical)"
 
-# The story machine's declarations (JSW-103), as Settle reads them: `format` lists the keys each part of a declaration
+# The story machine's declarations (JSW-103), as a reader outside the plugin would read them: `format` lists the keys each part of a declaration
 # may have (every key the declarations use is one); `layerN-facts` every fact layerN.json's conditions read, no more.
 RULES="$P/machine/rules"
 for c in $(cases machine-rules); do

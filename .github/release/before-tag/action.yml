@@ -1,0 +1,40 @@
+# The plugins repo's before-tag hook (JSW-141): run by the generic release.yml (installed from
+# plugins/jira-sdlc/skills/_shared/release/) on main at the release's merge, before the tag. This repo's own release
+# step, outside the generic part: the Docusaurus versioned docs snapshot (JST-289).
+#
+# Why before the tag: the snapshot has to be committed somewhere, and committing it before the tag makes the tagged
+# commit carry its own docs (`git checkout vX.Y.Z` shows the docs as that release published them). It is also the last
+# point where a failure costs nothing: no tag, no Release, no branch deleted yet, so rerun.
+name: Versioned docs snapshot
+description: Cuts the docs snapshot for the release's version onto main, before release.yml tags it.
+inputs:
+  tag:
+    description: The release's tag, vX.Y.Z
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: website/package-lock.json
+
+    - name: Cut the versioned docs snapshot
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        VERSION="${TAG#v}"
+        if [ -d "website/versioned_docs/version-${VERSION}" ]; then
+          echo "::notice::website/versioned_docs/version-${VERSION} already exists: nothing to cut."
+          exit 0
+        fi
+        (cd website && npm ci && npm run docusaurus -- docs:version "${VERSION}")
+        # All three are committed, never ignored: an ignored snapshot is a release missing from the site.
+        git add website/versioned_docs website/versioned_sidebars website/versions.json
+        git commit -m "docs: version snapshot ${TAG}"
+        # release.yml left main at the merge commit, so a plain push fails if main moved meanwhile. A push made with
+        # GITHUB_TOKEN starts no workflow: the after-release hook dispatches the docs site instead.
+        git push origin HEAD:main
