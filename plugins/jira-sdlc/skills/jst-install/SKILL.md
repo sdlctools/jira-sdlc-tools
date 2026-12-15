@@ -257,7 +257,7 @@ default `development`). The skills create `feature/<KEY>-<slug>` and
 offer one: collapse the pair and the assigner's planned path and its hotfix path
 (step 5C) resolve to the same branch — every feature PR targets production, and
 the emergency route stops being distinguishable from ordinary work — while the
-release workflows, which key the version off `release/sprint-<X.Y.Z>` and
+release workflows (2f), which key the version off `release/<X.Y.Z>` and
 `hotfix/*` branch names (https://sdlctools.github.io/plugins/docs/sdlc §5), have nothing left to key on.
 When a repo has only `main`, the open question is what the *second* branch is
 called, never whether to have one. Ask-don't-assume still holds for the names —
@@ -340,7 +340,29 @@ submodules. Then tell them two things the gate can't check:
 - **Each member needs this repo's base and production branch names** on its
   `origin`, since member PRs target the member's own base.
 
-**2f. Gate.** Run the gate. Two rows cover the PAT from 1c and they prove
+**2f. Release workflows.** The plugin ships one generic pair (JSW-141): `cut-release.yml` cuts `release/<X.Y.Z>`
+from the base branch, the latest `vX.Y.Z` tag plus a bump, with a draft PR into production; `release.yml`, on that PR's
+merge, tags, publishes the GitHub Release, merges back into the base branch and deletes the branch. Both call
+`release.sh`, which holds the logic; the version lives only in the tag (no file is written). In a workspace, the cut
+also pins each member at its latest release, and fails naming any member to release first. Offer to install them in
+this repo and in each member chosen in 2e (`AskUserQuestion`; it adds files the user commits). Yes → for this repo, and
+again with `<member>/` before both destinations for each member:
+
+```bash
+mkdir -p .github/workflows .github/release
+cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/cut-release.yml" "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/release.yml" .github/workflows/
+cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/release.sh" .github/release/release.sh
+chmod +x .github/release/release.sh
+```
+
+A re-run copies them again: that is how a project takes a newer plugin's pair, so never edit the copies. Tell them:
+the copies name `development` and `main` (each file's `env:`, and `release.yml`'s trigger): other branch names from
+2d → change those lines in the copies; turn on Settings → Actions → General → "Allow GitHub Actions to create and
+approve pull requests", or neither draft PR opens; a workspace whose members are private needs a
+`RELEASE_MEMBERS_TOKEN` secret that can read them; a repo's own release steps go in its hooks,
+`.github/release/before-tag/` and `after-release/` (https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
+
+**2g. Gate.** Run the gate. Two rows cover the PAT from 1c and they prove
 different things: `gh_auth` only proves the token **authenticates**, while
 `gh_repo_access` calls `gh.sh api repos/<OWNER>/<REPO>` and is the one that proves
 the PAT can do the executor's job. A fine-grained token scoped to *selected

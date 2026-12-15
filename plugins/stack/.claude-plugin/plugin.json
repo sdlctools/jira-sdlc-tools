@@ -1,6 +1,5 @@
 {
   "name": "stack",
-  "version": "0.1.0",
   "description": "Run every checkout of a project as its own working instance of the app: /stack:survey writes the project's stack document (stack.d/STACK.md), /stack:build writes ./stack (stack contract 3) from it and tries it end to end. Commits on a local branch, never pushes. Bash only; Windows through WSL.",
   "author": {
     "name": "Valentin Kantor"
