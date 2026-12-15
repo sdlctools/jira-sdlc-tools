@@ -340,28 +340,23 @@ submodules. Then tell them two things the gate can't check:
 - **Each member needs this repo's base and production branch names** on its
   `origin`, since member PRs target the member's own base.
 
-**2f. Release workflows.** The plugin ships one generic pair (JSW-141): `cut-release.yml` cuts `release/<X.Y.Z>`
-from the base branch, the latest `vX.Y.Z` tag plus a bump, with a draft PR into production; `release.yml`, on that PR's
-merge, tags, publishes the GitHub Release, merges back into the base branch and deletes the branch. Both call
-`release.sh`, which holds the logic; the version lives only in the tag (no file is written). In a workspace, the cut
-also pins each member at its latest release, and fails naming any member to release first. Offer to install them in
-this repo and in each member chosen in 2e (`AskUserQuestion`; it adds files the user commits). Yes → for this repo, and
-again with `<member>/` before both destinations for each member:
-
-```bash
-mkdir -p .github/workflows .github/release
-cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/cut-release.yml" "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/release.yml" .github/workflows/
-cp "${CLAUDE_PLUGIN_ROOT}/skills/_shared/release/release.sh" .github/release/release.sh
-chmod +x .github/release/release.sh
-```
-
-A re-run copies them again: that is how a project takes a newer plugin's pair, so never edit the copies. Tell them:
-the copies name `development` and `main` (each file's `env:`, and `release.yml`'s trigger): other branch names from
-2d → change those lines in the copies; turn on Settings → Actions → General → "Allow GitHub Actions to create and
-approve pull requests", or neither draft PR opens; a workspace whose members are private needs a
-`RELEASE_MEMBERS_TOKEN` secret that can read them; the copies have no hooks: a repo's own release steps are its own
-workflows on their own triggers, `on: workflow_run` of Release (a tag pushed by the release starts no `push: tags`
-run; https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
+**2f. Release workflows — the stack plugin's `/stack:release`** (JSW-143). One generic pair, the same files in
+every repo: `cut-release.yml` cuts `release/<X.Y.Z>` from the base branch (the latest `vX.Y.Z` tag plus a bump) with a
+draft PR into production; `release.yml`, on that PR's merge, tags, publishes the GitHub Release, merges back into the
+base branch and deletes the branch. Both call `release.sh`; the version lives only in the tag. A workspace also gets
+`release-all.yml`: each member whose pinned commit isn't released yet is released through its own pair, then the
+workspace is cut, pinning them. Offer it (`AskUserQuestion`; it adds files the user commits). Yes → it is the stack
+plugin's (`/plugin install stack@sdlctools`, as in 4e): run `/stack:release`. It reads `stack.d/STACK.md` (the
+project's type and `Members:` line, written by `/stack:survey`), asks only the release questions (the default bump,
+which members release with the workspace, the credential), records them in the document's Release section, copies the
+workflows unchanged (into each member that releases with the workspace too) and commits on the local branch
+`stack/release`. No `stack.d/STACK.md` yet → it stops (`RELEASE NOT WRITTEN: no stack.d/STACK.md on <base>`): come
+back to it after 4e's survey is delivered. It never pushes: deliver its branch as 4e's,
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/release --title "stack release: the release workflows" --body-file <a file saying what it is>`
+(members first), or the web app's Stack tab runs it (Release) and delivers it. Its report lists the settings the user
+changes by hand (Actions may open PRs; the `RELEASE_MEMBERS_TOKEN` secret when chosen; other branch names than
+`development` and `main` in the copies). A repo's own release steps are its own workflows `on: workflow_run` of
+Release (https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
 
 **2g. Gate.** Run the gate. Two rows cover the PAT from 1c and they prove
 different things: `gh_auth` only proves the token **authenticates**, while

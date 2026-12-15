@@ -15,13 +15,14 @@ outgoing lead's brief into the app for the next one. Full explanation, architect
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
-A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it: `/stack:survey` and
-`/stack:build` give any project a `./stack` (stack contract 3, `plugins/stack/skills/_shared/contract.md`),
-with or without jira-sdlc. It is self-contained (everything it reads is under `plugins/stack/`, since an
+A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it, for running and shipping a project:
+`/stack:survey` and `/stack:build` give any project a `./stack` (stack contract 3,
+`plugins/stack/skills/_shared/contract.md`), with or without jira-sdlc, and `/stack:release` (JSW-143) its release
+workflows (the generic pair and their logic, `plugins/stack/skills/_shared/release/`; a workspace's `release-all.yml`). It is self-contained (everything it reads is under `plugins/stack/`, since an
 install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
-pushes: each skill commits on a local branch (`stack/survey`, `stack/build`) and names it in its marker.
+pushes: each skill commits on a local branch (`stack/survey`, `stack/build`, `stack/release`) and names it in its marker.
 Its README is [plugins/stack/README.md](plugins/stack/README.md). jira-sdlc's own survey and stack skills are gone
-(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey` and `/stack:build` directly, and a
+(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey`, `/stack:build` and `/stack:release` directly, and a
 stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its PRs opened with jira-sdlc's
 credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
 stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). The instances
@@ -386,12 +387,16 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # declared names.
 bash scripts/check-machine.sh --sweep [<name>…]
 
-# the generic release workflows (JSW-141): release.sh (skills/_shared/release/) on scratch repos: the next version,
-# the branch-name parser (release/X.Y.Z, the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members
-# pinned at their releases (a tag that contains the pin, one that doesn't, none), member-versions, the back-merge
-# keeping development's gitlinks; and this repo's .github/ copies byte-identical to the templates. A few seconds; CI's
-# release job runs it. Run it after touching skills/_shared/release/ or this repo's release workflows.
-bash scripts/check-release.sh
+# the generic release workflows (JSW-141; the stack plugin's since JSW-143): release.sh
+# (plugins/stack/skills/_shared/release/) on scratch repos: the next version, the branch-name parser (release/X.Y.Z,
+# the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members pinned at their releases (a tag that
+# contains the pin, one that doesn't, none), member-versions and member-states, the back-merge keeping development's
+# gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member's cut
+# dispatched, its PR merged, its tag awaited, a released one skipped, a failure stopping it), cut-body; this repo's
+# .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
+# A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
+# release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
+bash scripts/check-release.sh [--copies <repo>…]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),
@@ -682,10 +687,11 @@ workflow-by-workflow CI reference, including the tagging mechanics. The `lab`
 pre-release channel is retired (JSW-142): its old `vX.Y.Z-lab.N` tags stay, and
 the release pickers still ignore them.
 
-**The two release workflows are the generic pair this plugin ships**
-(`plugins/jira-sdlc/skills/_shared/release/`: `cut-release.yml`, `release.yml`
-and `release.sh`, the logic they call), which `jst-install` copies into any
-project. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
+**The two release workflows are the generic pair the stack plugin ships**
+(`plugins/stack/skills/_shared/release/`, JSW-143: `cut-release.yml`, `release.yml`
+and `release.sh`, the logic they call, plus `release-all.yml` for a workspace),
+which `/stack:release` copies into any project (`jst-install`'s step 2f calls it);
+jira-sdlc keeps no copy. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
 `.github/workflows/release.yml` and `.github/release/release.sh` are
 byte-identical copies, so **edit the templates, then `cp` them over** (and
 `chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and
@@ -698,10 +704,13 @@ Release run (or a dispatch with a tag) cuts the versioned docs snapshot onto
 site; `docs.yml` also publishes on every push to `main`. The user's guide to the pair:
 [Create a release cycle](docs/STEP-BY-STEP-INSTALLATION/first-tasks/create-a-release-cycle.md).
 
-- **`cut-release.yml`** — manual `workflow_dispatch`. Takes a bump level
+- **`cut-release.yml`** — manual `workflow_dispatch` (and `workflow_call`, from a
+  workspace's `release-all.yml`). Takes a bump level
   (`patch` / `minor` / `major`, default `minor`), computes the next SemVer
   from the latest plain `vX.Y.Z` tag + that level, cuts `release/<X.Y.Z>` from
-  `development`, and opens a **draft** PR into `main`. In a workspace it also
+  `development`, and opens a **draft** PR into `main`, with a
+  `RELEASE_MEMBERS_TOKEN` secret when set (so the PR's checks run; without it,
+  the body says its content passed CI on `development`). In a workspace it also
   pins each member at its latest release (or fails, naming the member to
   release first). SDLC Phase 2.
 - **`release.yml`** — on a PR merge into `main` whose head is `release/*` or
@@ -735,4 +744,6 @@ tag exists) is `v0.1.0`.
 Auth: the default `GITHUB_TOKEN` suffices while `main`/`development` are
 unprotected (the workflows push tags, delete branches, create releases, and
 push the back-merge with it). A workspace whose members are private reads their
-tags with a `RELEASE_MEMBERS_TOKEN` secret.
+tags with a `RELEASE_MEMBERS_TOKEN` secret, which a workspace's `release-all.yml`
+also needs to release its members (Contents, Pull requests and Actions: write on
+them and the workspace).

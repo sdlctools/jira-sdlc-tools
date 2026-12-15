@@ -73,6 +73,7 @@ refused) → the recommendations, marked *(assumed)*.
    (`- <date> /stack:release: <written | what changed>.`). Its two script-read lines, at the start of a line, exactly
    once each: `Release bump: <minor|patch|major>` and `Release members: <paths, space-separated, or none>`
    (`.github/release/release.sh release-config` reads them; a single repo writes `none`).
+
 2. **The workflows**, copied, never retyped:
 
    ```bash
@@ -81,6 +82,7 @@ refused) → the recommendations, marked *(assumed)*.
 
    `copied=` lists what it wrote (`release-all.yml` when the `Members:` line names members), `error=` (exit 2) → stop
    and report it.
+
 3. **Each member that releases with the workspace** runs the same pair (release-all dispatches the member's own
    `cut-release.yml`):
 

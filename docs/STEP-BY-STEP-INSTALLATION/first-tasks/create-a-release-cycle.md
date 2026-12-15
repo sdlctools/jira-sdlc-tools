@@ -8,10 +8,12 @@ sidebar_label: Create a release cycle
 
 The skills finish at a merged PR: every issue lands on `DEFAULT_BASE_BRANCH`
 (or, for a hotfix, on `PRODUCTION_BRANCH`). Getting from there to a tagged,
-released version is a release cycle, and the plugin ships one: two GitHub
-Actions workflows any repository runs unchanged, `cut-release.yml` and
-`release.yml`, with their logic in one script, `release.sh`. This repository,
-the jira-sdlc web app and the jira-sdlc workspace all run that same pair.
+released version is a release cycle, and the **stack plugin** ships one (since
+JSW-143; jira-sdlc shipped it before): two GitHub Actions workflows any
+repository runs unchanged, `cut-release.yml` and `release.yml`, with their logic
+in one script, `release.sh`, plus `release-all.yml` for a workspace. This
+repository, the jira-sdlc web app and the jira-sdlc workspace all run that same
+pair.
 
 The strategy is Gitflow with sprint releases, defined in
 [SDLC.md](../../process/SDLC.md).
@@ -56,35 +58,53 @@ warning is expected.
 
 ## Install it
 
-`/jira-sdlc:jst-install` offers it (Section 2, step 2f), into the repository and
-each of its members. By hand, from the repository's root, with the plugin's
-files (in a checkout of [sdlctools/plugins](https://github.com/sdlctools/plugins),
-or your installed copy's `skills/_shared/release/`):
+The stack plugin's `/stack:release` writes them (jira-sdlc's
+`/jira-sdlc:jst-install` calls it, Section 2, step 2f). It reads the project's
+stack document, `stack.d/STACK.md` (written by `/stack:survey`: the project's
+type and its `Members:` line), asks only the release questions (the default
+bump, which members release with the workspace, the credential), records them
+in the document's **Release** section, copies the workflows unchanged, and
+commits on the local branch `stack/release`, which you (or jira-sdlc) deliver:
+
+```text
+/stack:release
+```
+
+By hand, from the repository's root, with the stack plugin's files (in a
+checkout of [sdlctools/plugins](https://github.com/sdlctools/plugins), or your
+installed copy's `skills/_shared/release/`):
 
 ```bash
 mkdir -p .github/workflows .github/release
-cp plugins/jira-sdlc/skills/_shared/release/cut-release.yml \
-   plugins/jira-sdlc/skills/_shared/release/release.yml .github/workflows/
-cp plugins/jira-sdlc/skills/_shared/release/release.sh .github/release/release.sh
+cp plugins/stack/skills/_shared/release/cut-release.yml \
+   plugins/stack/skills/_shared/release/release.yml .github/workflows/
+cp plugins/stack/skills/_shared/release/release.sh .github/release/release.sh
 chmod +x .github/release/release.sh
+# a workspace also:
+cp plugins/stack/skills/_shared/release/release-all.yml .github/workflows/
 ```
 
-Commit the three files. **Never edit the copies**: to take a newer plugin's
-pair, copy them again. The plugin's
-[`skills/_shared/release/`](https://github.com/sdlctools/plugins/tree/main/plugins/jira-sdlc/skills/_shared/release)
-is the one copy of the logic, and its
+Commit the files. **Never edit the copies**: to take a newer plugin's pair, run
+`/stack:release` again (or copy them again). The stack plugin's
+[`skills/_shared/release/`](https://github.com/sdlctools/plugins/tree/main/plugins/stack/skills/_shared/release)
+is the one copy of the logic, and
 [`scripts/check-release.sh`](https://github.com/sdlctools/plugins/blob/main/scripts/check-release.sh)
-tests it on scratch repositories. Then:
+tests it on scratch repositories (`--copies <repo>` checks a repository's
+copies against the templates). Then:
 
 - **Settings → Actions → General → "Allow GitHub Actions to create and approve
-  pull requests"** on. Without it `cut-release.yml` cannot open its draft PR,
-  and `release.yml` cannot open a conflict sync PR.
+  pull requests"** on. Without it `cut-release.yml` cannot open its draft PR
+  with the built-in token, and `release.yml` cannot open a conflict sync PR.
 - **Branch names.** The pair names `development` and `main` (each file's
   `env:`, and `release.yml`'s `on: pull_request: branches:`). A repository
   with other names changes those lines in its copies.
 - **Token.** The default `GITHUB_TOKEN` is enough while `main` and
   `development` are unprotected. With branch protection enabled, the pushes
   need a token allowed to bypass it.
+- **The release PR's checks.** A branch pushed with `GITHUB_TOKEN` starts no
+  workflow, so the release PR's checks don't run: its body says its content
+  passed CI on `development`. Set a `RELEASE_MEMBERS_TOKEN` secret (below) and
+  the cut pushes and opens the PR with it instead, so they run.
 
 ## A workspace: members pinned at their releases
 
@@ -96,15 +116,29 @@ anything, and names each member to release first: one with no release yet, or
 whose latest release predates its pin. So a workspace release pins only
 released members, and its release notes list each member's version.
 
-- **Release the members first**, each with its own pair (the same workflows,
-  installed in the member), then cut the workspace.
+- **Release all** (`release-all.yml`, Actions → Release all) does the whole
+  set: for each member that releases with the workspace (the Release section's
+  `Release members:` line, in order) whose pinned commit isn't in its latest
+  release, it runs that member's own Cut release, merges the member's release
+  PR (starting the action is the decision) and waits for the member's
+  `release.yml` to tag it; a member already released is skipped, and the first
+  member that fails stops it before the workspace's cut. Then it runs the
+  workspace's cut, whose release PR lists every member's version, for you to
+  merge. Its bump defaults to the Release section's `Release bump:`.
+- **Or release the members by hand**, each with its own pair (the same
+  workflows, installed in the member), then cut the workspace.
 - **`development` keeps its own pins.** The back-merge after a release keeps
   every gitlink at `development`'s, so a release's pins never reach it and the
   next merge has no submodule conflict to resolve.
-- **Members are only read**, never written: the cut reads their tags.
-- **Private members** need a repository secret, `RELEASE_MEMBERS_TOKEN`: a
-  token that can read their contents. Without it the cut can't read their tags
-  and fails, naming the member.
+- **The cut only reads the members**; Release all writes to them through each
+  member's own workflows.
+- **`RELEASE_MEMBERS_TOKEN`**, one fine-grained token as a repository secret
+  of the workspace: Contents, Pull requests and Actions: write, on the member
+  repositories and the workspace. Release all needs it to release a member
+  (with the built-in token it can only skip released ones); the cut pushes and
+  opens the workspace's release PR with it, so the PR's checks run (the
+  workspace's contracts check, on the exact set of released members); and it
+  reads private members' tags.
 
 ## Extend it: the repository's own workflows
 
@@ -140,10 +174,11 @@ Paste this into your coding assistant from the main checkout to have the
 skills install it:
 
 ```text
-/jira-sdlc:jira-task-assigner "Install the jira-sdlc release workflows in this
+/jira-sdlc:jira-task-assigner "Install the release workflows in this
 repository, following
 https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle:
-copy the plugin's cut-release.yml, release.yml and release.sh unchanged, adjust
+copy the stack plugin's cut-release.yml, release.yml and release.sh unchanged
+(and release-all.yml in a workspace), or run /stack:release, adjust
 the branch names to .jst/jira-sdlc-tools.env's if they differ, and make any
 release step of this project's own a workflow of its own (on: workflow_run of
 Release). Lint the workflows with
