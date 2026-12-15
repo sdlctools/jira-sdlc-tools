@@ -15,7 +15,7 @@ The skills are written against **Gitflow** — they follow the policy in
 | `development` | `main` | `release/*` | The **base branch** — where day-to-day work starts and lands |
 | `feature/<KEY>-slug` | `development` | `development` | One per Jira issue, created by `jira-task-assigner` |
 | `hotfix/<KEY>-slug` | `main` | `main` + `development` | Critical production fixes only |
-| `release/sprint-<X.Y.Z>` | `development` | `main` | Sprint QA branch, cut at release time |
+| `release/<X.Y.Z>` | `development` | `main` | Sprint QA branch, cut at release time |
 
 You only create the first two by hand. The skills create `feature/` and
 `hotfix/` branches themselves, one per issue, each with its own worktree —

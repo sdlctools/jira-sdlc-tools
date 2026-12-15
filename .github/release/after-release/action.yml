@@ -1,0 +1,37 @@
+# The plugins repo's after-release hook (JSW-141): run by the generic release.yml (installed from
+# plugins/jira-sdlc/skills/_shared/release/) once the tag is out, even when the back-merge or the branch delete failed
+# after it. This repo's own release steps, outside the generic part: publish the docs site, and sync the lab channel.
+#
+# Both are workflow dispatches, never reusable-workflow calls. A push made with GITHUB_TOKEN (the snapshot, the
+# back-merge) starts no workflow run, so docs.yml and update_lab.yml would never see them; a dispatch is the documented
+# exception. And a called docs.yml would run at this run's ref, a pull request's merge ref, which the github-pages
+# environment refuses to deploy (it allows the default branch only; widening it would let any PR deploy the site). A
+# dispatch runs at refs/heads/main. See docs/process/CI.md → The docs site.
+name: Publish docs, sync lab
+description: Dispatches the docs site, and the lab sync when the back-merge moved development.
+inputs:
+  tag:
+    description: The release's tag, vX.Y.Z
+    required: true
+  synced:
+    description: The back-merge's outcome (pushed, up-to-date, conflict, or empty when it didn't run)
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Dispatch the docs site
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: gh workflow run "Docs site" --ref main --repo "${REPO}"
+
+    - name: Dispatch the lab sync
+      # Only when the back-merge pushed development: otherwise lab has nothing new to pick up.
+      if: inputs.synced == 'pushed'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: gh workflow run "Sync Lab with Development" --ref main --repo "${REPO}"

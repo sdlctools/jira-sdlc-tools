@@ -36,21 +36,21 @@ it over the other.
 
 | Workflow | Trigger | What it does |
 | :- | :- | :- |
-| `validator.yml` | push / PR to `development`, `main` | Runs `claude plugin validate .` and checks both manifests are well-formed JSON. The only gate on structural correctness. |
-| `cut-release.yml` | manual `workflow_dispatch` (bump: patch/minor/major, default minor) | Computes the next SemVer from the latest **stable** tag + bump, cuts `release/sprint-<X.Y.Z>` off `development`, opens a **draft** PR into `main`. SDLC Phase 2. |
-| `release.yml` | PR **merged** into `main` from `release/*` or `hotfix/*` | Cuts the versioned-docs snapshot onto `main`, tags `vX.Y.Z`, publishes the GitHub Release, bumps the manifests on `main`, back-merges `main`→`development` (opens a sync PR on conflict), deletes the branch, then dispatches `docs.yml` and — only when the back-merge pushed rather than conflicted — `update_lab.yml`. SDLC Phase 4 / §4. |
+| `validator.yml` | push / PR to `development`, `main` | Runs `claude plugin validate .` (every warning fails it but the plugins' missing `version`, which is by design: the version lives only in the tag) and checks the manifests are well-formed JSON, the only gate on structural correctness; `check-release.sh` tests the release workflows' logic. |
+| `cut-release.yml` | manual `workflow_dispatch` (bump: patch/minor/major, default minor) | Computes the next SemVer from the latest **stable** tag + bump, cuts `release/<X.Y.Z>` off `development`, opens a **draft** PR into `main`. SDLC Phase 2. The generic pair's (with `release.yml`): installed unchanged from `plugins/jira-sdlc/skills/_shared/release/`, its logic in `.github/release/release.sh` ([Create a release cycle](../STEP-BY-STEP-INSTALLATION/first-tasks/create-a-release-cycle.md)). |
+| `release.yml` | PR **merged** into `main` from `release/*` or `hotfix/*` | The generic pair's: runs this repo's before-tag hook (`.github/release/before-tag/`: the versioned-docs snapshot onto `main`), tags `vX.Y.Z`, publishes the GitHub Release, back-merges `main`→`development` (opens a sync PR on conflict), deletes the branch, then runs the after-release hook (`.github/release/after-release/`), which dispatches `docs.yml` and — only when the back-merge pushed rather than conflicted — `update_lab.yml`. Writes no files: no manifest bump. SDLC Phase 4 / §4. |
 | `docs.yml` | push to `main` touching `docs/**`, `website/**` or itself; `workflow_dispatch` | Builds the Docusaurus site in `website/` and deploys it to GitHub Pages. See [The docs site](#the-docs-site). |
-| `update_lab.yml` | push to `development` or `lab`; `workflow_dispatch` (from `release.yml` after a back-merge) | Merges `development`→`lab` to keep the lab channel current, stamps the plugin manifests with a `X.Y.Z-lab.N` version **on the branch**, and tags the build `vX.Y.Z-lab.N`. See [Tagging Mechanics](#tagging-mechanics). |
+| `update_lab.yml` | push to `development` or `lab`; `workflow_dispatch` (from `release.yml` after a back-merge) | Merges `development`→`lab` to keep the lab channel current and tags the build `vX.Y.Z-lab.N`. See [Tagging Mechanics](#tagging-mechanics). |
 | `markdown-canonicalize.yml` | push / PR touching `**.md` | Runs `cedit md canonicalize --check` on every changed Markdown file and fails on any that isn't canonical. |
 | [`jira_issue_transition_on_merge.yml`](https://github.com/sdlctools/plugins/blob/main/.github/workflows/jira_issue_transition_on_merge.yml) | PR closed (merged) on an issue branch | Advances the issue **→ Done**. |
 | [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](https://github.com/sdlctools/plugins/blob/main/.github/workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) | manual `workflow_dispatch` from an issue branch | Runs `jira-task-reviewer` on that branch's open PR (FCC + NVIDIA NIM, model chosen at dispatch). See [Manual dispatch](../github-automations/manual-dispatch/manual-dispatch.md). |
 
 ### How the pieces connect
 
-- **Release path (stable):** `cut-release` → QA on `release/sprint-<X.Y.Z>`
+- **Release path (stable):** `cut-release` → QA on `release/<X.Y.Z>`
   → merge the draft PR into `main` → `release.yml` does tag + release +
   back-merge + cleanup. The version lives in the **branch name**, read back
-  by `release.yml` — no PR label, no `VERSION` file. Full policy in
+  by `release.yml` — no PR label, no `VERSION` file, no version in the manifests. Full policy in
   [SDLC.md](SDLC.md); order-of-operations in
   [AGENTS.md → Releasing](https://github.com/sdlctools/plugins/blob/main/AGENTS.md).
 - **Docs path:** `docs/**` and `website/**` changes landing on `main` publish
@@ -134,9 +134,9 @@ gh api repos/sdlctools/plugins/environments/github-pages/deployment-branch-polic
 
 ### Why the release *dispatches* this workflow
 
-`release.yml`'s `publish-docs` job runs
+`release.yml`'s after-release hook (this repo's `.github/release/after-release/`) runs
 `gh workflow run "Docs site" --ref main` with the default `GITHUB_TOKEN` and
-`permissions: actions: write`. Both halves of that are deliberate, and both
+the generic `release.yml`'s `permissions: actions: write`. Both halves of that are deliberate, and both
 replace something that looks better and silently does not work:
 
 - **A push would not be enough.** A push made with `GITHUB_TOKEN` **creates no
@@ -158,18 +158,17 @@ replace something that looks better and silently does not work:
 A dispatch sidesteps both: it creates its own run at `refs/heads/main`, which is
 the one ref the policy allows.
 
-The job's condition is
-`if: ${{ !cancelled() && needs.release.result != 'skipped' }}`. `needs: release`
-alone would mean "only if the entire release job succeeded, including its last
-step" — and `release` ends with a back-merge and a branch delete, so a failure in
-either would silently drop the docs publish *after* the tag and Release had
-already shipped. The `!= 'skipped'` clause is what keeps every ordinary
-(non-release) PR merged into `main` from republishing the site for nothing.
+The hook's step runs on
+`!cancelled() && steps.tag.outcome == 'success'`: once the tag is out, even when the
+back-merge or the branch delete after it failed, which would otherwise silently drop
+the docs publish *after* the tag and Release had already shipped. The release job's
+own `if:` (a `release/*` or `hotfix/*` head) keeps every ordinary PR merged into
+`main` from republishing the site for nothing.
 
 ### Versioned docs
 
-`release.yml` cuts `docusaurus docs:version <X.Y.Z>` onto `main` **before**
-tagging, so the tagged commit carries the docs exactly as that release published
+`release.yml`'s before-tag hook (`.github/release/before-tag/`) cuts
+`docusaurus docs:version <X.Y.Z>` onto `main` **before** tagging, so the tagged commit carries the docs exactly as that release published
 them. The version is reused from the release job's existing SDLC §5 resolution
 (`release/*` → branch name, `hotfix/*` → patch on the latest tag) rather than
 recomputed — a second implementation is how the tag and the snapshot drift
@@ -241,12 +240,14 @@ confused, because the release automation does version math on tag names.
 
 Pure SemVer, no prefix beyond `v`, no suffix (no sprint tag, no pre-release).
 Created **only** by `release.yml` on a `release/*` or `hotfix/*` merge into
-`main`, on the merge commit — or, when that release cuts a docs snapshot, on the
-snapshot commit sitting directly on top of it (see
-[Versioned docs](#versioned-docs)).
+`main`, on the merge commit — or, when that release cuts a docs snapshot (this
+repo's before-tag hook), on the snapshot commit sitting directly on top of it
+(see [Versioned docs](#versioned-docs)).
 
 - **`release/*`** takes its version from the branch name
-  (`release/sprint-<X.Y.Z>`); a malformed name fails the job. The branch name
+  (`release/<X.Y.Z>`; a release cut before JSW-141 as `release/sprint-<X.Y.Z>`
+  still reads); a malformed name, or a version not above the latest release,
+  fails the job. The branch name
   is the single source of truth — to ship a different version, rename or
   re-cut the branch.
 - **`hotfix/*`** is always a **patch** bump of the latest stable tag.
@@ -254,14 +255,13 @@ snapshot commit sitting directly on top of it (see
 - `cut-release.yml` computes the *next* stable version = latest stable tag +
   bump level (default `minor`) and bakes it into the release branch name.
 
-> **Manifest-vs-tag off-by-one on the stable path (by design).** `release.yml`
-> tags *first*, then bumps `plugin.json` / `marketplace.json` in a *separate*
-> later commit on `main`. So `git checkout vX.Y.Z` shows the manifest still at
-> the previous version. (The lab path below does the opposite — it stamps the
-> manifest *before* tagging, so an `@lab` install reports the exact build.) The
-> **docs snapshot deliberately goes the other way** and is cut *before* the tag,
-> so a checked-out tag does carry its own documentation; that ordering is
-> explained in a comment next to the step.
+> **The version lives only in the tag** (JSW-141). Neither `plugin.json` nor
+> `marketplace.json` carries a `version`, and no release or lab build writes
+> one: Claude Code then versions a plugin by its source commit, so every release
+> (and every lab build) reaches its users. A pinned `version` would keep them on
+> the cached copy until the string changed. The **docs snapshot** is the one
+> thing a release commits, *before* the tag, so a checked-out tag carries its own
+> documentation; the hook's comment explains the ordering.
 
 ### Lab tags — `vX.Y.Z-lab.N`
 
@@ -288,25 +288,21 @@ v0.5.0-lab.3
 What one `update_lab.yml` run does, in order:
 
 1. **Sync** — merge `development` into `lab`. If the merge conflicts *only* in
-   the two manifest files (`plugin.json` + `marketplace.json`) — the expected
-   case, since their version lines diverge by design — it **auto-resolves**
-   by taking `development`'s copy (the version is re-stamped in step 3
-   anyway). A conflict touching **anything else** stops the run for a human.
+   the manifest files (`plugin.json`s + `marketplace.json`) — left from the
+   builds before JSW-141, which stamped a version into them — it
+   **auto-resolves** by taking `development`'s copy. A conflict touching
+   **anything else** stops the run for a human.
 2. **Skip-if-already-tagged** — if `HEAD` is already an exact `v*-lab.*` tag
    (nothing new merged in), it pushes the sync and stops without a new tag.
-3. **Stamp + commit** — write `X.Y.Z-lab.N` into both manifests and commit it
-   **onto the `lab` branch** as `chore(lab): X.Y.Z-lab.N [skip ci]`.
-4. **Push + tag** — push `lab`, then create and push the annotated tag
-   `vX.Y.Z-lab.N` on that commit.
+3. **Push + tag** — push `lab`, then create and push the annotated tag
+   `vX.Y.Z-lab.N` on its head.
 
-> **The version lives on the branch, not just the tag.** Because step 3
-> commits the stamped manifest onto `lab`, **both** an `@lab` *branch* install
-> and a `vX.Y.Z-lab.N` *tag* install report the correct build version. The
-> `[skip ci]` marker on that commit stops the resulting push from
-> re-triggering the workflow, so a dev update yields exactly one tag — no
-> double-tag, no loop. A `concurrency` group serialises runs so two pushes
-> can't collide on the counter. Lab builds are git tags only — **no GitHub
-> Release** is published.
+> **The version lives in the tag only**, as on the stable path: nothing is
+> stamped into the manifests, and an `@lab` install is versioned by its commit.
+> The push is made with `GITHUB_TOKEN`, so it can't re-trigger the workflow: a
+> dev update yields exactly one tag, no loop. A `concurrency` group serialises
+> runs so two pushes can't collide on the counter. Lab builds are git tags only
+> — **no GitHub Release** is published.
 
 #### Why release.yml dispatches the lab sync
 
@@ -319,26 +315,25 @@ documented for `docs.yml` under
 Left alone, a release would leave `lab` stale and the lab version base un-reset
 (JST-302).
 
-So `release.yml` runs a `sync-lab` job after `release` that executes
+So `release.yml`'s after-release hook also executes
 `gh workflow run "Sync Lab with Development" --ref main` with the default
-`GITHUB_TOKEN` and `permissions: actions: write`. `workflow_dispatch` — now
-un-commented in `update_lab.yml` — is the documented carve-out that always
-creates a run, so the back-merge commit is picked up and lab re-stamps to
-`vX.Y.Z-lab.1`.
+`GITHUB_TOKEN` and `permissions: actions: write`. `workflow_dispatch` is the
+documented carve-out that always creates a run, so the back-merge commit is
+picked up and the next lab tag is `vX.Y.Z-lab.1`.
 
-The job is gated by exposing `release`'s sync-step output as a job output and
-reading it in the `if:`:
+The step is gated by the back-merge's outcome, which `release.yml` passes the hook
+as its `synced` input:
 
 ```
-if: ${{ !cancelled() && needs.release.result != 'skipped' && needs.release.outputs.synced == 'pushed' }}
+if: inputs.synced == 'pushed'
 ```
 
 It dispatches **only** when the back-merge actually pushed `development`:
 
 - a **conflicting** back-merge opens a sync PR instead of pushing — `development`
   has not moved, so there is nothing for lab to sync, and the dispatch is skipped;
-- an **ordinary feature PR** merged into `main` skips the `release` job, whose
-  output is therefore empty — no dispatch;
+- an **ordinary feature PR** merged into `main` skips the `release` job, hook
+  and all — no dispatch;
 - a **successful** release pushes `development`, and the dispatch fires.
 
 `update_lab.yml` is byte-identical on `development`, `lab` and `main`, so a
@@ -354,7 +349,7 @@ version resolution. Each picker is therefore hardened to accept only strict
 
 | Workflow | Picker | Guard against lab tags |
 | :- | :- | :- |
-| `cut-release.yml` | `git ls-remote … 'v[0-9]*'` → sort → tail | strip to bare name, then `grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'` (no suffix) |
+| `cut-release.yml` | `release.sh latest-tag`: `git ls-remote --tags` → sort → tail | strip to bare name, keep only `vX.Y.Z` (no suffix) |
 | `release.yml` | `git describe --match 'v[0-9]*'` | `--exclude '*-*'` (drops any hyphenated tag) |
 
 Result: lab tags are invisible to the stable path, and stable tags are the

@@ -229,7 +229,7 @@ flowchart TB
   rule lists over them (States, Rules, Actions; §6's and §9's tables are generated from them), `machine/eval.jq` is
   the generic evaluator (the first rule whose condition holds wins; a condition still unknown reads `unknown`) and
   `machine/answer.jq` composes the layers and shapes the answer. A new rule is a line in a list, not code. The app's
-  machine (JSW-92) and Settle (backlog item 192) are to read the same rules; today only the plugin does. The format
+  machine (JSW-92) and a machine editor adopted for the platform are to read the same rules; today only the plugin does. The format
   and the facts' names: `contracts/machine-rules.txt`.
 - **Why two layers:** one branched machine is easy to get wrong; two machines would carry the same rules twice
   (today's `plan` and `gate` are effectively two machines over the same branches and already disagree).

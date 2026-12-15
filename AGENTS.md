@@ -254,7 +254,8 @@ also runs in CI (`validator.yml`). Instead of a test suite:
 
 ```bash
 # canonical structural validation — checks marketplace.json schema,
-# source path traversal, and each plugin's plugin.json in one pass
+# source path traversal, and each plugin's plugin.json in one pass. Its only
+# expected warning is the plugins' missing version (by design, see Releasing)
 claude plugin validate .
 
 # skill sizes — words and lines, reported only (see "No fixed word budget"
@@ -384,6 +385,13 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # default run's) with no git call counted. The default run checks validator.yml's machine-sweep matrix lists exactly the
 # declared names.
 bash scripts/check-machine.sh --sweep [<name>…]
+
+# the generic release workflows (JSW-141): release.sh (skills/_shared/release/) on scratch repos: the next version,
+# the branch-name parser (release/X.Y.Z, the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members
+# pinned at their releases (a tag that contains the pin, one that doesn't, none), member-versions, the back-merge
+# keeping development's gitlinks; and this repo's .github/ copies byte-identical to the templates. A few seconds; CI's
+# release job runs it. Run it after touching skills/_shared/release/ or this repo's release workflows.
+bash scripts/check-release.sh
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),
@@ -663,48 +671,63 @@ there's no separate implementation to run against them.
 
 There's no deploy pipeline — for a plugin marketplace, a *release* is just a
 SemVer git tag plus the GitHub Release that the marketplace install command
-consumes. The version lives only in git tags (no `package.json`/`VERSION` file
-to bump), which is what makes the workflow generic enough to lift into any
-repo, not just the JS app these skills came from. The branching and release
-policy is [docs/SDLC.md](docs/SDLC.md), and
-[docs/CI.md](docs/CI.md) is the workflow-by-workflow CI
-reference — including the tagging mechanics and the continuous `lab`
-pre-release channel (`update_lab.yml`), which this section doesn't cover. Two
-workflows automate the stable release:
+consumes. The version lives only in git tags: no `package.json`/`VERSION` file,
+and no `version` in either `plugin.json` or `marketplace.json` (JSW-141), so
+Claude Code versions each plugin by its commit and every release reaches its
+users. Don't add one back: a pinned `version` keeps users on the cached copy
+until the string changes. `claude plugin validate .` warns about it; CI allows
+that warning and no other. The branching and release policy is
+[docs/SDLC.md](docs/SDLC.md), and [docs/CI.md](docs/CI.md) is the
+workflow-by-workflow CI reference — including the tagging mechanics and the
+continuous `lab` pre-release channel (`update_lab.yml`), which this section
+doesn't cover.
+
+**The two release workflows are the generic pair this plugin ships**
+(`plugins/jira-sdlc/skills/_shared/release/`: `cut-release.yml`, `release.yml`
+and `release.sh`, the logic they call), which `jst-install` copies into any
+project. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
+`.github/workflows/release.yml` and `.github/release/release.sh` are
+byte-identical copies, so **edit the templates, then `cp` them over** (and
+`chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and
+tests the logic on scratch repos (the next version, the branch-name parser, a
+workspace's member pinning, the back-merge). This repo's own release steps are
+its hooks, outside the generic part: `.github/release/before-tag/` (the
+versioned docs snapshot, before the tag) and `.github/release/after-release/`
+(dispatches the docs site and the lab sync). The user's guide to the pair:
+[Create a release cycle](docs/STEP-BY-STEP-INSTALLATION/first-tasks/create-a-release-cycle.md).
 
 - **`cut-release.yml`** — manual `workflow_dispatch`. Takes a bump level
   (`patch` / `minor` / `major`, default `minor`), computes the next SemVer
-  from the latest `v*` tag + that level, cuts `release/sprint-<X.Y.Z>` from
-  `development`, and opens a **draft** PR into `main`. The version lives in
-  the branch name from here on. SDLC Phase 2.
+  from the latest plain `vX.Y.Z` tag + that level, cuts `release/<X.Y.Z>` from
+  `development`, and opens a **draft** PR into `main`. In a workspace it also
+  pins each member at its latest release (or fails, naming the member to
+  release first). SDLC Phase 2.
 - **`release.yml`** — on a PR merge into `main` whose head is `release/*` or
   `hotfix/*`. In order: resolves the version (from the `release/*` branch
-  name, or a patch on the latest tag for `hotfix/*`) → tags `vX.Y.Z` on the
-  merge commit → publishes the GitHub Release → back-merges `main` into
-  `development` (opens a sync PR instead if it conflicts, never
-  force-pushing) → deletes the `release/*`/`hotfix/*` branch. SDLC Phase 4 + §4.
+  name, or a patch on the latest tag for `hotfix/*`) → the before-tag hook →
+  tags `vX.Y.Z` → publishes the GitHub Release → back-merges `main` into
+  `development`, keeping `development`'s member pins (opens a sync PR instead
+  if it conflicts, never force-pushing) → deletes the `release/*`/`hotfix/*`
+  branch → the after-release hook. It writes no files. SDLC Phase 4 + §4.
 
 Order of operations, the short version:
 
-1. Run `cut-release` → `release/sprint-<X.Y.Z>` and a draft PR appear
+1. Run `cut-release` → `release/<X.Y.Z>` and a draft PR appear
    (version computed from latest `v*` tag + chosen bump level, default `minor`,
    baked into the branch name).
-2. QA on that branch; fix PRs land back into `release/sprint-<X.Y.Z>` (SDLC Phase 3).
+2. QA on that branch; fix PRs land back into `release/<X.Y.Z>` (SDLC Phase 3).
 3. Mark the draft PR ready and merge it into `main`.
 4. `release.yml` tags, releases, syncs back to `development`, and deletes the
    branch automatically.
 
 Bump resolution (SDLC §5): `release/*` takes its version from the branch name
-(`release/sprint-<X.Y.Z>` — malformed names fail the release; rename or
-re-cut to change the version), and `hotfix/*` is always a **patch** on the
-latest `v*` tag. No PR label is read for versioning. Tags are pure SemVer, no
-sprint suffix. The first release (no `v*` tag exists) is `v0.1.0`. A
-`hotfix/*` merge runs the same tag→release→sync-back→cleanup steps with a
-patch bump.
+(`release/<X.Y.Z>`; the older `release/sprint-<X.Y.Z>` still reads; malformed
+names fail the release; rename or re-cut to change the version), and `hotfix/*`
+is always a **patch** on the latest `v*` tag. No PR label is read for
+versioning. Tags are pure SemVer, no sprint suffix. The first release (no `v*`
+tag exists) is `v0.1.0`.
 
 Auth: the default `GITHUB_TOKEN` suffices while `main`/`development` are
 unprotected (the workflows push tags, delete branches, create releases, and
-push the back-merge with it). If you enable branch protection on `main`, or
-want the back-merge commit to re-trigger the `validator` workflow, define a
-`RELEASE_PAT` secret and swap the `GH_TOKEN`/remote in `release.yml`'s
-back-merge step.
+push the back-merge with it). A workspace whose members are private reads their
+tags with a `RELEASE_MEMBERS_TOKEN` secret.

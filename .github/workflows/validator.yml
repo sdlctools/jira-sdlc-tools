@@ -56,11 +56,22 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Validate with claude plugin validate
-        # Canonical structural check. --strict makes warnings (missing
-        # metadata, non-kebab-case names, etc.) fail the job — the CLI's own
-        # help recommends this flag for CI.
+        # Canonical structural check. Every warning (missing metadata,
+        # non-kebab-case names, etc.) fails the job, as --strict would, but one:
+        # "No version specified". The plugins carry no version on purpose
+        # (JSW-141): the version lives only in the git tag, and Claude Code then
+        # versions a plugin by its commit, so every release reaches its users.
         timeout-minutes: 5
-        run: claude plugin validate --strict .
+        run: |
+          set -euo pipefail
+          out="$(claude plugin validate . 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out"
+          warnings="$(printf '%s\n' "$out" | sed -n 's/.*Found \([0-9][0-9]*\) warning.*/\1/p' | head -1)"
+          versionless="$(printf '%s\n' "$out" | grep -c 'No version specified' || true)"
+          if [ "${warnings:-0}" -gt "${versionless}" ]; then
+            echo "::error::claude plugin validate warned about more than the plugins' missing version (by design, JSW-141)"
+            exit 1
+          fi
 
       - name: Validate manifests are well-formed JSON
         # CLI-independent sanity net: catches a malformed manifest even if
@@ -83,6 +94,18 @@ jobs:
       - uses: actions/checkout@v6
       - name: check-stack.sh
         run: bash scripts/check-stack.sh
+
+  release:
+    # The generic release pair's logic (JSW-141): release.sh's next version, branch-name parser, member pinning and
+    # back-merge on scratch repos, and this repo's installed copies byte-identical to the plugin's templates. A few
+    # seconds; no secrets, no network.
+    name: The release workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: check-release.sh
+        run: bash scripts/check-release.sh
 
   machine-part:
     # check-machine.sh's default run (the story machine's checks, item 221), one job per part (JSW-91 round 3): whole,
