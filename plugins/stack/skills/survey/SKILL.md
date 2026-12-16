@@ -106,19 +106,19 @@ git -C "<main>" ls-files --others --ignored --exclude-standard --directory   # p
 
 Settle the project type: the layout and **the members** (`survey-method.md` → *The project
 type*: from `.gitmodules`, weighing `STACK_MEMBERS`; a submodule nobody changes here is not one),
-the run pattern, and **each repo's branches** (the root and each member: `survey-method.md` →
-*The branches*). Then the components and how each is known to be ready, each resource's value in
-both places, and the host needs.
+the run pattern, and **this repo's branches** (`survey-method.md` → *The branches*: the document
+records its own repo's only; each member's are the member's own document's). Then the components
+and how each is known to be ready, each resource's value in both places, and the host needs. Don't
+choose how instance N is picked: `./stack` hands it out. Do decide *Instances and ports*
+(`survey-method.md` → *The two places*): the four ranges (the defaults, or the project's), the
+long-running services (reached by address: test and check servers take a free port at their start
+and don't count) and their count rounded up to a power of two, the ports per instance.
 
 **The short path: a project with nothing to run.** When the run pattern is `toolchain` (a library,
 a CLI, a repo of scripts: nothing listens), stop reading after the type and the branches: there is
 no instance to describe, no component, resource, diagram or port. Write the short document
 (`stack-doc-template.md` → *The short document*), ask only what the branches leave open, and
-say so in the report: `/stack:build` will have nothing to build. Don't choose how instance N is picked: `./stack` hands it out. Do
-decide *Instances and ports* (`survey-method.md` → *The two places*): the four ranges (the defaults,
-or the project's), the long-running services (reached by address: test and check servers take a
-free port at their start and don't count) and their count rounded up to a power of two, the ports
-per instance.
+say so in the report: `/stack:build` will have nothing to build.
 
 ## 3 · Ask what the repo can't tell
 
@@ -146,10 +146,10 @@ when it truly is the user's.
 In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it applies), or its
 short document on the short path. The header names the base and its short sha (`base=`,
 `base_sha=`). **The `Members:` line**, exactly one, under *Project type*: the members' paths,
-space-separated, or `none`. **The `Branches:` lines**, under *Branches*: one per repo,
-`Branches: <repo> base=<branch> production=<branch>`, `.` first, then each member in the
-`Members:` line's order. Re-surveying a document that has them: keep them unless the repo now
-contradicts them. Values the repo gave
+space-separated, or `none`. **The `Branches:` line**, exactly one, under *Branches*:
+`Branches: . base=<branch> production=<branch>`, this repo's own (never a member's: a member's
+own document records its branches). Re-surveying a document that has it: keep it unless the repo
+now contradicts it. Values the repo gave
 you are facts; values you decided carry their reason in the *Why* column. No secret values
 anywhere: names of env files and variables only.
 
@@ -171,7 +171,8 @@ A pre-commit hook that fails: show its output and stop, no `--no-verify`. Nothin
 ## 6 · Report
 
 To the user, briefly: the project type and the members (and each submodule left out, and why),
-each repo's branches (and which were asked or assumed), the components (none on the short path), the decisions you made and why, the answers you used (and which were assumed),
+the branches (and whether they were asked or assumed; with member repos, each member whose own
+document records none yet: `/stack:release` writes it there), the components (none on the short path), the decisions you made and why, the answers you used (and which were assumed),
 the changes to an existing stack, what must happen before the build and what's still open, and
 where the document is: `stack.d/STACK.md` on `stack/survey`, in `<W>`
 (`git -C "<main>" diff <base>...stack/survey` shows it). Then the next step: review it (edit it

@@ -17,17 +17,16 @@ member (a vendored library nobody changes) isn't on it. So are the *Release* sec
 `Release bump:` and `Release members:` lines, which `/stack:release` writes and the repo's
 `.github/release/release.sh release-config` reads.
 
-**So are the *Branches* section's `Branches:` lines** (JSW-147), the one record of the branch model:
-one per repo, `Branches: <repo> base=<branch> production=<branch>`, at the start of a line, exactly
-once each. `<repo>` is `.` for the document's own repo, then, in a workspace, each path on the
-`Members:` line. The base is where features merge; production is what is released (a release PR
-merges into it, and a hotfix is cut from it). Two different branches. The repo's
-`.github/release/release.sh branches` reads them (the release workflows name no branch of their
-own), and so does jira-sdlc. **A member's branches are written twice**: in the workspace's
-document, which a workspace's Release all reads (its checkout has no member in it, and it must
-know a member's base before it can fetch anything from it), and in the member's own document,
-which the member's own release workflows read on its merge. Release all refuses a member whose
-two records disagree; `/stack:release` writes both.
+**So is the *Branches* section's `Branches:` line** (JSW-147), the one record of the branch model:
+`Branches: . base=<branch> production=<branch>`, at the start of a line, exactly once. `.` is the
+document's own repo, and only it: **each repo's document records its own branches**, so a
+workspace's document has no line for a member. The base is where features merge; production is
+what is released (a release PR merges into it, and a hotfix is cut from it). Two different
+branches. The repo's `.github/release/release.sh branches` reads the line (the release workflows
+name no branch of their own), and so does jira-sdlc. Where a workspace needs a member's branches,
+it reads the member's own document: in a checkout, `<member>/stack.d/STACK.md`
+(`release.sh branches <member>`); in Release all, the member's document at the commit the
+workspace pins, fetched from the member's remote, which refuses a member that records none there.
 
 ````markdown
 # Stack: <repo name>
@@ -49,20 +48,18 @@ Members: none
 
 ## Branches
 
-The branch model, per repo: where features merge (the base), what is released (production), and
+This repo's branch model: where features merge (the base), what is released (production), and
 how a hotfix goes. Asked, or read from the repo (its default branch, its release workflows, the
-branches on origin), with the evidence in *Why*.
+branches on origin), with the evidence in *Why*. A member's are in its own document, never here.
 
 | Repo | Base | Production | Why |
 | -- | -- | -- | -- |
 | this repo (`.`) | `development` | `main` | features merge into `development`; `main` is what is released |
-| `<member>` | `development` | `main` | its own `stack.d/STACK.md` records the same |
 
 Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
 merge is a patch release (`release.yml` tags it), merged back into the base.
 
 Branches: . base=development production=main
-Branches: <member> base=development production=main
 
 ## Components
 

@@ -393,10 +393,10 @@ bash scripts/check-machine.sh --sweep [<name>…]
 # contains the pin, one that doesn't, none), member-versions and member-states, the back-merge keeping development's
 # gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member cut
 # here, no member workflow started, its PR merged, its tag awaited, a released one skipped, a failure stopping it, a
-# failed release.yml named), cut-body, the usage's Environment lines; the branches (JSW-147: each repo's base and
-# production read from stack.d/STACK.md's `Branches:` lines, other names than development/main, a missing or bad
-# record refused, a member's own record checked against the workspace's, the templates naming no branch); this repo's
-# .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
+# failed release.yml named), cut-body, the usage's Environment lines; the branches (JSW-147: a repo's base and
+# production read from its own stack.d/STACK.md's `Branches: .` line, other names than development/main, a missing or
+# bad record refused, a member's read from its own document (its folder, or at its pin in release-all), the templates
+# naming no branch); this repo's .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
 # A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
 # release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
 bash scripts/check-release.sh [--copies <repo>…]

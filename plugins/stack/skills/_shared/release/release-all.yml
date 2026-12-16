@@ -15,8 +15,9 @@
 # passed CI on the base.
 #
 # The branches are stack.d/STACK.md's (JSW-147): the workspace's `Branches: . …` line names its base, which this run
-# checks out (the ref it was dispatched on holds the line), and each member's `Branches: <path> …` line its own, which
-# the member's own stack.d/STACK.md must agree with. No branch name in this file: the same in every workspace.
+# checks out (the ref it was dispatched on holds the line); each member's are its own stack.d/STACK.md's, read at the
+# commit the base pins (one record per repo: the workspace's names no member's). No branch name in this file: the same
+# in every workspace.
 #
 # The logic is .github/release/release.sh; this file only calls it. Written by the stack plugin's /stack:release
 # (skills/_shared/release/) in a workspace: change the plugin's copy, never this one. Each member runs the plugin's

@@ -102,17 +102,21 @@ copies against the templates). Then:
   with the built-in token, and `release.yml` cannot open a conflict sync PR.
 
 - **Branch names.** The copies name no branch (JSW-147). `release.sh` reads
-  them from the stack document's **Branches** section, one line per
-  repository, at the commit a workflow checked out:
+  them from the stack document's **Branches** section, one line, at the
+  commit a workflow checked out:
 
   ```text
   Branches: . base=development production=main
   ```
 
-  `.` is the repository itself; a workspace adds one line per member
-  (`Branches: <path> base=… production=…`). A repository with other names
-  writes them there, never in the copies, which stay identical in every
-  repository. Without the line a workflow fails, saying what to write.
+  `.` is the repository itself, and only it: each repository's document
+  records its own branches, so a workspace's has no line for a member (the
+  member's own document has it). A repository with other names writes them
+  there, never in the copies, which stay identical in every repository.
+  Without the line a workflow fails, saying what to write. Cut release reads
+  the line at the ref it is run from: run it from the base branch, so a
+  changed line counts before a release has carried it to production (the cut
+  refuses when the base's line differs from that ref's).
   `release.yml` runs on every closed PR, and its first job reads whether it
   went into the production branch. A project with nothing to run (a library)
   gets the stack document's short form from `/stack:survey`: its type, its
@@ -151,10 +155,10 @@ released members, and its release notes list each member's version.
   `release.yml` is named by its run). Then it runs the
   workspace's cut, whose release PR lists every member's version, for you to
   merge. Its bump defaults to the Release section's `Release bump:`.
-  A member's branches are the workspace document's `Branches: <path>` line,
-  which the member's own document must agree with (its own `release.yml`
-  reads its own): Release all refuses a member whose two records differ, or
-  whose own document is missing, before touching it.
+  A member's branches are its own document's, read at the commit the
+  workspace pins (its own `release.yml` reads the same line): Release all
+  refuses a member whose document there records none, before cutting any
+  member.
 - **Or release the members by hand**, each with its own pair (the same
   workflows, installed in the member), then cut the workspace.
 - **`development` keeps its own pins.** The back-merge after a release keeps

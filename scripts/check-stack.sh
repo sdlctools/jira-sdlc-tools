@@ -21,11 +21,12 @@
 #      (the main checkout, no submodule there, another branch, a member's stack/build holding commits nothing else has,
 #      a checkout that isn't the main checkout's member's worktree).
 #      stack-release.sh (JSW-143): stack-worktree.sh release; copy (the release templates, release-all.yml in a
-#      workspace only, unchanged; refused in the main checkout, off stack/release, with no document, or with no Branches
-#      line for a repo, JSW-147: each repo's branches printed as the copied release.sh reads them); member (the pair put
-#      in a member on stack/release, its own document absent or its branches differing from the root's record, then
-#      current once its recorded commit has the pair and the same branches); the short document of a project with nothing
-#      to run (present to stack-worktree.sh, copied for).
+#      workspace only, unchanged; refused in the main checkout, off stack/release, with no document, or with no
+#      `Branches: .` line, JSW-147: the repo's own branches printed as the copied release.sh reads them, a member's never
+#      asked of the workspace's document); member (the pair put in a member on stack/release while it lacks the pair or
+#      its own document's `Branches: .` line, then current once its recorded commit has both, the copied release.sh
+#      reading the member's branches from its folder); the short document of a project with nothing to run (present to
+#      stack-worktree.sh, copied for).
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
@@ -216,7 +217,6 @@ git init -q --bare -b development "$X/origin.git"
 git init -q -b development "$X/main"; git -C "$X/main" remote add origin "$X/origin.git"
 cp -a "$EX/stack" "$EX/stack.d" "$X/main/"
 sed -i 's/^Members: none$/Members: lib/' "$X/main/stack.d/STACK.md"
-sed -i '/^Branches: \. /a Branches: lib base=development production=main' "$X/main/stack.d/STACK.md"
 printf '.env.local\nnode_modules/\n.stack/\n' > "$X/main/.gitignore"; echo 'A=1' > "$X/main/.env.local"
 # A member whose submodule name isn't its path (libname, at lib: git keys its git dir and settings by the name), its
 # .gitmodules branch trunk, which origin has apart from development.
@@ -525,17 +525,17 @@ srl() { bash "$SCRIPTS/stack-release.sh" "$@" >"$LAB/srl.out" 2>"$LAB/srl.err"; 
 (cd "$X/main" && bash "$SW" release --dir "$X/sw") >"$LAB/sw.out" 2>"$LAB/sw.err"; rc=$?; WR=$(swv worktree)
 is "stack-worktree.sh release: stack/release, in its own worktree" \
   "$rc:$(swv branch):$(git -C "$WR" branch --show-current):$(basename "$WR")" "0:stack/release:stack/release:worktree-stack-release"
-# The branches first (JSW-147): a document with no line for a member is refused, nothing copied.
-cp "$WR/stack.d/STACK.md" "$LAB/wr.doc"; sed -i '/^Branches: lib /d' "$WR/stack.d/STACK.md"
+# The branches first (JSW-147): the workspace's own line only (its document records no member's), refused without it.
+cp "$WR/stack.d/STACK.md" "$LAB/wr.doc"; sed -i '/^Branches: \. /d' "$WR/stack.d/STACK.md"
 srl copy "$WR"; rc=$?
-is "stack-release.sh copy with no Branches line for a member: refused (exit 2), naming it, nothing copied" \
-  "$rc:$(grep -c 'write the Branches section first: stack.d/STACK.md records no branches for lib' "$LAB/srl.err"):$([ -e "$WR/.github" ] && echo copied)" "2:1:"
+is "stack-release.sh copy with no Branches line of its own: refused (exit 2), nothing copied" \
+  "$rc:$(grep -c 'write the Branches section first: stack.d/STACK.md records no branches' "$LAB/srl.err"):$([ -e "$WR/.github" ] && echo copied)" "2:1:"
 cp "$LAB/wr.doc" "$WR/stack.d/STACK.md"
 srl copy "$WR"; rc=$?
-is "stack-release.sh copy in a workspace (Members: lib): the pair, release.sh and release-all.yml, each repo's branches" \
+is "stack-release.sh copy in a workspace (Members: lib): the pair, release.sh and release-all.yml, its own branches" \
   "$rc:$(paste -sd' ' "$LAB/srl.out")" \
-  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh .github/workflows/release-all.yml release_all=yes branches=.:development:main lib:development:main"
-is "  …which the copied release.sh reads the same" "$(cd "$WR" && bash .github/release/release.sh branches lib | paste -sd' ')" \
+  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh .github/workflows/release-all.yml release_all=yes base=development production=main"
+is "  …which the copied release.sh reads the same" "$(cd "$WR" && bash .github/release/release.sh branches | paste -sd' ')" \
   "base=development production=main"
 same=yes; for f in workflows/cut-release.yml workflows/release.yml workflows/release-all.yml release/release.sh; do
   cmp -s "$TPL/$(basename "$f")" "$WR/.github/$f" || same=no
@@ -547,27 +547,26 @@ srl copy "$WB"; rc=$?
 is "copy into a worktree on another branch (stack/build): refused (exit 2)" "$rc:$(grep -c "isn't on stack/release" "$LAB/srl.err")" 2:1
 RSHA=$(git -C "$WR" ls-tree HEAD -- lib | awk '{print $3}')
 srl member "$WR" lib; rc=$?
-is "member without the pair: put on stack/release at the recorded commit, the pair copied in, no document of its own" \
+is "member without the pair: put on stack/release at the recorded commit, the pair copied in" \
   "$rc:$(cat "$LAB/srl.out"):$(git -C "$WR/lib" branch --show-current):$(cmp -s "$TPL/release.yml" "$WR/lib/.github/workflows/release.yml" && echo same)" \
-  "0:member=lib action=added sha=$RSHA doc=absent:stack/release:same"
-# The skill writes the member's own document (the short one) with a production branch other than the root's record.
-mkdir -p "$WR/lib/stack.d"
-printf '# Stack: lib\n\n## Project type\n\n| | Value | Evidence |\n| -- | -- | -- |\n| Repo layout | `single` | none |\n| Run pattern | `toolchain` | nothing listens |\n\nMembers: none\n\n## Branches\n\nBranches: . base=development production=stable\n' \
-  > "$WR/lib/stack.d/STACK.md"
-git -C "$WR/lib" add .github stack.d; git -C "$WR/lib" commit -qm "stack release: the release workflows and the branches"
+  "0:member=lib action=added sha=$RSHA:stack/release:same"
+# The pair committed, but no document of its own yet: not current (its own release.yml would refuse the merge).
+git -C "$WR/lib" add .github; git -C "$WR/lib" commit -qm "stack release: the release workflows"
 git -C "$WR" add .github lib; git -C "$WR" commit -qm "stack release: the release workflows (workspace)"
 LSHA=$(git -C "$WR/lib" rev-parse HEAD)
 srl member "$WR" lib; rc=$?
-is "  …its own document's branches differ from the root's record: not current, doc=differs" "$rc:$(cat "$LAB/srl.out")" \
-  "0:member=lib action=kept sha=$LSHA doc=differs"
-sed -i 's/production=stable/production=main/' "$WR/lib/stack.d/STACK.md"; git -C "$WR/lib" commit -qam "lib: its branches"
+is "  …its pair committed, no Branches line of its own: not current, kept on stack/release" "$rc:$(cat "$LAB/srl.out")" \
+  "0:member=lib action=kept sha=$LSHA"
+# The skill writes the member's own document (the short one), its branches its own (trunk and stable here).
+mkdir -p "$WR/lib/stack.d"
+printf '# Stack: lib\n\n## Project type\n\n| | Value | Evidence |\n| -- | -- | -- |\n| Repo layout | `single` | none |\n| Run pattern | `toolchain` | nothing listens |\n\nMembers: none\n\n## Branches\n\nBranches: . base=trunk production=stable\n' \
+  > "$WR/lib/stack.d/STACK.md"
+git -C "$WR/lib" add stack.d; git -C "$WR/lib" commit -qm "lib: its branches"
 git -C "$WR" add lib; git -C "$WR" commit -qm "lib's branches"
 srl member "$WR" lib; rc=$?
-is "  …again, its recorded commit has the pair and the same branches: current, left alone" "$rc:$(cat "$LAB/srl.out")" "0:member=lib action=current"
-sed -i '/^Branches: lib /d' "$WR/stack.d/STACK.md"
-srl member "$WR" lib; rc=$?
-is "member the root's document has no Branches line for: refused (exit 2)" "$rc:$(grep -c 'records no branches for lib' "$LAB/srl.err")" 2:1
-git -C "$WR" checkout -q -- stack.d/STACK.md
+is "  …again, its recorded commit has the pair and its own branches: current, left alone" "$rc:$(cat "$LAB/srl.out")" "0:member=lib action=current"
+is "  …the copied release.sh reads them from the member's folder, not the workspace's document" \
+  "$(cd "$WR" && bash .github/release/release.sh branches lib | paste -sd' ')" "base=trunk production=stable"
 srl member "$WR" nope; rc=$?
 is "member at a path the root records no submodule at: refused (exit 2)" "$rc:$(grep -c 'records no submodule there' "$LAB/srl.err")" 2:1
 git -C "$X/main/lib" worktree remove --force "$WR/lib"; git -C "$X/main" worktree remove --force "$WR"
@@ -579,10 +578,10 @@ printf '# Stack: single1\n\nWritten by /stack:survey: the short document (nothin
 is "stack-worktree.sh on a short document: present" "$(swv doc)" present
 srl copy "$WS1"; rc=$?
 is "copy in a single repo with the short document (Members: none): the pair and release.sh, no release-all.yml" "$rc:$(paste -sd' ' "$LAB/srl.out"):$([ -e "$WS1/.github/workflows/release-all.yml" ] && echo all)" \
-  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh release_all=no branches=.:trunk:stable:"
+  "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh release_all=no base=trunk production=stable:"
 sed -i '/^Branches:/d' "$WS1/stack.d/STACK.md"
 srl copy "$WS1"; rc=$?
-is "copy with no Branches line for the repo itself: refused (exit 2)" "$rc:$(grep -c 'records no branches for \.' "$LAB/srl.err")" 2:1
+is "copy with no Branches line for the repo itself: refused (exit 2)" "$rc:$(grep -c 'records no branches' "$LAB/srl.err")" 2:1
 git -C "$WS1" checkout -q -- stack.d/STACK.md
 git -C "$WS1" rm -q stack.d/STACK.md
 srl copy "$WS1"; rc=$?

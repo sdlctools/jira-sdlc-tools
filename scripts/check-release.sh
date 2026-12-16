@@ -22,12 +22,13 @@
 #   8. No release hooks and no lab channel (JSW-142): release.yml runs no .github/release/<hook>/ action and asks for no
 #      actions: write; this repo has no before-tag/ or after-release/ hook and no update_lab.yml; its own release step,
 #      the docs snapshot, is docs-snapshot.yml on workflow_run of Release.
-#  10. The branches (JSW-147): release.sh reads each repo's base and production branch from stack.d/STACK.md's
-#      `Branches:` lines, no default left: other names (trunk, stable) carried into cut-body and the back-merge; a
-#      member's line; no document, no line, a repeated or malformed one, one branch for both: refused, saying what to
-#      write; the templates name no branch (no env: default, no trigger filter). In section 9, each member's own branches
-#      (one on trunk and stable), its own document's agreement checked: absent or different, refused; a member with no
-#      line in the workspace's refused before any member is touched.
+#  10. The branches (JSW-147): release.sh reads a repo's base and production branch from its own stack.d/STACK.md's
+#      `Branches: .` line, no default left: other names (trunk, stable) carried into cut-body and the back-merge; a
+#      member's, from its checked-out folder; no document, no line, a repeated or malformed one, one branch for both:
+#      refused, saying what to write; the templates name no branch (no env: default, no trigger filter). In section 9,
+#      Release all reads each member's branches from its own document at the commit the workspace pins (one on trunk and
+#      stable), the workspace's document recording none of them; a member with no document there, or no line in it,
+#      refused before any member is cut.
 #   9. A workspace's release-all (JSW-143), with a fake gh over scratch member remotes: release-config (stack.d/STACK.md's
 #      Release section, its defaults, its refusals, a declared submodule the commit doesn't pin); release-members cutting
 #      each unreleased member itself, in order (its release/X.Y.Z pushed from its development, its PR opened with the
@@ -336,11 +337,8 @@ git -C "$L/ws9" config -f .gitmodules submodule.mem-u.path mem-u; git -C "$L/ws9
 run9 release-config
 is "  …a declared submodule the commit doesn't pin: left out, not a silent exit 1" "$RC $(echo $OUT)" "0 bump=minor members=mem-x mem-y mem-z mem-p mem-q"
 git -C "$L/ws9" checkout -q -- .gitmodules
-# The workspace's record of each member's branches (JSW-147), which release-members reads.
-mkdir -p "$L/ws9/stack.d"
-{ printf 'Branches: . base=development production=main\n'
-  for m in x y z p q w; do printf 'Branches: mem-%s base=%s production=%s\n' "$m" "$(base_of $m)" "$(prod_of $m)"; done
-} > "$L/ws9/stack.d/STACK.md"
+# The workspace's own record (JSW-147): its own branches only. A member's are the member's own document's.
+mkdir -p "$L/ws9/stack.d"; printf 'Branches: . base=development production=main\n' > "$L/ws9/stack.d/STACK.md"
 
 export GH_TOKEN=fake RELEASE_WAIT_S=2 RELEASE_POLL_S=1
 : > "$L/gh/log"
@@ -407,9 +405,8 @@ git -C "$L/ws9" update-index --add --cacheinfo "160000,$W_PIN,mem-w"; git -C "$L
 run9 release-members minor mem-w
 is "a member with submodules of its own: refused, nothing pushed" "$RC $(git --git-dir="$L/r9/w.git" for-each-ref refs/heads/release | wc -l | tr -d ' ')" "1 0"
 case $ERR in *"mem-w: it has submodules of its own"*) ok "  …saying so" ;; *) no "  …saying so (got: $ERR)" ;; esac
-# Each member's own record must agree with the workspace's (JSW-147): its release.yml reads its own on the merge.
-# addmem <m> <its own document's line, or empty for none>: a member repo on development, pinned in ws9, with its line
-# in the workspace's record.
+# A member's branches are its own document's, at the commit the workspace pins (JSW-147): none there, refused.
+# addmem <m> <its own document's text, or empty for none>: a member repo on development, pinned in ws9.
 addmem() {
   git init -q -b development "$L/s9-$1"
   if [ -n "$2" ]; then
@@ -421,26 +418,26 @@ addmem() {
   git -C "$L/ws9" config -f .gitmodules "submodule.mem-$1.url" "../$1.git"
   git -C "$L/ws9" update-index --add --cacheinfo "160000,$(git -C "$L/s9-$1" rev-parse HEAD),mem-$1"
   git -C "$L/ws9" add .gitmodules; git -C "$L/ws9" commit -q -m "mem-$1"
-  printf 'Branches: mem-%s base=development production=main\n' "$1" >> "$L/ws9/stack.d/STACK.md"
 }
-addmem a ""                                                        # no document of its own
-addmem b "Branches: . base=development production=release-line"   # one that disagrees
+addmem a ""                                    # no document of its own
+addmem b "# Stack: b"                          # a document with no Branches line
+addmem c "Branches: . base=development production=main"   # a good one
+A_PIN=$(git -C "$L/ws9" ls-tree HEAD -- mem-a | awk '{ print $3 }')
 : > "$L/gh/log"
 run9 release-members minor mem-a
-is "a member with no stack.d/STACK.md of its own: refused, nothing pushed" \
+is "a member with no stack.d/STACK.md of its own at its pin: refused, nothing pushed" \
   "$RC $(git --git-dir="$L/r9/a.git" for-each-ref refs/heads/release | wc -l | tr -d ' ')" "1 0"
-case $ERR in *"mem-a: no stack.d/STACK.md at its development"*"Branches: . base=development production=main"*) ok "  …saying what to write there" ;; *) no "  …saying what to write there (got: $ERR)" ;; esac
+case $ERR in *"mem-a: no stack.d/STACK.md at the commit it is pinned at (${A_PIN:0:12})"*"Branches: . base=<branch> production=<branch>"*) ok "  …naming it and what to write" ;; *) no "  …naming it and what to write (got: $ERR)" ;; esac
 run9 release-members minor mem-b
-is "a member whose own record disagrees: refused, nothing pushed" \
+is "a member whose own document records no branches: refused, nothing pushed" \
   "$RC $(git --git-dir="$L/r9/b.git" for-each-ref refs/heads/release | wc -l | tr -d ' ')" "1 0"
-case $ERR in *"mem-b: this repo's stack.d/STACK.md records its base=development production=main, its own"*"production=release-line: make them agree"*) ok "  …naming both" ;; *) no "  …naming both (got: $ERR)" ;; esac
+case $ERR in *"mem-b's stack.d/STACK.md at "*"records no branches"*) ok "  …naming it" ;; *) no "  …naming it (got: $ERR)" ;; esac
 is "  …no release PR opened for either" "$(grep -c 'pr create' "$L/gh/log")" 0
-# A member the workspace's record has no line for: refused before any member is touched.
-cp "$L/ws9/stack.d/STACK.md" "$L/ws9.doc"; sed -i '/^Branches: mem-y /d' "$L/ws9/stack.d/STACK.md"; : > "$L/gh/log"
-run9 release-members minor mem-a mem-y
-is "a member with no Branches line in the workspace's record: refused before any member" "$RC '$OUT' $(wc -l < "$L/gh/log" | tr -d ' ')" "1 '' 0"
-case $ERR in *"records no branches for mem-y"*"Branches: mem-y base=<branch> production=<branch>"*) ok "  …saying what to write" ;; *) no "  …saying what to write (got: $ERR)" ;; esac
-cp "$L/ws9.doc" "$L/ws9/stack.d/STACK.md"
+# Read before any cut: c (fine, unreleased) named before a (refused) is not cut either.
+: > "$L/gh/log"
+run9 release-members minor mem-c mem-a
+is "a member refused after one to release: refused before either is cut" \
+  "$RC '$OUT' $(wc -l < "$L/gh/log" | tr -d ' ') $(git --git-dir="$L/r9/c.git" for-each-ref refs/heads/release | wc -l | tr -d ' ')" "1 '' 0 0"
 unset GH_TOKEN RELEASE_WAIT_S RELEASE_POLL_S
 printf 'mem-x v1.0.0 %s\nmem-y v0.3.0 %s\n' "$X_PIN" "$Y_PIN" > "$L/m.txt"
 run_ws cut-body 0.4.0 release/0.4.0 no "$L/m.txt"
@@ -463,17 +460,20 @@ B="$L/b10"; git init -q -b trunk "$B"; git -C "$B" commit -q --allow-empty -m on
 runb() { OUT=$(cd "$B" && "$R" "$@" 2>"$L/err"); RC=$?; ERR=$(cat "$L/err"); }
 runb branches
 is "no stack.d/STACK.md: refused" "$RC '$OUT'" "1 ''"
-case $ERR in *"no stack.d/STACK.md here"*"Branches: . base=<branch> production=<branch>"*"/stack:survey writes it"*) ok "  …saying what to write" ;; *) no "  …saying what to write (got: $ERR)" ;; esac
+case $ERR in *"no stack.d/STACK.md:"*"Branches: . base=<branch> production=<branch>"*"/stack:survey writes it"*) ok "  …saying what to write" ;; *) no "  …saying what to write (got: $ERR)" ;; esac
 OUT=$(cd "$B" && RELEASE_BASE_BRANCH=development RELEASE_PRODUCTION_BRANCH=main "$R" cut-body 1.0.0 release/1.0.0 yes 2>/dev/null); RC=$?
 is "  …the old environment variables are no default: cut-body refused too" "$RC '$OUT'" "1 ''"
 OUT=$(cd "$B" && "$R" back-merge v1.0.0 2>/dev/null); is "  …and back-merge" "$? '$OUT'" "1 ''"
 mkdir -p "$B/stack.d"
 doc() { printf '# Stack: b10\n\n## Branches\n\n%s\n' "$@" > "$B/stack.d/STACK.md"; }
-doc 'Branches: . base=trunk production=stable' 'Branches: lib base=dev production=prod'
+# One record per repo: a line for another repo in this document is no record of it (the member's own document is).
+doc 'Branches: . base=trunk production=stable' 'Branches: lib base=x production=y'
+mkdir -p "$B/lib/stack.d"; printf '# Stack: lib\n\nBranches: . base=dev production=prod\n' > "$B/lib/stack.d/STACK.md"
 runb branches; is "this repo's line: trunk and stable" "$RC $(echo $OUT)" "0 base=trunk production=stable"
-runb branches lib; is "a member's line" "$RC $(echo $OUT)" "0 base=dev production=prod"
-runb branches other; is "a member with no line: refused" "$RC" 1
-case $ERR in *"records no branches for other"*"Branches: other base=<branch> production=<branch>"*) ok "  …saying what to write" ;; *) no "  …saying what to write (got: $ERR)" ;; esac
+runb branches lib; is "a member's: its own checked-out document's line, not this one's" "$RC $(echo $OUT)" "0 base=dev production=prod"
+runb branches other; is "a member with no document of its own: refused" "$RC" 1
+case $ERR in *"no other/stack.d/STACK.md"*"Branches: . base=<branch> production=<branch>"*) ok "  …saying what to write" ;; *) no "  …saying what to write (got: $ERR)" ;; esac
+rm -rf "$B/lib"
 doc 'Branches:   .   base=trunk   production=stable   '
 runb branches; is "spaces around the words: read" "$RC $(echo $OUT)" "0 base=trunk production=stable"
 for bad in 'Branches: . base=trunk' 'Branches: . production=stable base=trunk' 'Branches: . base=trunk production=trunk' \
@@ -482,7 +482,7 @@ for bad in 'Branches: . base=trunk' 'Branches: . production=stable base=trunk' '
 done
 doc 'Branches: . base=trunk production=stable' 'Branches: . base=dev production=prod'
 runb branches; is "a repo's line twice: refused" "$RC" 1
-case $ERR in *"this repo's branches 2 times"*) ok "  …saying so" ;; *) no "  …saying so (got: $ERR)" ;; esac
+case $ERR in *"records its branches 2 times"*) ok "  …saying so" ;; *) no "  …saying so (got: $ERR)" ;; esac
 doc 'Branches: . base=trunk production=stable'
 runb cut-body 1.1.0 release/1.1.0 no
 case $OUT in *"Release cut from trunk."*"merge it into stable."*"merges stable"*"back into trunk"*"passed CI on trunk"*) ok "cut-body names the record's branches" ;; *) no "cut-body names the record's branches (got: $OUT)" ;; esac
