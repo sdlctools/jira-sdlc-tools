@@ -39,7 +39,7 @@
 result=landed
 key=XX-5
 branch=feature/XX-5-the-fix
-commit=1d5be0903b7304ba0ca3db635aa522c6de9c509c
+commit=1073d0b6761e812e7ad79da50917d5db97871d73
 members=app
 pr=https://github.com/acme/parent/pull/4
 record=v1 landed · XX-5 · app
@@ -50,7 +50,7 @@ exit=0
 result=landed
 key=XX-11
 branch=feature/XX-11-first-of-two
-commit=9f81fd02c8fed03cbebcd9b1ed54a708022ea424
+commit=7d87744f09263cedfb4065afcd4784816d6a3e6e
 members=app
 pr=https://github.com/acme/parent/pull/102
 record=v1 landed · XX-11 · app
@@ -98,36 +98,36 @@ reason=GitHub: acme/app answered with errors (partial data): Something went wron
 exit=4
 
 === check-lander
-commit=1d5be0903b7304ba0ca3db635aa522c6de9c509c
+commit=1073d0b6761e812e7ad79da50917d5db97871d73
 record=landed
-covers=67d572bd6fd54c98098a7c917510273b2330dfbe
+covers=2236c198a9d3ae00053e40824f316678592aa670
 repo	gitlink	pr	result
-app	45829328d955	app#11	ok: feature/XX-5-the-fix merged into development
+app	0bc057edb203	app#11	ok: feature/XX-5-the-fix merged into development
 check=lander: 1 lander commit(s) of XX-5
 exit=0
 
 === check-base
-commit=085751cc266cd6bb7ff6bd0afcd1791aaed73703
+commit=bcf915b28426f550bd1f01dd47e7095b7cf4a309
 record=landed
 covers=base
 repo	gitlink	pr	result
-app	0b92b57384ec	app#61	ok: feature/XX-9-both-members merged into development
-server	3501e5418fd3	server#62	ok: feature/XX-9-both-members merged into development
+app	0d0b83793314	app#61	ok: feature/XX-9-both-members merged into development
+server	83f4bd207f2b	server#62	ok: feature/XX-9-both-members merged into development
 check=lander: 1 lander commit(s) of XX-9
 exit=0
 
 === check-two-parents
-commit=9f81fd02c8fed03cbebcd9b1ed54a708022ea424
+commit=7d87744f09263cedfb4065afcd4784816d6a3e6e
 record=landed
 covers=base
 repo	gitlink	pr	result
-app	7e963e0d8617	-	ok: the base's pointer
-app	5e9a1820cf12	app#65	ok: feature/XX-11-first-of-two merged into development
+app	7d260b6825af	-	ok: the base's pointer
+app	83bb2e3889d2	app#65	ok: feature/XX-11-first-of-two merged into development
 check=lander: 2 lander commit(s) of XX-11
 exit=0
 
 === check-hand
-commit=42463f1cd51acb4ff4bd508882ef73aa291de8b3
+commit=2d6046383b34bfcdf48d734059dcab6539ff8cc0
 record=none
 covers=-
 repo	gitlink	pr	result
@@ -135,10 +135,10 @@ check=not-lander: its subject isn't '<KEY>: land <members>'
 exit=1
 
 === check-unknown
-commit=8dbb0d01d9cd3519e9d973983dddb716e843bb33
+commit=6c1a5331ebd07eca4cf928072d5e98eb1bbdbb5c
 record=none
 covers=-
 repo	gitlink	pr	result
-app	405f10b75f10	-	unknown: the commit names no PR, and GitHub's commit-to-PR index has none yet
-check=unknown: app 405f10b75f10: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again
+app	0c72afb94aa4	-	unknown: the commit names no PR, and GitHub's commit-to-PR index has none yet
+check=unknown: app 0c72afb94aa4: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again
 exit=4
