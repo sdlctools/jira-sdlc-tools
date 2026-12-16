@@ -990,7 +990,6 @@ ______________________________________________________________________
 - Full Windows support (item 160).
 - The same "check after landing, not before" argument for the app's pairwise check between parallel **single** issues.
 - A story into a release branch (D8).
-- Hotfixes with members.
 - Reviewing a story before its QA instead of after (cheaper when a story review finds something; raised by the
   review, not decided).
 - GitHub-side required checks, if the organisation ever moves to a paid plan: the same `jsw/review` and `jsw/qa`
@@ -1017,7 +1016,9 @@ the machine's; a skill reads it and never re-derives it from Jira links or PRs.
 - **Worktrees**: each feature gets its own when it is cut; the story gets one only when every feature has merged, for
   its QA and its one landing into `<PROJECT_BASE>`.
 - **Members**: a feature that needs another member grows the story into it (`repos.sh provision --add`). Hotfixes stay
-  single issues, and with members they stay unsupported.
+  single issues; with members (JSW-149) each repo's base is its own production branch (`repos.sh`'s hotfix rule), and
+  the lander lands the members' merge commits into the workspace's production through its landing PR, as for planned
+  work.
 
 ### The commands
 

@@ -51,7 +51,7 @@ A member's PRs target that member's **base**, which the member records itself: t
 `stack.d/STACK.md` (`Branches: . base=<branch> production=<branch>`, JSW-148), never the workspace's document,
 `.gitmodules` or `.jst/`. Run `/stack:survey` in each member that has no document yet (a member with nothing to run
 gets the short one), and merge it into the member's base. Each member needs its base on its `origin`, and its
-production branch too, for hotfixes later. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
+production branch too: a hotfix's member branch is cut from it, and its PR targets it. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
 `origin`, so SSH and HTTPS clones both work.
 
 ## 5. Scope merge → Done automation to the workspace

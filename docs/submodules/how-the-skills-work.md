@@ -20,7 +20,7 @@ Run from the workspace's main checkout, as always.
    issue.
 3. **Scope (step 5D):** it decides which members the issue changes, and includes a member when unsure. An empty issue
    branch costs nothing; a missing one costs the executor a `provision --add` mid-run. For a story, the members any
-   of its features changes. A hotfix with a member in scope stops with a clear message.
+   of its features changes. A hotfix's in-scope members are each cut from their own production branch (JSW-149).
 4. **Branches:** the issue branch is created in the workspace, as always, and the worktree added. Then, in that
    worktree, `repos.sh provision` always runs, because `git worktree add` leaves every member folder empty and the
    executor's healthcheck fails on an unchecked-out member. It checks out every member at its recorded commit. With
@@ -114,3 +114,31 @@ Run from the issue's worktree, as always.
 4. **Remove the worktree** when you're finished with it: run `repos.sh remove-check` inside it, then
    `git worktree remove --force` (git refuses without `--force` when a worktree holds submodules). A squash-merged
    branch reads `safe`.
+
+## A hotfix with members, end to end
+
+A hotfix (JSW-149) runs the same skills with each repo's production branch as its base: the workspace's, and each
+member's own (its `stack.d/STACK.md`'s `Branches: .` line, so a member's may be called `live` while the workspace's is
+`main`). A dry run on a scratch workspace, with local bare repos for its origins and the plugin's fakes of GitHub and
+Jira, goes like this; `scripts/check-repos.sh` (section 7b) and `scripts/check-machine.sh` (section 5b,
+`CHECK_MACHINE_ONLY=5b`) run exactly these steps and check what each prints:
+
+1. **The workspace:** members `app` (production `main`) and `server` (production `live`), each production branch at
+   what was released, then sprint work pushed on each member's `development`, so a wrong base shows.
+2. **The assigner's cut** (its 5C, 6A): `hotfix/<KEY>-<slug>` in the workspace from `origin/main`, its `parentbranch`
+   `main`; in the worktree, `repos.sh provision --add "app server"` prints `provisioned=app server`, each member's hotfix
+   branch cut from its own production (`app` at `main`'s tip, `server` at `live`'s, neither with the sprint work), and
+   its `parentbranch` that production.
+3. **The executor:** a commit in each member, `repos.sh push` (`pushed=app server`), then `repos.sh open-prs`: `app`'s PR
+   into `main`, `server`'s into `live`; a root `--base development` is refused (`error=… is a hotfix: …`), nothing
+   opened. `repos.sh prs` and `repos.sh sync` read each member's production too.
+4. **The machine:** with both PRs approved, `repos.sh next <KEY>` reads `approved`, `base=main`, each row on its own
+   production; a second PR into a member's `development` stops it (`several-open`).
+5. **The lander:** both PRs merged, `next` reads `landing`; `repos.sh land <KEY>` makes one commit on the workspace's
+   hotfix branch, on `main`'s tip, moving only the two pointers to the PRs' merge commits, and opens its landing PR into
+   `main`. `repos.sh land --check --commit <sha> --base main` proves it (`check=lander`); without `--base main` the
+   same commit is refused, its pins being production's.
+6. **The landing PR** merged: `next` reads `merged` with `notice=<KEY> ready-for-done`; the workspace's `main` records
+   each member's merge commit, `development` none of them. Each member's release workflow tags its merge commit, the
+   workspace's tags the landing, and each back-merges production into `development` (the workspace's keeping
+   `development`'s own pins).

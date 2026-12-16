@@ -153,7 +153,9 @@ don't exist yet.
   check to a top-level issue: a `hotfix/` `<BRANCH>` sitting on
   `<PROJECT_BASE>` means the project's default fired on a production fix, so
   the state check below would read the PR against the wrong base. Stop and ask
-  which base is right.
+  which base is right. With members, a hotfix's member PRs each target that
+  member's own production branch: `repos.sh next`'s rows show each base, and a
+  row off it stops the state check.
 
 - **What kind of issue it is** — the run's walk:
 

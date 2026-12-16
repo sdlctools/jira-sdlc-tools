@@ -46,9 +46,10 @@ worktree.
 
 | Works | Doesn't yet |
 | -- | -- |
-| Planned issues that change any members, the workspace, or both | **Hotfixes** across members: each member's production branch isn't modelled yet |
-| **Stories** across members (JSW-72): features in their order, each landing into the story's branch, the story into `development` once | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
-| Any merge method on member PRs (squash, rebase, merge commit) | **Windows**: `repos.sh` (the story machine, and the PR-set verbs) runs on Linux and macOS only, and the executor and the reviewer run it for every issue, a single repo's too: run them under WSL; statuscheck on Windows says so |
+| Planned issues that change any members, the workspace, or both | Workspaces whose members are **git-ignored clones**, not submodules ([Other layouts](./other-layouts.md)) |
+| **Stories** across members (JSW-72): features in their order, each landing into the story's branch, the story into `development` once | **Windows**: `repos.sh` (the story machine, and the PR-set verbs) runs on Linux and macOS only, and the executor and the reviewer run it for every issue, a single repo's too: run them under WSL; statuscheck on Windows says so |
+| **Hotfixes** across members (JSW-149): each repo's hotfix branch cut from its own production branch, its PR into it, the lander landing the members' merge commits into the workspace's production ([SDLC §4](../process/SDLC.md#in-a-workspace-with-members)) |  |
+| Any merge method on member PRs (squash, rebase, merge commit) |  |
 | Issues that touch only the workspace, hotfix included; single-repo projects, exactly as before |  |
 
 All of it was proven on a demo workspace with two members (an app and its server): a cross-repo issue went from a

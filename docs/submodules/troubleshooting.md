@@ -16,7 +16,7 @@ sidebar_label: Troubleshooting
 | `member_repo[<path>]` | FAIL `the PAT authenticates but 404s on <slug>` | Add the repo to the PAT's repository access (Contents and Pull requests, read/write) |
 | `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or correct the base in `<path>/stack.d/STACK.md` (its *Branches* section) |
 | `member_repo[<path>]` | FAIL `no <path>/stack.d/STACK.md` (or `records no branches`, or a malformed line) | Run `/stack:survey` in the member: its own document records its base and production branch. Merge it into the member's base and move the workspace's pointer |
-| `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for hotfixes, which aren't supported across members yet |
+| `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for a hotfix that touches the member: push its production branch (the one its `stack.d/STACK.md` names), or keep the member out of the hotfix |
 | `working_tree` | WARN `N uncommitted change(s)` in an issue worktree | Usually the members: on their issue branches they differ from the workspace's gitlinks, which is normal until landing |
 
 ## When a run stops
