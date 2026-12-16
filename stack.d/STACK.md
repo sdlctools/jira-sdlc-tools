@@ -34,10 +34,4 @@ workspace's Release all cuts this repo with its own `RELEASE_MEMBERS_TOKEN`.
 ## Changes
 
 - 2026-12-16 JSW-147: written (the short document): its branches, which its release workflows read, and its release.
-- 2026-12-16 JSW-151 (stack contract 4): the values move to `stack.d/stack.conf`; this document is prose. The line
-  below stays only until the workspace's main checkout runs a plugin with JSW-151 (`./stack update` after it lands):
-  that older plugin, and the web app beside it, read this repo's branches from it.
-
-## Transitional (JSW-151)
-
-Branches: . base=development production=main
+- 2026-12-16 JSW-151 (stack contract 4): the values move to `stack.d/stack.conf`; this document is prose.

@@ -97,7 +97,7 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | Path | What |
 | -- | -- |
 | `skills/survey/`, `skills/build/`, `skills/release/` | the three skills |
-| `skills/_shared/contract.md` | the stack contract, version 3 |
+| `skills/_shared/contract.md` | the stack contract, version 4 |
 | `skills/_shared/survey-method.md`, `stack-doc-template.md` | how the survey reads a repo, and its document |
 | `skills/_shared/writing-guide.md`, `readme-spec.md`, `host.md`, `patterns/` | how the build writes a stack, per run pattern |
 | `skills/_shared/examples/vite-spa/` | a complete small stack: copy its `stack.d/lib.sh` and `main.sh` |
