@@ -46,7 +46,8 @@
 # message names keys, files and owners only.
 #
 # contract: credential-profile (contracts/credential-profile.txt): read by jira-sdlc-web core/credential_profiles.py (create_profile, update_profile, owners_of, template).
-# contract: stack-conf (the stack plugin's contracts/stack-conf.txt): stackconf_read, the stack plugin's block; read alike by jira-sdlc-web core/stack_conf.py.
+# stack.d/stack.conf: stackconf_read, the stack plugin's block, checked against its cases (the stack plugin's
+# skills/_shared/contracts/stack-conf.txt; check-contracts.sh); read alike by jira-sdlc-web core/stack_conf.py.
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 JST_LOCAL_ENV_NAME=jira-sdlc-tools.local.env
@@ -128,6 +129,7 @@ stackconf_read() {
     SC_ERR="no $label: it records the repo's members, branches and release (stack contract 4); run /stack:survey"
     return 1
   fi
+  if [ ! -r "$file" ]; then SC_ERR="$label can't be read"; return 1; fi
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     case $line in *[![:space:]]*) ;; *) continue ;; esac

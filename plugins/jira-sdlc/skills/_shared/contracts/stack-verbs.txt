@@ -11,7 +11,7 @@
 # shape: ^\{"instance": [0-9]+, "urls": \{.*\}\}$
 # shape: ^::step-failed::[^[:space:]].* \(exit [0-9]+\)$
 # shape: ^instance: ([0-9]+|main|none)( .*)?$
-# what: a project's `./stack` (stack contract 3, the stack plugin's), not a plugin script: the stack plugin defines the
+# what: a project's `./stack` (stack contract 4, the stack plugin's), not a plugin script: the stack plugin defines the
 # contract, and ./stack hands out its own instance numbers (JSW-133: jira-sdlc's instance helper and its contract went). The Instances
 # tab and the app's ops run `./stack start --instance auto --kind issue|job` (a checkout that holds no N takes the
 # lowest free one of its kind's range; exit 2 refused, `full:` in its reason when the range has none),

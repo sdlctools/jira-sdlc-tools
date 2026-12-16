@@ -107,7 +107,8 @@ function Read-JstStackConf {
     $keys = @('MEMBERS', 'BASE_BRANCH', 'PRODUCTION_BRANCH', 'RELEASE_BUMP', 'RELEASE_MEMBERS')
     $seen = @{}
     $n = 0
-    $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $File).ProviderPath)
+    try { $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $File).ProviderPath) }
+    catch { return (& $fail "$Label can't be read") }
     $lines = $text -split "`n"
     if ($text.EndsWith("`n")) { $lines = $lines[0..($lines.Count - 2)] }
     foreach ($line in $lines) {

@@ -353,8 +353,10 @@ mkworld() {
     for m in parent "$@"; do printf '[url "%s/%s.git"]\n\tinsteadOf = git@github.com:acme/%s.git\n' "$R" "$m" "$m"; done; } > "$GIT_CONFIG_GLOBAL"
   for m in parent "$@"; do
     git init -q "$W/seed-$m"; echo x > "$W/seed-$m/README.md"; mkdir -p "$W/seed-$m/core"; echo base > "$W/seed-$m/core/models.py"
-    # Each repo's branch record (JSW-148): its own stack.d/STACK.md, the one source of its base and production branch.
-    mkdir -p "$W/seed-$m/stack.d"; printf 'Branches: . base=development production=main\n' > "$W/seed-$m/stack.d/STACK.md"
+    # Each repo's stack.d/stack.conf (JSW-148, JSW-151): the one source of its base and production branch, and the
+    # workspace's members (set below, in the main checkout).
+    mkdir -p "$W/seed-$m/stack.d"
+    printf 'MEMBERS=none\nBASE_BRANCH=development\nPRODUCTION_BRANCH=main\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$W/seed-$m/stack.d/stack.conf"
     git -C "$W/seed-$m" add -A; git -C "$W/seed-$m" commit -qm init
     git clone -q --bare "$W/seed-$m" "$R/$m.git"; rm -rf "$W/seed-$m"
     ctl repo "acme/$m" "$R/$m.git"
@@ -363,7 +365,7 @@ mkworld() {
   mkdir -p "$MAIN/.jst"
   # The scratch path goes into the local env only: the committed files (and so every commit) are the same each run.
   printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
-  [ $# -eq 0 ] || printf 'JST_MEMBERS=%s\n' "$*" >> "$MAIN/.jst/jira-sdlc-tools.env"
+  [ $# -eq 0 ] || sed -i "s|^MEMBERS=.*|MEMBERS=$*|" "$MAIN/stack.d/stack.conf"
   printf 'jira-sdlc-tools.local.env\n' > "$MAIN/.jst/.gitignore"
   printf '%bWORKTREES_DIR=%s\n' "$CREDS" "$WT" > "$MAIN/.jst/jira-sdlc-tools.local.env"
   for m in "$@"; do git -C "$MAIN" submodule add -q -b development "git@github.com:acme/$m.git" "$m"; done
@@ -2516,8 +2518,8 @@ fi   # section 5
 if section 5b; then
 echo "5b. a hotfix with members: each member's PR into its own production, the lander into the workspace's production"
 mkworld wh app server
-# server's production is called live (its own stack.d/STACK.md, JSW-148): the names differ per repo.
-SV=$(push_change server development stack.d/STACK.md "Branches: . base=development production=live")
+# server's production is called live (its own stack.d/stack.conf, JSW-148, JSW-151): the names differ per repo.
+SV=$(push_change server development stack.d/stack.conf "$(printf 'MEMBERS=none\nBASE_BRANCH=development\nPRODUCTION_BRANCH=live\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none')")
 pointer development server "$SV"
 git -C "$MAIN" pull -q origin development; git -C "$MAIN" submodule update -q --init
 # Released: each repo's production at development's tip; then the sprint goes on, unreleased.
@@ -2936,7 +2938,7 @@ fi   # section 8
 # --- 10. JSW-89 revision 3: JSW-104's failed reads meet refresh and land (each failed on the merge with development) --
 if section 10; then
 # JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a branch record it can't
-# read (JSW-148: the member's own stack.d/STACK.md; before, a .gitmodules read that failed), and s_list an error= line
+# read (JSW-148, JSW-151: the member's own stack.d/stack.conf; before, a .gitmodules read that failed), and s_list an error= line
 # (exit 2) for a member checkout git can't read. Neither may become a branch name, a
 # refresh feature, a move or "a single repo": unknown, and nothing written.
 echo "10. JSW-104's failed reads in refresh and land: unknown, nothing written"
@@ -2947,7 +2949,7 @@ mkworld x1 app; one_in
 pointer development app "$(push_change app development other.txt o)"; push_change parent development dev.txt "root work" >/dev/null
 TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
 # brfail / brok: app's branch record unreadable (member_base: error), then readable again
-brfail() { chmod 000 "$MAIN/app/stack.d/STACK.md"; }; brok() { chmod 644 "$MAIN/app/stack.d/STACK.md"; }
+brfail() { chmod 000 "$MAIN/app/stack.d/stack.conf"; }; brok() { chmod 644 "$MAIN/app/stack.d/stack.conf"; }
 before=$(vworld)
 brfail; out=$(rp "$MAIN" refresh XX-40 --role executor); brok
 is "10a. refresh: app's base unreadable (member_base: error): unknown, exit 4" "$(field "$out" result) $(field "$out" exit)" "unknown 4"

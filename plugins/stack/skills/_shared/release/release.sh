@@ -82,6 +82,7 @@ stackconf_read() {
     SC_ERR="no $label: it records the repo's members, branches and release (stack contract 4); run /stack:survey"
     return 1
   fi
+  if [ ! -r "$file" ]; then SC_ERR="$label can't be read"; return 1; fi
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     case $line in *[![:space:]]*) ;; *) continue ;; esac

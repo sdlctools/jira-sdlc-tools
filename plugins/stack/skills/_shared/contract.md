@@ -6,8 +6,8 @@ into stack.d/stack.conf (STACK.md is for people only). ControlFreak's copy is no
 
 <!-- contract: stack-verbs (contracts/stack-verbs.txt) contract: stack-main-verbs (contracts/stack-main-verbs.txt): in the
 jira-sdlc plugin, the hosts' parsers read the verbs' lines named here (its web app's instance ops and Instances tab, JSW-133);
-change them only with their readers. contract: stack-conf (contracts/stack-conf.txt): this plugin's own, beside this file;
-every reader of stack.d/stack.conf is checked against its cases. -->
+change them only with their readers. stack.d/stack.conf's cases are this plugin's own, contracts/stack-conf.txt beside this
+file: every reader of stack.d/stack.conf is checked against them. -->
 
 # The stack contract, version 4
 
