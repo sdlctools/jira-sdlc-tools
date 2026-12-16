@@ -6,8 +6,9 @@
 #
 # Why these triggers. Not `push: tags: v*`: release.yml pushes the tag with GITHUB_TOKEN, and a push made with it starts
 # no workflow run. workflow_run does start, and its run is at refs/heads/main (the default branch, where this file must
-# be for the trigger to fire). It fires on every Release run, the skipped ones too (a feature PR closed into main):
-# the job's if: keeps only a success.
+# be for the trigger to fire). It fires on every Release run, the skipped ones too (any PR closed that isn't a release:
+# Release runs on every closed PR, JSW-147): the job's if: keeps only a success, and a success that tagged nothing
+# finds the latest release's snapshot already there (a no-op).
 #
 # The tag no longer carries its snapshot: the snapshot is the commit on main right after it. The docs it copies are the
 # tag's own (docs/ and website/sidebars.js restored from the tag when main has moved on since).

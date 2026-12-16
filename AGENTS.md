@@ -393,7 +393,9 @@ bash scripts/check-machine.sh --sweep [<name>…]
 # contains the pin, one that doesn't, none), member-versions and member-states, the back-merge keeping development's
 # gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member cut
 # here, no member workflow started, its PR merged, its tag awaited, a released one skipped, a failure stopping it, a
-# failed release.yml named), cut-body, the usage's Environment lines; this repo's
+# failed release.yml named), cut-body, the usage's Environment lines; the branches (JSW-147: each repo's base and
+# production read from stack.d/STACK.md's `Branches:` lines, other names than development/main, a missing or bad
+# record refused, a member's own record checked against the workspace's, the templates naming no branch); this repo's
 # .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
 # A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
 # release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
@@ -692,7 +694,8 @@ the release pickers still ignore them.
 (`plugins/stack/skills/_shared/release/`, JSW-143: `cut-release.yml`, `release.yml`
 and `release.sh`, the logic they call, plus `release-all.yml` for a workspace),
 which `/stack:release` copies into any project (`jst-install`'s step 2f calls it);
-jira-sdlc keeps no copy. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
+jira-sdlc keeps no copy. They name no branch: `release.sh` reads this repo's base and production branch from
+its `stack.d/STACK.md` (the stack plugin's short document, JSW-147: `Branches: . base=development production=main`). This repo runs them unchanged: `.github/workflows/cut-release.yml`,
 `.github/workflows/release.yml` and `.github/release/release.sh` are
 byte-identical copies, so **edit the templates, then `cp` them over** (and
 `chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and

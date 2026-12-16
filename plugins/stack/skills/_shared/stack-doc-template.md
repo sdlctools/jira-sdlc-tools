@@ -179,7 +179,7 @@ run), *Changes*; *Notes* and *Open questions* only when they hold something. Eve
 it: `/stack:release` and `release.sh` read its lines, jira-sdlc's statuscheck its type, and
 `/stack:build` has nothing to build (`STACK SKIPPED`).
 
-````markdown
+```markdown
 # Stack: <repo name>
 
 Written by /stack:survey on <date> from <base branch> at <short sha>: the short document (nothing
@@ -212,7 +212,7 @@ Branches: . base=development production=main
 ## Changes
 
 - <date> /stack:survey: written (the short document).
-````
+```
 
 **The diagram**: a Mermaid `flowchart` with one subgraph per place, short labels, quoted
 when they hold punctuation. Databases as `[(…)]`. An arrow means "uses". A resource both
