@@ -27,8 +27,8 @@ bash repos.sh to-issue <KEY> <slug> [--push]          # in a playground's worktr
 ```
 
 `--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to the
-workspace's base, its `stack.d/STACK.md`'s `Branches:` line. A member's base is its own: its own
-`<member>/stack.d/STACK.md`'s line (JSW-148; no fallback, and `.gitmodules`' `branch` isn't read) — except
+workspace's base, its `stack.d/stack.conf`'s `BASE_BRANCH`. A member's base is its own: its own
+`<member>/stack.d/stack.conf`'s (JSW-148, JSW-151; no fallback, and `.gitmodules`' `branch` isn't read) — except
 for a story's feature (JSW-72): when `--base` names an issue branch (`feature/<KEY>-…`, a story's), or there is no
 `--base` and the root's `branch.<branch>.parentbranch` names one (a feature's worktree, as `cut` leaves it), that
 branch is the base of **every** repo in the set, since a story's branch has the same name in the workspace and each
@@ -39,7 +39,7 @@ to work on it (`next`, `advance` and `land` read the base from the story machine
 
 | Verb | Prints | Exit |
 | -- | -- | -- |
-| `strategy` | `strategy=single\|submodules`, `root=`, `members=`, `pinned=` (key=value) | 0; 2 + `error=` if `JST_MEMBERS` is invalid |
+| `strategy` | `strategy=single\|submodules`, `root=`, `members=`, `pinned=` (key=value) | 0; 2 + `error=` if `MEMBERS` (`stack.d/stack.conf`) is invalid or can't be read |
 | `list` | TSV `repo role initialized slug base branch dirty ahead`, root first. Local only, no network | 0; 2 + `error=` |
 | `prs` | TSV `repo slug pr state base url`: one row per PR, `none` for a repo without one, `error` for one that couldn't be read. `--state open` keeps only OPEN | 0; 4 if any row is `error` |
 | `conflicts [--against <branch>…]` | TSV `repo against result files sensitive recipe`: per repo, the branch's dry-run merge with its base, then with each `--against` branch ([below](#conflicts)). Only git runs, no GitHub API | 0; 4 if any row is `error` |
@@ -190,7 +190,7 @@ every project, so the web app and a project's own `./stack` call one script.
 - **`playground <name>`**, from the main checkout: `<WORKTREES_DIR>/worktree-playground-<name>` on `playground/<name>`,
   cut from `origin/<base>` (`--base`, default the workspace's base), and in every member `playground/<name>` from
   `origin/<its own base>`; each repo's `branch.<b>.parentbranch` is its base, and no branch tracks anything. With a
-  `./stack` under the stack contract 3, `./stack clone` makes all that and records its instance (the lowest free N of
+  `./stack` under the stack contract 4, `./stack clone` makes all that and records its instance (the lowest free N of
   `PLAYGROUND_RANGE`), then `./stack start --instance N` starts it (no hook for a stack project): its output goes to
   stderr, its `{"instance": N, "urls": …}` line comes back as `urls=`. A project with no stack runs its
   `.jst/bootstrap.sh` with the `JST_*` variables (`JST_ISSUE_KEY` empty) instead. Nothing
@@ -224,15 +224,15 @@ deletes it). So a Discard (`.jst/teardown.sh`, then the worktree's removal) is f
 
 ## Which repos a verb touches
 
-- **single** (no `JST_MEMBERS`): the root only. `provision` and `sync` do nothing; `push` always pushes; `open-prs`
+- **single** (`MEMBERS=none` in `stack.d/stack.conf`): the root only. `provision` and `sync` do nothing; `push` always pushes; `open-prs`
   opens the root's PR into `--base`, with no PR-set section; `land` has nothing to land (`result=nothing`).
-- **submodules:** the root plus every member, in `JST_MEMBERS` order. `provision` puts a member on the issue branch
+- **submodules:** the root plus every member, in `MEMBERS` order (`stack.d/stack.conf`). `provision` puts a member on the issue branch
   when that branch exists on its origin. The member **takes part**, for `next` and `open-prs` alike, only once it has
   commits ahead of its base or a PR on the branch; an empty issue branch doesn't count. `open-prs` opens a root PR
   when the root has commits of its own (it merges last, after the lander), and always when no member takes part (a
   workspace-only issue, whose PR goes into `--base` like a single repo's).
 - **A hotfix** (a `hotfix/` branch, JSW-149), either layout: every repo's base is its production branch, the root's
-  and each member's own (its `stack.d/STACK.md`): `provision --add` cuts from it, `open-prs` targets it (and refuses a
+  and each member's own (its `stack.d/stack.conf`): `provision --add` cuts from it, `open-prs` targets it (and refuses a
   root `--base` that isn't the root's production), `prs` and `sync` read it, and `next` reads each row against it.
 
 ## What the web app reads

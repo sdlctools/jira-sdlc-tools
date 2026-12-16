@@ -13,7 +13,7 @@ published and merged back, and, in a workspace, how the whole set of repos ships
 | Skill | Does | Ends on |
 | -- | -- | -- |
 | `/stack:survey` | reads the repo as a new team member would, decides its member repos once, asks at most four questions, and writes `stack.d/STACK.md`: what runs, what another checkout shares with the main checkout or gets its own copy of, and its base and production branch. A project with nothing to run gets the short document: its type, its branches and its release | `SURVEY WRITTEN <branch>` · `SURVEY NOT WRITTEN: <reason>` |
-| `/stack:build` | writes `./stack` and `stack.d/` from the confirmed document (stack contract 3), then tries it end to end with the trial, fixing what fails (two rounds per run) | `STACK WRITTEN <branch>` · `STACK WRITTEN, TRIAL NOT RUN: <reason> <branch>` · `STACK WRITTEN, TRIAL FAILED: <step> <branch>` · `STACK SKIPPED <branch>` · `STACK NOT WRITTEN: <reason>` |
+| `/stack:build` | writes `./stack` and `stack.d/` from the confirmed document (stack contract 4), then tries it end to end with the trial, fixing what fails (two rounds per run) | `STACK WRITTEN <branch>` · `STACK WRITTEN, TRIAL NOT RUN: <reason> <branch>` · `STACK WRITTEN, TRIAL FAILED: <step> <branch>` · `STACK SKIPPED <branch>` · `STACK NOT WRITTEN: <reason>` |
 | `/stack:release` | asks the release questions (the default bump, which members release with the workspace, the credential, the branches when a repo's document has none), records them in the document's Release and Branches sections (a member's branches in its own document), and copies the release workflows unchanged: `cut-release.yml`, `release.yml` and their logic, `release.sh`, and in a workspace `release-all.yml` | `RELEASE WRITTEN <branch>` · `RELEASE NOT WRITTEN: <reason>` |
 
 The marker is the last line of each run, for a host that runs the skills headless.
@@ -35,16 +35,20 @@ Then, from the project's root (a workspace's root, with member repos):
    `stack/release`. Deliver it the same way, then release from GitHub: Actions → Cut release (Release
    all in a workspace). The cycle: https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle
 
-**The branch model lives in the document** (JSW-147): one line under its *Branches* section,
-`Branches: . base=<branch> production=<branch>`, the one record of where the repo's features merge and what it
-releases. Each repo's document records its own branches, and only them: a workspace's has no line for a member,
-whose branches are its own document's (read in its checked-out folder, `release.sh branches <member>`, or by Release
-all at the commit the workspace pins, which refuses a member that records none). The release workflows name no
-branch: `release.sh` reads the line, so the copies stay identical in every repo whatever its branches are called, and
-hosts (jira-sdlc) read it too.
+**The values scripts read live in `stack.d/stack.conf`** (stack contract 4, JSW-151), one per repo, which the survey
+writes beside the document (the document is for people: no script parses it): `MEMBERS`, `BASE_BRANCH` and
+`PRODUCTION_BRANCH` (the one record of where the repo's features merge and what it releases), `RELEASE_BUMP` and
+`RELEASE_MEMBERS`. Each repo's file records its own branches, and only them: a workspace's names no member's, whose
+branches are its own `stack.conf`'s (read in its checked-out folder, `release.sh branches <member>`, by `./stack clone`
+for its playground branch, or by Release all at the commit the workspace pins, which refuses a member that records
+none). The release workflows name no branch: `release.sh` reads the file, so the copies stay identical in every repo
+whatever its branches are called, and hosts (jira-sdlc) read it too. Its format and its cases:
+[`skills/_shared/contract.md`](skills/_shared/contract.md), `skills/_shared/contracts/stack-conf.txt`. A survey of a
+contract-3 repo moves it whole (`stack-survey.sh move`: `./stack`'s marker, `main.sh` and the release files copied
+again).
 
 **A project with nothing to run** (a library, a CLI, a repo of scripts: the `toolchain` pattern) still gets a
-document, the short one: what it is, its type and `Members:` line, its branches, its release. `/stack:build` has
+document, the short one (what it is, its type, its branches, its release), and its `stack.d/stack.conf`. `/stack:build` has
 nothing to build for it (`STACK SKIPPED`), and no `./stack` verb is required.
 
 **The plugin never pushes.** Each skill works in its own worktree
@@ -56,7 +60,7 @@ the same.
 **A host's per-checkout hook** (jira-sdlc's `.jst/bootstrap.sh` and `.jst/teardown.sh`) is the
 host's. The survey records what it does and never asks what becomes of its files; the build moves
 what it did into `./stack` and leaves the files alone. Removing them is the host's: jira-sdlc does
-it when it delivers a `stack/build` whose `./stack` is under contract 3.
+it when it delivers a `stack/build` whose `./stack` is under contract 4.
 
 Options, from the environment or as the skill's arguments (`/stack:build STACK_TRIAL=no`); none
 is needed:
@@ -70,7 +74,7 @@ is needed:
 | `STACK_PREFIX` | build | the `NAME_PREFIX` to propose | the repo's name, lower case |
 | `STACK_TRIAL` | build | `yes` or `no`: run the trial without asking | asked |
 
-## What `./stack` does (stack contract 3)
+## What `./stack` does (stack contract 4)
 
 ```bash
 ./stack start                                   # the main checkout's app
@@ -84,7 +88,8 @@ is needed:
 holds an `owner` file naming the checkout, created exclusively, so two checkouts never share an
 N and no registry is needed. The default ranges are small (trials 2-3, jobs 4-7, playgrounds 8-15, issues 16-31), and
 each instance gets the project's long-running services' count of ports, rounded up to a power of two: a block of
-32 × that per project. The members are `stack.d/STACK.md`'s `Members:` line. The whole
+32 × that per project. The members are `stack.d/stack.conf`'s `MEMBERS`; a workspace whose instances are a member's has no `resources.conf`
+of its own (its callers read the one member's). The whole
 contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 
 ## Inside

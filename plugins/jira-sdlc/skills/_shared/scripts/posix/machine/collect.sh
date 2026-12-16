@@ -295,7 +295,7 @@ mc_parent_ref() {
 }
 # mc_root_branch <member> <branch> — the root's branch that records <member>'s pointer for the member's <branch>: its
 # production on a hotfix is the root's production, its base the root's base (JSW-149: each repo names its own, in its
-# own stack.d/STACK.md, JSW-148); any other branch (a story's) has the same name in every repo.
+# own stack.d/stack.conf, JSW-148); any other branch (a story's) has the same name in every repo.
 mc_root_branch() {
   if [ -n "$MC_HOTFIX" ] && [ "$2" = "$(member_prod "$1")" ]; then printf '%s' "$PROD_BRANCH"
   elif [ "$2" = "$(member_base "$1")" ]; then printf '%s' "$BASE_BRANCH"
@@ -318,7 +318,7 @@ mc_repo() {
   if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
     mc_fail "not checked out here, so it can't be read"; return
   fi
-  # member_base's `error` (its own stack.d/STACK.md names no base, JSW-148) is no branch name
+  # member_base's `error` (its own stack.d/stack.conf names no base, JSW-148) is no branch name
   if [ "$obase" = error ]; then jst_branches "$dir"; mc_fail "its base can't be read: $JST_BR_ERR"; return; fi
   # The root's one fetch also brings the ledger of statuses the machine posted (machine/lock.sh): a glob refspec, so
   # no ledger yet is no error.
@@ -334,7 +334,7 @@ mc_repo() {
   fi
   # This repo's base for the issue: a feature's is its story's branch (the root's name, read first, when
   # this member lacks it: the feature then takes no part here); a single issue on hotfix/ (the root's branch, read
-  # first: MC_HOTFIX), each repo's production (JSW-149: the root's and each member's own stack.d/STACK.md, JSW-148).
+  # first: MC_HOTFIX), each repo's production (JSW-149: the root's and each member's own stack.d/stack.conf, JSW-148).
   base=$obase
   case "$MC_KIND" in
     feature) base=${sb:-${MC_STORY_BRANCH:-$obase}} ;;
@@ -663,7 +663,7 @@ mc_collect() {
   local list repo role init slug base rest wt out
   MC_KEY="$1"; MC_VERB="$2"
   MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH="" MC_HOTFIX=""
-  # The root's branches are its stack.d/STACK.md's (JSW-148): none readable, nothing to decide on.
+  # The root's branches are its stack.d/stack.conf's (JSW-148): none readable, nothing to decide on.
   [ -z "$BASE_ERR" ] || { MC_REFUSE=$BASE_ERR; return 0; }
   # The root's one fetch, first: it also brings the ledger of the statuses this machine posted (machine/lock.sh) and
   # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob

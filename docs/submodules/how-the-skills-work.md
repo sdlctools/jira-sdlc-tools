@@ -118,7 +118,7 @@ Run from the issue's worktree, as always.
 ## A hotfix with members, end to end
 
 A hotfix (JSW-149) runs the same skills with each repo's production branch as its base: the workspace's, and each
-member's own (its `stack.d/STACK.md`'s `Branches: .` line, so a member's may be called `live` while the workspace's is
+member's own (its `stack.d/stack.conf`'s `BASE_BRANCH` and `PRODUCTION_BRANCH`, so a member's may be called `live` while the workspace's is
 `main`). A dry run on a scratch workspace, with local bare repos for its origins and the plugin's fakes of GitHub and
 Jira, goes like this; `scripts/check-repos.sh` (section 7b) and `scripts/check-machine.sh` (section 5b,
 `CHECK_MACHINE_ONLY=5b`) run exactly these steps and check what each prints:

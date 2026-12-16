@@ -113,7 +113,7 @@ skill treats prose as a recommendation to pass along, not a procedure to
 execute, so worktrees still came up unprovisioned. Hence a script.
 
 **Or let the stack plugin write it.** The marketplace's second plugin, `stack`,
-surveys the project with `/stack:survey`, which writes `stack.d/STACK.md` (its
+surveys the project with `/stack:survey`, which writes `stack.d/STACK.md` and `stack.d/stack.conf` (its
 members, what's shared, what each worktree gets its own copy of), and once that's
 merged, `/stack:build` builds a `./stack` against the stack contract and tries it
 end to end. Neither pushes: each commits on a local branch (`stack/survey`,
@@ -168,7 +168,7 @@ is already provisioned, which is the cheapest form of this.
 Anything per-instance — ports, subnets, container names, data
 directories — should be a function of a single **instance index `N`**,
 and the same worktree must keep its `N` on every run. A stack under the
-stack contract 3 does this itself: each kind of checkout has its own aligned
+stack contract 4 does this itself: each kind of checkout has its own aligned
 range in `stack.d/resources.conf` (by default issues `16-31`, playgrounds `8-15`,
 jobs `4-7`, the trial `2-3`), `./stack start --instance auto --kind issue`
 takes the lowest free `N` of the issues' range, and the record is the `owner`

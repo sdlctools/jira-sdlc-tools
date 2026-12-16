@@ -78,13 +78,12 @@ git --version; gh --version; $PSVersionTable.PSVersion
   The second is the one people are missing — a repo with only `main` needs a
   `development` branch created before the assigner has anywhere to branch from.
   `bash     git branch -a --list 'main' 'development'   # or your own two names     `
-- [ ] **Its `stack.d/STACK.md` records the two.** The stack plugin's
-  `/stack:survey` writes the document, with the line
-  `Branches: . base=development production=main` in its *Branches* section;
-  every jira-sdlc script and the release workflows read the branches there, and
-  nowhere else. `jst-install` runs the survey when the document is missing (a
-  project with nothing to run gets the short document: its branches and
-  release). A project already managed is surveyed once, from the web app's
+- [ ] **Its `stack.d/stack.conf` records the two.** The stack plugin's
+  `/stack:survey` writes it beside its document, with `BASE_BRANCH=development`
+  and `PRODUCTION_BRANCH=main`; every jira-sdlc script and the release workflows
+  read the branches there, and nowhere else. `jst-install` runs the survey when
+  it is missing (a project with nothing to run gets the short document and the
+  file). A project already managed is surveyed once, from the web app's
   Stack tab or by `jst-install`. See
   [Split production from base](environment-setup/github/split-production-from-base.md).
 - [ ] **It can follow Gitflow.** The skills assume `feature/<KEY>-<slug>` and
@@ -167,9 +166,9 @@ git --version; gh --version; $PSVersionTable.PSVersion
   `pwd` prints (`/c/Users/...`), which Windows git and the plugin's PowerShell
   scripts can't resolve. `cygpath -w "$PWD"` converts one to the other, and
   the healthcheck WARNs if you paste the MSYS form.
-- [ ] **Optional — `JST_MEMBERS` lists the member repos**, *if* this
-  project's repos are git submodules of it. List the submodule paths
-  issues change, leaving vendored ones out, then run
+- [ ] **Optional — `stack.d/stack.conf`'s `MEMBERS` lists the member repos**, *if*
+  this project's repos are git submodules of it (the survey asks which take
+  part). List the submodule paths issues change, leaving vendored ones out, then run
   `git config push.recurseSubmodules check`, and scope any merge → Done
   automation to this repo. The `repo_strategy` row confirms it.
   [Optional: member repos](configuration/optional-member-repos.md) has the
@@ -283,7 +282,7 @@ onto this checklist:
 | `gh_repo_access` | that PAT can actually see the repo `origin` points at (`gh api repos/<OWNER>/<REPO>`) |
 | `jira_auth` | the `--role` you passed authenticates — `jira.sh --role <role> whoami` |
 | `jira_project` | `PROJECT_KEY` resolves to a real Jira project |
-| `base_branch` | the base branch, from `stack.d/STACK.md`'s `Branches:` line (FAIL, naming `/stack:survey`, when there is no document or no valid line: missing, repeated, or one branch named twice) |
+| `base_branch` | the base branch, from `stack.d/stack.conf`'s `BASE_BRANCH` (FAIL, naming `/stack:survey`, when there is no file or it isn't valid: a key missing, repeated or malformed, or one branch named twice) |
 | `production_branch` | the production branch, from the same line |
 | `worktrees_dir` | `WORKTREES_DIR` is absolute (FAIL if not; on Windows drive-letter and UNC forms count, and an MSYS `/c/…` value WARNs) and exists (WARN if missing — the assigner won't create it) |
 

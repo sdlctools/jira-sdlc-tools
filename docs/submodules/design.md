@@ -24,7 +24,7 @@ _shared/scripts/posix/repos.sh  → strategies/single.sh      today's behaviour
                                 → strategies/<future>.sh    a new layout is a new file, not a skill edit
 ```
 
-- **The strategy is explicit:** `JST_MEMBERS` set → submodules, else single. It's never detected from `.gitmodules`,
+- **The strategy is explicit:** `MEMBERS` in `stack.d/stack.conf` (JSW-151; `.jst/`'s `JST_MEMBERS` before it) names members → submodules, `none` → single. It's never detected from `.gitmodules`,
   because an explicit list fails safe: upgrading the plugin can't change a project that vendors libraries as
   submodules, and a newly added vendored submodule can't silently become a member. `.gitmodules` validates the list
   instead.
@@ -126,7 +126,7 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
   branch exactly as an issue lands into `development`, and the story lands into `development` once.
 - **Hotfixes across members** (JSW-149) use the same mechanism with production as the base: on a `hotfix/` branch,
   `repos.sh`'s base rule reads each repo's production branch (the workspace's, each member's from its own
-  `stack.d/STACK.md`, JSW-148), and the lander pins the members' merge commits on the workspace's hotfix branch, whose
+  `stack.d/stack.conf`, JSW-148), and the lander pins the members' merge commits on the workspace's hotfix branch, whose
   landing PR goes into the workspace's production. `land --check --base <production>` proves such a commit.
 - **Other layouts** (git-ignored clones, manifests) would each be one more `strategies/` file
   ([Other layouts](./other-layouts.md)).

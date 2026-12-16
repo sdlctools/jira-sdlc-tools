@@ -1,6 +1,6 @@
 # This app's stack (example: a Vite SPA)
 
-The example of the [stack contract](../../../contract.md), version 3: a single-page app whose only
+The example of the [stack contract](../../../contract.md), version 4: a single-page app whose only
 service is the Vite dev server. A real stack's README also names when `/stack:build` wrote it and
 the human's answers. For Postgres in Docker and an instance network, see
 [`compose-services.md`](../../../patterns/compose-services.md).
@@ -9,9 +9,10 @@ the human's answers. For Postgres in Docker and an instance network, see
 | -- | -- |
 | `../stack` | the verbs, each a list of named steps; the main checkout and instance N side by side |
 | `resources.conf` | the host resources: the name prefix, the four instance ranges, the port block, the main checkout's port |
-| `STACK.md` | the survey's document: what the app is, what each copy gets, and its `Members:` line (`none`: a single repo) |
-| `lib.sh` | generic helpers: `step`, `read_conf`, the ranges' check, the owner record, `--instance auto`'s numbers, the members, services by PID file, ports, HTTP waits |
-| `main.sh` | the main checkout's verbs, `clone`, `discard` and `update`, generic; `./stack` supplies update's hooks (the dev server: restarted only for a new `package.json` or `yarn.lock`, which `yarn install` follows; never busy; no data to migrate) |
+| `stack.conf` | the survey's machine-read values: `MEMBERS` (`none`: a single repo), the base and production branch, the release's bump and members |
+| `STACK.md` | the survey's document, for people: what the app is, what each copy gets, and why each value in `stack.conf` is what it is |
+| `lib.sh` | generic helpers: `step`, `read_conf`, the ranges' check, the owner record, `--instance auto`'s numbers, services by PID file, ports, HTTP waits |
+| `main.sh` | the main checkout's verbs, `clone`, `discard` and `update`, generic (with the members, `stack.conf`'s reader); `./stack` supplies update's hooks (the dev server: restarted only for a new `package.json` or `yarn.lock`, which `yarn install` follows; never busy; no data to migrate) |
 
 ## Services
 

@@ -12,38 +12,32 @@ site (`website/`, Docusaurus) is built by CI.
 
 ## Project type
 
-|  | Value | Evidence |
-| -- | -- | -- |
-| Repo layout | `single` | no `.gitmodules` |
-| Run pattern | `toolchain` | skills and scripts, no server, no port, no state; `.jst/bootstrap.sh` prepares a worktree (`actionlint` into `venv/`) |
-
-Members: none
+A single repo (no `.gitmodules`: `MEMBERS=none` in `stack.d/stack.conf`), run as the `toolchain` pattern: skills and
+scripts, no server, no port, no state; `.jst/bootstrap.sh` prepares a worktree (`actionlint` into `venv/`).
 
 ## Branches
 
-| Repo | Base | Production | Why |
-| -- | -- | -- | -- |
-| this repo (`.`) | `development` | `main` | features merge into `development`; `main` is released, and is what a marketplace install reads (origin's default branch) |
-
-Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
-merge is a patch release (`release.yml` tags it), merged back into the base.
-
-Branches: . base=development production=main
+Features merge into `development`, and `main` is released (`stack.d/stack.conf`'s `BASE_BRANCH` and
+`PRODUCTION_BRANCH`): `main` is origin's default branch, so it is what a marketplace install reads, and it should only
+ever hold released work. Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into
+it; the merge is a patch release (`release.yml` tags it), merged back into the base.
 
 ## Release
 
 The generic pair, copied unchanged from `plugins/stack/skills/_shared/release/` (`scripts/check-release.sh`
 checks the copies). Its own release step is `docs-snapshot.yml`, on a successful Release run.
 
-| Decision | Value | Why |
-| -- | -- | -- |
-| Default bump | `minor` | the release workflows' default |
-| Members released with it | none | a single repo |
-| Credential | the built-in token | a single repo; the workspace's Release all cuts this repo with its own `RELEASE_MEMBERS_TOKEN` |
-
-Release bump: minor
-Release members: none
+The default bump is `minor` (`RELEASE_BUMP`), the release workflows' default, and no members are released with it
+(`RELEASE_MEMBERS=none`: a single repo). The credential is the built-in token: a single repo needs no other, and the
+workspace's Release all cuts this repo with its own `RELEASE_MEMBERS_TOKEN`.
 
 ## Changes
 
 - 2026-12-16 JSW-147: written (the short document): its branches, which its release workflows read, and its release.
+- 2026-12-16 JSW-151 (stack contract 4): the values move to `stack.d/stack.conf`; this document is prose. The line
+  below stays only until the workspace's main checkout runs a plugin with JSW-151 (`./stack update` after it lands):
+  that older plugin, and the web app beside it, read this repo's branches from it.
+
+## Transitional (JSW-151)
+
+Branches: . base=development production=main

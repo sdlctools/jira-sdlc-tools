@@ -5,7 +5,7 @@
 #   stack-resources.sh propose --prefix <name> [--services K] [--range <KIND>=<first>-<last>]... [--subnet]
 #                              [--current <conf> [--keep-base]] [--other <conf>]...
 #       → KEY=value lines for a new resources.conf: NAME_PREFIX, the four instance ranges
-#         (stack contract 3: aligned power-of-two blocks; the defaults TRIAL_RANGE=2-3, JOB_RANGE=4-7,
+#         (stack contract 4: aligned power-of-two blocks; the defaults TRIAL_RANGE=2-3, JOB_RANGE=4-7,
 #         PLAYGROUND_RANGE=8-15, ISSUE_RANGE=16-31, 0 the main checkout and 1 spare; --range ISSUE=32-63 sets one),
 #         PORT_BASE, PORT_COUNT, PORTS_PER_INSTANCE, and SUBNET with --subnet.
 #         --services: the long-running services an instance runs (reached by address); PORTS_PER_INSTANCE is K
@@ -37,7 +37,7 @@ set -uo pipefail
 
 usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-# The default layout (stack contract 3): 0 is the main checkout, 1 spare.
+# The default layout (stack contract 4): 0 is the main checkout, 1 spare.
 declare -A DEFAULT_RANGE=([ISSUE]=16-31 [PLAYGROUND]=8-15 [JOB]=4-7 [TRIAL]=2-3)
 declare -A WANT_RANGE=()
 

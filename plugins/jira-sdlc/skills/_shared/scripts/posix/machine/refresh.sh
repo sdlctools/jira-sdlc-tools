@@ -2,7 +2,7 @@
 #
 #   refresh [<KEY>] --role <role> [--at R1|R2|R3|R4|R5|R6]
 #       Merge a branch's parent into it: a feature's from its story's branch, a single issue's and a story's own from
-#       the root's base (its stack.d/STACK.md's `Branches: .` line). <KEY> defaults to the key of the branch the root is on here; --at names
+#       the root's base (its stack.d/stack.conf's BASE_BRANCH). <KEY> defaults to the key of the branch the root is on here; --at names
 #       the point that asks (R6, by hand, by default; the executor's first step passes R3). What it does is decided,
 #       not written here: machine/rules/refresh.json over the facts collect read (the answer's refresh_do), then:
 #         clean, pointer  merged in plumbing (git merge-tree, commit-tree: no worktree, no checkout), members first,

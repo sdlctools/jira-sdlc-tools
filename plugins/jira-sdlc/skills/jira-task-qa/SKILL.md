@@ -159,7 +159,7 @@ records it, never a pass on the steps that ran.
 
 ## 4. The instance
 
-With a contract stack (the `stack` row reads `stack contract 3`), from the worktree root: the
+With a contract stack (the `stack` row reads `stack contract 4`), from the worktree root: the
 worktree's N is the one `./stack` recorded for it (the stack hands out its own numbers, JSW-133):
 
 ```bash

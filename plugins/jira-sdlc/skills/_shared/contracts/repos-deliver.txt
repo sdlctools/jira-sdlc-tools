@@ -7,7 +7,7 @@
 # (JSW-132): the local branch the stack plugin committed and never pushed (`stack/survey` or `stack/build`, no other:
 # the host delivers it), pushed and given a PR with jira-sdlc's credentials. Members whose pointer the branch moved
 # (since its merge base with the base) to a commit their own <b> holds first (that <b>, into their own base), the root
-# last. A `stack/build` whose `./stack` line 2 is `# stack-contract: 3` first gets a commit on it removing whichever of
+# last. A `stack/build` whose `./stack` line 2 is `# stack-contract: 4` first gets a commit on it removing whichever of
 # `.jst/bootstrap.sh`, `.jst/bootstrap.ps1`, `.jst/teardown.sh`, `.jst/teardown.ps1` it tracks (JSW-137: jira-sdlc's
 # hooks end with a contract-3 stack; the stack plugin never touches them), in the root's PR; none tracked, a
 # `stack/survey`, or another contract: no commit. `branch=`, `base=`, `removed=<the paths, space-separated>` (only when

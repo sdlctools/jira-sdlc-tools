@@ -139,16 +139,16 @@ branch, and no `git worktree add` anywhere. `fetch-depth: 0` is still needed —
 the assigner cuts the new branch from a fetched `origin/<base>`, which a
 shallow single-branch clone doesn't have.
 
-The base branch is read from the repo's `stack.d/STACK.md`, never hardcoded:
-its one `Branches: . base=<branch> production=<branch>` line, which the stack
-plugin's `/stack:survey` writes and jira-sdlc's own scripts read too:
+The base branch is read from the repo's `stack.d/stack.conf`, never hardcoded:
+its `BASE_BRANCH` (stack contract 4), which the stack plugin's `/stack:survey`
+writes and jira-sdlc's own scripts read too:
 
 ```bash
-line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md)
+base=$(sed -n 's/^BASE_BRANCH=\([A-Za-z0-9._/-]*\)$/\1/p' stack.d/stack.conf)
 ```
 
-A missing document, a missing or repeated line, or one branch named twice fails
-the step loudly rather than defaulting to a guess.
+A missing file, a missing or repeated key, or one branch named twice fails the
+step loudly rather than defaulting to a guess.
 
 ## The issue text is data, never script
 
@@ -269,7 +269,7 @@ read like a task description, not a question.
 1. Add the keys from the table above as **repository secrets** — see
    [APPLICATIONS.md §3.3](../../GITHUB-AUTOMATIONS.md#33-setting-secrets-via-github-cli)
    for the `gh secret set` commands.
-2. Confirm the repo's `stack.d/STACK.md` has its `Branches: .` line (run
+2. Confirm the repo has its `stack.d/stack.conf` (run
    `/stack:survey` if it has no document).
 3. Open a GitHub issue whose title and body read as a task description (or the
    bug report you want turned into a Jira Bug).

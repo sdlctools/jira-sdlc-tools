@@ -15,7 +15,7 @@ what to isolate: [Optional: parallel worktrees](../configuration/optional-parall
 and [Parallel instances](../../parallel-instances/RUNNING-MULTIPLE-COPIES.md).
 
 **A project with a stack skips this page.** When the stack plugin's `/stack:build` has given the
-project a `./stack` under the stack contract 3, the executor runs `./stack start --instance auto --kind issue`
+project a `./stack` under the stack contract 4, the executor runs `./stack start --instance auto --kind issue`
 itself and the stack hands out the instance numbers: there is no hook to write, and a
 `.jst/bootstrap.sh` there is never run.
 

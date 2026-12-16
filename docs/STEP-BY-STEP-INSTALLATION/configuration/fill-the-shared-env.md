@@ -28,13 +28,14 @@ STATUS_DONE=Done
 | `STATUS_IN_PROGRESS` | Status `jira-task-executor` moves an issue to when it starts work. | same |
 | `STATUS_IN_REVIEW` | Status an issue moves to once its PR is open. | same |
 | `STATUS_DONE` | Final status, reached when the PR merges. | same |
-| `JST_MEMBERS` | *Optional.* Only for a project whose repos are git submodules of this one: the submodule paths issues change, space-separated. Leave it out otherwise. | [Optional: member repos](optional-member-repos.md) |
 
-The base and production branch aren't in this file. The repo's own
-`stack.d/STACK.md` records them, on its `Branches:` line, which `/stack:survey`
-writes: see [Split production from base](../environment-setup/github/split-production-from-base.md).
-(The keys `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH` were retired in JSW-148:
-delete them from an older file, nothing reads them.)
+The base and production branch, and the member repos, aren't in this file. The
+repo's own `stack.d/stack.conf` records them (`BASE_BRANCH`, `PRODUCTION_BRANCH`,
+`MEMBERS`), which `/stack:survey` writes: see
+[Split production from base](../environment-setup/github/split-production-from-base.md)
+and [Optional: member repos](optional-member-repos.md). (The keys
+`DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH` and `JST_MEMBERS` were retired in
+JSW-148 and JSW-151: delete them from an older file, nothing reads them.)
 
 Every value is your choice, not a fixed name: the four statuses above are only
 the documented defaults. The status names must match

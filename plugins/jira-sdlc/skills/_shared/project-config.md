@@ -41,7 +41,7 @@ is why "just read the config" is the wrong instinct:
 
 | File | Contents | Reading it |
 | -- | -- | -- |
-| `jira-sdlc-tools.env` | `PROJECT_KEY`, `JIRA_ACCOUNT_URL`, the four `STATUS_*` names, and the optional `JST_MEMBERS` and `JST_CREDENTIALS` | Committed and secret-free — read it whole, freely |
+| `jira-sdlc-tools.env` | `PROJECT_KEY`, `JIRA_ACCOUNT_URL`, the four `STATUS_*` names, and the optional `JST_CREDENTIALS` | Committed and secret-free — read it whole, freely |
 | `jira-sdlc-tools.local.env` | `WORKTREES_DIR`, `CONVERSATIONS_*`, maybe a `JIRA_ACCOUNT_URL` override — **mixed in with** `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_TOKEN` and `GITHUB_PAT_TOKEN` when the project carries its own credentials | **Never dump it.** One `cat` puts three live Jira API tokens and a GitHub PAT into the session transcript |
 | a credential profile (`~/.config/jira-sdlc/profiles/<name>.env`) | the three role pairs, `GITHUB_PAT_TOKEN`, `PROFILE_GITHUB_OWNERS` | **Never read it at all**: it is nothing but secrets. statuscheck's `credentials` row names the profile and its owners |
 
@@ -66,7 +66,7 @@ exactly how this leaked once already; a single-key `grep` can't fail that way.
 ### `.jst/bootstrap.sh` / `.jst/bootstrap.ps1` — the optional worktree hook
 
 The two env files above are required; this one is not, and **most projects
-won't have it**. **A project with a stack never has one** (stack contract 3, JSW-133): its
+won't have it**. **A project with a stack never has one** (stack contract 4, JSW-133): its
 `./stack` gives each checkout its instance itself, and the executor, the reviewer's cleanup,
 the QA skill and the web app call it directly (*With a stack*, below); statuscheck prints no
 `bootstrap` row for it, and a hook there is never run. **jira-sdlc removes it** (JSW-137): delivering
@@ -136,9 +136,9 @@ worktree gets the same ports on every run, and check they are free: two keys can
 hash to the same index.
 
 **With a stack, no hook.** The stack plugin's `/stack:survey` and `/stack:build` write the
-stack for you: a project `./stack` against the stack contract 3 (the stack plugin's
+stack for you: a project `./stack` against the stack contract 4 (the stack plugin's
 `skills/_shared/contract.md`), which hands out its own instance numbers. When `./stack`'s line 2
-is `# stack-contract: 3`, the executor runs `./stack start --instance auto --kind issue` in the
+is `# stack-contract: 4`, the executor runs `./stack start --instance auto --kind issue` in the
 issue's worktree (the lowest free N of `ISSUE_RANGE`, recorded in N's home's `owner` file, created
 exclusively; on a re-run, the N the worktree already holds), the QA skill reads it back with
 `./stack status --instance auto`, the reviewer's cleanup runs `./stack teardown --instance auto`
@@ -177,37 +177,42 @@ without it halts rather than running half-configured.
 | `<STATUS_IN_REVIEW>` | Status used when a PR is opened and under review. | `In Review` |
 | `<STATUS_DONE>` | Final status reached when PRs are merged (typically by GitHub-for-Jira automation when a PR is merged into the base/parent branch). No skill transitions to this state, nor asks to (stories-spec D9): once merged, `repos.sh advance` prints a "ready for Done" notice, and the move is yours (by hand, or a manual `jira.sh issue transition <KEY> --to "<STATUS_DONE>"`) or your project's automation's. Must match your workflow's real status name exactly. | `Done` |
 
-## The branches (in `stack.d/STACK.md`, not `.jst/`)
+## The branches and the members (in `stack.d/stack.conf`, not `.jst/`)
 
-A repo's base and production branch are the stack's record, never `.jst/` config
-(JSW-148: the keys `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH` are retired, with no
-fallback). The record is one line of the repo's own `stack.d/STACK.md`, which the
-stack plugin's `/stack:survey` (or `/stack:release`) writes:
-`Branches: . base=<branch> production=<branch>`. The scripts read it through one
-reader (`jst_branches` in `_jst_config.sh`, `Get-JstBranches` in its twin; the format
-is `contracts/stack-branches.txt`), and statuscheck prints the values as rows:
+A repo's base and production branch, and a workspace's member repos, are the stack's
+record, never `.jst/` config (JSW-148, JSW-151: the keys `DEFAULT_BASE_BRANCH`,
+`PRODUCTION_BRANCH` and `JST_MEMBERS` are retired, with no fallback). The record is the
+repo's own `stack.d/stack.conf` (stack contract 4: the stack plugin's
+`skills/_shared/contract.md` defines it, its cases are the stack plugin's
+`skills/_shared/contracts/stack-conf.txt`), which the stack plugin's `/stack:survey`
+writes: `MEMBERS`, `BASE_BRANCH`, `PRODUCTION_BRANCH`, `RELEASE_BUMP`, `RELEASE_MEMBERS`.
+`stack.d/STACK.md` is for people: nothing here parses it. The scripts read the file
+through one reader (the stack plugin's `stackconf_read` block in `_jst_config.sh`, behind
+`jst_branches` and `jst_members`; `Read-JstStackConf` in its twin), and statuscheck prints
+the values as rows:
 
 | Token | What it is | Row | Example |
 | -- | -- | -- | -- |
-| `<PROJECT_BASE>` | The branch new top-level work starts from when there's no parent context yet: the root's `base=`. | `base_branch` | `development` |
-| `<PROD_BRANCH>` | The production branch that hotfixes branch from and target: the root's `production=`. | `production_branch` | `main` |
+| `<PROJECT_BASE>` | The branch new top-level work starts from when there's no parent context yet: the root's `BASE_BRANCH`. | `base_branch` | `development` |
+| `<PROD_BRANCH>` | The production branch that hotfixes branch from and target: the root's `PRODUCTION_BRANCH`. | `production_branch` | `main` |
+| `<MEMBERS>` | For a project that holds its repos as **git submodules** of a parent repo: the submodule paths that take part in issues, separated by single spaces, as `git submodule status` prints them (not the `.gitmodules` section names); `none` is a single-repo project, even when the repo has submodules. Every unlisted submodule (a vendored library, say) stays pinned and never gets an issue branch. `repos.sh` reads it, and statuscheck's `repo_strategy` row shows the result on every run (FAIL when a listed path isn't a top-level submodule, or the file can't be read), with one `member_repo[<path>]` row per member. An issue is done when its workspace **landing PR** merges, not its first member PR: scope any merge → Done automation (GitHub for Jira, a Jira rule) to the parent repo. Design: https://sdlctools.github.io/plugins/docs/submodules | `repo_strategy` | `threejs-skeleton threejs-skeleton-server` |
 
-**jira-sdlc requires the record.** A project with no `stack.d/STACK.md`, or none
-with a valid `Branches: .` line (missing, repeated, malformed, or one branch named
-twice), FAILs statuscheck's `base_branch` row, naming `/stack:survey`; jst-install
-runs the survey when the document is missing (a project with nothing to run gets
-its short document: only the branches and the release). With member repos, **each
-member's branches are its own** `<member>/stack.d/STACK.md`'s (never `.gitmodules`'
-`branch =`, never a line in the workspace's), read by `repos.sh` (each repo's
-`base` column) and checked on each `member_repo[…]` row. To change a branch, edit
-the line (or survey again) and merge it like any change.
+**jira-sdlc requires the record.** A project with no `stack.d/stack.conf`, or an
+invalid one (a key missing, repeated, unknown or malformed, or one branch named
+twice), FAILs statuscheck's `base_branch` row, naming `/stack:survey` (and
+`repos.sh` refuses its verbs, never assuming a single repo); jst-install runs the
+survey when it is missing (a project with nothing to run gets its short document
+and the file). With member repos, **each member's branches are its own**
+`<member>/stack.d/stack.conf`'s (never `.gitmodules`' `branch =`, never the
+workspace's), read by `repos.sh` (each repo's `base` column) and checked on each
+`member_repo[…]` row. To change a value, edit the file (or survey again) and merge it
+like any change.
 
 ## Optional (in `.jst/jira-sdlc-tools.env`)
 
 | Token | What it is | Example |
 | -- | -- | -- |
 | `<JST_CREDENTIALS>` | The name of the machine's **credential profile** this project runs on (*Credentials* below). It names no secret, so it is tracked; `jira-sdlc-tools.local.env` may override it. Unset: the project's own credentials, else the machine default profile. | `sdlctools` |
-| `<JST_MEMBERS>` | For a project that holds its repos as **git submodules** of a parent repo: the submodule paths that take part in issues, space-separated, as `git submodule status` prints them (not the `.gitmodules` section names). Unset or empty means a single-repo project, exactly as before, even when the repo has submodules. Every unlisted submodule (a vendored library, say) stays pinned and never gets an issue branch. Listing members explicitly, rather than taking every submodule, is deliberate: a missing setting can't change how an existing project behaves. `repos.sh` reads it, and statuscheck's `repo_strategy` row shows the result on every run — FAIL when a listed path isn't a top-level submodule — with one `member_repo[<path>]` row per member. An issue is done when its workspace **landing PR** merges, not its first member PR: scope any merge → Done automation (GitHub for Jira, a Jira rule) to the parent repo. Design: https://sdlctools.github.io/plugins/docs/submodules | `threejs-skeleton threejs-skeleton-server` |
 
 **The story machine's keys** (`repos.sh next`, `story`, `advance`; `stories-spec.md` §10, §12), all optional, in the
 same file (a local env may override each, as any plain key):
@@ -433,10 +438,14 @@ STATUS_IN_REVIEW      = In Review
 STATUS_DONE           = Done
 ```
 
-**`stack.d/STACK.md` (committed; `/stack:survey` writes it), its *Branches* section's line:**
+**`stack.d/stack.conf` (committed; `/stack:survey` writes it):**
 
 ```
-Branches: . base=development production=main
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
 ```
 
 **`.jst/jira-sdlc-tools.local.env` (gitignored):**

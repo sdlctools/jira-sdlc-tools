@@ -1,11 +1,12 @@
-# _stack.sh — helpers for the stack contract's files (version 3), shared by stack-resources.sh, stack-build.sh,
+# _stack.sh — helpers for the stack contract's files (version 4), shared by stack-resources.sh, stack-build.sh,
 # stack-trial.sh and stack-worktree.sh. Sourced, never run:
 #   . "$(dirname "${BASH_SOURCE[0]}")/_stack.sh"
 #
 # Bash only: the stack contract is bash; Windows runs it through WSL. The contract:
 # ../contract.md (in the stack plugin, skills/_shared/contract.md).
 
-# stack_conf <file> — read stack.d/resources.conf into the associative array CONF.
+# stack_conf <file> — read stack.d/resources.conf into the associative array CONF (stack.d/stack.conf, the repo's
+# members, branches and release, is stackconf_read's, at the end).
 # The contract's grammar: KEY=value lines and # comments only; a value has no
 # quotes, spaces, $, backquotes or backslashes. Any other line → return 2 and
 # say which, so every reader sees the same values or none.
@@ -34,7 +35,7 @@ stack_need() {
   done
 }
 
-# The instance ranges (stack contract 3): one per kind, each an aligned power-of-two block (a power of two of
+# The instance ranges (stack contract 3, unchanged in 4): one per kind, each an aligned power-of-two block (a power of two of
 # numbers, starting on a multiple of it) within 1-1000, none overlapping.
 STACK_KINDS="ISSUE PLAYGROUND JOB TRIAL"
 
@@ -146,34 +147,104 @@ subnet_listeners() {
 }
 
 # The contract's marker: line 2 of ./stack, exactly.
-STACK_MARKER="# stack-contract: 3"
+STACK_MARKER="# stack-contract: 4"
 
-# stack_members_of <STACK.md text on stdin> — the members, space-separated (nothing for "none"); return 2 when the
-# document has no "Members:" line. The survey decides them once; every reader takes them from there.
-stack_members_of() {
-  local line
-  line=$(sed -n 's/^Members:[[:space:]]*//p' | head -1)
-  [ -n "$line" ] || { printf 'stack: stack.d/STACK.md has no "Members:" line\n' >&2; return 2; }
-  [ "$line" = none ] || printf '%s\n' "$line"
+# stack_values_at <git dir> <commit> <label>: SC_* (stackconf_read, below) from the commit's stack.d/stack.conf (a ref's
+# file, read through a scratch copy); return 1 with SC_ERR as stackconf_read does.
+stack_values_at() {
+  local tmp rc=0
+  tmp=$(mktemp)
+  if git -C "$1" show "$2:stack.d/stack.conf" > "$tmp" 2>/dev/null; then stackconf_read "$tmp" "$3" || rc=1
+  else rm -f "$tmp"; stackconf_read "$tmp" "$3" || rc=1; fi
+  rm -f "$tmp"
+  return $rc
 }
 
-# stack_branches_of <STACK.md text on stdin> — "<base> <production>", the document's `Branches: .` line (JSW-147: each
-# repo's own document records its own branches, and only them). Return 2, the reason on stderr, when the line is
-# missing, repeated or malformed. The release workflows' release.sh reads the same line (`release.sh branches`).
-stack_branches_of() {
-  local lines n
-  lines=$(awk '$1 == "Branches:" && $2 == "."')
-  n=$(printf '%s' "$lines" | grep -c . || true)
-  [ "$n" = 1 ] || {
-    if [ "$n" = 0 ]; then printf 'stack: stack.d/STACK.md records no branches (a "Branches: . base=<branch> production=<branch>" line)\n' >&2
-    else printf 'stack: stack.d/STACK.md records its branches %s times\n' "$n" >&2; fi
-    return 2
-  }
-  if [[ $lines =~ ^Branches:[[:space:]]+\.[[:space:]]+base=([^[:space:]]+)[[:space:]]+production=([^[:space:]]+)[[:space:]]*$ ]] \
-     && [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]; then
-    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  else
-    printf 'stack: stack.d/STACK.md: "%s" isn'"'"'t "Branches: . base=<branch> production=<branch>" (two branches)\n' "$lines" >&2
-    return 2
+# stack_resources_at <main checkout> <commit> <out file> [<member>…]: the commit's stack.d/resources.conf into <out
+# file>, and its path on stdout (`stack.d/resources.conf`, or `<member>/stack.d/resources.conf`). A workspace whose
+# ./stack hands its instances to a member's (stack contract 4: no copy at the root) has none of its own: the one member,
+# of the ones named, whose pinned commit has one. None, or several: return 2, saying so.
+stack_resources_at() {
+  local main=$1 sha=$2 out=$3 m pin found=""
+  shift 3
+  if git -C "$main" show "$sha:stack.d/resources.conf" > "$out" 2>/dev/null; then echo stack.d/resources.conf; return 0; fi
+  for m in "$@"; do
+    pin=$(git -C "$main" ls-tree "$sha" -- "$m" 2>/dev/null | awk '$2 == "commit" {print $3}')
+    [ -n "$pin" ] && git -C "$main/$m" cat-file -e "$pin:stack.d/resources.conf" 2>/dev/null || continue
+    [ -z "$found" ] || { printf 'stack: no stack.d/resources.conf at the root, and members %s and %s both have one\n' "$found" "$m" >&2; return 2; }
+    found=$m
+    git -C "$main/$m" show "$pin:stack.d/resources.conf" > "$out" || return 2
+  done
+  [ -n "$found" ] || { printf 'stack: no stack.d/resources.conf at the root or in a member\n' >&2; return 2; }
+  echo "$found/stack.d/resources.conf"
+}
+
+# --- stack.d/stack.conf (stack contract 4) -------------------------------------------------------------------------
+# One block, byte-identical in every copy (the stack plugin's _stack.sh, its example's stack.d/main.sh, its release.sh,
+# jira-sdlc's _jst_config.sh); its cases: the stack plugin's skills/_shared/contracts/stack-conf.txt. bash 3.2 and
+# set -eu safe.
+# stackconf_read <file> <label>: SC_MEMBERS, SC_BASE, SC_PROD, SC_BUMP and SC_RELEASE (lists space-separated, empty for
+# none) from a repo's stack.d/stack.conf; return 1, SC_ERR naming <label> and the fix, when the file is missing or isn't
+# the contract's: KEY=value lines and # comments, the five keys each once and no other.
+stackconf_read() {
+  local file=$1 label=$2 line n=0 k v w seen=" " list IFS=' '
+  SC_MEMBERS="" SC_BASE="" SC_PROD="" SC_BUMP="" SC_RELEASE="" SC_ERR=""
+  if [ ! -f "$file" ]; then
+    SC_ERR="no $label: it records the repo's members, branches and release (stack contract 4); run /stack:survey"
+    return 1
   fi
+  if [ ! -r "$file" ]; then SC_ERR="$label can't be read"; return 1; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case $line in *[![:space:]]*) ;; *) continue ;; esac
+    w=${line#"${line%%[![:space:]]*}"}
+    case $w in '#'*) continue ;; esac
+    k=${line%%=*} v=${line#*=}
+    case $line in *=*) ;; *) k="" ;; esac
+    case $k in ''|[![:upper:]]*|*[![:upper:][:digit:]_]*) SC_ERR="$label:$n is not KEY=value: $line"; return 1 ;; esac
+    case $v in
+      ''|' '*|*' '|*'  '*|*[\"\'\$\`\\]*|*$'\t'*|*$'\r'*)
+        SC_ERR="$label:$n: $k's value is empty or has quotes, \$, backquotes, backslashes or stray spaces (a list: single spaces; empty: none)"
+        return 1 ;;
+    esac
+    case $seen in *" $k "*) SC_ERR="$label:$n: $k is set twice"; return 1 ;; esac
+    seen="$seen$k "
+    case $k in
+      MEMBERS|RELEASE_MEMBERS)
+        list=""
+        case $v in *[![:alnum:]._/\ -]*) SC_ERR="$label:$n: $k: '$v' isn't a list of members' relative paths"; return 1 ;; esac
+        if [ "$v" != none ]; then
+          for w in $v; do
+            case $w in
+              none) SC_ERR="$label:$n: $k is 'none' or a list, not both"; return 1 ;;
+              /*|*/|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*)
+                SC_ERR="$label:$n: $k: '$w' isn't a member's relative path"; return 1 ;;
+            esac
+            case " $list " in *" $w "*) SC_ERR="$label:$n: $k names $w twice"; return 1 ;; esac
+            list="${list:+$list }$w"
+          done
+        fi
+        if [ "$k" = MEMBERS ]; then SC_MEMBERS=$list; else SC_RELEASE=$list; fi ;;
+      BASE_BRANCH|PRODUCTION_BRANCH)
+        case $v in
+          *[![:alnum:]._/-]*|[![:alnum:]]*|*/|*.|*..*|*//*|*.lock|*/.*)
+            SC_ERR="$label:$n: $k: '$v' isn't a branch name"; return 1 ;;
+        esac
+        if [ "$k" = BASE_BRANCH ]; then SC_BASE=$v; else SC_PROD=$v; fi ;;
+      RELEASE_BUMP)
+        case $v in patch|minor|major) SC_BUMP=$v ;; *) SC_ERR="$label:$n: RELEASE_BUMP is patch, minor or major, not '$v'"; return 1 ;; esac ;;
+      *) SC_ERR="$label:$n: $k isn't a stack.conf key (MEMBERS, BASE_BRANCH, PRODUCTION_BRANCH, RELEASE_BUMP, RELEASE_MEMBERS)"; return 1 ;;
+    esac
+  done < "$file"
+  for k in MEMBERS BASE_BRANCH PRODUCTION_BRANCH RELEASE_BUMP RELEASE_MEMBERS; do
+    case $seen in *" $k "*) ;; *) SC_ERR="$label sets no $k (stack contract 4: all five keys; /stack:survey writes them)"; return 1 ;; esac
+  done
+  if [ "$SC_BASE" = "$SC_PROD" ]; then
+    SC_ERR="$label: BASE_BRANCH and PRODUCTION_BRANCH are both '$SC_BASE': they are two branches"; return 1
+  fi
+  for w in $SC_RELEASE; do
+    case " $SC_MEMBERS " in *" $w "*) ;; *) SC_ERR="$label: RELEASE_MEMBERS names $w, which MEMBERS doesn't"; return 1 ;; esac
+  done
+  return 0
 }
+# --- end of the stack.conf block ------------------------------------------------------------------------------------

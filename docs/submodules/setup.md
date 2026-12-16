@@ -15,15 +15,17 @@ does steps 1 and 2 below. Everything else here is what that step tells you to ch
 ## 1. List the members
 
 A member is a submodule whose code issues change. A vendored library stays out, so it's never given an issue branch.
-List members in `.jst/jira-sdlc-tools.env`, the committed team file, as the paths `git submodule status` prints,
-space-separated:
+The members are the workspace's `stack.d/stack.conf`'s `MEMBERS` (stack contract 4, JSW-151), which the stack
+plugin's `/stack:survey` writes (it asks which submodules take part), as the paths `git submodule status` prints,
+separated by single spaces:
 
 ```text
-JST_MEMBERS=threejs-skeleton threejs-skeleton-server
+MEMBERS=threejs-skeleton threejs-skeleton-server
 ```
 
-Unset or empty means a single-repo project, even when submodules exist. This is deliberate: a missing setting can never
-change how an existing project behaves. Every member must be checked out:
+`none` means a single-repo project, even when submodules exist: members are listed, never taken from every submodule.
+A repo with no `stack.d/stack.conf` is refused (statuscheck's `repo_strategy` and `base_branch` rows FAIL, naming
+`/stack:survey`), never assumed single. Every member must be checked out:
 
 ```bash
 git submodule update --init --recursive
@@ -47,9 +49,9 @@ A token that can't see a repo gets a 404 from GitHub, not a 403, so it looks lik
 
 ## 4. Give each member its branches
 
-A member's PRs target that member's **base**, which the member records itself: the `Branches:` line of its own
-`stack.d/STACK.md` (`Branches: . base=<branch> production=<branch>`, JSW-148), never the workspace's document,
-`.gitmodules` or `.jst/`. Run `/stack:survey` in each member that has no document yet (a member with nothing to run
+A member's PRs target that member's **base**, which the member records itself: `BASE_BRANCH` (and
+`PRODUCTION_BRANCH`) in its own `stack.d/stack.conf` (JSW-148, JSW-151), never the workspace's, `.gitmodules` or
+`.jst/`. Run `/stack:survey` in each member that has no `stack.conf` yet (a member with nothing to run
 gets the short one), and merge it into the member's base. Each member needs its base on its `origin`, and its
 production branch too: a hotfix's member branch is cut from it, and its PR targets it. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
 `origin`, so SSH and HTTPS clones both work.
@@ -67,7 +69,7 @@ A fresh issue worktree's members arrive as source only: no venv, no `node_module
 files. Without a hook, the executor improvises to run its tests, and on the demo workspace that meant copying a
 member's `.env.local` and starting its Docker stack. A [`.jst/bootstrap.sh`](../parallel-instances/RUNNING-MULTIPLE-COPIES.md)
 is the place for that, decided by the project. The executor runs it with the members already checked out, and lists
-them in `JST_MEMBERS`.
+them in the hook's `JST_MEMBERS` variable.
 
 ## Check it
 

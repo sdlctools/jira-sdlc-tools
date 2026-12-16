@@ -16,7 +16,7 @@ usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
 A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it, for running and shipping a project:
-`/stack:survey` and `/stack:build` give any project a `./stack` (stack contract 3,
+`/stack:survey` and `/stack:build` give any project a `./stack` (stack contract 4,
 `plugins/stack/skills/_shared/contract.md`), with or without jira-sdlc, and `/stack:release` (JSW-143) its release
 workflows (the generic pair and their logic, `plugins/stack/skills/_shared/release/`; a workspace's `release-all.yml`). It is self-contained (everything it reads is under `plugins/stack/`, since an
 install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
@@ -27,7 +27,7 @@ stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its 
 credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
 stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). The instances
 are `./stack`'s too (JSW-133): jira-sdlc has no instance tooling of its own (its instance helper, its copies of the stack
-library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 3`, the executor
+library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 4`, the executor
 (step 1a), the reviewer's cleanup (its report's *Next step*), the QA skill and the web app call
 `./stack start --instance auto --kind issue|job`, `./stack status --instance auto` and `./stack teardown --instance N|auto`
 directly, and `repos.sh playground` runs `./stack clone`, then `./stack start --instance N`; `.jst/bootstrap.sh` stays
@@ -320,9 +320,11 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 # the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
 # free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
 # it), the example's clone and discard, stack-worktree.sh, stack-build.sh (JSW-137: the build's copy of lib.sh and
-# main.sh, its member worktrees), stack-resources.sh (propose's default layout, ranges 2-31
-# and a block of 32 x the services rounded up to a power of two; check, another project's unreadable block), and the
-# example's whole trial (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~30 s; CI's stack job runs it. Run it
+# main.sh, its member worktrees), stack-survey.sh move (JSW-151: a contract-3 stack moved to 4), stack-resources.sh
+# (propose's default layout, ranges 2-31 and a block of 32 x the services rounded up to a power of two; check, another
+# project's unreadable block), the example's whole trial (TRIAL PASSED), with Node and Yarn faked, and stack.d/stack.conf
+# (stack contract 4): the stack plugin's contracts/stack-conf.txt cases through _stack.sh's and main.sh's reader, the
+# stackconf_read block byte-identical in every copy (scripts/lib/stack-conf-cases.sh). Scratch HOME, ~30 s; CI's stack job runs it. Run it
 # after touching anything under plugins/stack/.
 bash scripts/check-stack.sh
 
@@ -332,7 +334,8 @@ bash scripts/check-stack.sh
 # stack-resources.sh, jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's
 # versions, the credential profile and the env template here; repos.sh's verbs
 # through check-repos.sh and statuscheck's credentials row through
-# check-credentials.sh, which it runs. Also: each source carries its
+# check-credentials.sh, which it runs; the stack plugin's stack-conf cases through jira-sdlc's readers (_jst_config.sh's
+# block, and _jst_config.ps1 when pwsh is installed). Also: each source carries its
 # `contract: <name> (contracts/<name>.txt)` line, each marker's literals are in
 # its skill. Run it after touching anything a contract names (validator.yml runs
 # it on every PR); a change on purpose edits the contract file in the same PR,
@@ -394,9 +397,9 @@ bash scripts/check-machine.sh --sweep [<name>…]
 # gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member cut
 # here, no member workflow started, its PR merged, its tag awaited, a released one skipped, a failure stopping it, a
 # failed release.yml named), cut-body, the usage's Environment lines; the branches (JSW-147: a repo's base and
-# production read from its own stack.d/STACK.md's `Branches: .` line, other names than development/main, a missing or
-# bad record refused, a member's read from its own document (its folder, or at its pin in release-all), the templates
-# naming no branch); this repo's .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
+# production read from its own stack.d/stack.conf, JSW-151, other names than development/main, a missing or bad file
+# refused, a member's read from its own file (its folder, or at its pin in release-all), the templates naming no
+# branch; the stack-conf cases through release.sh's reader, its block byte-identical to _stack.sh's); this repo's .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
 # A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
 # release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
 bash scripts/check-release.sh [--copies <repo>…]
@@ -570,8 +573,8 @@ never by a skill.
 Nor does `repos.sh` with its `strategies/` and `machine/` (JSW-93): its win/ twin was retired with the old plan and
 gate, the story machine being POSIX only (stories-spec.md §13; full Windows support is backlog item 160). statuscheck
 runs it for the `repo_strategy` and `member_repo` rows off Windows, in both ports; on Windows both print the
-`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `JST_MEMBERS` alone (`single`
-when empty, a WARN that the members aren't checked when set), so the parity diff still holds.
+`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `stack.d/stack.conf`'s `MEMBERS`
+alone (`single` for `none`, a WARN that the members aren't checked for a list, a FAIL when it can't be read), so the parity diff still holds.
 Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
 §13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
 does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
@@ -695,7 +698,8 @@ the release pickers still ignore them.
 and `release.sh`, the logic they call, plus `release-all.yml` for a workspace),
 which `/stack:release` copies into any project (`jst-install`'s step 2f calls it);
 jira-sdlc keeps no copy. They name no branch: `release.sh` reads this repo's base and production branch from
-its `stack.d/STACK.md` (the stack plugin's short document, JSW-147: `Branches: . base=development production=main`). This repo runs them unchanged: `.github/workflows/cut-release.yml`,
+its `stack.d/stack.conf` (stack contract 4, JSW-151: `BASE_BRANCH=development`, `PRODUCTION_BRANCH=main`; its
+`stack.d/STACK.md` is the stack plugin's short document, for people). This repo runs them unchanged: `.github/workflows/cut-release.yml`,
 `.github/workflows/release.yml` and `.github/release/release.sh` are
 byte-identical copies, so **edit the templates, then `cp` them over** (and
 `chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and

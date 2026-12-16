@@ -53,7 +53,7 @@ blocked_by=-
 notice=-
 reason=app#11 and parent#4 open, no jsw/review success on their heads
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	OPEN	development	67d572bd6fd5	none	-
+.	acme/parent	4	OPEN	development	2236c198a9d3	none	-
 app	acme/app	11	OPEN	development	0123456789ab	none	green
 exit=0
 
@@ -74,7 +74,7 @@ blocked_by=-
 notice=-
 reason=a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	OPEN	development	67d572bd6fd5	success	-
+.	acme/parent	4	OPEN	development	2236c198a9d3	success	-
 app	acme/app	11	OPEN	development	0123456789ab	success	green
 exit=0
 
@@ -95,7 +95,7 @@ blocked_by=-
 notice=-
 reason=a jsw/review success covers every head: merge parent#71
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	71	OPEN	development	cd4a27adc411	success	-
+.	acme/parent	71	OPEN	development	db2eb1272f11	success	-
 exit=0
 
 === landing
@@ -115,7 +115,7 @@ blocked_by=-
 notice=-
 reason=every member PR merged (app): the workspace's pointers to land (repos.sh land XX-5), then merge parent#4 last
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	OPEN	development	67d572bd6fd5	success	-
+.	acme/parent	4	OPEN	development	2236c198a9d3	success	-
 app	acme/app	11	MERGED	development	0123456789ab	success	-
 exit=0
 
@@ -136,7 +136,7 @@ blocked_by=-
 notice=-
 reason=app#11 merged, their pointers on parent#4: merge it last
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	OPEN	development	1d5be0903b73	success	-
+.	acme/parent	4	OPEN	development	1073d0b6761e	success	-
 app	acme/app	11	MERGED	development	0123456789ab	success	-
 exit=0
 
@@ -157,7 +157,7 @@ blocked_by=-
 notice=ready-for-done
 reason=merged, and reachable from origin/development: ready for Done
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	MERGED	development	1d5be0903b73	none	-
+.	acme/parent	4	MERGED	development	1073d0b6761e	none	-
 app	acme/app	11	MERGED	development	0123456789ab	success	-
 exit=0
 
@@ -263,7 +263,7 @@ blocked_by=-
 notice=-
 reason=GitHub: acme/app answered with errors (partial data): Something went wrong while executing your query.
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	4	OPEN	development	67d572bd6fd5	success	-
+.	acme/parent	4	OPEN	development	2236c198a9d3	success	-
 app	acme/app	-	error	-	-	-	-
 exit=4
 
@@ -305,7 +305,7 @@ blocked_by=-
 notice=-
 reason=QA passed and a jsw/review success covers the story's heads: land it into development (user.sh land)
 repo	slug	pr	state	base	head	review	ci
-.	acme/parent	30	OPEN	development	d1b717f64828	success	-
+.	acme/parent	30	OPEN	development	af66c86934bf	success	-
 app	acme/app	20	OPEN	development	abcdef012345	success	green
 exit=0
 

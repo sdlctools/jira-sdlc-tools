@@ -7,8 +7,8 @@ sidebar_label: Create a release cycle
 # Create a release cycle
 
 The skills finish at a merged PR: every issue lands on the base branch (or, for
-a hotfix, on the production branch), both read from the stack document's
-**Branches** section (see *Branch names*). Getting from there to a tagged,
+a hotfix, on the production branch), both read from the repo's
+`stack.d/stack.conf` (see *Branch names*). Getting from there to a tagged,
 released version is a release cycle, and the **stack plugin** ships one (since
 JSW-143; jira-sdlc shipped it before): two GitHub Actions workflows any
 repository runs unchanged, `cut-release.yml` and `release.yml`, with their logic
@@ -64,11 +64,12 @@ warning is expected.
 
 The stack plugin's `/stack:release` writes them (jira-sdlc's
 `/jira-sdlc:jst-install` calls it, Section 2, step 2f). It reads the project's
-stack document, `stack.d/STACK.md` (written by `/stack:survey`: the project's
-type, its `Members:` line and each repository's branches), asks only the
-release questions (the default bump, which members release with the workspace,
-the credential, and the branches when the document has none yet), records them
-in the document's **Release** and **Branches** sections, copies the workflows
+`stack.d/stack.conf` and its document (written by `/stack:survey`: the
+members and each repository's branches), asks only the release questions (the
+default bump, which members release with the workspace, the credential, and a
+member's branches when its own file has none yet), records them in
+`stack.d/stack.conf` (`RELEASE_BUMP`, `RELEASE_MEMBERS`) and the document's
+**Release** section, copies the workflows
 unchanged, and commits on the local branch `stack/release`, which you (or
 jira-sdlc) deliver:
 
@@ -103,25 +104,25 @@ copies against the templates). Then:
   with the built-in token, and `release.yml` cannot open a conflict sync PR.
 
 - **Branch names.** The copies name no branch (JSW-147). `release.sh` reads
-  them from the stack document's **Branches** section, one line, at the
-  commit a workflow checked out:
+  them from the repository's `stack.d/stack.conf` (stack contract 4, JSW-151),
+  at the commit a workflow checked out:
 
   ```text
-  Branches: . base=development production=main
+  BASE_BRANCH=development
+  PRODUCTION_BRANCH=main
   ```
 
-  `.` is the repository itself, and only it: each repository's document
-  records its own branches, so a workspace's has no line for a member (the
-  member's own document has it). A repository with other names writes them
-  there, never in the copies, which stay identical in every repository.
-  jira-sdlc's scripts read the same line (JSW-148), so it is the one record.
-  Without the line a workflow fails, saying what to write. Cut release reads
-  the line at the ref it is run from: run it from the base branch, so a
-  changed line counts before a release has carried it to production (the cut
-  refuses when the base's line differs from that ref's).
+  Each repository's file records its own branches, so a workspace's names no
+  member's (the member's own file has them). A repository with other names
+  writes them there, never in the copies, which stay identical in every
+  repository. jira-sdlc's scripts read the same file (JSW-148), so it is the
+  one record. Without it a workflow fails, saying what to write. Cut release
+  reads the file at the ref it is run from: run it from the base branch, so a
+  changed value counts before a release has carried it to production (the cut
+  refuses when the base's branches differ from that ref's).
   `release.yml` runs on every closed PR, and its first job reads whether it
   went into the production branch. A project with nothing to run (a library)
-  gets the stack document's short form from `/stack:survey`: its type, its
+  gets the stack document's short form and its `stack.d/stack.conf` from `/stack:survey`: its type, its
   branches and its release.
 
 - **Token.** The default `GITHUB_TOKEN` is enough while `main` and
@@ -217,7 +218,7 @@ repository, following
 https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle:
 copy the stack plugin's cut-release.yml, release.yml and release.sh unchanged
 (and release-all.yml in a workspace), or run /stack:release, record the
-branch names in stack.d/STACK.md's Branches section (never in the copies), and make any
+branch names in stack.d/stack.conf (never in the copies), and make any
 release step of this project's own a workflow of its own (on: workflow_run of
 Release). Lint the workflows with
 actionlint, and list the repository settings a human must change."

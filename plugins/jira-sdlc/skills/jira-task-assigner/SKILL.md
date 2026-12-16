@@ -32,8 +32,8 @@ marker. On any other branch, this skill runs as below and never reads it.
 - `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<PROJECT_BASE>`,
   `<PROD_BRANCH>` — read all four off step 1's healthcheck rows
   (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`). The
-  two branches are the project's `stack.d/STACK.md` (its `Branches: .` line),
-  never `.jst/` config; a member's are its own document's.
+  two branches are the project's `stack.d/stack.conf` (`BASE_BRANCH`, `PRODUCTION_BRANCH`),
+  never `.jst/` config; a member's are its own `stack.conf`'s.
   **Never dump `.jst/jira-sdlc-tools.local.env`**, nor open a credential
   profile — they hold three role Jira tokens and the GitHub PAT. A value no row carries is a single-key `grep`,
   never a whole-file read: `../_shared/project-config.md` § *Reading config

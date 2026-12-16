@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build a project's `./stack` from its confirmed `stack.d/STACK.md` (written by `/stack:survey`) — the stack contract 3's tool that runs the app in the main checkout and as instance N in any other checkout, handing out its own instance numbers (`--instance auto --kind issue|job`), and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/`, then tries it end to end with the trial (bootstrap, start, its URLs, status, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout), with at most two fix rounds per run. For a project that already has a contract-3 stack, changes only what the document lists. Commits on the local branch `stack/build` in its own worktree; never pushes. Bash only (Windows through WSL).
+description: Build a project's `./stack` from its confirmed `stack.d/STACK.md` and `stack.d/stack.conf` (written by `/stack:survey`) — the stack contract 4's tool that runs the app in the main checkout and as instance N in any other checkout, handing out its own instance numbers (`--instance auto --kind issue|job`), and makes, removes and updates checkouts (clone, discard, update) — plus `stack.d/`, then tries it end to end with the trial (bootstrap, start, its URLs, status, restart, teardown, a leak check, then clone, discard and update in a scratch main checkout), with at most two fix rounds per run. For a project that already has a contract-3 stack, changes only what the document lists. Commits on the local branch `stack/build` in its own worktree; never pushes. Bash only (Windows through WSL).
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-build.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-trial.sh" *), Bash(bash -n *), Bash(shellcheck *), Bash(chmod *), Bash(rmdir *), Bash(find *), Bash(printenv *), Bash(cp *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion, Monitor
 ---
@@ -14,7 +14,7 @@ checkout every day and as **instance N** in any other checkout (an issue's workt
 a job's environment), so each gets a fully working copy of the app beside the others. `./stack`
 hands out its own instance numbers, makes and removes a playground (`clone`, `discard`) and
 updates the main checkout (`update`), with no plugin and no host: the stack contract's version 3.
-You build it from one input, the confirmed `stack.d/STACK.md`, and prove it with the trial.
+You build it from one input, the confirmed `stack.d/STACK.md` with its `stack.d/stack.conf`, and prove it with the trial.
 
 **Conventions** (as in `/stack:survey`): run from the project root (with member repos, the
 workspace's root); bash only (on Windows outside WSL, stop:
@@ -65,6 +65,9 @@ Exit and rows as in `/stack:survey`'s step 1 (0 ready, `worktree=` is `<W>`; 2 r
   branch exists (`git -C "<main>" show-ref --verify refs/heads/stack/survey`), it is waiting to be
   delivered into the base; otherwise run `/stack:survey`. Marker:
   `STACK NOT WRITTEN: no stack.d/STACK.md on <base>`.
+- **No valid `stack.d/stack.conf`** in `<W>` (a survey from before stack contract 4), or **`stack=# stack-contract: 3`**
+  → stop: the survey moves the repo to contract 4 (it writes `stack.conf` and copies `main.sh` and the release files
+  again). Marker: `STACK NOT WRITTEN: no stack.d/stack.conf on <base>: run /stack:survey`.
 - **An unchecked `- [ ]` under *Before the build* or *Open questions*** of `<W>/stack.d/STACK.md`
   → list them and stop (`STACK NOT WRITTEN: <n> items before the build`): they are the user's to
   settle, in the document.
@@ -80,7 +83,7 @@ Exit and rows as in `/stack:survey`'s step 1 (0 ready, `worktree=` is `<W>`; 2 r
 ## 2 · Read
 
 In `<W>`: `stack.d/STACK.md`, the whole of it (its decisions are your spec, its *Changes to the
-existing stack* your worklist when a stack exists, its `Members:` line the members), then any
+existing stack* your worklist when a stack exists), and `stack.d/stack.conf` (its `MEMBERS` the members), then any
 existing `./stack` and `stack.d/`, and any per-checkout hook a host left (read for knowledge).
 With member repos, read the members in the main checkout (`main=`).
 
@@ -91,7 +94,7 @@ Then settle:
 
 |  |  |
 | -- | -- |
-| **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 3`. A `toolchain` project: only `stack.d/README.md` |
+| **What you'll write** | `writing-guide.md` → *What the repo already has*: a new stack, a regeneration of one under an older marker or none, or only the document's change rows for one with `# stack-contract: 4` (one with 3 is the survey's to move first: `stack-survey.sh move`). A `toolchain` project: only `stack.d/README.md` |
 | **Where** | the root, by the contract. Changes inside a member go on `stack/build` in that member too (step 5) |
 | **The values** | from the document's *Instances and ports*: `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-resources.sh" propose --prefix <the existing NAME_PREFIX, else STACK_PREFIX, else the repo's name in lower case> --services <the long-running services' count> [--range <KIND>=<first>-<last> for each range the document sets apart from the defaults] [--subnet]`, with each other project's `resources.conf` as `--other <path>` (below). A document from before that section: the default ranges, and the *Components* that listen as the long-running services, for a new stack or a regeneration only. An existing file (`writing-guide.md` → *The values*): **a contract-3 stack keeps its `resources.conf`** unless a change row of the document changes its ranges or services (a document with no *Instances and ports* changes neither: its stack keeps 64-127 if that is what it has); a change row adds `--current <W>/stack.d/resources.conf --keep-base` (its block kept when the new one fits there). A stack under an older contract adds `--current <W>/stack.d/resources.conf` alone, and keeps its `NAME_PREFIX` (it names what its instances already made: containers, homes) and the main checkout's own ports (`MAIN_*`, or the project's names for them: `API_PORT`, `DB_PORT`; and `SHARED_PORTS`), nothing else |
 
@@ -106,7 +109,7 @@ recommend yes. No answer can come (headless, refused) → take the recommendatio
 
 ## 4 · Write
 
-By `writing-guide.md`: `./stack` (`# stack-contract: 3` on line 2), `stack.d/resources.conf`,
+By `writing-guide.md`: `./stack` (`# stack-contract: 4` on line 2), `stack.d/resources.conf`,
 `stack.d/lib.sh` (the example's: `--instance auto`'s numbers and the members are in it),
 `stack.d/main.sh` (the example's, unchanged: copy both with
 `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-build.sh" copy "<W>"`, never retype them; `./stack` supplies `update`'s hooks: what needs a
@@ -119,7 +122,7 @@ contract-3 stack, change exactly the document's change rows and nothing else.
 
 Rules that bite (the guide says why): names and ports only from `resources.conf` and N; never the
 main checkout's services or data; kill by PID file, never by name; find the main checkout with
-the contract's `main_worktree`; the members only from the `Members:` line; honor
+the contract's `main_worktree`; the members only from `stack.d/stack.conf`'s `MEMBERS` (the copied `main.sh` reads them); honor
 `STACK_INSTANCE_HOME`, `STACK_MAIN_CHECKOUT` and `STACK_WORKTREES_DIR`; never print a secret.
 
 Then the checks that need nothing running (you never run `./stack`, the app, Docker or an install
@@ -178,7 +181,7 @@ scratch main checkout at `<sha>` (scratch origins): `clone`, `discard` refusing 
   **at most two fix rounds per run**. Still failing after them → stop: keep the branch with its
   commits and the trial's logs (never reset or delete them), and end on
   `STACK WRITTEN, TRIAL FAILED: <step> stack/build`.
-- **Refused (exit 2)**: it never started (no marker, a bad `resources.conf`, no `Members:` line, no
+- **Refused (exit 2)**: it never started (no marker, a bad `resources.conf`, no valid `stack.d/stack.conf`, no
   free instance): fix it, as a round. Refused because a `SHARED_PORTS` service of the main checkout
   isn't running: don't start it (it is the person's); the marker is
   `STACK WRITTEN, TRIAL NOT RUN: <what isn't running> stack/build`. The same marker, with the
