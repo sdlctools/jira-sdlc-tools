@@ -16,9 +16,10 @@ the issue branch, the executor opens one PR per member, and the reviewer
 lands the merged result in the workspace. `jst-install` does this for you in
 its step 2e. By hand:
 
-1. List the members in `.jst/jira-sdlc-tools.env`, as the paths
-   `git submodule status` prints, space-separated, vendored ones left out:
-   `JST_MEMBERS=app server`.
+1. Record the members in the workspace's `stack.d/stack.conf` (the stack
+   plugin's `/stack:survey` writes it, and asks which take part), as the paths
+   `git submodule status` prints, separated by single spaces, vendored ones
+   left out: `MEMBERS=app server`.
 2. Turn on the push-order guard: `git config push.recurseSubmodules check`.
 3. Give the PAT every member repo, with the same permissions.
 4. Give each member the base (and production) branch on its `origin`.

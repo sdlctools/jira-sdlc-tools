@@ -13,7 +13,7 @@
 # shape: ^\{"would_lose": \{.+\}\}$
 # shape: ^\{"updated": \{"repos": \{.*\}, "skipped": \{.*\}, "restarted": \[.*\]\}\}$
 # shape: ^\{"busy": \{.+\}\}$
-# what: a project's `./stack` (stack contract 3, the stack plugin's), its main checkout's verbs: `clone <name> [--base <b>]`,
+# what: a project's `./stack` (stack contract 4, the stack plugin's), its main checkout's verbs: `clone <name> [--base <b>]`,
 # `discard <name> [--confirm]`, `update`, each ending on one JSON line on stdout (its progress on stderr, with the
 # contract's `::step::` markers). clone: exit 0 made, 1 a step failed (once the worktree is made, the line is still
 # printed), 2 refused; its line names the playground. discard: exit 0 discarded (`null` for what there was none of), 1

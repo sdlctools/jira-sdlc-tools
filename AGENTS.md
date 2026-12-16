@@ -15,18 +15,19 @@ outgoing lead's brief into the app for the next one. Full explanation, architect
 usage walkthrough live in [README.md](plugins/jira-sdlc/README.md) — this file
 is deliberately shorter and only covers what's easy to get wrong.
 
-A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it: `/stack:survey` and
-`/stack:build` give any project a `./stack` (stack contract 3, `plugins/stack/skills/_shared/contract.md`),
-with or without jira-sdlc. It is self-contained (everything it reads is under `plugins/stack/`, since an
+A second plugin, **`stack`** (`plugins/stack/`, JSW-131), sits beside it, for running and shipping a project:
+`/stack:survey` and `/stack:build` give any project a `./stack` (stack contract 4,
+`plugins/stack/skills/_shared/contract.md`), with or without jira-sdlc, and `/stack:release` (JSW-143) its release
+workflows (the generic pair and their logic, `plugins/stack/skills/_shared/release/`; a workspace's `release-all.yml`). It is self-contained (everything it reads is under `plugins/stack/`, since an
 install copies only the plugin's root), bash only (Windows through WSL), needs no `.jst/`, and never
-pushes: each skill commits on a local branch (`stack/survey`, `stack/build`) and names it in its marker.
+pushes: each skill commits on a local branch (`stack/survey`, `stack/build`, `stack/release`) and names it in its marker.
 Its README is [plugins/stack/README.md](plugins/stack/README.md). jira-sdlc's own survey and stack skills are gone
-(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey` and `/stack:build` directly, and a
+(JSW-132): jst-install, the web app's Stack tab and the docs call `/stack:survey`, `/stack:build` and `/stack:release` directly, and a
 stack skill's branch is delivered by jira-sdlc, `repos.sh deliver` (pushed, its PRs opened with jira-sdlc's
 credentials; `contracts/repos-deliver.txt`). Their markers are `contracts/setup-markers.txt`, whose sources are the
 stack plugin's skills (a source under `plugins/` is the repo's: `check-contracts.sh` finds it there). The instances
 are `./stack`'s too (JSW-133): jira-sdlc has no instance tooling of its own (its instance helper, its copies of the stack
-library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 3`, the executor
+library and the hooks for a stack project are gone). When `./stack`'s line 2 is `# stack-contract: 4`, the executor
 (step 1a), the reviewer's cleanup (its report's *Next step*), the QA skill and the web app call
 `./stack start --instance auto --kind issue|job`, `./stack status --instance auto` and `./stack teardown --instance N|auto`
 directly, and `repos.sh playground` runs `./stack clone`, then `./stack start --instance N`; `.jst/bootstrap.sh` stays
@@ -319,9 +320,11 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 # the stack plugin (JSW-131): ./stack's own instance numbers on the example's stack (--instance auto: the lowest
 # free N per kind, idempotent, atomic under concurrency, a full range refused, teardown freeing N, status naming
 # it), the example's clone and discard, stack-worktree.sh, stack-build.sh (JSW-137: the build's copy of lib.sh and
-# main.sh, its member worktrees), stack-resources.sh (propose's default layout, ranges 2-31
-# and a block of 32 x the services rounded up to a power of two; check, another project's unreadable block), and the
-# example's whole trial (TRIAL PASSED), with Node and Yarn faked. Scratch HOME, ~30 s; CI's stack job runs it. Run it
+# main.sh, its member worktrees), stack-survey.sh move (JSW-151: a contract-3 stack moved to 4), stack-resources.sh
+# (propose's default layout, ranges 2-31 and a block of 32 x the services rounded up to a power of two; check, another
+# project's unreadable block), the example's whole trial (TRIAL PASSED), with Node and Yarn faked, and stack.d/stack.conf
+# (stack contract 4): the stack plugin's contracts/stack-conf.txt cases through _stack.sh's and main.sh's reader, the
+# stackconf_read block byte-identical in every copy (scripts/lib/stack-conf-cases.sh). Scratch HOME, ~30 s; CI's stack job runs it. Run it
 # after touching anything under plugins/stack/.
 bash scripts/check-stack.sh
 
@@ -331,7 +334,8 @@ bash scripts/check-stack.sh
 # stack-resources.sh, jira.sh (a fake curl), gh.sh (a fake gh), jsw.sh's
 # versions, the credential profile and the env template here; repos.sh's verbs
 # through check-repos.sh and statuscheck's credentials row through
-# check-credentials.sh, which it runs. Also: each source carries its
+# check-credentials.sh, which it runs; the stack plugin's stack-conf cases through jira-sdlc's readers (_jst_config.sh's
+# block, and _jst_config.ps1 when pwsh is installed). Also: each source carries its
 # `contract: <name> (contracts/<name>.txt)` line, each marker's literals are in
 # its skill. Run it after touching anything a contract names (validator.yml runs
 # it on every PR); a change on purpose edits the contract file in the same PR,
@@ -386,12 +390,19 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # declared names.
 bash scripts/check-machine.sh --sweep [<name>…]
 
-# the generic release workflows (JSW-141): release.sh (skills/_shared/release/) on scratch repos: the next version,
-# the branch-name parser (release/X.Y.Z, the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members
-# pinned at their releases (a tag that contains the pin, one that doesn't, none), member-versions, the back-merge
-# keeping development's gitlinks; and this repo's .github/ copies byte-identical to the templates. A few seconds; CI's
-# release job runs it. Run it after touching skills/_shared/release/ or this repo's release workflows.
-bash scripts/check-release.sh
+# the generic release workflows (JSW-141; the stack plugin's since JSW-143): release.sh
+# (plugins/stack/skills/_shared/release/) on scratch repos: the next version, the branch-name parser (release/X.Y.Z,
+# the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members pinned at their releases (a tag that
+# contains the pin, one that doesn't, none), member-versions and member-states, the back-merge keeping development's
+# gitlinks, a workspace's release-all (release-config, release-members with a fake gh: each unreleased member cut
+# here, no member workflow started, its PR merged, its tag awaited, a released one skipped, a failure stopping it, a
+# failed release.yml named), cut-body, the usage's Environment lines; the branches (JSW-147: a repo's base and
+# production read from its own stack.d/stack.conf, JSW-151, other names than development/main, a missing or bad file
+# refused, a member's read from its own file (its folder, or at its pin in release-all), the templates naming no
+# branch; the stack-conf cases through release.sh's reader, its block byte-identical to _stack.sh's); this repo's .github/ copies byte-identical to the templates, none left under plugins/jira-sdlc/; actionlint on the templates.
+# A few seconds; CI's release job runs it. Run it after touching plugins/stack/skills/_shared/release/ or this repo's
+# release workflows. --copies <repo>… checks another repo's copies (the web app's, the workspace's).
+bash scripts/check-release.sh [--copies <repo>…]
 
 # jsw.sh, the web app's command (JSW-43): every verb, its exit codes, the token
 # file (0600, keyed by the URL and the Claude Code conversation, never printed),
@@ -532,7 +543,7 @@ first, so a single diff exercises one branch out of five. Drive the rest from a
 throwaway worktree with no `parentbranch` (`git worktree add … -b probe/<KEY>-x`,
 then run `ensure_local_env` in it or the Jira-comment source can't be reached),
 varying `--parent-key` and the issue key to reach `jira-comment`,
-`branch-search`, `env-default` and `unresolved`. Compare stdout, stderr **and**
+`branch-search`, `stack-default` and `unresolved`. Compare stdout, stderr **and**
 exit code (0 / 1 / 2) on each — the exit code is half this script's contract.
 Cover `--branch <name>` too (both the spaced and `--branch=` forms): it swaps
 the branch every source keys on, so a port that ignored it would still look
@@ -562,8 +573,8 @@ never by a skill.
 Nor does `repos.sh` with its `strategies/` and `machine/` (JSW-93): its win/ twin was retired with the old plan and
 gate, the story machine being POSIX only (stories-spec.md §13; full Windows support is backlog item 160). statuscheck
 runs it for the `repo_strategy` and `member_repo` rows off Windows, in both ports; on Windows both print the
-`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `JST_MEMBERS` alone (`single`
-when empty, a WARN that the members aren't checked when set), so the parity diff still holds.
+`story_machine` row (INFO: what isn't supported there yet) and judge `repo_strategy` from `stack.d/stack.conf`'s `MEMBERS`
+alone (`single` for `none`, a WARN that the members aren't checked for a list, a FAIL when it can't be read), so the parity diff still holds.
 Nor does `user.sh` (JSW-91): the user's commands sit on the story machine, which is POSIX only (stories-spec.md
 §13); its contract cases are check-machine.sh's (section 14). Nor does `jsw.sh` (JSW-43): the web app's command, for a session that drives the app; the app runs where bash
 does. Two skills call it, `lead` (JSW-55) and `handover` (JSW-56), which are therefore POSIX only too, and say so.
@@ -678,37 +689,46 @@ users. Don't add one back: a pinned `version` keeps users on the cached copy
 until the string changes. `claude plugin validate .` warns about it; CI allows
 that warning and no other. The branching and release policy is
 [docs/SDLC.md](docs/SDLC.md), and [docs/CI.md](docs/CI.md) is the
-workflow-by-workflow CI reference — including the tagging mechanics and the
-continuous `lab` pre-release channel (`update_lab.yml`), which this section
-doesn't cover.
+workflow-by-workflow CI reference, including the tagging mechanics. The `lab`
+pre-release channel is retired (JSW-142): its old `vX.Y.Z-lab.N` tags stay, and
+the release pickers still ignore them.
 
-**The two release workflows are the generic pair this plugin ships**
-(`plugins/jira-sdlc/skills/_shared/release/`: `cut-release.yml`, `release.yml`
-and `release.sh`, the logic they call), which `jst-install` copies into any
-project. This repo runs them unchanged: `.github/workflows/cut-release.yml`,
+**The two release workflows are the generic pair the stack plugin ships**
+(`plugins/stack/skills/_shared/release/`, JSW-143: `cut-release.yml`, `release.yml`
+and `release.sh`, the logic they call, plus `release-all.yml` for a workspace),
+which `/stack:release` copies into any project (`jst-install`'s step 2f calls it);
+jira-sdlc keeps no copy. They name no branch: `release.sh` reads this repo's base and production branch from
+its `stack.d/stack.conf` (stack contract 4, JSW-151: `BASE_BRANCH=development`, `PRODUCTION_BRANCH=main`; its
+`stack.d/STACK.md` is the stack plugin's short document, for people). This repo runs them unchanged: `.github/workflows/cut-release.yml`,
 `.github/workflows/release.yml` and `.github/release/release.sh` are
 byte-identical copies, so **edit the templates, then `cp` them over** (and
 `chmod +x` the script); `bash scripts/check-release.sh` fails on a drift and
 tests the logic on scratch repos (the next version, the branch-name parser, a
-workspace's member pinning, the back-merge). This repo's own release steps are
-its hooks, outside the generic part: `.github/release/before-tag/` (the
-versioned docs snapshot, before the tag) and `.github/release/after-release/`
-(dispatches the docs site and the lab sync). The user's guide to the pair:
+workspace's member pinning, the back-merge) and that `release.yml` runs no hooks.
+There are no release hooks (JSW-142): this repo's own release step is a workflow
+on its own trigger, `.github/workflows/docs-snapshot.yml`, which on a successful
+Release run (or a dispatch with a tag) cuts the versioned docs snapshot onto
+`main` right after the tag, brings `development` in step and dispatches the docs
+site; `docs.yml` also publishes on every push to `main`. The user's guide to the pair:
 [Create a release cycle](docs/STEP-BY-STEP-INSTALLATION/first-tasks/create-a-release-cycle.md).
 
-- **`cut-release.yml`** — manual `workflow_dispatch`. Takes a bump level
+- **`cut-release.yml`** — manual `workflow_dispatch` (and `workflow_call`, from a
+  workspace's `release-all.yml`). Takes a bump level
   (`patch` / `minor` / `major`, default `minor`), computes the next SemVer
   from the latest plain `vX.Y.Z` tag + that level, cuts `release/<X.Y.Z>` from
-  `development`, and opens a **draft** PR into `main`. In a workspace it also
+  `development`, and opens a **draft** PR into `main`, with a
+  `RELEASE_MEMBERS_TOKEN` secret when set (so the PR's checks run; without it,
+  the body says its content passed CI on `development`). In a workspace it also
   pins each member at its latest release (or fails, naming the member to
   release first). SDLC Phase 2.
 - **`release.yml`** — on a PR merge into `main` whose head is `release/*` or
   `hotfix/*`. In order: resolves the version (from the `release/*` branch
-  name, or a patch on the latest tag for `hotfix/*`) → the before-tag hook →
+  name, or a patch on the latest tag for `hotfix/*`) →
   tags `vX.Y.Z` → publishes the GitHub Release → back-merges `main` into
   `development`, keeping `development`'s member pins (opens a sync PR instead
   if it conflicts, never force-pushing) → deletes the `release/*`/`hotfix/*`
-  branch → the after-release hook. It writes no files. SDLC Phase 4 + §4.
+  branch. It writes no files. SDLC Phase 4 + §4. `docs-snapshot.yml` follows
+  it on success.
 
 Order of operations, the short version:
 
@@ -719,6 +739,8 @@ Order of operations, the short version:
 3. Mark the draft PR ready and merge it into `main`.
 4. `release.yml` tags, releases, syncs back to `development`, and deletes the
    branch automatically.
+5. On its success, `docs-snapshot.yml` cuts the docs snapshot onto `main`,
+   brings `development` in step, and publishes the docs site.
 
 Bump resolution (SDLC §5): `release/*` takes its version from the branch name
 (`release/<X.Y.Z>`; the older `release/sprint-<X.Y.Z>` still reads; malformed
@@ -730,4 +752,7 @@ tag exists) is `v0.1.0`.
 Auth: the default `GITHUB_TOKEN` suffices while `main`/`development` are
 unprotected (the workflows push tags, delete branches, create releases, and
 push the back-merge with it). A workspace whose members are private reads their
-tags with a `RELEASE_MEMBERS_TOKEN` secret.
+tags with a `RELEASE_MEMBERS_TOKEN` secret, which a workspace's `release-all.yml`
+also needs to release its members (Contents and Pull requests: write, Actions:
+read, on them and the workspace): it cuts each member itself, so it starts no
+workflow there and needs no Actions write.

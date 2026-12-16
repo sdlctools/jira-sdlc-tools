@@ -13,6 +13,16 @@
 #   gitignored) overrides .jst/jira-sdlc-tools.env (team-shared, tracked).
 #   JIRA_ACCOUNT_URL is plain config: the site belongs to the project.
 #
+# The stack's values — jst_branches [<dir>] and jst_members [<dir>] (JSW-148,
+#   JSW-151): a repo's base and production branch, and a workspace's members,
+#   are never .jst/ config. The stack records them in the repo's own
+#   stack.d/stack.conf (stack contract 4: BASE_BRANCH, PRODUCTION_BRANCH,
+#   MEMBERS), which /stack:survey writes and the release workflows read too; the
+#   reader is the stack plugin's stackconf_read block, copied below unchanged.
+#   One source, no fallback: no stack.conf, or an invalid one, is an error naming
+#   /stack:survey. A member's branches are its own stack.conf's
+#   (<root>/<member>/stack.d/stack.conf).
+#
 # Credentials — jst_cred <KEY>, for the seven keys of the credential group:
 #   JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN} and GITHUB_PAT_TOKEN.
 #   They come from ONE source, decided per group, never per key (JSW-37):
@@ -36,6 +46,8 @@
 # message names keys, files and owners only.
 #
 # contract: credential-profile (contracts/credential-profile.txt): read by jira-sdlc-web core/credential_profiles.py (create_profile, update_profile, owners_of, template).
+# stack.d/stack.conf: stackconf_read, the stack plugin's block, checked against its cases (the stack plugin's
+# skills/_shared/contracts/stack-conf.txt; check-contracts.sh); read alike by jira-sdlc-web core/stack_conf.py.
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 JST_LOCAL_ENV_NAME=jira-sdlc-tools.local.env
@@ -101,6 +113,125 @@ jst_cfg() {
   [ -n "$JST_CFG_DIR" ] || jst_config_init
   if jst_is_cred_key "$1"; then jst_cred "$1"; return; fi
   jst_cfg_raw "$1"
+}
+
+# --- stack.d/stack.conf (stack contract 4) -------------------------------------------------------------------------
+# One block, byte-identical in every copy (the stack plugin's _stack.sh, its example's stack.d/main.sh, its release.sh,
+# jira-sdlc's _jst_config.sh); its cases: the stack plugin's skills/_shared/contracts/stack-conf.txt. bash 3.2 and
+# set -eu safe.
+# stackconf_read <file> <label>: SC_MEMBERS, SC_BASE, SC_PROD, SC_BUMP and SC_RELEASE (lists space-separated, empty for
+# none) from a repo's stack.d/stack.conf; return 1, SC_ERR naming <label> and the fix, when the file is missing or isn't
+# the contract's: KEY=value lines and # comments, the five keys each once and no other.
+stackconf_read() {
+  local file=$1 label=$2 line n=0 k v w seen=" " list IFS=' '
+  SC_MEMBERS="" SC_BASE="" SC_PROD="" SC_BUMP="" SC_RELEASE="" SC_ERR=""
+  if [ ! -f "$file" ]; then
+    SC_ERR="no $label: it records the repo's members, branches and release (stack contract 4); run /stack:survey"
+    return 1
+  fi
+  if [ ! -r "$file" ]; then SC_ERR="$label can't be read"; return 1; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case $line in *[![:space:]]*) ;; *) continue ;; esac
+    w=${line#"${line%%[![:space:]]*}"}
+    case $w in '#'*) continue ;; esac
+    k=${line%%=*} v=${line#*=}
+    case $line in *=*) ;; *) k="" ;; esac
+    case $k in ''|[![:upper:]]*|*[![:upper:][:digit:]_]*) SC_ERR="$label:$n is not KEY=value: $line"; return 1 ;; esac
+    case $v in
+      ''|' '*|*' '|*'  '*|*[\"\'\$\`\\]*|*$'\t'*|*$'\r'*)
+        SC_ERR="$label:$n: $k's value is empty or has quotes, \$, backquotes, backslashes or stray spaces (a list: single spaces; empty: none)"
+        return 1 ;;
+    esac
+    case $seen in *" $k "*) SC_ERR="$label:$n: $k is set twice"; return 1 ;; esac
+    seen="$seen$k "
+    case $k in
+      MEMBERS|RELEASE_MEMBERS)
+        list=""
+        case $v in *[![:alnum:]._/\ -]*) SC_ERR="$label:$n: $k: '$v' isn't a list of members' relative paths"; return 1 ;; esac
+        if [ "$v" != none ]; then
+          for w in $v; do
+            case $w in
+              none) SC_ERR="$label:$n: $k is 'none' or a list, not both"; return 1 ;;
+              /*|*/|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*)
+                SC_ERR="$label:$n: $k: '$w' isn't a member's relative path"; return 1 ;;
+            esac
+            case " $list " in *" $w "*) SC_ERR="$label:$n: $k names $w twice"; return 1 ;; esac
+            list="${list:+$list }$w"
+          done
+        fi
+        if [ "$k" = MEMBERS ]; then SC_MEMBERS=$list; else SC_RELEASE=$list; fi ;;
+      BASE_BRANCH|PRODUCTION_BRANCH)
+        case $v in
+          *[![:alnum:]._/-]*|[![:alnum:]]*|*/|*.|*..*|*//*|*.lock|*/.*)
+            SC_ERR="$label:$n: $k: '$v' isn't a branch name"; return 1 ;;
+        esac
+        if [ "$k" = BASE_BRANCH ]; then SC_BASE=$v; else SC_PROD=$v; fi ;;
+      RELEASE_BUMP)
+        case $v in patch|minor|major) SC_BUMP=$v ;; *) SC_ERR="$label:$n: RELEASE_BUMP is patch, minor or major, not '$v'"; return 1 ;; esac ;;
+      *) SC_ERR="$label:$n: $k isn't a stack.conf key (MEMBERS, BASE_BRANCH, PRODUCTION_BRANCH, RELEASE_BUMP, RELEASE_MEMBERS)"; return 1 ;;
+    esac
+  done < "$file"
+  for k in MEMBERS BASE_BRANCH PRODUCTION_BRANCH RELEASE_BUMP RELEASE_MEMBERS; do
+    case $seen in *" $k "*) ;; *) SC_ERR="$label sets no $k (stack contract 4: all five keys; /stack:survey writes them)"; return 1 ;; esac
+  done
+  if [ "$SC_BASE" = "$SC_PROD" ]; then
+    SC_ERR="$label: BASE_BRANCH and PRODUCTION_BRANCH are both '$SC_BASE': they are two branches"; return 1
+  fi
+  for w in $SC_RELEASE; do
+    case " $SC_MEMBERS " in *" $w "*) ;; *) SC_ERR="$label: RELEASE_MEMBERS names $w, which MEMBERS doesn't"; return 1 ;; esac
+  done
+  return 0
+}
+# --- end of the stack.conf block ------------------------------------------------------------------------------------
+
+# _jst_stack_label <dir> — <dir>/stack.d/stack.conf as the project root sees it.
+_jst_stack_label() {
+  case "$1" in
+    "$JST_CFG_ROOT") printf 'stack.d/stack.conf' ;;
+    "$JST_CFG_ROOT"/*) printf '%s/stack.d/stack.conf' "${1#"$JST_CFG_ROOT"/}" ;;
+    *) printf '%s/stack.d/stack.conf' "$1" ;;
+  esac
+}
+
+# jst_branches [<dir>] — JST_BASE and JST_PROD, the base and production branch of
+# the repo at <dir> (default: the project root), from its stack.d/stack.conf.
+# Return 1 with JST_BR_ERR (naming the file as the root sees it) when there is no
+# stack.conf or it isn't the contract's: no fallback (JSW-148, JSW-151).
+jst_branches() {
+  local dir=${1:-}
+  [ -n "$JST_CFG_ROOT" ] || jst_config_init
+  [ -n "$dir" ] || dir=$JST_CFG_ROOT
+  JST_BASE="" JST_PROD="" JST_BR_ERR=""
+  if stackconf_read "$dir/stack.d/stack.conf" "$(_jst_stack_label "$dir")"; then
+    JST_BASE=$SC_BASE JST_PROD=$SC_PROD; return 0
+  fi
+  JST_BR_ERR=$SC_ERR; return 1
+}
+
+# jst_branches_at <git dir> <ref> <label> — JST_BASE and JST_PROD from the ref's
+# stack.d/stack.conf (a branch not checked out); return 1 with JST_BR_ERR.
+jst_branches_at() {
+  local tmp rc=1
+  JST_BASE="" JST_PROD="" JST_BR_ERR=""
+  tmp=$(mktemp) || { JST_BR_ERR="can't make a scratch file"; return 1; }
+  git -C "$1" show "$2:stack.d/stack.conf" > "$tmp" 2>/dev/null || rm -f "$tmp"
+  if stackconf_read "$tmp" "$3"; then JST_BASE=$SC_BASE JST_PROD=$SC_PROD; rc=0; else JST_BR_ERR=$SC_ERR; fi
+  rm -f "$tmp"
+  return $rc
+}
+
+# jst_members [<dir>] — JST_MEMBER_LIST, the workspace's members (space-separated,
+# empty for a single repo), from <dir>/stack.d/stack.conf's MEMBERS (default: the
+# project root). Return 1 with JST_MEMBERS_ERR when there is no stack.conf or it
+# isn't the contract's (no fallback: .jst/'s JST_MEMBERS is retired, JSW-151).
+jst_members() {
+  local dir=${1:-}
+  [ -n "$JST_CFG_ROOT" ] || jst_config_init
+  [ -n "$dir" ] || dir=$JST_CFG_ROOT
+  JST_MEMBER_LIST="" JST_MEMBERS_ERR=""
+  if stackconf_read "$dir/stack.d/stack.conf" "$(_jst_stack_label "$dir")"; then JST_MEMBER_LIST=$SC_MEMBERS; return 0; fi
+  JST_MEMBERS_ERR=$SC_ERR; return 1
 }
 
 # jst_config_home — <config>/jira-sdlc.
@@ -177,7 +308,8 @@ _jst_resolve_url() {
 }
 
 # jst_project_owners — the GitHub owners of the project's remotes: the root's
-# origin and each member's (JST_MEMBERS), lowercased, sorted, space-separated.
+# origin and each member's (stack.d/stack.conf's MEMBERS; none when it can't be
+# read), lowercased, sorted, space-separated.
 # A member not checked out is read from .gitmodules. Non-GitHub remotes add
 # nothing; no owner at all prints nothing.
 jst_project_owners() {
@@ -185,7 +317,8 @@ jst_project_owners() {
   [ -n "$JST_CFG_DIR" ] || jst_config_init
   root_url=$(git -C "$JST_CFG_ROOT" config --get remote.origin.url 2>/dev/null || true)
   o=$(_jst_owner "$root_url") && owners="$o"
-  for p in $(jst_cfg_raw JST_MEMBERS || true); do
+  jst_members >/dev/null 2>&1 || JST_MEMBER_LIST=""
+  for p in $JST_MEMBER_LIST; do
     url=""
     if [ -e "$JST_CFG_ROOT/$p/.git" ]; then
       url=$(git -C "$JST_CFG_ROOT/$p" config --get remote.origin.url 2>/dev/null || true)

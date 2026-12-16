@@ -1,6 +1,6 @@
 {
   "name": "stack",
-  "description": "Run every checkout of a project as its own working instance of the app: /stack:survey writes the project's stack document (stack.d/STACK.md), /stack:build writes ./stack (stack contract 3) from it and tries it end to end. Commits on a local branch, never pushes. Bash only; Windows through WSL.",
+  "description": "Run and ship a project: /stack:survey writes the project's stack document (stack.d/STACK.md), /stack:build writes ./stack (stack contract 3) from it so every checkout runs its own working instance of the app, and /stack:release gives it its release workflows (a workspace's release-all too). Commits on a local branch, never pushes. Bash only; Windows through WSL.",
   "author": {
     "name": "Valentin Kantor"
   },
@@ -11,6 +11,7 @@
     "dev-environment",
     "instances",
     "docker",
-    "parallel-development"
+    "parallel-development",
+    "release"
   ]
 }

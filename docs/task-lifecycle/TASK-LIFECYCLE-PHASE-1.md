@@ -85,7 +85,7 @@ sequenceDiagram
     opt Step 5C — the base decision needs the user
         Assigner->>User: emergency production fix? name the path and get a yes<br/>(only deliberate wording counts — "urgent" or "asap" is not the signal)
         User-->>Assigner: confirm | decline
-        Note right of Assigner: no yes → create nothing · hotfix with production_branch unset → stop and ask ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production ·<br/>a hotfix is always a single issue — and with member repos in scope, unsupported
+        Note right of Assigner: no yes → create nothing ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production ·<br/>a hotfix is always a single issue — with member repos, each member cut from its own production branch
     end
 
     Assigner->>GIT: Step 6 — git fetch origin<br/>+ git pull --ff-only origin BRANCH_FROM (planned work only)
@@ -165,7 +165,7 @@ sequenceDiagram
 - **Refresh before branching (step 6)** — both paths `git fetch origin`
   first; only planned work also runs `git pull --ff-only origin <BRANCH_FROM>`,
   because the hotfix path cuts from the freshly fetched
-  `origin/<PRODUCTION_BRANCH>` and a pull there would only move whichever
+  `origin/<PROD_BRANCH>` and a pull there would only move whichever
   branch happens to be checked out.
 - **Two identities, and they are not the same one** — there is no login
   step: every Jira call carries `--role assigner` and authenticates on that
@@ -189,8 +189,7 @@ sequenceDiagram
   before anything runs, the healthcheck included), a `worktrees_dir` row that
   read WARN, the branch-context "ask otherwise" path, the single-issue-or-story
   question below, a `git pull --ff-only` that exits on real divergence at
-  step 6, and the hotfix confirmation below — which carries a seventh of its
-  own, the `production_branch`-unset stop.
+  step 6, and the hotfix confirmation below.
 - **A story is the user's call (step 5A)** — the first `opt` after step 5.
   When the investigation finds *logically different* pieces, the assigner
   shows the proposal — each feature and the repos it touches, each edge
@@ -212,21 +211,21 @@ sequenceDiagram
   the path and waits for a yes before creating anything. A false positive
   points a PR at production, shipping code that never sat in staging — which
   is why this is a gate rather than an inference. The `opt`'s note carries
-  all three of 5C's stop conditions — the gate itself (no yes → create
-  nothing) plus two that fire independently of the answer: a hotfix whose
-  `production_branch` row read `unset` (don't invent the name of the branch
-  you're about to target), and standing on the production branch when the
-  decision turns out to be planned work (continuing would cut tomorrow's
-  feature from production). The note adds the two scope limits: a hotfix is
+  both of 5C's stop conditions — the gate itself (no yes → create nothing)
+  plus one that fires independently of the answer: standing on the production
+  branch when the decision turns out to be planned work (continuing would cut
+  tomorrow's feature from production). The production branch itself always
+  has a name by then: without the stack's record (`stack.d/STACK.md`),
+  step 1's `base_branch` row FAILs and nothing runs. The note adds the two scope limits: a hotfix is
   always a single issue — splitting an emergency into a story serializes the
   fix behind a set of PRs, and work too big for one branch isn't a patch — and
   with member repos in scope the hotfix path isn't supported yet (each
   member's production branch isn't modelled). Two more hotfix-only obligations land later and
   aren't drawn as nodes: step 6 confirms the `PR target branch` comment
   actually posted (the base resolver's last fallback is
-  `<DEFAULT_BASE_BRANCH>`, so a hotfix that lost its comment reads as
+  `<PROJECT_BASE>`, so a hotfix that lost its comment reads as
   ordinary planned work to a later session), and step 7's report has to say
-  the fix still needs to reach `<DEFAULT_BASE_BRANCH>` after it lands on
+  the fix still needs to reach `<PROJECT_BASE>` after it lands on
   production, or the bug returns with the next sprint release.
 - **Scope decision first** — the assigner settles scope and the issue type
   (`alt A story / else A single issue`). The type follows the scope: a story

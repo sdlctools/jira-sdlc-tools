@@ -10,13 +10,13 @@ sidebar_label: Troubleshooting
 
 | Row | Reading | Fix |
 | -- | -- | -- |
-| `repo_strategy` | FAIL `JST_MEMBERS lists 'x', which isn't a top-level submodule` (also: listed twice, or no `.gitmodules`) | Fix `JST_MEMBERS`: paths as `git submodule status` prints them |
-| `repo_strategy` | INFO `single (N submodule(s) present, none in JST_MEMBERS: …)` | Nothing, if they're vendored. Otherwise list the members ([Setup](./setup.md)) |
+| `repo_strategy` | FAIL `stack.d/stack.conf's MEMBERS lists 'x', which isn't a top-level submodule` (also: no `.gitmodules`, or no valid `stack.d/stack.conf`) | Fix `MEMBERS` in `stack.d/stack.conf` (or run `/stack:survey`): paths as `git submodule status` prints them |
+| `repo_strategy` | INFO `single (N submodule(s) present, none in MEMBERS: …)` | Nothing, if they're vendored. Otherwise list the members ([Setup](./setup.md)) |
 | `member_repo[<path>]` | FAIL `not checked out` | `git submodule update --init <path>` in the workspace |
 | `member_repo[<path>]` | FAIL `the PAT authenticates but 404s on <slug>` | Add the repo to the PAT's repository access (Contents and Pull requests, read/write) |
-| `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or set the member's base in `.gitmodules` (`git submodule set-branch --branch <b> <path>`) |
-| `member_repo[<path>]` | FAIL `.gitmodules sets 'branch = .'` | Name a real branch: `git submodule set-branch --branch <b> <path>` |
-| `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for hotfixes, which aren't supported across members yet |
+| `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or correct `BASE_BRANCH` in `<path>/stack.d/stack.conf` |
+| `member_repo[<path>]` | FAIL `no <path>/stack.d/stack.conf` (or a key missing or malformed) | Run `/stack:survey` in the member: its own `stack.conf` records its base and production branch. Merge it into the member's base and move the workspace's pointer |
+| `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for a hotfix that touches the member: push its production branch (the one its `stack.d/stack.conf` names), or keep the member out of the hotfix |
 | `working_tree` | WARN `N uncommitted change(s)` in an issue worktree | Usually the members: on their issue branches they differ from the workspace's gitlinks, which is normal until landing |
 
 ## When a run stops

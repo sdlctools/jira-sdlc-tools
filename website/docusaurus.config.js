@@ -46,7 +46,7 @@ const config = {
 
   markdown: {
     // Docusaurus 3 parses .md as MDX, which makes `<` and `{` JSX syntax. This
-    // corpus is placeholder-heavy (<KEY>, <DEFAULT_BASE_BRANCH>, <OWNER>, …), so
+    // corpus is placeholder-heavy (<KEY>, <PROJECT_BASE>, <OWNER>, …), so
     // MDX would fail the build on ~19 files with errors that never mention angle
     // brackets. 'detect' parses .md as CommonMark and .mdx as MDX — which is why
     // no doc has to be edited to escape a placeholder. Want JSX in a page? Name

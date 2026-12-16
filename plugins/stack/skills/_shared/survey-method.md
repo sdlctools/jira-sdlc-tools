@@ -38,14 +38,14 @@ With member repos, read each member the same way: a member is a component, or ho
 
 **Repo layout** decides which repos a checkout's work spans, and so which ones `clone`
 branches, `discard` counts and `update` pulls. **The survey decides the members, once**, and
-records them on the document's `Members:` line, which `/stack:build`, the trial and `./stack`
-read from then on. Start from `.gitmodules`; a host's list (`STACK_MEMBERS`, e.g. jira-sdlc's
-`JST_MEMBERS`) is a suggestion to weigh, never the answer. A submodule is a member when the
+records them in `stack.d/stack.conf`'s `MEMBERS`, which `/stack:build`, the trial, `./stack` and hosts read from then
+on (stack contract 4). Start from `.gitmodules`; a host's list (`STACK_MEMBERS`, e.g. the members jira-sdlc's project
+records now) is a suggestion to weigh, never the answer. A submodule is a member when the
 project's work changes it (its code is the app's, or a part of it); one nobody changes here (a
 vendored library, a pinned dependency, docs from elsewhere) is not. Can't tell from the repo
 (commits to it in the workspace's history, its URL, what the README says) → ask.
 
-| Layout | When | `Members:` | Note in the document |
+| Layout | When | `MEMBERS` | Note in the document |
 | -- | -- | -- | -- |
 | `single` | no submodule the work changes (a monorepo is `single` too) | `none` | the apps or packages, if more than one |
 | `submodules` | submodules the work changes | their paths, in start order | the members, what each holds, and each submodule left out and why |
@@ -56,23 +56,56 @@ project that mixes two names the main one and the other's part.
 
 | Pattern | Looks like | An instance is |
 | -- | -- | -- |
-| `toolchain` | a library, CLI or scripts: no long-running services | a venv or `node_modules` per worktree, nothing listening |
+| `toolchain` | a library, CLI or scripts: no long-running services | nothing: no `./stack`, and the survey writes the short document (only the type, the branches and the release) |
 | `vite-spa` | one front end with a dev server, no backend of its own (or a remote one) | one dev server on its own port |
 | `spa-api` | a front end and an API, often a database | the API, the front end (proxying to its own API), its own database |
 | `compose-services` | several services, most in Docker Compose | its own compose project, network and volumes |
 | `submodule-workspace` | any of the above spread across member repos | the above, with members on the issue branch |
 | `multi-repo-workers` | an API plus host worker processes, a broker, a scarce resource (a GPU) | its own API, DB and workers; the broker shared with its topics named per instance; the scarce resource taken one at a time |
 
+## The branches
+
+`stack.d/stack.conf` records its own repo's **base** (where features merge, and a release is cut from) and
+**production** branch (what is released: a release PR merges into it, a hotfix is cut from it), once, as
+`BASE_BRANCH` and `PRODUCTION_BRANCH` (`stack-doc-template.md`); the document's *Branches* says why. They are two
+different branches. The release workflows read them from there and name none of their own; so do `./stack clone` (a
+member's own, for its playground branch) and a host such as jira-sdlc. **One record per repo**: a member's branches are
+the member's own `stack.conf`'s, never the workspace's.
+
+Read them as evidence, in this order, and ask only when they disagree or say nothing:
+
+1. A `stack.conf` already recording them (a re-survey), or a document from before stack contract 4 recording them on
+   its old `Branches: . base=<b> production=<b>` line: keep them unless the repo now contradicts them.
+2. The repo's release workflows (`.github/workflows/*release*.yml`): the branch a cut starts
+   from and the one a release PR merges into (an older copy of this plugin's names them in
+   `env:`: `RELEASE_BASE_BRANCH`, `RELEASE_PRODUCTION_BRANCH`).
+3. A host's committed config that still names them: a jira-sdlc project set up before its
+   JSW-148, whose `.jst/jira-sdlc-tools.env` has `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH`
+   lines (jira-sdlc reads `stack.conf` instead now, so this survey is where they move to). A committed, secret-free file only, never an ignored env file.
+4. The branches on origin (`git ls-remote --heads origin`) and its default branch
+   (`git ls-remote --symref origin HEAD`): `development` and `main` together are the usual pair;
+   a repo with only `main` (or `master`, `trunk`) has one branch, and a base and a production
+   branch can't be one: ask which second branch it takes, recommending `development` as the
+   base.
+
+With member repos, look at each member's own `stack.d/stack.conf` in the main checkout: one that
+has none is named in the report (`/stack:release` writes it there, or the member's own survey does). **Hotfixes** follow one
+rule, the same for every repo: cut `hotfix/<name>` from production, its pull request into
+production, the merge a patch release, merged back into the base. Say so under *Branches*; it
+isn't a question.
+
 ## An existing stack or hook
 
-- **A `./stack` whose line 2 is `# stack-contract: 3`** is the ground truth for an instance:
+- **A `./stack` whose line 2 is `# stack-contract: 4`, or 3** is the ground truth for an instance (a contract-3 one
+  is moved to 4 by this survey's step 4b, `stack-survey.sh move`: its marker, `main.sh` and the release files; its
+  members and branches move to `stack.conf`):
   the document describes what it does. What you'd do differently goes under *Changes to the
   existing stack* once decided (asked, or plainly a bug), never under Open questions:
   `/stack:build` changes that stack rather than rebuilding it.
 - **A `./stack` under an older marker** (contract 2's and before, under its old name) is
   regenerated by `/stack:build`: describe what it does as the starting point, and put what
-  contract 3 changes under *Changes to the existing stack* (its hook's N becomes
-  `--instance auto`; the members move to this document). Of its `resources.conf` the build keeps
+  contract 4 changes under *Changes to the existing stack* (its hook's N becomes
+  `--instance auto`; the members move to `stack.d/stack.conf`). Of its `resources.conf` the build keeps
   `NAME_PREFIX` (it names what its instances already made) and the main checkout's own ports; the
   ranges and ports per instance are this document's (*Instances and ports*).
 - **A stack inside a member** (with member repos): the contract puts `./stack` at the
@@ -88,7 +121,7 @@ project that mixes two names the main one and the other's part.
   becomes of them is decided by the host, never by this survey. So they are **never a question**:
   not an `AskUserQuestion` option, not a *Before the build* or *Open questions* item, not a
   recommendation (keep them, delete them, wrap them). Record what they do, nothing more. (jira-sdlc,
-  for one, removes its own when it delivers a contract-3 build.)
+  for one, removes its own when it delivers a contract-4 build.)
 - **A second kind of instance** (another tool's `--instance N` on its own port block):
   record it and keep it apart; the document's instance N is the contract's.
 - **The tables describe the decided state**, what an instance gets once `/stack:build` has
@@ -161,6 +194,7 @@ or what can't be duplicated.
 At most four questions, in one `AskUserQuestion` call, each a decision with
 consequences, offered with the evidence and your recommendation first. Good ones:
 
+- the repo's base or production branch, when *The branches*' evidence says nothing or disagrees;
 - an instance's database: empty + migrated (the default), or a copy of the main one?
 - which shared services the human keeps running in the main checkout;
 - where a secret an instance needs comes from;

@@ -27,10 +27,13 @@
 #   nor jira-task-reviewer pass a key — both take no issue-key argument,
 #   so the branch is their sole source of truth for the key.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH itself from the project's
-# .jst/ env files (local overrides team; see ../project-config.md) through
-# _jst_config.sh, the one reader, which also decides where the credentials come
-# from: the project's own .jst/, or a credential profile (the `credentials` row).
+# Config: resolves PROJECT-KEY itself from the project's .jst/ env files (local
+# overrides team; see ../project-config.md) through _jst_config.sh, the one
+# reader, which also decides where the credentials come from: the project's own
+# .jst/, or a credential profile (the `credentials` row), and reads the base and
+# production branch, and the members, from the project's stack.d/stack.conf
+# (jst_branches and jst_members, JSW-148, JSW-151: the `base_branch` row FAILs,
+# naming /stack:survey, when there is none).
 # The files use `NAME = value` lines, so they are parsed, not sourced.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
@@ -326,8 +329,9 @@ cfg() { jst_cfg "$@"; }   # cfg <NAME-PATTERN> -> value (the local env overrides
 # both spellings occur in the wild: PROJECT_KEY (shell-sourceable env
 # files) and PROJECT-KEY (the token name in project-config.md's tables)
 PROJECT_KEY=$(cfg 'PROJECT[-_]KEY' || true)
-BASE_BRANCH=$(cfg DEFAULT_BASE_BRANCH || true)
-PRODUCTION_BRANCH=$(cfg PRODUCTION_BRANCH || true)
+# The base and production branch: the project's stack.d/stack.conf (JSW-148, JSW-151), never .jst/ config.
+BASE_BRANCH="" PROD_BRANCH="" BRANCHES_ERR=""
+if jst_branches "$CFG_ROOT"; then BASE_BRANCH=$JST_BASE PROD_BRANCH=$JST_PROD; else BRANCHES_ERR=$JST_BR_ERR; fi
 if [ ! -f "$CFG_DIR/$JST_TEAM_ENV_NAME" ]; then
   # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
   # here clears the row while leaving a second file that drifts from the main
@@ -406,14 +410,14 @@ BRANCH_OK=""
 if [ -z "$BR" ]; then
   row branch INFO "detached HEAD or no current branch"
 elif [ -n "$BASE_BRANCH" ] && [ "$BR" = "$BASE_BRANCH" ]; then
-  row branch INFO "$BR (base branch — matches DEFAULT_BASE_BRANCH)"
+  row branch INFO "$BR (base branch — stack.d/stack.conf's base)"
 else
   case "$BR" in
     feature/*|hotfix/*)
       BRANCH_OK=1
       row branch INFO "$BR (feature/hotfix issue branch)" ;;
     *)
-      row branch INFO "$BR (neither DEFAULT_BASE_BRANCH nor a feature/hotfix issue branch)" ;;
+      row branch INFO "$BR (neither the base branch nor a feature/hotfix issue branch)" ;;
   esac
 fi
 
@@ -537,19 +541,21 @@ row gh_permissions INFO "the skills need the PAT's Contents: read/write and Pull
 
 # --- repo strategy and member repos (repos.sh) --------------------------------
 # Which strategy applies: single, or a parent holding member repos as git
-# submodules (JST_MEMBERS). For submodules, one row per member: checked out,
+# submodules (stack.d/stack.conf's MEMBERS, JSW-151). For submodules, one row per member: checked out,
 # reachable with the PAT, its base branch on GitHub. repos.sh owns the rules
 # (which paths are members, each one's base); these rows only judge its output.
 # The branch probe goes through gh like gh_repo_access, not `git ls-remote`, so
 # it uses the same PAT and can't stall on an SSH prompt.
-# On Windows repos.sh doesn't run (no win/ twin, JSW-93: see story_machine): JST_MEMBERS alone says which strategy
-# the project declares; empty is single, which needs no repos.sh, and set is a WARN that nothing is checked.
+# On Windows repos.sh doesn't run (no win/ twin, JSW-93: see story_machine): MEMBERS alone says which strategy
+# the project declares; none is single, which needs no repos.sh, and a list is a WARN that nothing is checked.
 if [ -n "$WT_ROOT" ] && [ "$OS" = windows ]; then
-  RS_MEMBERS=$(cfg JST_MEMBERS || true); RS_MEMBERS=$(printf '%s' "$RS_MEMBERS" | xargs 2>/dev/null || true)
-  if [ -z "$RS_MEMBERS" ]; then
+  if ! jst_members "$CFG_ROOT"; then
+    row repo_strategy FAIL "$JST_MEMBERS_ERR" \
+      "run /stack:survey in the project (or from the web app's Stack tab): it records the members in stack.d/stack.conf (MEMBERS, none for a single repo); merge its branch into the base, then $RERUN."
+  elif [ -z "$JST_MEMBER_LIST" ]; then
     row repo_strategy INFO "single"
   else
-    row repo_strategy WARN "submodules (JST_MEMBERS: $RS_MEMBERS) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
+    row repo_strategy WARN "submodules (MEMBERS: $JST_MEMBER_LIST) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
   fi
 elif [ -n "$WT_ROOT" ]; then
   RS_OUT=$(bash "$SC_DIR/repos.sh" strategy 2>/dev/null); RS_RC=$?
@@ -557,12 +563,12 @@ elif [ -n "$WT_ROOT" ]; then
   RS_ERR=$(rs error); RS_MEMBERS=$(rs members); RS_PINNED=$(rs pinned)
   if [ "$RS_RC" -eq 2 ] && [ -n "$RS_ERR" ]; then
     row repo_strategy FAIL "$RS_ERR" \
-      "fix JST_MEMBERS in .jst/jira-sdlc-tools.env — the submodule paths that take part in issues, space-separated, as 'git submodule status' prints them; leave it empty for a single-repo project (see skills/_shared/project-config.md) — then $RERUN."
+      "fix MEMBERS in stack.d/stack.conf (the stack plugin's /stack:survey writes it) — the submodule paths that take part in issues, space-separated, as 'git submodule status' prints them; none for a single repo — then $RERUN."
   elif [ "$RS_RC" -ne 0 ]; then
     row repo_strategy WARN "repos.sh strategy failed (exit $RS_RC) — the repo set is unknown"
   elif [ "$(rs strategy)" = single ]; then
     if [ -n "$RS_PINNED" ]; then
-      row repo_strategy INFO "single ($(printf '%s' "$RS_PINNED" | wc -w | tr -d ' ') submodule(s) present, none in JST_MEMBERS: $RS_PINNED)"
+      row repo_strategy INFO "single ($(printf '%s' "$RS_PINNED" | wc -w | tr -d ' ') submodule(s) present, none in MEMBERS: $RS_PINNED)"
     else
       row repo_strategy INFO "single"
     fi
@@ -574,9 +580,9 @@ elif [ -n "$WT_ROOT" ]; then
       if [ "$M_INIT" != yes ]; then
         row "$M_ROW" FAIL "not checked out" \
           "run 'git submodule update --init $M_PATH' in the project root, then $RERUN."
-      elif [ "$M_BASE" = error ]; then
-        row "$M_ROW" FAIL ".gitmodules sets 'branch = .' for $M_PATH — a member's base has to be a real branch name" \
-          "name its base explicitly: git submodule set-branch --branch <base> $M_PATH, commit .gitmodules, then $RERUN."
+      elif ! jst_branches "$WT_ROOT/$M_PATH"; then   # a member's branches are its own stack.d/stack.conf's (JSW-148, JSW-151)
+        row "$M_ROW" FAIL "$JST_BR_ERR" \
+          "run /stack:survey in $M_PATH (its own stack.d/stack.conf records its base and production branch), merge it into the member's base and move the workspace's pointer, then $RERUN."
       elif [ "$M_SLUG" = - ]; then
         row "$M_ROW" WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
       elif [ -z "$GH_OK" ]; then
@@ -585,7 +591,7 @@ elif [ -n "$WT_ROOT" ]; then
         case "$M_ERR" in
           *404*|*"Not Found"*|*"Could not resolve"*)
             row "$M_ROW" FAIL "the PAT authenticates but 404s on $M_SLUG — the fine-grained token's 'only selected repositories' list probably doesn't include this member" \
-              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $M_PATH from JST_MEMBERS if it isn't a member — then $RERUN." ;;
+              "add $M_SLUG to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $M_PATH from MEMBERS in stack.d/stack.conf if it isn't a member — then $RERUN." ;;
           *)
             M_ERR=$(printf '%s' "$M_ERR" | awk 'NF{sub(/^[[:space:]]+/,""); sub(/[[:space:]]+$/,""); print; exit}')
             row "$M_ROW" FAIL "GET /repos/$M_SLUG failed: ${M_ERR:-(no error output from gh)}" \
@@ -595,9 +601,9 @@ elif [ -n "$WT_ROOT" ]; then
         row "$M_ROW" WARN "$M_SLUG reachable, but listing its branches failed — base '$M_BASE' unchecked"
       elif ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$M_BASE"; then
         row "$M_ROW" FAIL "base branch '$M_BASE' isn't on $M_SLUG — issue branches are cut from it and PRs target it" \
-          "push '$M_BASE' to $M_SLUG, or set the member's base in .gitmodules (git submodule set-branch --branch <base> $M_PATH), then $RERUN."
-      elif [ -n "$PRODUCTION_BRANCH" ] && ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$PRODUCTION_BRANCH"; then
-        row "$M_ROW" WARN "$M_SLUG · base $M_BASE · on $M_BRANCH — no '$PRODUCTION_BRANCH' branch there, so a hotfix can't touch this member"
+          "push '$M_BASE' to $M_SLUG, or correct BASE_BRANCH in $M_PATH/stack.d/stack.conf, then $RERUN."
+      elif ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$JST_PROD"; then
+        row "$M_ROW" WARN "$M_SLUG · base $M_BASE · on $M_BRANCH — no '$JST_PROD' branch there (its production, $M_PATH/stack.d/stack.conf), so a hotfix can't touch this member"
       else
         row "$M_ROW" OK "$M_SLUG · base $M_BASE · on $M_BRANCH"
       fi
@@ -692,7 +698,7 @@ elif [ -z "$CP_SLUG" ]; then
   row current_pr WARN "skipped (origin is not a github.com remote — see gh_repo_access)"
 elif [ -z "$BR" ]; then
   row current_pr WARN "skipped (detached HEAD — no branch to look PRs up for)"
-elif [ "$BR" = "$BASE_BRANCH" ] || [ "$BR" = "$PRODUCTION_BRANCH" ]; then
+elif [ "$BR" = "$BASE_BRANCH" ] || [ "$BR" = "$PROD_BRANCH" ]; then
   row current_pr WARN "skipped ($BR is a base branch, not an issue branch)"
 elif [ -z "$BRANCH_OK" ]; then
   row current_pr WARN "skipped ($BR is not a feature/hotfix issue branch)"
@@ -764,24 +770,20 @@ else
 fi
 
 # --- context rows (never block) -------------------------------------------
-row base_branch INFO "DEFAULT_BASE_BRANCH=${BASE_BRANCH:-unset}"
-row production_branch INFO "PRODUCTION_BRANCH=${PRODUCTION_BRANCH:-unset}"
-
-# Gitflow needs the two long-lived branches to be DIFFERENT branches. Its own
-# row rather than a FAIL state on the pair above, so those two keep printing the
-# plain values several skills quote verbatim. FAIL, not WARN: a collapsed pair is
-# invalid config, not a judgement call — with one branch every feature PR targets
-# production, the assigner's hotfix path (step 5C) resolves to the same branch as
-# its planned path, and the release workflows have no branch name left to key the
-# version off (docs/SDLC.md §5). Unset is not "equal to unset": mid-install both
-# read unset until jst-install writes the file, and that is not a config error.
-if [ -z "$BASE_BRANCH" ] || [ -z "$PRODUCTION_BRANCH" ]; then
-  row branch_pair INFO "skipped (DEFAULT_BASE_BRANCH or PRODUCTION_BRANCH unset — see the two rows above)"
-elif [ "$BASE_BRANCH" = "$PRODUCTION_BRANCH" ]; then
-  row branch_pair FAIL "DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH are both '$BASE_BRANCH' — Gitflow needs two distinct long-lived branches, and a single-branch repo isn't a supported configuration" \
-    "point DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH at two different branches in .jst/jira-sdlc-tools.env (the documented pair is development / main — any two names work, but create the second branch first), then $RERUN."
+# The base and production branch (JSW-148, JSW-151): the project's
+# stack.d/stack.conf, BASE_BRANCH and PRODUCTION_BRANCH, the one record (the stack
+# plugin writes it; the release workflows read it too). The two rows print the
+# plain values several skills quote verbatim. No stack.conf, or an invalid one (a
+# key missing, repeated or malformed, or one branch named twice: Gitflow needs two
+# long-lived branches), FAILs on base_branch: every skill branches from it, and
+# there is no fallback.
+if [ -n "$BRANCHES_ERR" ]; then
+  row base_branch FAIL "$BRANCHES_ERR" \
+    "run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/stack.conf (a project with nothing to run gets its short document beside it); merge its branch into the base, then $RERUN."
+  row production_branch INFO "unread (see base_branch)"
 else
-  row branch_pair OK "$BASE_BRANCH (base) and $PRODUCTION_BRANCH (production) are distinct"
+  row base_branch INFO "$BASE_BRANCH (stack.d/stack.conf)"
+  row production_branch INFO "$PROD_BRANCH (stack.d/stack.conf)"
 fi
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
@@ -879,9 +881,9 @@ else
     "$(if [ -n "$WD_ABS" ]; then printf 'set WORKTREES_DIR=%s in .jst/$JST_LOCAL_ENV_NAME' "$WD_ABS"; else printf 'set WORKTREES_DIR in .jst/$JST_LOCAL_ENV_NAME to the absolute path of that directory (e.g. %s)' "$WD_EXAMPLE"; fi), then $RERUN."
 fi
 
-# The stack contract's marker (line 2 of ./stack): a project with a contract-3 stack has no per-checkout hook, and the
+# The stack contract's marker (line 2 of ./stack): a project with a contract-4 stack has no per-checkout hook, and the
 # executor, the reviewer's cleanup, the QA skill and the app run ./stack themselves (JSW-133). Older markers are
-# refused: no compatibility, /stack:build regenerates them.
+# refused: no compatibility, /stack:survey moves a contract-3 stack, /stack:build regenerates an older one.
 SC_LINE2=""
 [ -f "$CFG_ROOT/stack" ] && SC_LINE2=$(sed -n 2p "$CFG_ROOT/stack")
 # .jst/bootstrap.sh (POSIX) / .jst/bootstrap.ps1 (Windows) is the optional,
@@ -889,12 +891,12 @@ SC_LINE2=""
 # *runnable* instance: clone the database, pick per-instance ports, install deps.
 # See project-config.md and https://sdlctools.github.io/plugins/docs/running-multiple-copies.
 # Optional by design, so it is INFO either way. This script only REPORTS it:
-# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# jira-task-executor step 1 is what runs it. A stack project (contract 4) gets no
 # row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CFG_DIR (this
 # checkout's .jst/), not the main checkout.
 if [ "$OS" = windows ]; then BOOTSTRAP_FILE=bootstrap.ps1; else BOOTSTRAP_FILE=bootstrap.sh; fi
-if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
+if [ "$SC_LINE2" = "# stack-contract: 4" ]; then
   :
 elif [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
   row bootstrap INFO "$CFG_DIR/$BOOTSTRAP_FILE (present — jira-task-executor runs it in step 1)"
@@ -902,54 +904,60 @@ else
   row bootstrap INFO "no .jst/$BOOTSTRAP_FILE (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
 fi
 
-# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
-# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
-# for a contract stack this script can't read, or one under an older marker.
-# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
-# own (./stack status --instance auto), so there is no instance row (JSW-133).
-# A `toolchain` project (a library, CLI or scripts: nothing listening) gets no
-# ./stack by design (/stack:build's STACK SKIPPED), so its row says so instead of
-# pointing at /stack:build.
-SD_PATTERN=""
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, for people, and stack.d/stack.conf,
+# the values scripts read (stack contract 4, JSW-151); /stack:build builds ./stack from them; JSW-132). Optional, so
+# INFO — WARN only for a contract stack this script can't read, or one under an older marker. Never runs ./stack:
+# reading files only, and never parsing STACK.md. An issue worktree's instance is ./stack's own (./stack status
+# --instance auto), so there is no instance row (JSW-133). A project with nothing to run (a library, CLI or scripts)
+# gets no ./stack by design (/stack:build's STACK SKIPPED): with a .jst/bootstrap.sh setting up each worktree, its row
+# says so instead of pointing at /stack:build. A workspace whose ./stack hands its instances to a member's has no
+# stack.d/resources.conf of its own: the one member's, of MEMBERS, that has one is read (stack contract 4).
 SD_DOC="$CFG_ROOT/stack.d/STACK.md"
-if [ -f "$SD_DOC" ]; then
-  SD_LAYOUT=$(grep -m1 -E '^\| *Repo layout *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
-  SD_PATTERN=$(grep -m1 -E '^\| *Run pattern *\|' "$SD_DOC" | grep -oE '`[a-z-]+`' | head -1 | tr -d '`')
-  # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
-  SD_MEMBERS=$(sed -n 's/^Members:[[:space:]]*//p' "$SD_DOC" | head -1 | tr -s ' \t' ' ' | sed 's/ *$//')
-  row stack_doc INFO "stack.d/STACK.md (layout ${SD_LAYOUT:-?}, pattern ${SD_PATTERN:-?}, members ${SD_MEMBERS:-not recorded: rerun /stack:survey})"
+if jst_members "$CFG_ROOT"; then SD_MEMBERS=${JST_MEMBER_LIST:-none}; else SD_MEMBERS=""; fi
+if [ -f "$SD_DOC" ] && [ -n "$SD_MEMBERS" ]; then
+  row stack_doc INFO "stack.d/STACK.md and stack.d/stack.conf (members $SD_MEMBERS)"
+elif [ -f "$SD_DOC" ]; then
+  row stack_doc INFO "stack.d/STACK.md, but no valid stack.d/stack.conf (see base_branch — rerun /stack:survey: stack contract 4 records the values there)"
 else
-  row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+  row stack_doc INFO "no stack.d/STACK.md (required: /stack:survey writes it and stack.d/stack.conf, which records the branches, see base_branch — then /stack:build builds the stack from them)"
+fi
+SC_CONF="$CFG_ROOT/stack.d/resources.conf"
+if [ ! -f "$SC_CONF" ] && [ "${SD_MEMBERS:-none}" != none ]; then
+  SC_N=0 SC_ONE=""
+  for m in $SD_MEMBERS; do
+    if [ -f "$CFG_ROOT/$m/stack.d/resources.conf" ]; then SC_N=$((SC_N + 1)); SC_ONE=$m; fi
+  done
+  [ "$SC_N" != 1 ] || SC_CONF="$CFG_ROOT/$SC_ONE/stack.d/resources.conf"
 fi
 if [ -f "$CFG_ROOT/stack" ]; then
-  if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
-    SC_CONF="$CFG_ROOT/stack.d/resources.conf"
+  if [ "$SC_LINE2" = "# stack-contract: 4" ]; then
     SC_PREFIX=$(sed -n 's/^NAME_PREFIX=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_ISSUES=$(sed -n 's/^ISSUE_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_PGS=$(sed -n 's/^PLAYGROUND_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_JOBS=$(sed -n 's/^JOB_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     SC_TRIALS=$(sed -n 's/^TRIAL_RANGE=//p' "$SC_CONF" 2>/dev/null | tail -1)
     if [ -n "$SC_PREFIX" ] && [ -n "$SC_ISSUES" ] && [ -n "$SC_PGS" ] && [ -n "$SC_JOBS" ] && [ -n "$SC_TRIALS" ]; then
-      row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
+      row stack INFO "./stack (stack contract 4) · NAME_PREFIX=$SC_PREFIX · issues $SC_ISSUES · playgrounds $SC_PGS · jobs $SC_JOBS · trials $SC_TRIALS"
     else
-      row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
+      row stack WARN "./stack has the contract marker, but stack.d/resources.conf (the root's, or its one member's) lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" \
         "fix stack.d/resources.conf (or rerun /stack:build), then $RERUN."
     fi
+  elif [ "$SC_LINE2" = "# stack-contract: 3" ]; then
+    row stack WARN "./stack follows the old stack contract 3, not 4: no instance is started with it (no compatibility)" \
+      "move it with the stack plugin's /stack:survey (it writes stack.d/stack.conf and copies main.sh and the release files again), then $RERUN."
   elif [[ $SC_LINE2 =~ ^\#\ ([a-z]+-)?stack-contract:\ ([0-9]+)$ ]]; then   # an older marker, under any name
-    row stack WARN "./stack follows the old stack contract ${BASH_REMATCH[2]}, not 3: no instance is started with it (no compatibility)" \
+    row stack WARN "./stack follows the old stack contract ${BASH_REMATCH[2]}, not 4: no instance is started with it (no compatibility)" \
       "regenerate it with the stack plugin's /stack:build, then $RERUN."
   else
     row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
   fi
-elif [ "$SD_PATTERN" = toolchain ] && [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
-  row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BOOTSTRAP_FILE sets up each worktree)"
-elif [ "$SD_PATTERN" = toolchain ]; then
-  row stack INFO "none needed (pattern toolchain), but no .jst/$BOOTSTRAP_FILE yet — the project adds one"
+elif [ -f "$CFG_DIR/$BOOTSTRAP_FILE" ]; then
+  row stack INFO "none (.jst/$BOOTSTRAP_FILE sets up each worktree)"
 else
-  row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
+  row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md; a project with nothing to run needs none)"
 fi
 
-row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"
+row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then the base branch)"
 
 DIRTY=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 if [ "${DIRTY:-0}" -gt 0 ]; then

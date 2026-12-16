@@ -990,7 +990,6 @@ ______________________________________________________________________
 - Full Windows support (item 160).
 - The same "check after landing, not before" argument for the app's pairwise check between parallel **single** issues.
 - A story into a release branch (D8).
-- Hotfixes with members.
 - Reviewing a story before its QA instead of after (cheaper when a story review finds something; raised by the
   review, not decided).
 - GitHub-side required checks, if the organisation ever moves to a paid plan: the same `jsw/review` and `jsw/qa`
@@ -1011,13 +1010,15 @@ the machine's; a skill reads it and never re-derives it from Jira links or PRs.
   (`jira.sh issue link add <B> --blocked-by <A>`). B waits until A is merged into the story's branch. Features with no
   edge between them run in parallel, even when they touch the same files.
 - **Branches** (`jira-api-reference.md` §12): the story owns `feature/<STORY-KEY>-<slug>`, a long-lived integration
-  branch cut from `<DEFAULT_BASE_BRANCH>` in the workspace and every member it touches (§4). Each feature's branch is
+  branch cut from `<PROJECT_BASE>` in the workspace and every member it touches (§4). Each feature's branch is
   cut from the story's branch **when the feature is ready** (never up front, never stacked on another feature's), and
   its PRs target the story's branch in each repo.
 - **Worktrees**: each feature gets its own when it is cut; the story gets one only when every feature has merged, for
-  its QA and its one landing into `<DEFAULT_BASE_BRANCH>`.
+  its QA and its one landing into `<PROJECT_BASE>`.
 - **Members**: a feature that needs another member grows the story into it (`repos.sh provision --add`). Hotfixes stay
-  single issues, and with members they stay unsupported.
+  single issues; with members (JSW-149) each repo's base is its own production branch (`repos.sh`'s hotfix rule), and
+  the lander lands the members' merge commits into the workspace's production through its landing PR, as for planned
+  work.
 
 ### The commands
 
@@ -1066,7 +1067,7 @@ catalog) may you propose waiting, as a suggestion the user accepts or not.
    reason names a cycle is a mistake to fix now.
 5. A `PR target branch:` comment on every feature, blocked ones included (the story's branch is its base):
    `PR target branch: <story branch>. Worktree: <WORKTREES_DIR>/worktree-<FEATURE-KEY>.`, and on the story:
-   `PR target branch: <DEFAULT_BASE_BRANCH>. Story branch: <story branch>.`
+   `PR target branch: <PROJECT_BASE>. Story branch: <story branch>.`
 6. `repos.sh advance <STORY-KEY> --role assigner` cuts every feature that is ready (its branch, worktree and
    members). The blocked ones get theirs later, from the story's branch as it is then, when `advance` runs again (the
    web app's read, or the reviewer once a feature merges).

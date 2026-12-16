@@ -15,10 +15,11 @@
 #   e.g. a role name passed positionally instead of via --role — is
 #   ignored, not compared.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH from the project's .jst/ env
-# files through _jst_config.ps1, the one reader (local overrides team; `NAME = value`
-# lines, parsed not sourced), which also decides where the credentials come from
-# (the `credentials` row) — exactly as statuscheck.sh does.
+# Config: resolves PROJECT-KEY from the project's .jst/ env files through
+# _jst_config.ps1, the one reader (local overrides team; `NAME = value` lines,
+# parsed not sourced), which also decides where the credentials come from (the
+# `credentials` row) and reads the base and production branch from the project's
+# stack.d/stack.conf (Get-JstBranches, JSW-148, JSW-151) — exactly as statuscheck.sh does.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
 #            2 = usage error (bad/missing --role) — printed on stderr, no table.
@@ -260,8 +261,11 @@ Initialize-JstConfig $CfgRoot
 function Get-Cfg { param([string]$Pattern) Get-JstCfg $Pattern }  # Get-Cfg <NAME-PATTERN> -> value (the local env overrides the team's)
 
 $ProjectKey       = Get-Cfg 'PROJECT[-_]KEY'
-$BaseBranch       = Get-Cfg 'DEFAULT_BASE_BRANCH'
-$ProductionBranch = Get-Cfg 'PRODUCTION_BRANCH'
+# The base and production branch: the project's stack.d/stack.conf (JSW-148, JSW-151), never .jst/ config.
+$Branches    = Get-JstBranches $CfgRoot
+$BaseBranch  = $Branches.Base
+$ProdBranch  = $Branches.Prod
+$BranchesErr = $Branches.Err
 if (-not (Test-Path -LiteralPath (Join-Path $CfgDir $TeName))) {
     # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
     # here clears the row while leaving a second file that drifts from the main
@@ -331,12 +335,12 @@ $BranchOk = $false
 if (-not $Br) {
     Add-Row branch INFO "detached HEAD or no current branch"
 } elseif ($BaseBranch -and ($Br -ceq $BaseBranch)) {
-    Add-Row branch INFO "$Br (base branch — matches DEFAULT_BASE_BRANCH)"
+    Add-Row branch INFO "$Br (base branch — stack.d/stack.conf's base)"
 } elseif (($Br -clike 'feature/*') -or ($Br -clike 'hotfix/*')) {
     $BranchOk = $true
     Add-Row branch INFO "$Br (feature/hotfix issue branch)"
 } else {
-    Add-Row branch INFO "$Br (neither DEFAULT_BASE_BRANCH nor a feature/hotfix issue branch)"
+    Add-Row branch INFO "$Br (neither the base branch nor a feature/hotfix issue branch)"
 }
 
 if ($BranchOk -and $ProjectKey) {
@@ -475,15 +479,18 @@ Add-Row gh_permissions INFO "the skills need the PAT's Contents: read/write and 
 # Twin of statuscheck.sh's block: the strategy row, then one row per submodules
 # member. repos.sh owns the rules; these rows only judge its output. It has no
 # win/ twin (JSW-93, backlog item 160: see story_machine), so on Windows
-# JST_MEMBERS alone says which strategy the project declares (empty: single;
-# set: a WARN that nothing is checked); elsewhere (pwsh on Linux or macOS) bash
+# stack.d/stack.conf's MEMBERS alone says which strategy the project declares (none: single;
+# a list: a WARN that nothing is checked); elsewhere (pwsh on Linux or macOS) bash
 # is there, and the rows come from posix/repos.sh, as instance's do.
 if ($WtRoot -and $OS -eq 'windows') {
-    $rsMembers = (@(([string](Get-Cfg 'JST_MEMBERS')) -split '\s+' | Where-Object { $_ }) -join ' ')
-    if (-not $rsMembers) {
+    $rsM = Get-JstMembers $CfgRoot
+    if ($rsM.Err) {
+        Add-Row repo_strategy FAIL $rsM.Err `
+            "run /stack:survey in the project (or from the web app's Stack tab): it records the members in stack.d/stack.conf (MEMBERS, none for a single repo); merge its branch into the base, then $Rerun."
+    } elseif (-not $rsM.List) {
         Add-Row repo_strategy INFO 'single'
     } else {
-        Add-Row repo_strategy WARN "submodules (JST_MEMBERS: $rsMembers) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
+        Add-Row repo_strategy WARN "submodules (MEMBERS: $($rsM.List)) — the member repos aren't checked on Windows: repos.sh is POSIX only for now (see story_machine)"
     }
 } elseif ($WtRoot) {
     $reposSh = Join-Path $PSScriptRoot '../posix/repos.sh'
@@ -495,13 +502,13 @@ if ($WtRoot -and $OS -eq 'windows') {
     $rsErr = Get-RsValue 'error'; $rsMembers = Get-RsValue 'members'; $rsPinned = Get-RsValue 'pinned'
     if ($rsRc -eq 2 -and $rsErr) {
         Add-Row repo_strategy FAIL $rsErr `
-            "fix JST_MEMBERS in .jst/jira-sdlc-tools.env — the submodule paths that take part in issues, space-separated, as 'git submodule status' prints them; leave it empty for a single-repo project (see skills/_shared/project-config.md) — then $Rerun."
+            "fix MEMBERS in stack.d/stack.conf (the stack plugin's /stack:survey writes it) — the submodule paths that take part in issues, space-separated, as 'git submodule status' prints them; none for a single repo — then $Rerun."
     } elseif ($rsRc -ne 0) {
         Add-Row repo_strategy WARN "repos.sh strategy failed (exit $rsRc) — the repo set is unknown"
     } elseif ((Get-RsValue 'strategy') -eq 'single') {
         if ($rsPinned) {
             $rsN = @($rsPinned -split '\s+' | Where-Object { $_ }).Count
-            Add-Row repo_strategy INFO "single ($rsN submodule(s) present, none in JST_MEMBERS: $rsPinned)"
+            Add-Row repo_strategy INFO "single ($rsN submodule(s) present, none in MEMBERS: $rsPinned)"
         } else {
             Add-Row repo_strategy INFO 'single'
         }
@@ -516,9 +523,9 @@ if ($WtRoot -and $OS -eq 'windows') {
             $mRow = "member_repo[$mPath]"
             if ($mInit -ne 'yes') {
                 Add-Row $mRow FAIL 'not checked out' "run 'git submodule update --init $mPath' in the project root, then $Rerun."
-            } elseif ($mBase -eq 'error') {
-                Add-Row $mRow FAIL ".gitmodules sets 'branch = .' for $mPath — a member's base has to be a real branch name" `
-                    "name its base explicitly: git submodule set-branch --branch <base> $mPath, commit .gitmodules, then $Rerun."
+            } elseif (($mBr = Get-JstBranches (Join-Path $WtRoot $mPath)).Err) {   # a member's branches are its own stack.d/stack.conf's (JSW-148, JSW-151)
+                Add-Row $mRow FAIL $mBr.Err `
+                    "run /stack:survey in $mPath (its own document records its base and production branch: the Branches section), merge it into the member's base and move the workspace's pointer, then $Rerun."
             } elseif ($mSlug -eq '-') {
                 Add-Row $mRow WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
             } elseif (-not $GhOk) {
@@ -528,7 +535,7 @@ if ($WtRoot -and $OS -eq 'windows') {
                 if ($LASTEXITCODE -ne 0) {
                     if ($mErr -match '404|Not Found|Could not resolve') {
                         Add-Row $mRow FAIL "the PAT authenticates but 404s on $mSlug — the fine-grained token's 'only selected repositories' list probably doesn't include this member" `
-                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $mPath from JST_MEMBERS if it isn't a member — then $Rerun."
+                            "add $mSlug to GITHUB_PAT_TOKEN's repository access at https://github.com/settings/personal-access-tokens (Contents: read/write, Pull requests: read/write, Commit statuses: read/write, Actions: read), or remove $mPath from MEMBERS in stack.d/stack.conf if it isn't a member — then $Rerun."
                     } else {
                         $mE = (($mErr -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
                         $mE = if ($mE) { $mE.Trim() } else { '(no error output from gh)' }
@@ -541,9 +548,9 @@ if ($WtRoot -and $OS -eq 'windows') {
                         Add-Row $mRow WARN "$mSlug reachable, but listing its branches failed — base '$mBase' unchecked"
                     } elseif (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $mBase) {
                         Add-Row $mRow FAIL "base branch '$mBase' isn't on $mSlug — issue branches are cut from it and PRs target it" `
-                            "push '$mBase' to $mSlug, or set the member's base in .gitmodules (git submodule set-branch --branch <base> $mPath), then $Rerun."
-                    } elseif ($ProductionBranch -and (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $ProductionBranch)) {
-                        Add-Row $mRow WARN "$mSlug · base $mBase · on $mBranch — no '$ProductionBranch' branch there, so a hotfix can't touch this member"
+                            "push '$mBase' to $mSlug, or correct BASE_BRANCH in $mPath/stack.d/stack.conf, then $Rerun."
+                    } elseif (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $mBr.Prod) {
+                        Add-Row $mRow WARN "$mSlug · base $mBase · on $mBranch — no '$($mBr.Prod)' branch there (its production, $mPath/stack.d/stack.conf), so a hotfix can't touch this member"
                     } else {
                         Add-Row $mRow OK "$mSlug · base $mBase · on $mBranch"
                     }
@@ -645,7 +652,7 @@ if (-not $GhOk) {
     Add-Row current_pr WARN "skipped (origin is not a github.com remote — see gh_repo_access)"
 } elseif (-not $Br) {
     Add-Row current_pr WARN "skipped (detached HEAD — no branch to look PRs up for)"
-} elseif (($Br -ceq $BaseBranch) -or ($Br -ceq $ProductionBranch)) {
+} elseif ($Br -and (($Br -ceq $BaseBranch) -or ($Br -ceq $ProdBranch))) {
     Add-Row current_pr WARN "skipped ($Br is a base branch, not an issue branch)"
 } elseif (-not $BranchOk) {
     Add-Row current_pr WARN "skipped ($Br is not a feature/hotfix issue branch)"
@@ -736,24 +743,16 @@ if ($JiraOk -and $ProjectKey) {
 }
 
 # --- context rows (never block) ----------------------------------------------
-Add-Row base_branch INFO "DEFAULT_BASE_BRANCH=$(if ($BaseBranch) { $BaseBranch } else { 'unset' })"
-Add-Row production_branch INFO "PRODUCTION_BRANCH=$(if ($ProductionBranch) { $ProductionBranch } else { 'unset' })"
-
-# Gitflow needs the two long-lived branches to be DIFFERENT branches. Its own
-# row rather than a FAIL state on the pair above, so those two keep printing the
-# plain values several skills quote verbatim. FAIL, not WARN: a collapsed pair is
-# invalid config, not a judgement call — with one branch every feature PR targets
-# production, the assigner's hotfix path (step 5C) resolves to the same branch as
-# its planned path, and the release workflows have no branch name left to key the
-# version off (docs/SDLC.md §5). Unset is not "equal to unset": mid-install both
-# read unset until jst-install writes the file, and that is not a config error.
-if ((-not $BaseBranch) -or (-not $ProductionBranch)) {
-    Add-Row branch_pair INFO "skipped (DEFAULT_BASE_BRANCH or PRODUCTION_BRANCH unset — see the two rows above)"
-} elseif ($BaseBranch -ceq $ProductionBranch) {
-    Add-Row branch_pair FAIL "DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH are both '$BaseBranch' — Gitflow needs two distinct long-lived branches, and a single-branch repo isn't a supported configuration" `
-        "point DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH at two different branches in .jst/jira-sdlc-tools.env (the documented pair is development / main — any two names work, but create the second branch first), then $Rerun."
+# The base and production branch (JSW-148, JSW-151): the project's stack.d/stack.conf, as
+# statuscheck.sh has it (its comment carries the why). No stack.conf, or an invalid
+# one, FAILs on base_branch, naming /stack:survey: no fallback.
+if ($BranchesErr) {
+    Add-Row base_branch FAIL $BranchesErr `
+        "run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/stack.conf (a project with nothing to run gets its short document beside it); merge its branch into the base, then $Rerun."
+    Add-Row production_branch INFO 'unread (see base_branch)'
 } else {
-    Add-Row branch_pair OK "$BaseBranch (base) and $ProductionBranch (production) are distinct"
+    Add-Row base_branch INFO "$BaseBranch (stack.d/stack.conf)"
+    Add-Row production_branch INFO "$ProdBranch (stack.d/stack.conf)"
 }
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
@@ -842,13 +841,13 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
 # *runnable* instance: clone the database, pick per-instance ports, install deps.
 # See project-config.md and https://sdlctools.github.io/plugins/docs/running-multiple-copies.
 # Optional by design, so it is INFO either way. This script only REPORTS it:
-# jira-task-executor step 1 is what runs it. A stack project (contract 3) gets no
+# jira-task-executor step 1 is what runs it. A stack project (contract 4) gets no
 # row: its instances are ./stack's, and a hook there is never run.
 # Tracked, so a linked worktree is born with it — resolve against CfgDir (this
 # checkout's .jst/), not the main checkout.
 $BootstrapFile = if ($OS -eq 'windows') { 'bootstrap.ps1' } else { 'bootstrap.sh' }
 $BootstrapPath = Join-Path $CfgDir $BootstrapFile
-if ($stackLine2 -eq '# stack-contract: 3') {
+if ($stackLine2 -eq '# stack-contract: 4') {
     # no row
 } elseif (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
     Add-Row bootstrap INFO "$BootstrapPath (present — jira-task-executor runs it in step 1)"
@@ -856,35 +855,27 @@ if ($stackLine2 -eq '# stack-contract: 3') {
     Add-Row bootstrap INFO "no .jst/$BootstrapFile (optional — a project adds one to turn a fresh worktree into a runnable instance: clone the database, pick per-instance ports, install deps)"
 }
 
-# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, recording the members, and
-# /stack:build builds ./stack from it; JSW-132). Optional, so INFO — WARN only
-# for a contract stack this script can't read, or one under an older marker.
-# Never runs ./stack: reading files only. An issue worktree's instance is ./stack's
-# own (./stack status --instance auto), so there is no instance row (JSW-133).
-# A `toolchain` project gets no ./stack by design (/stack:build's STACK SKIPPED).
-# Twin of the posix block: same rows, same text.
-$sdPattern = ''
+# The stack (onboarding: the stack plugin's /stack:survey writes stack.d/STACK.md, for people, and stack.d/stack.conf,
+# the values scripts read (stack contract 4, JSW-151); /stack:build builds ./stack from them; JSW-132). Twin of the
+# posix block (its comment carries the why): same rows, same text; never parsing STACK.md.
 $StackDocPath = Join-Path $CfgRoot 'stack.d/STACK.md'
-if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
-    $sdLines = Get-Content -LiteralPath $StackDocPath
-    $sdLayout = ''
-    $l = $sdLines | Where-Object { $_ -match '^\| *Repo layout *\|' } | Select-Object -First 1
-    if ($l -and $l -match '`([a-z-]+)`') { $sdLayout = $Matches[1] }
-    $l = $sdLines | Where-Object { $_ -match '^\| *Run pattern *\|' } | Select-Object -First 1
-    if ($l -and $l -match '`([a-z-]+)`') { $sdPattern = $Matches[1] }
-    $sdL = if ($sdLayout) { $sdLayout } else { '?' }; $sdP = if ($sdPattern) { $sdPattern } else { '?' }
-    # The members, as the survey decided them once (its `Members:` line; `none` for a single repo).
-    $sdMembers = ''
-    $l = $sdLines | Where-Object { $_ -match '^Members:' } | Select-Object -First 1
-    if ($l) { $sdMembers = (($l -replace '^Members:\s*', '') -replace '[ \t]+', ' ').TrimEnd(' ') }
-    $sdM = if ($sdMembers) { $sdMembers } else { 'not recorded: rerun /stack:survey' }
-    Add-Row stack_doc INFO "stack.d/STACK.md (layout $sdL, pattern $sdP, members $sdM)"
+$sdM = Get-JstMembers $CfgRoot
+$sdMembers = if ($sdM.Err) { '' } elseif ($sdM.List) { $sdM.List } else { 'none' }
+if ((Test-Path -LiteralPath $StackDocPath -PathType Leaf) -and $sdMembers) {
+    Add-Row stack_doc INFO "stack.d/STACK.md and stack.d/stack.conf (members $sdMembers)"
+} elseif (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
+    Add-Row stack_doc INFO "stack.d/STACK.md, but no valid stack.d/stack.conf (see base_branch — rerun /stack:survey: stack contract 4 records the values there)"
 } else {
-    Add-Row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+    Add-Row stack_doc INFO "no stack.d/STACK.md (required: /stack:survey writes it and stack.d/stack.conf, which records the branches, see base_branch — then /stack:build builds the stack from them)"
+}
+# A workspace whose ./stack hands its instances to a member's: the one member's resources.conf, of MEMBERS.
+$ScConf = Join-Path $CfgRoot 'stack.d/resources.conf'
+if (-not (Test-Path -LiteralPath $ScConf -PathType Leaf) -and $sdMembers -and $sdMembers -ne 'none') {
+    $scFound = @($sdMembers -split ' ' | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $CfgRoot "$_/stack.d/resources.conf") -PathType Leaf) })
+    if ($scFound.Count -eq 1) { $ScConf = Join-Path $CfgRoot "$($scFound[0])/stack.d/resources.conf" }
 }
 if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
-    if ($stackLine2 -eq '# stack-contract: 3') {
-        $ScConf = Join-Path $CfgRoot 'stack.d/resources.conf'
+    if ($stackLine2 -eq '# stack-contract: 4') {
         $scVals = @{}
         if (Test-Path -LiteralPath $ScConf -PathType Leaf) {
             foreach ($cl in Get-Content -LiteralPath $ScConf) {
@@ -893,26 +884,27 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
         }
         $ScPrefix = $scVals['NAME_PREFIX']; $ScIssues = $scVals['ISSUE_RANGE']; $ScPgs = $scVals['PLAYGROUND_RANGE']; $ScJobs = $scVals['JOB_RANGE']; $ScTrials = $scVals['TRIAL_RANGE']
         if ($ScPrefix -and $ScIssues -and $ScPgs -and $ScJobs -and $ScTrials) {
-            Add-Row stack INFO "./stack (stack contract 3) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
+            Add-Row stack INFO "./stack (stack contract 4) · NAME_PREFIX=$ScPrefix · issues $ScIssues · playgrounds $ScPgs · jobs $ScJobs · trials $ScTrials"
         } else {
-            Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
+            Add-Row stack WARN "./stack has the contract marker, but stack.d/resources.conf (the root's, or its one member's) lacks NAME_PREFIX, ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE or TRIAL_RANGE" `
                 "fix stack.d/resources.conf (or rerun /stack:build), then $Rerun."
         }
+    } elseif ($stackLine2 -eq '# stack-contract: 3') {
+        Add-Row stack WARN "./stack follows the old stack contract 3, not 4: no instance is started with it (no compatibility)" `
+            "move it with the stack plugin's /stack:survey (it writes stack.d/stack.conf and copies main.sh and the release files again), then $Rerun."
     } elseif ($stackLine2 -match '^# ([a-z]+-)?stack-contract: ([0-9]+)$') {   # an older marker, under any name
-        Add-Row stack WARN "./stack follows the old stack contract $($Matches[2]), not 3: no instance is started with it (no compatibility)" `
+        Add-Row stack WARN "./stack follows the old stack contract $($Matches[2]), not 4: no instance is started with it (no compatibility)" `
             "regenerate it with the stack plugin's /stack:build, then $Rerun."
     } else {
         Add-Row stack INFO "./stack without the contract marker (the project's own: no instance is started with it)"
     }
-} elseif ($sdPattern -eq 'toolchain' -and (Test-Path -LiteralPath $BootstrapPath -PathType Leaf)) {
-    Add-Row stack INFO "none needed (pattern toolchain: nothing to run; .jst/$BootstrapFile sets up each worktree)"
-} elseif ($sdPattern -eq 'toolchain') {
-    Add-Row stack INFO "none needed (pattern toolchain), but no .jst/$BootstrapFile yet — the project adds one"
+} elseif (Test-Path -LiteralPath $BootstrapPath -PathType Leaf) {
+    Add-Row stack INFO "none (.jst/$BootstrapFile sets up each worktree)"
 } else {
-    Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
+    Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md; a project with nothing to run needs none)"
 }
 
-Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"
+Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then the base branch)"
 
 $dirtyOut = (& git status --porcelain 2>$null)
 $Dirty = if ($dirtyOut) { @($dirtyOut).Count } else { 0 }

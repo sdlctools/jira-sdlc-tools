@@ -7,7 +7,7 @@
 # Run from the project's main checkout. It makes a detached worktree at --ref
 # (default HEAD; with member repos, each member a worktree of its own repo at the
 # commit the ref records), picks a free instance N (default: the lowest free one
-# of TRIAL_RANGE, stack contract 3), claims it in N's usual home while it runs (an owner
+# of TRIAL_RANGE, stack contract 4), claims it in N's usual home while it runs (an owner
 # file naming the trial's checkout: another trial, or any caller, sees N in use), gives it
 # a private home, and runs, from that checkout:
 #
@@ -16,7 +16,7 @@
 #   → teardown while running must exit 3 → stop (its ports free) → start (a
 #   restart) → stop → teardown → teardown again → the leak check
 #
-# then the main checkout's verbs (stack contract 3), in a scratch main checkout at the ref whose origins (the
+# then the main checkout's verbs (stack contract 4), in a scratch main checkout at the ref whose origins (the
 # repo's, each member's) are scratch bare repos:
 #
 #   clone <name> (its line; playground/<name> in every repo) → a commit there → discard must
@@ -31,7 +31,7 @@
 #
 # The stack gets the contract's environment: STACK_INSTANCE_HOME (the trial's home)
 # and STACK_MAIN_CHECKOUT (this checkout), plus the caller's own environment. The
-# members are stack.d/STACK.md's "Members:" line, at the ref.
+# members are stack.d/stack.conf's MEMBERS, at the ref.
 #
 # Output: a markdown table (step | result | detail), then the logs' folder, then
 # the last line: "TRIAL PASSED" or "TRIAL FAILED: <step>". The worktree is removed
@@ -63,16 +63,18 @@ SHA=$(git -C "$MAIN" rev-parse --verify --short "$REF^{commit}" 2>/dev/null) || 
 git -C "$MAIN" cat-file -e "$SHA:stack" 2>/dev/null || refuse "$REF has no ./stack"
 [ "$(git -C "$MAIN" show "$SHA:stack" | sed -n 2p)" = "$STACK_MARKER" ] \
   || refuse "./stack at $REF has no '$STACK_MARKER' on line 2"
-CONF_TMP=$(mktemp); git -C "$MAIN" show "$SHA:stack.d/resources.conf" > "$CONF_TMP" 2>/dev/null
-stack_conf "$CONF_TMP" || { rm -f "$CONF_TMP"; refuse "no valid stack.d/resources.conf at $REF"; }
+# Member repos: stack.d/stack.conf's MEMBERS, at the ref (the survey's decision, stack contract 4).
+stack_values_at "$MAIN" "$SHA" "stack.d/stack.conf at $REF" || refuse "$SC_ERR"
+MEMBERS=$SC_MEMBERS
+
+# The resources: the ref's stack.d/resources.conf, or, in a workspace whose instances are a member's, that member's.
+CONF_TMP=$(mktemp)
+CONF_AT=$(stack_resources_at "$MAIN" "$SHA" "$CONF_TMP" $MEMBERS) || { rm -f "$CONF_TMP"; refuse "no stack.d/resources.conf at $REF (above)"; }
+stack_conf "$CONF_TMP" || { rm -f "$CONF_TMP"; refuse "no valid $CONF_AT at $REF"; }
 rm -f "$CONF_TMP"
 stack_need NAME_PREFIX || refuse "resources.conf lacks NAME_PREFIX"
 stack_ranges || refuse "resources.conf's instance ranges are bad (above)"
 PREFIX=${CONF[NAME_PREFIX]}
-
-# Member repos: stack.d/STACK.md's "Members:" line, at the ref (the survey's decision).
-MEMBERS=$(git -C "$MAIN" show "$SHA:stack.d/STACK.md" 2>/dev/null | stack_members_of) \
-  || refuse "no stack.d/STACK.md with a 'Members:' line at $REF: the members are the survey's (/stack:survey)"
 
 # The main checkout's services every instance needs (SHARED_PORTS: a broker, the database a seed
 # copies). Without them the lifecycle fails partway, and its cleanup can leave things behind.
@@ -117,7 +119,7 @@ release_claim() {
   CLAIMED=""
 }
 trap 'release_claim' EXIT
-# The trial's N: TRIAL_RANGE's lowest free one (stack contract 3), never an issue's, a playground's or a job's.
+# The trial's N: TRIAL_RANGE's lowest free one (stack contract 4), never an issue's, a playground's or a job's.
 T_LO=${RANGE_LO[TRIAL]} T_HI=${RANGE_HI[TRIAL]}
 if [ -z "$N" ]; then
   for ((n = T_LO; n <= T_HI; n++)); do n_free "$n" && n_claim "$n" && { N=$n; break; }; done
@@ -240,14 +242,14 @@ leak_check() {
   for p in $procs; do kill -9 -- "-$(ps -o pgid= "$p" | tr -d ' ')" 2>/dev/null || kill -9 "$p" 2>/dev/null; done
 }
 
-# --- the main checkout's verbs (stack contract 3): clone, discard, update, in a scratch main checkout -------------
-# A scratch main checkout at the ref, its origin and each member's a bare scratch repo (the member's .gitmodules branch
+# --- the main checkout's verbs (stack contract 4): clone, discard, update, in a scratch main checkout -------------
+# A scratch main checkout at the ref, its origin and each member's a bare scratch repo (the member's own BASE_BRANCH
 # at the commit the ref records), so clone's branches, discard's removals and update's pull touch nothing real. Its
 # dependencies come from the real main checkout (STACK_MAIN_CHECKOUT); its playground's instance is PLAYGROUND_RANGE's
 # lowest free N, in the real homes, and discard removes it.
 SM=$RUN_DIR/main-phase/main SO=$RUN_DIR/main-phase/origin SW=$RUN_DIR/main-phase/worktrees PG_NAME="" PG_N=""
 sgit() { GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always git "$@"; }
-# The members only (stack.d/STACK.md's Members: line): a submodule that isn't one (a vendored library, maybe never
+# The members only (stack.d/stack.conf's MEMBERS): a submodule that isn't one (a vendored library, maybe never
 # initialised in the main checkout) is left alone, as ./stack leaves it.
 make_scratch_main() {
   local m name sha mb
@@ -259,7 +261,9 @@ make_scratch_main() {
       | awk -v p="$m" '$2 == p { k = $1; sub(/^submodule\./, "", k); sub(/\.path$/, "", k); print k; exit }')
     [ -n "$name" ] || { echo "member $m: not in .gitmodules at $SHA"; return 1; }
     sha=$(git -C "$MAIN" ls-tree "$SHA" -- "$m" | awk '$1 == "160000" {print $3}')
-    mb=$(git -C "$SM" config -f .gitmodules "submodule.$name.branch" || echo trial-main)
+    # its base: its own stack.d/stack.conf's BASE_BRANCH at the pinned commit (stack contract 4), which clone reads too
+    stack_values_at "$MAIN/$m" "$sha" "$m's stack.d/stack.conf at ${sha:0:12}" || { echo "member $m: $SC_ERR"; return 1; }
+    mb=$SC_BASE
     sgit clone -q --bare "$MAIN/$m" "$SO/$name.git" && sgit -C "$SO/$name.git" update-ref "refs/heads/$mb" "$sha" || return 1
     sgit -C "$SM" config "submodule.$name.url" "$SO/$name.git"
     sgit -C "$SM" submodule update -q --init -- "$m" && sgit -C "$SM/$m" switch -q "$mb" || return 1

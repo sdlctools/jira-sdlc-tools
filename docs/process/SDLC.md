@@ -10,9 +10,10 @@ sidebar_label: SDLC & branching
 > as long-lived integration branches, and the manual release logic all assume. It's
 > already generic (no project names, no company specifics — reviewed
 > before publishing this repo). If your process differs, adapt this
-> document to match yours, then update `<DEFAULT_BASE_BRANCH>` in
-> `.jst/jira-sdlc-tools.env` in the project root (see `../skills/_shared/project-config.md`)
-> and the branch-prefix rules in
+> document to match yours, then update the base and production branch in
+> the project's `stack.d/stack.conf` (its `BASE_BRANCH` and
+> `PRODUCTION_BRANCH`, which `/stack:survey`
+> writes) and the branch-prefix rules in
 > `jira-task-assigner` and `jira-api-reference.md` §12 to match.
 
 # Software Development Life Cycle (SDLC) & Branching Strategy
@@ -87,24 +88,26 @@ Our development cycles run in 14-day sprints. The Git workflow strictly follows 
 ### Phase 4: Production Deployment (Day 14)
 
 - The `release/*` branch is merged into `main` via a PR.
-- A snapshot of the documentation is cut for that version (`docusaurus docs:version`) and committed on `main`, so the tagged commit carries the docs as that release published them.
-- A **Semantic Version Tag** (e.g., `v0.95.4`) is applied to that commit on `main`.
+- A **Semantic Version Tag** (e.g., `v0.95.4`) is applied to the merge commit on `main`.
 - The CI/CD pipeline deploys `main` to Production.
-- The documentation site is republished so the new version appears on it.
 - `main` is merged back into `development` to ensure all QA bug fixes are synced.
 - The `release/*` branch is deleted.
+- A snapshot of the documentation is cut for that version (`docusaurus docs:version`) and committed on `main` right after the tag, the same commit brought into `development`, and the documentation site is republished so the new version appears on it.
 
-All of the above is automated by `release.yml` (see
-[CI.md](CI.md)). The one exception is below.
+The tag, the GitHub Release, the back-merge and the branch delete are
+`release.yml`'s; the docs snapshot and the site are `docs-snapshot.yml`'s, which
+runs when a Release run succeeds (see [CI.md](CI.md)). The one exception is
+below.
 
 #### Cutting the docs version by hand
 
-`release.yml` runs from the version of itself that already exists on `main`, so
-**the release that first introduces the docs-versioning step cannot run it** —
-and the same applies to any release merged before that change reaches `main`.
-That release ships without a docs snapshot unless somebody cuts one. Do it from
-`main` immediately after the release, substituting the version that was just
-tagged (no leading `v`):
+`docs-snapshot.yml` runs only after a **successful** Release run, and only from
+its copy on `main`. A Release run that failed after its tag (the back-merge, the
+branch delete) leaves the release without a snapshot: dispatch **Versioned docs
+snapshot** with the tag (`gh workflow run "Versioned docs snapshot" --ref main -f tag=v0.95.4`),
+or, when the workflow can't run at all, cut it by hand. Do it from `main`
+immediately after the release, substituting the version that was just tagged
+(no leading `v`):
 
 ```bash
 git checkout main
@@ -125,6 +128,7 @@ Two things to know while doing it:
 
 - **All three paths are committed.** An ignored snapshot is a released version that silently is not on the site; `website/.gitignore` covers build products only.
 - **That push will not republish the site on its own** if it is made with a CI token — a `GITHUB_TOKEN` push creates no workflow runs. Pushing it yourself from a laptop *does* trigger `docs.yml`. If in doubt, dispatch it explicitly: `gh workflow run "Docs site" --ref main`.
+- **Bring `development` in step** afterwards: merge `main` into it (a PR), so the next release doesn't conflict on `website/versions.json`.
 
 ______________________________________________________________________
 
@@ -179,6 +183,23 @@ git merge main
 git push origin development
 
 ```
+
+### In a workspace with members
+
+A workspace that holds its repos as git submodules (its members) runs the same flow in every repo the fix touches,
+each on its own branches: each repo's base and production branch are the ones its own `stack.d/stack.conf` records, so a
+member's production may be called something else than the workspace's.
+
+1. **Branch**: `hotfix/ISSUE-KEY-…` is cut in the workspace from its production branch, and in each member the fix
+   touches from that member's production branch (`repos.sh provision --add` does it on a `hotfix/` branch).
+2. **Fix and validate**: as above, each member's commits on its own hotfix branch.
+3. **Merge**: each member's PR targets that member's production branch, and merges first; its own release workflow
+   tags the merge commit (a patch), and a failed release, run again, tags the same commit. Then the lander
+   (`repos.sh land`) pins those merge commits on the workspace's hotfix branch, the head of its landing PR into the
+   workspace's production branch, which merges last, once its checks pass: the workspace's release tags it. The pin
+   is the member's release.
+4. **Synchronize**: each repo's release workflow back-merges its production into its development; the workspace's
+   keeps development's own member pins, so development's members move on only when their own development does.
 
 ______________________________________________________________________
 

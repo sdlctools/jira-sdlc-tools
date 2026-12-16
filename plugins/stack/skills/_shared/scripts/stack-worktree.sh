@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# stack-worktree.sh — the local branch and worktree a stack skill writes in: stack/survey or stack/build, cut from the
-# base, in its own worktree, so the main checkout's files are never touched. Nothing is pushed: the branch is local,
-# and the host (or the person) delivers it.
+# stack-worktree.sh — the local branch and worktree a stack skill writes in: stack/survey, stack/build or stack/release
+# (JSW-143), cut from the base, in its own worktree, so the main checkout's files are never touched. Nothing is pushed:
+# the branch is local, and the host (or the person) delivers it.
 #
-#   stack-worktree.sh <survey|build> [--base <branch>] [--dir <worktrees folder>] [--create-dir]
+#   stack-worktree.sh <survey|build|release> [--base <branch>] [--dir <worktrees folder>] [--create-dir]
 #
 # Run from the project: its main checkout or any checkout of it (with member repos, the workspace, never a member).
 #
@@ -35,7 +35,7 @@ usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; 
 refuse() { printf 'stack-worktree: %s\n' "$*" >&2; printf 'error=%s\n' "$*"; exit 2; }
 
 KIND=${1:-}; shift || true
-case $KIND in survey | build) ;; *) usage ;; esac
+case $KIND in survey | build | release) ;; *) usage ;; esac
 BASE=${STACK_BASE:-} DIR=${STACK_WORKTREES_DIR:-} CREATE=0
 while [ $# -gt 0 ]; do
   case $1 in

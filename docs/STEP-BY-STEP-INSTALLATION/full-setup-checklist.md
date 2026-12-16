@@ -47,15 +47,14 @@ Helper tools — which ones depends on your OS:
   its own. `check_assignee` uses it as its fast path (falling back to
   `grep`/`sed`), and `jira.sh`, `repos.sh` and the story machine require it outright.
   [jqlang.github.io/jq](https://jqlang.github.io/jq/download/)
-- [ ] **Linux / macOS: `python3`** — recommended (required by the
-  [lab channel](https://github.com/sdlctools/plugins/blob/main/README.md#lab-channel)).
+- [ ] **Linux / macOS: `python3`** — recommended.
   [python.org/downloads](https://www.python.org/downloads/)
 
 Verify in one go — **macOS / Linux**:
 
 ```bash
 git --version && gh --version && jq --version
-python3 --version   # lab channel only
+python3 --version   # recommended
 ```
 
 **Windows** (PowerShell) — `jq` and `python3` aren't needed here, the `.ps1`
@@ -74,12 +73,19 @@ git --version; gh --version; $PSVersionTable.PSVersion
   this toolkit repo: the skills run *in your project*, and read their
   config from your project's root.
 - [ ] **It has a production branch and a base branch.** Two distinct branches:
-  `PRODUCTION_BRANCH` (what releases land on, default `main`) and
-  `DEFAULT_BASE_BRANCH` (what feature work branches from and merges back
-  into, default `development`). The second is the one people are missing —
-  a repo with only `main` needs a `development` branch created before the
-  assigner has anywhere to branch from.
+  production (what releases land on, default `main`) and the base (what
+  feature work branches from and merges back into, default `development`).
+  The second is the one people are missing — a repo with only `main` needs a
+  `development` branch created before the assigner has anywhere to branch from.
   `bash     git branch -a --list 'main' 'development'   # or your own two names     `
+- [ ] **Its `stack.d/stack.conf` records the two.** The stack plugin's
+  `/stack:survey` writes it beside its document, with `BASE_BRANCH=development`
+  and `PRODUCTION_BRANCH=main`; every jira-sdlc script and the release workflows
+  read the branches there, and nowhere else. `jst-install` runs the survey when
+  it is missing (a project with nothing to run gets the short document and the
+  file). A project already managed is surveyed once, from the web app's
+  Stack tab or by `jst-install`. See
+  [Split production from base](environment-setup/github/split-production-from-base.md).
 - [ ] **It can follow Gitflow.** The skills assume `feature/<KEY>-<slug>` and
   `hotfix/<KEY>-<slug>` branches, PRs into the base branch, and releases
   merging into production. If your repo uses trunk-based development with
@@ -160,9 +166,9 @@ git --version; gh --version; $PSVersionTable.PSVersion
   `pwd` prints (`/c/Users/...`), which Windows git and the plugin's PowerShell
   scripts can't resolve. `cygpath -w "$PWD"` converts one to the other, and
   the healthcheck WARNs if you paste the MSYS form.
-- [ ] **Optional — `JST_MEMBERS` lists the member repos**, *if* this
-  project's repos are git submodules of it. List the submodule paths
-  issues change, leaving vendored ones out, then run
+- [ ] **Optional — `stack.d/stack.conf`'s `MEMBERS` lists the member repos**, *if*
+  this project's repos are git submodules of it (the survey asks which take
+  part). List the submodule paths issues change, leaving vendored ones out, then run
   `git config push.recurseSubmodules check`, and scope any merge → Done
   automation to this repo. The `repo_strategy` row confirms it.
   [Optional: member repos](configuration/optional-member-repos.md) has the
@@ -193,10 +199,6 @@ this toolkit's. Every `<TOKEN>` in the skills resolves from them. Full per-varia
 **`.jst/jira-sdlc-tools.env`** — team-shared, committed:
 
 ```bash
-# GITHUB SETTINGS (shared/team)
-DEFAULT_BASE_BRANCH=development
-PRODUCTION_BRANCH=main
-
 # JIRA SETTINGS (shared/team)
 PROJECT_KEY=PROJ
 STATUS_TODO=To Do
@@ -280,9 +282,9 @@ onto this checklist:
 | `gh_repo_access` | that PAT can actually see the repo `origin` points at (`gh api repos/<OWNER>/<REPO>`) |
 | `jira_auth` | the `--role` you passed authenticates — `jira.sh --role <role> whoami` |
 | `jira_project` | `PROJECT_KEY` resolves to a real Jira project |
-| `base_branch` | `DEFAULT_BASE_BRANCH` is set |
+| `base_branch` | the base branch, from `stack.d/stack.conf`'s `BASE_BRANCH` (FAIL, naming `/stack:survey`, when there is no file or it isn't valid: a key missing, repeated or malformed, or one branch named twice) |
+| `production_branch` | the production branch, from the same line |
 | `worktrees_dir` | `WORKTREES_DIR` is absolute (FAIL if not; on Windows drive-letter and UNC forms count, and an MSYS `/c/…` value WARNs) and exists (WARN if missing — the assigner won't create it) |
-| `branch_pair` | `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH` are two *different* branches |
 
 Every FAIL row prints its own remedy line under the table. Relay those rather
 than guessing — and note the checklist items the script *can't* see: whether

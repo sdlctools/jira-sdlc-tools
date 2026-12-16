@@ -221,7 +221,7 @@ MAIN=$(git -C "$WORKTREE" worktree list --porcelain | awk '/^worktree /{print $2
 # 0b. already provisioned? exit quietly rather than re-dumping over a live instance
 [ -d "$WORKTREE/backend/venv" ] && exit 0
 
-# the instance index, derived from the key (a project with a contract-3 ./stack has
+# the instance index, derived from the key (a project with a contract-4 ./stack has
 # no hook: ./stack hands out N itself) — see the hook contract. It extracts the key
 # rather than hashing the whole branch name, so a hand-run and an executor run of
 # the same worktree land on the same instance.
@@ -247,7 +247,7 @@ exec "$WORKTREE/run/init-instance.sh" -n "$N" --db-dump "$DUMP"
 The index is the piece to copy. Two worktrees bootstrapped back to back
 must land on different instances without the caller coordinating by hand,
 and the same worktree must keep its instance across bootstrap/teardown
-cycles. A contract-3 `./stack` gives both (its own numbers, recorded per
+cycles. A contract-4 `./stack` gives both (its own numbers, recorded per
 checkout). The hash gives only the second: two keys can share an index. That collision is caught
 downstream by step 2, which refuses to take over a network another
 worktree already owns — a loud failure instead of two instances quietly

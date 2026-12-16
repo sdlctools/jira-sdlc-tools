@@ -39,7 +39,12 @@
 # same name in the workspace and in each member it touches — and so is the
 # root's branch.<--branch>.parentbranch when there is no --base and it names
 # one (a feature's worktree, as cut leaves it). Otherwise the root's base is
-# --base (default DEFAULT_BASE_BRANCH) and each member's is its own.
+# --base (default the root's base, its stack.d/stack.conf's BASE_BRANCH,
+# JSW-148, JSW-151) and each member's is its own (the member's own stack.d/stack.conf).
+# A hotfix (--branch hotfix/<KEY>-…, JSW-149) is based on production in every
+# repo: the root's production branch (--base, when given, must name it for
+# open-prs), each member's its own document's production: provision --add cuts
+# from it, open-prs targets it, sync merges it.
 #   strategy  which strategy applies — key=value lines:
 #               strategy=single|submodules
 #               root=<project root>
@@ -108,7 +113,8 @@
 #             member's base inside the member's own git directory (a worktree's
 #             members have their own); the rest stay pinned at their gitlinks.
 #             --add <paths> (space- or comma-separated) first creates the issue
-#             branch in each of those members from origin/<base> and pushes it:
+#             branch in each of those members from origin/<base> and pushes it
+#             (a hotfix's: origin/<the member's production branch>):
 #             the assigner's in-scope members, or the executor's scope growth.
 #             Every listed path must be a member. A feature's member whose
 #             origin lacks the story's branch gets it first, from the member's
@@ -132,7 +138,7 @@
 #             worktree (<WORKTREES_DIR>/worktree-<KEY>) and provision it with
 #             the members the story's branch is on; refused while next reads it
 #             blocked, stopped, unknown or merged. <KEY> a story without a branch: cut and
-#             push it from origin/<--base, default DEFAULT_BASE_BRANCH> in the
+#             push it from origin/<--base, default the root's base> in the
 #             root, and in each --add member from that member's own base (no
 #             checkout needed). <KEY> a story whose features have all merged
 #             (qa, landing): add its worktree, the final QA's and the landing's.
@@ -228,8 +234,8 @@
 #             out) is the human's.
 #   playground  playground <name> (JSW-120; _playground.sh): a worktree with no issue, from the main checkout:
 #             <WORKTREES_DIR>/worktree-playground-<name> on playground/<name> cut from origin/<base> (--base, default
-#             DEFAULT_BASE_BRANCH), and in every member playground/<name> from origin/<its own base>. With a ./stack that
-#             follows the stack contract 3, its `./stack clone <name> --base <base>` makes all that and records its
+#             the root's base), and in every member playground/<name> from origin/<its own base>. With a ./stack that
+#             follows the stack contract 4, its `./stack clone <name> --base <base>` makes all that and records its
 #             instance (STACK_WORKTREES_DIR=WORKTREES_DIR), its last line read; a project with no ./stack, git here, with
 #             no instance; one whose ./stack is under an older contract is refused (regenerate it: /stack:build). Then
 #             jira-sdlc's part: each repo's parentbranch its base, the project's local env, and the instance: with a
@@ -257,18 +263,19 @@
 #             rebases; the instance's claim stays (it is the checkout's path). from=, branch=, base=, renamed=,
 #             pushed=; a failed push: those, then error= (exit 1).
 #   deliver   deliver --branch <b> --title <t> --body-file <f> [--base <b>] [--draft] (JSW-132): the stack plugin's
-#             local branch (stack/survey or stack/build, no other: it never pushes, its host delivers), pushed and given
-#             a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
+#             local branch (stack/survey, stack/build or stack/release, JSW-143; no other: it never pushes, its host
+#             delivers), pushed and given a PR, with jira-sdlc's credentials (gh.sh), from the main checkout. Per repo, members first: each submodule
 #             whose pointer the branch moved (since it left origin/<base>: their merge base) to a commit its own <b>
 #             holds and its base lacks (that <b>, into its own base; a commit its origin holds moves the pointer alone;
-#             one neither holds, or a submodule outside JST_MEMBERS whose commit its origin lacks, is refused before
-#             anything is pushed), then the root (into --base, default DEFAULT_BASE_BRANCH; pushed under
-#             push.recurseSubmodules=check). A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
+#             one neither holds, or a submodule outside MEMBERS whose commit its origin lacks, is refused before
+#             anything is pushed), then the root (into --base, default the root's base; pushed under
+#             push.recurseSubmodules=check). A repo whose checkout records no base yet (a first survey, JSW-148) goes
+#             into the base its <b>'s own stack.d/stack.conf records (and with the members it records); neither → refused. A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
 #             Origin's <b>, when the local one contains it, is fast-forwarded; when they diverged it is replaced
 #             (--force-with-lease) only when no PR from it is open and its tip is a merged or closed PR's head (a past
 #             delivery), else refused: an open PR's commits come first, and a branch pushed any other way is someone's.
 #             An open PR into the base is kept (the push updated it); otherwise one is opened, a draft with --draft.
-#             A stack/build whose ./stack is under contract 3 first gets a commit removing the .jst hooks it tracks
+#             A stack/build whose ./stack is under contract 4 first gets a commit removing the .jst hooks it tracks
 #             (bootstrap/teardown .sh/.ps1, JSW-137: deliver_hooks), so the root's PR carries it; none tracked → none.
 #             branch=, base=, removed=<paths> (only when that commit was made), then TSV repo slug pr action url
 #             (action created|exists), members first, the root last.
@@ -276,14 +283,15 @@
 #             the rest untouched); 4 a repo's PRs unknown (error=, nothing of it pushed); 2 a usage error (any other
 #             branch: an issue's is push and open-prs').
 #
-# The strategy comes from JST_MEMBERS in .jst/jira-sdlc-tools.env: the
-# submodule paths that take part in issues. Unset or empty → single, whether or
-# not the project has submodules (unlisted ones stay pinned); set → submodules.
+# The strategy comes from MEMBERS in the project's stack.d/stack.conf (the stack
+# plugin's, stack contract 4; JSW-151): the submodule paths that take part in
+# issues. none → single, whether or not the project has submodules (unlisted ones
+# stay pinned); a list → submodules; no valid stack.conf → refused (exit 2).
 #
 # Exit 0 — ok.
 # Exit 1 — land refused (result=refused), or land --check found no lander commit.
-# Exit 2 — usage error (message on stderr, nothing on stdout), or JST_MEMBERS
-#          is invalid: stdout then ends with an `error=<reason>` line, which
+# Exit 2 — usage error (message on stderr, nothing on stdout), or MEMBERS
+#          is invalid or unreadable: stdout then ends with an `error=<reason>` line, which
 #          statuscheck's repo_strategy row relays.
 # Exit 1 — also: cut refused (error=).
 # Exit 3 — playground made the worktree, but it isn't ready (reason=); next's blocked has its own.
@@ -564,10 +572,17 @@ repo_row() {
 }
 
 LIST_HEADER=$(printf 'repo\trole\tinitialized\tslug\tbase\tbranch\tdirty\tahead')
-BASE_BRANCH=$(cfg DEFAULT_BASE_BRANCH || true)
-MEMBERS_CFG=$(cfg JST_MEMBERS || true)
+# The root's base and production branch: its stack.d/stack.conf's (JSW-148, JSW-151), never .jst/ config. Unreadable leaves both
+# empty and BASE_ERR the reason, which every verb that needs a base reports (no fallback).
+BASE_BRANCH="" PROD_BRANCH="" BASE_ERR=""
+if jst_branches "$ROOT"; then BASE_BRANCH=$JST_BASE PROD_BRANCH=$JST_PROD; else BASE_ERR=$JST_BR_ERR; fi
+# The members: the root's stack.d/stack.conf's MEMBERS (JSW-151), never .jst/ config. Unreadable: the submodules
+# strategy, whose members_check reports MEMBERS_ERR (exit 2 on every verb that needs the repo set), never a single repo
+# assumed (no fallback).
+MEMBERS_CFG="" MEMBERS_ERR=""
+if jst_members "$ROOT"; then MEMBERS_CFG=$JST_MEMBER_LIST; else MEMBERS_ERR=$JST_MEMBERS_ERR; fi
 
-if [ -n "$MEMBERS_CFG" ]; then STRATEGY=submodules; else STRATEGY=single; fi
+if [ -n "$MEMBERS_CFG" ] || [ -n "$MEMBERS_ERR" ]; then STRATEGY=submodules; else STRATEGY=single; fi
 . "$SC_DIR/strategies/$STRATEGY.sh"
 
 # --- the PR verbs (prs, land) -------------------------------------------
@@ -590,9 +605,12 @@ is_issue_branch() { printf '%s' "$1" | grep -Eq '^(feature|hotfix)/[A-Za-z][A-Za
 
 # set_bases — the story base rule (the header): STORY_BASE, the base of every repo in the set, from
 # --base when it names an issue branch, else from the root's parentbranch for --branch when that does.
-STORY_BASE=""
+# The hotfix rule (JSW-149): --branch a hotfix/ branch → HOTFIX, every repo's base its own production branch (the
+# root's, unless --base names another; each member's, its own stack.d/stack.conf's).
+STORY_BASE="" HOTFIX=""
 set_bases() {
   local pb
+  case "$OPT_BRANCH" in hotfix/*) HOTFIX=1; [ -n "$OPT_BASE" ] || ROOT_BASE=$PROD_BRANCH ;; esac
   if [ -n "$OPT_BASE" ]; then is_issue_branch "$OPT_BASE" && STORY_BASE=$OPT_BASE; return 0; fi
   pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null)
   case $? in 0|1) ;; *) die_usage "git can't read branch.$OPT_BRANCH.parentbranch, so its base can't be told (JSW-104)" ;; esac
@@ -607,12 +625,21 @@ need_branch() {
 }
 
 # repo_set — "repo\tslug\tbase\trole" per repo, root first (from s_list). An
-# invalid JST_MEMBERS ends the run here with s_list's error= line, exit 2.
+# invalid or unreadable MEMBERS ends the run here with s_list's error= line, exit 2.
 repo_set() {
-  local out
+  local out repo slug base role
   out=$(s_list) || { printf '%s\n' "$out"; exit 2; }
-  printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
-    '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }'
+  out=$(printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
+    '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }')
+  [ -n "$HOTFIX" ] || { printf '%s\n' "$out"; return 0; }
+  # A hotfix: each checked-out member's base is its production branch (`error` when its document names none)
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$role" != member ] || [ "$base" = - ] || base=$(member_prod "$repo")
+    printf '%s\t%s\t%s\t%s\n' "$repo" "$slug" "$base" "$role"
+  done <<EOF
+$out
+EOF
 }
 
 urlenc() { printf '%s' "$1" | sed 's#/#%2F#g'; }   # a branch name inside an API path
@@ -1111,6 +1138,7 @@ own_base() { s_list | awk -F'\t' -v r="$1" 'NR > 1 && $1 == r { print $5; exit }
 # member's own base: no checkout moves.
 story_into_member() {
   local own; own=$(own_base "$1")
+  case "$own" in error|-|"") jst_branches "$ROOT/$1"; fail "$1: its base can't be read: ${JST_BR_ERR:-not checked out}" ;; esac
   git -C "$ROOT/$1" fetch -q origin "$own" 2>"$ERRF" || fail "$1: can't fetch origin/$own: $(awk 'NF{print; exit}' "$ERRF")"
   git -C "$ROOT/$1" push -q origin "refs/remotes/origin/$own:refs/heads/$2" 2>"$ERRF" \
     || fail "$1: can't push the story's branch $2: $(awk 'NF{print; exit}' "$ERRF")"
@@ -1127,11 +1155,16 @@ v_provision() {
   OPT_ADD=$(printf '%s' "$OPT_ADD" | tr ',' ' ')
   for a in $OPT_ADD; do
     printf '%s\n' "$mem" | awk -F'\t' -v p="$a" '$1 == p { f = 1 } END { exit !f }' \
-      || fail "--add $a: not a member (JST_MEMBERS lists the members)"
+      || fail "--add $a: not a member (stack.d/stack.conf's MEMBERS lists the members)"
   done
   git -C "$ROOT" submodule update -q --init --recursive 2>"$ERRF" || fail "submodule update failed: $(awk 'NF{print; exit}' "$ERRF")"
+  # Read again now that every member is checked out: a member's base is its own stack.d/stack.conf's (JSW-148).
+  set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
+  mem=$(members_of "$set")
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
+    case "$base" in error|-|"") jst_branches "$ROOT/$repo"
+      fail "$repo: its $(if [ -n "$HOTFIX" ]; then echo "production branch (a hotfix's base)"; else echo base; fi) can't be read: ${JST_BR_ERR:-not checked out}" ;; esac
     if case " $OPT_ADD " in *" $repo "*) true ;; *) false ;; esac \
        && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$OPT_BRANCH" >/dev/null 2>&1; then
       if [ -n "$STORY_BASE" ] && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$base" >/dev/null 2>&1; then
@@ -1231,6 +1264,10 @@ v_open_prs() {
   need_branch
   [ -n "$OPT_TITLE" ] || die_usage "open-prs needs --title"
   [ -f "$OPT_BODY" ] || die_usage "open-prs needs --body-file <an existing file>"
+  # A hotfix's PRs go into production, the root's included (SDLC §4): a --base that isn't is a hotfix provisioned off
+  # the wrong base, or a planned base passed by mistake (JSW-149). Nothing opened; the members' are their own production.
+  [ -z "$HOTFIX" ] || [ "$ROOT_BASE" = "$PROD_BRANCH" ] \
+    || fail "$OPT_BRANCH is a hotfix: its PRs go into each repo's production branch, the root's $PROD_BRANCH, not '$ROOT_BASE' — nothing opened"
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
   key=$(printf '%s' "${OPT_BRANCH#*/}" | grep -oE '^[A-Za-z][A-Za-z0-9]*-[0-9]+' || true)
@@ -1354,7 +1391,7 @@ deliver_one() {
   printf '%s\t%s\t%s\tcreated\t%s\n' "$repo" "$slug" "${url##*/}" "$url"
 }
 
-# deliver_hooks — a stack/build whose ./stack is under contract 3 (its line 2, `# stack-contract: 3`) ends jira-sdlc's
+# deliver_hooks — a stack/build whose ./stack is under contract 4 (its line 2, `# stack-contract: 4`) ends jira-sdlc's
 # per-checkout hooks (JSW-137): the executor, the reviewer, QA and the app run ./stack itself then, so a commit on the
 # branch removes whichever of DELIVER_HOOKS it tracks, before anything is pushed. They are jira-sdlc's to remove: the
 # stack plugin never writes or deletes a host's files, and its survey never asks about them. None tracked (deleted on
@@ -1372,7 +1409,7 @@ deliver_hooks() {
   [ -n "$st" ] || return 0
   blob=$(git -C "$ROOT" cat-file blob "$tip:stack" 2>"$ERRF") \
     || fail "can't read $OPT_BRANCH's ./stack: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
-  [ "$(printf '%s\n' "$blob" | sed -n 2p)" = "# stack-contract: 3" ] || return 0
+  [ "$(printf '%s\n' "$blob" | sed -n 2p)" = "# stack-contract: 4" ] || return 0
   # shellcheck disable=SC2086 # DELIVER_HOOKS and files are space-separated paths without spaces
   for f in $DELIVER_HOOKS; do
     st=$(git -C "$ROOT" ls-tree "$tip" -- "$f" 2>"$ERRF") \
@@ -1395,7 +1432,7 @@ deliver_hooks() {
      || ! GIT_INDEX_FILE="$idx" git -C "$ROOT" update-index --force-remove -- $files 2>"$ERRF" \
      || ! tree=$(GIT_INDEX_FILE="$idx" git -C "$ROOT" write-tree 2>"$ERRF") \
      || ! new=$(git -C "$ROOT" commit-tree "$tree" -p "$tip" \
-                -m "stack build: remove jira-sdlc's .jst hooks (./stack is under stack contract 3)" 2>"$ERRF"); then
+                -m "stack build: remove jira-sdlc's .jst hooks (./stack is under stack contract 4)" 2>"$ERRF"); then
     rm -f "$idx"; fail "can't commit the hooks' removal on $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF"), nothing delivered"
   fi
   rm -f "$idx"
@@ -1410,6 +1447,19 @@ deliver_hooks() {
   REMOVED=$files
 }
 
+# branch_record <dir> <branch> — SC_* (stackconf_read) from the branch's own stack.d/stack.conf (JSW-148, JSW-151),
+# for a repo whose checkout records none yet; 1 when the branch records none either.
+branch_record() {
+  local tmp rc=0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/repos-conf.XXXXXX") || return 1
+  git -C "$1" show "refs/heads/$2:stack.d/stack.conf" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  stackconf_read "$tmp" "$2's stack.d/stack.conf" || rc=1
+  rm -f "$tmp"
+  return $rc
+}
+# branch_record_base <dir> <branch> — the base the branch's own stack.d/stack.conf records; 1 when it records none.
+branch_record_base() { branch_record "$1" "$2" || return 1; printf '%s' "$SC_BASE"; }
+
 v_deliver() {
   local set mem repo slug base role rec targets="" root_row held fork moved row
   [ -n "$OPT_BRANCH" ] || die_usage "deliver needs --branch <the local branch to deliver>"
@@ -1418,10 +1468,20 @@ v_deliver() {
   # Only the stack plugin's branches: deliver may replace origin's copy of the branch, so it never takes any other
   # (an issue's is push and open-prs'; a base, or whatever a model's last line names, is nobody's to replace).
   case "$OPT_BRANCH" in
-    stack/survey|stack/build) ;;
-    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build), not $OPT_BRANCH" ;;
+    stack/survey|stack/build|stack/release) ;;
+    *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build, stack/release), not $OPT_BRANCH" ;;
   esac
   git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}" >/dev/null || fail "no local branch $OPT_BRANCH in the root: nothing to deliver"
+  # No base recorded yet (JSW-148): a first survey's branch carries the record its base lacks, so its own BASE_BRANCH
+  # is where it goes; and its own MEMBERS the repo set (JSW-151).
+  if [ -z "$ROOT_BASE" ]; then
+    ROOT_BASE=$(branch_record_base "$ROOT" "$OPT_BRANCH") || fail "no base: $BASE_ERR, nor does $OPT_BRANCH record one — or pass --base <b>"
+  fi
+  if [ -n "$MEMBERS_ERR" ]; then
+    branch_record "$ROOT" "$OPT_BRANCH" || fail "no members: $MEMBERS_ERR, nor does $OPT_BRANCH record them"
+    MEMBERS_CFG=$SC_MEMBERS MEMBERS_ERR=""
+    [ -n "$MEMBERS_CFG" ] || . "$SC_DIR/strategies/single.sh"
+  fi
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
   git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
@@ -1446,6 +1506,10 @@ v_deliver() {
       || fail "$repo: $OPT_BRANCH moves its pointer, but it isn't checked out here: nothing delivered"
     if [ -n "$row" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$rec" "refs/heads/$OPT_BRANCH" 2>/dev/null; then
       IFS=$'\t' read -r repo slug base role <<<"$row"
+      case "$base" in error|-|"")   # the member records no base yet: its own branch's record, as the root's
+        base=$(branch_record_base "$ROOT/$repo" "$OPT_BRANCH") || { jst_branches "$ROOT/$repo"; fail "$repo: no base: $JST_BR_ERR, nor does its $OPT_BRANCH record one"; }
+        row=$(printf '%s\t%s\t%s\t%s' "$repo" "$slug" "$base" "$role") ;;
+      esac
       git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
         || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
       # Its own <b> holds the commit: it takes part (pushed, its PR opened or kept), unless its base has it all.
@@ -1459,7 +1523,7 @@ v_deliver() {
     held=$(git -C "$ROOT/$repo" for-each-ref --contains "$rec" --format='%(refname)' refs/remotes/origin 2>"$ERRF") \
       || fail "$repo: $OPT_BRANCH records $rec, which isn't here: nothing delivered"
     if [ -z "$held" ] && [ -z "$row" ]; then
-      fail "$repo: $OPT_BRANCH records $rec, which its origin lacks, and it isn't one of JST_MEMBERS, so it can't be delivered: add it to JST_MEMBERS, or push it, nothing delivered"
+      fail "$repo: $OPT_BRANCH records $rec, which its origin lacks, and it isn't one of MEMBERS (stack.d/stack.conf), so it can't be delivered: add it to MEMBERS, or push it, nothing delivered"
     fi
     [ -n "$held" ] || fail "$repo: $OPT_BRANCH records $rec, which its own $OPT_BRANCH doesn't hold and its origin lacks: nothing delivered"
     # on its origin already: only the root's pointer moves
@@ -1671,10 +1735,10 @@ v_cut() {
   [ "$sb" != several ] || fail "$OPT_KEY has several branches on origin — keep one"
   if [ -z "$sb" ]; then
     fbase=${OPT_BASE:-$BASE_BRANCH}
-    [ -n "$fbase" ] || fail "no base: DEFAULT_BASE_BRANCH is unset — pass --base <b>"
+    [ -n "$fbase" ] || fail "no base: $BASE_ERR — or pass --base <b>"
     OPT_ADD=$(printf '%s' "$OPT_ADD" | tr ',' ' ')
     for a in $OPT_ADD; do
-      printf '%s\n' "$mem" | awk -F'\t' -v p="$a" '$1 == p { f = 1 } END { exit !f }' || fail "--add $a: not a member (JST_MEMBERS lists the members)"
+      printf '%s\n' "$mem" | awk -F'\t' -v p="$a" '$1 == p { f = 1 } END { exit !f }' || fail "--add $a: not a member (stack.d/stack.conf's MEMBERS lists the members)"
       [ "$(git -C "$ROOT/$a" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$a" ] || fail "--add $a: not checked out here — cut the story from the main checkout"
     done
     sb="feature/$OPT_KEY-$(slugify "$summary")"

@@ -27,7 +27,7 @@
 # the moment it merges; for a commit naming none, GitHub's commit-to-PR index finds the number, JSW-102), or (two
 # parents) to the base's own pointer. The subject names the key only: the PRs decide. Lines: commit, record (the
 # jsw/land status on it: landed, invalid, none), covers (the first commit down its first parents that isn't a lander
-# commit: what a review must cover; base when that commit is on origin/<--base, default DEFAULT_BASE_BRANCH: nothing of
+# commit: what a review must cover; base when that commit is on origin/<--base, default the root's base>: nothing of
 # the root's own; - when it isn't one, or unknown), then `repo gitlink pr result` per pointer of each lander commit in
 # the chain, then check= (lander: …, not-lander: why, or unknown: why). Exit 0 a lander commit, 1 not one (only on a
 # complete read: a PR that isn't merged, or merged as another commit, or isn't KEY's or its base's), 4 unknown
@@ -39,7 +39,7 @@
 result=landed
 key=XX-5
 branch=feature/XX-5-the-fix
-commit=76e57dab03e4da06211c93cc25312962a2b6e275
+commit=1073d0b6761e812e7ad79da50917d5db97871d73
 members=app
 pr=https://github.com/acme/parent/pull/4
 record=v1 landed · XX-5 · app
@@ -50,7 +50,7 @@ exit=0
 result=landed
 key=XX-11
 branch=feature/XX-11-first-of-two
-commit=eeef4ba985938aa2e2ba2e6c6a2a297fc3af9fb3
+commit=7d87744f09263cedfb4065afcd4784816d6a3e6e
 members=app
 pr=https://github.com/acme/parent/pull/102
 record=v1 landed · XX-11 · app
@@ -98,36 +98,36 @@ reason=GitHub: acme/app answered with errors (partial data): Something went wron
 exit=4
 
 === check-lander
-commit=76e57dab03e4da06211c93cc25312962a2b6e275
+commit=1073d0b6761e812e7ad79da50917d5db97871d73
 record=landed
-covers=8b48c758838e308a94d22d07ba7113f8cfa850e3
+covers=2236c198a9d3ae00053e40824f316678592aa670
 repo	gitlink	pr	result
-app	1b255199106d	app#11	ok: feature/XX-5-the-fix merged into development
+app	0bc057edb203	app#11	ok: feature/XX-5-the-fix merged into development
 check=lander: 1 lander commit(s) of XX-5
 exit=0
 
 === check-base
-commit=320b4bb3b67122ae2fa7e3f262d6dabc5e4d338d
+commit=bcf915b28426f550bd1f01dd47e7095b7cf4a309
 record=landed
 covers=base
 repo	gitlink	pr	result
-app	d7d381a75e30	app#61	ok: feature/XX-9-both-members merged into development
-server	3ed88ae3e236	server#62	ok: feature/XX-9-both-members merged into development
+app	0d0b83793314	app#61	ok: feature/XX-9-both-members merged into development
+server	83f4bd207f2b	server#62	ok: feature/XX-9-both-members merged into development
 check=lander: 1 lander commit(s) of XX-9
 exit=0
 
 === check-two-parents
-commit=eeef4ba985938aa2e2ba2e6c6a2a297fc3af9fb3
+commit=7d87744f09263cedfb4065afcd4784816d6a3e6e
 record=landed
 covers=base
 repo	gitlink	pr	result
-app	75ab4ee04fbf	-	ok: the base's pointer
-app	69c4050a2eaf	app#65	ok: feature/XX-11-first-of-two merged into development
+app	7d260b6825af	-	ok: the base's pointer
+app	83bb2e3889d2	app#65	ok: feature/XX-11-first-of-two merged into development
 check=lander: 2 lander commit(s) of XX-11
 exit=0
 
 === check-hand
-commit=f9b8d0b1c23e837c8874bf782384c10bb948b522
+commit=2d6046383b34bfcdf48d734059dcab6539ff8cc0
 record=none
 covers=-
 repo	gitlink	pr	result
@@ -135,10 +135,10 @@ check=not-lander: its subject isn't '<KEY>: land <members>'
 exit=1
 
 === check-unknown
-commit=2f0eb1de3c100ada0ad79416816fd84b37d1a5ff
+commit=6c1a5331ebd07eca4cf928072d5e98eb1bbdbb5c
 record=none
 covers=-
 repo	gitlink	pr	result
-app	cd55915e06d6	-	unknown: the commit names no PR, and GitHub's commit-to-PR index has none yet
-check=unknown: app cd55915e06d6: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again
+app	0c72afb94aa4	-	unknown: the commit names no PR, and GitHub's commit-to-PR index has none yet
+check=unknown: app 0c72afb94aa4: the commit names no PR for it, and GitHub's commit-to-PR index has none yet (it fills after a merge): read again
 exit=4

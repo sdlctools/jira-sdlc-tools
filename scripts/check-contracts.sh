@@ -404,6 +404,38 @@ done
 cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template: the repo-root copy is identical" \
   || no "env-template: .jst/jira-sdlc-tools.local.env.example differs from the plugin's template (AGENTS.md: they stay identical)"
 
+# The stack's values (JSW-148, JSW-151): the stack plugin's stack-conf cases (its contracts/stack-conf.txt, stack
+# contract 4) through jira-sdlc's readers: _jst_config.sh's stackconf_read block, byte-identical to the stack plugin's
+# _stack.sh's (and so read by jst_branches and jst_members alike), and _jst_config.ps1's Read-JstStackConf (pwsh, when
+# installed: GitHub's runners have it). The web app's core/stack_conf.py reads the same cases (test_contracts.py).
+SCC="$ROOT/scripts/lib/stack-conf-cases.sh"
+while IFS= read -r line; do
+  case $line in "ok "*) ok "_jst_config.sh: ${line#ok }" ;; *) no "_jst_config.sh: ${line#FAIL }" ;; esac
+done < <(bash "$SCC" "$P/_jst_config.sh"; bash "$SCC" --same "$ROOT/plugins/stack/skills/_shared/scripts/_stack.sh" "$P/_jst_config.sh")
+SB="$LAB/sconf"; mkdir -p "$SB/stack.d"
+cp "$ROOT/plugins/stack/skills/_shared/examples/vite-spa/stack.d/stack.conf" "$SB/stack.d/stack.conf"
+got=$( cd "$SB" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init "$SB" && jst_branches && jst_members \
+  && printf '%s %s [%s]' "$JST_BASE" "$JST_PROD" "$JST_MEMBER_LIST" )
+[ "$got" = "development main []" ] && ok "jst_branches and jst_members read stack.d/stack.conf" \
+  || no "jst_branches and jst_members read stack.d/stack.conf as '$got', not 'development main []'"
+rm "$SB/stack.d/stack.conf"; printf 'Members: none\nBranches: . base=development production=main\n' > "$SB/stack.d/STACK.md"
+got=$( cd "$SB" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init "$SB" && { jst_branches || printf '%s|' "$JST_BR_ERR"; jst_members || printf '%s' "$JST_MEMBERS_ERR"; } )
+case "$got" in *"/stack:survey"*"|"*"/stack:survey"*) ok "jst_branches and jst_members: no stack.d/stack.conf is refused, naming /stack:survey (STACK.md's old lines never read)" ;;
+  *) no "jst_branches and jst_members: no stack.d/stack.conf read as '$got'" ;; esac
+if command -v pwsh >/dev/null 2>&1; then
+  SP="$LAB/sconf-ps"; mkdir -p "$SP"
+  for c in $(bash "$SCC" --cases); do bash "$SCC" --body "$c" > "$SP/$c.conf"; done
+  pwsh -NoProfile -File "$ROOT/scripts/lib/stack-conf-cases.ps1" "$SP" "$PLUGIN/skills/_shared/scripts/win" > "$SP/got" 2>&1
+  for c in $(bash "$SCC" --cases); do
+    want=$(bash "$SCC" --want "$c"); got=$(sed -n "s/^$c //p" "$SP/got")
+    [ "$got" = "$want" ] && ok "_jst_config.ps1: stack-conf/$c: $want" || no "_jst_config.ps1: stack-conf/$c: read as '$got', not '$want'"
+  done
+  case "$(sed -n 's/^nofile //p' "$SP/got")" in *"/stack:survey"*) ok "_jst_config.ps1: no stack.d/stack.conf is refused, naming /stack:survey" ;;
+    *) no "_jst_config.ps1: no stack.d/stack.conf read as '$(sed -n 's/^nofile //p' "$SP/got")'" ;; esac
+else
+  echo "  skip  _jst_config.ps1's stack-conf cases: no pwsh here (CI's runners have it)"
+fi
+
 # The story machine's declarations (JSW-103), as a reader outside the plugin would read them: `format` lists the keys each part of a declaration
 # may have (every key the declarations use is one); `layerN-facts` every fact layerN.json's conditions read, no more.
 RULES="$P/machine/rules"

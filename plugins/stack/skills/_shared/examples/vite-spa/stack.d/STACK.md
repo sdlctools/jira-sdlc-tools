@@ -10,12 +10,15 @@ holds its settings, a secret among them.
 
 ## Project type
 
-|  | Value | Evidence |
-| -- | -- | -- |
-| Repo layout | `single` | no `.gitmodules` |
-| Run pattern | `vite-spa` | one front end with a dev server, no backend of its own |
+A single repo (no `.gitmodules`, so `MEMBERS=none` in `stack.d/stack.conf`), run as the `vite-spa` pattern: one front
+end with a dev server, and no backend of its own.
 
-Members: none
+## Branches
+
+Features merge into `development`, and `main` is what is released (`stack.d/stack.conf`'s `BASE_BRANCH` and
+`PRODUCTION_BRANCH`): the repo started that way, and the release workflows cut from the one into the other. Hotfixes:
+`hotfix/<name>` is cut from the production branch and its pull request goes into it; the merge is a patch release
+(`release.yml` tags it), merged back into the base.
 
 ## Components
 
@@ -88,3 +91,5 @@ none
 
 - 2026-12-13 /stack:survey: written.
 - 2026-12-14 the stack plugin's new defaults: *Instances and ports* (ranges 2-31, one port per instance).
+- 2026-12-16 JSW-147: *Branches*, the branch model the release workflows read.
+- 2026-12-16 JSW-151 (stack contract 4): the members and branches move to `stack.d/stack.conf`; this document is prose.

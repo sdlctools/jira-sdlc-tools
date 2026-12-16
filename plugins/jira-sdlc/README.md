@@ -71,7 +71,9 @@ A project's running instances come from a second plugin of this marketplace, **s
 gets its own copy of), `/stack:build` builds `./stack` from it and tries it end to end. Each commits on a local branch
 (`stack/survey`, `stack/build`) and never pushes: jira-sdlc delivers the branch with its own credentials,
 `repos.sh deliver` from the main checkout (members first, one PR each), and the web app's Stack tab runs both skills and
-delivers for them. Merging the survey's PR confirms the document. Once `./stack` carries `# stack-contract: 3`, the
+delivers for them. Merging the survey's PR confirms the document. The survey is required, not only for a stack:
+it also writes `stack.d/stack.conf`, the project's base and production branch and its members, which every jira-sdlc script reads from it
+(statuscheck's `base_branch` and `production_branch` rows), so `jst-install` runs `/stack:survey` when it is missing. Once `./stack` carries `# stack-contract: 4`, the
 executor starts each issue worktree's instance with `./stack start --instance auto --kind issue` (the stack hands out
 the numbers), and the reviewer's report says to `./stack teardown --instance auto` before the worktree goes: a stack
 project has no `.jst/bootstrap.sh`. jira-sdlc removes its own hooks (`.jst/bootstrap.sh`, `.jst/teardown.sh` and their
@@ -172,7 +174,7 @@ shares it or gets its own. A project records the answer it landed on in
 an optional, tracked [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
 hook ([example](https://github.com/sdlctools/plugins/blob/main/docs/examples/bootstrap.example.sh)); when it exists,
 `jira-task-executor` runs it in the worktree it's about to work in — once
-per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 3)
+per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 4)
 needs no hook: the executor runs `./stack start --instance auto --kind issue` instead.
 
 **What the assigner creates.** The assigner runs from a long-lived branch,
@@ -201,7 +203,7 @@ these features in this order. Then:
 **Emergency hotfixes.** Branches are `feature/` off the base branch by
 default. When you *explicitly* ask for an emergency production fix, the
 assigner instead cuts a single-issue `hotfix/` branch from
-`origin/<PRODUCTION_BRANCH>` and points its PR at production
+`origin/<PROD_BRANCH>` and points its PR at production
 ([SDLC.md](https://sdlctools.github.io/plugins/docs/sdlc) §4) — urgency wording alone won't trigger it, and it
 confirms with you before creating anything. The cut comes from the fetched
 remote ref, so you can invoke it from either the base branch or the production
@@ -245,7 +247,8 @@ relying on opaque GitHub-for-Jira transition rules:
   between a step and its own Jira move is repaired by the next advance.
 
 **Member repos (git submodules).** A project whose repos are git submodules
-of a workspace repo can list them in `JST_MEMBERS`: one issue then spans
+of a workspace repo records them in its `stack.d/stack.conf`'s `MEMBERS` (the stack plugin's, written by
+`/stack:survey`; `.jst/`'s old `JST_MEMBERS` is retired): one issue then spans
 them, with one branch name and one PR per member; once they merge, the
 workspace's member pointers are landed by the lander (`repos.sh next` names
 it), never by the reviewer. Single-step planned work only, for now.
@@ -424,7 +427,7 @@ root itself is ignored, and every skill's healthcheck FAILs on a missing
 
 | File | Purpose | Committed? |
 | -- | -- | -- |
-| `.jst/jira-sdlc-tools.env` | Team-shared settings (project key, default base branch, Jira workflow status names) | ✅ Yes |
+| `.jst/jira-sdlc-tools.env` | Team-shared settings (project key, Jira workflow status names) | ✅ Yes |
 | `.jst/jira-sdlc-tools.local.env` | Machine-specific settings (worktrees directory, Jira account URL/email, token path) | ❌ No — gitignored |
 
 See `skills/_shared/project-config.md` for a description of each variable.
@@ -442,11 +445,16 @@ echo 'jira-sdlc-tools.local.env' >> .jst/.gitignore   # inside .jst/, so it trav
 Nothing else under `skills/` should need editing. It covers:
 
 - Your Jira project key and worktrees directory (required)
-- Your default base branch (required)
 - Your Jira workflow's real status names — these are flagged as "confirm once" inside the skills themselves, since status *names* aren't standardized across Jira projects
 - The three Jira role credential pairs (`JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN}` — each token the raw API token value itself, not a path to a file containing one). All three are required; auth is role-scoped with no default account
 
 Test commands are **not** here anymore — `jira-task-executor` step 7 reads them from the project's own `CLAUDE.md` / `AGENTS.md`.
+
+Your base and production branch, and your member repos, aren't in `.jst/` (JSW-148, JSW-151): the project's
+`stack.d/stack.conf` records them (`BASE_BRANCH`, `PRODUCTION_BRANCH`, `MEMBERS`: stack contract 4), which the stack
+plugin's `/stack:survey` writes beside its document (see above). jira-sdlc requires it: `jst-install` runs the survey
+when it is missing (a project with nothing to run gets its short document and the file), and an existing project is
+surveyed once, from the web app's Stack tab or by `jst-install`.
 
 Open `.jst/jira-sdlc-tools.env` and read it top to bottom before your first run; it's short, and every skill points back to it.
 
@@ -705,7 +713,8 @@ target-branch defaults, feature-flag policy, and how the release branch's
 name — not PR labels or commit messages — drives the version bump).
 
 If your branching model differs, adapt that document to match yours, then
-update `<DEFAULT_BASE_BRANCH>` in `.jst/jira-sdlc-tools.env` and the
+update the base and production branch in the project's `stack.d/stack.conf`
+(`BASE_BRANCH`, `PRODUCTION_BRANCH`) and the
 `feature/`/`hotfix/` prefix logic in `jira-task-assigner` and
 `jira-api-reference.md` §12 accordingly — the skills follow whatever
 policy `docs/SDLC.md` describes, not the other way around.

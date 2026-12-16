@@ -101,7 +101,7 @@ fi
 read -r -d '' MACHINE_PARTS <<'PARTS'
 decide: 1 2
 contracts: 3 4
-lander: 5
+lander: 5 5b
 refresh: 6 7 7b
 failures: 8 10 11 12
 qa: 13
@@ -353,6 +353,10 @@ mkworld() {
     for m in parent "$@"; do printf '[url "%s/%s.git"]\n\tinsteadOf = git@github.com:acme/%s.git\n' "$R" "$m" "$m"; done; } > "$GIT_CONFIG_GLOBAL"
   for m in parent "$@"; do
     git init -q "$W/seed-$m"; echo x > "$W/seed-$m/README.md"; mkdir -p "$W/seed-$m/core"; echo base > "$W/seed-$m/core/models.py"
+    # Each repo's stack.d/stack.conf (JSW-148, JSW-151): the one source of its base and production branch, and the
+    # workspace's members (set below, in the main checkout).
+    mkdir -p "$W/seed-$m/stack.d"
+    printf 'MEMBERS=none\nBASE_BRANCH=development\nPRODUCTION_BRANCH=main\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$W/seed-$m/stack.d/stack.conf"
     git -C "$W/seed-$m" add -A; git -C "$W/seed-$m" commit -qm init
     git clone -q --bare "$W/seed-$m" "$R/$m.git"; rm -rf "$W/seed-$m"
     ctl repo "acme/$m" "$R/$m.git"
@@ -360,8 +364,8 @@ mkworld() {
   git clone -q git@github.com:acme/parent.git "$MAIN"
   mkdir -p "$MAIN/.jst"
   # The scratch path goes into the local env only: the committed files (and so every commit) are the same each run.
-  printf 'PROJECT_KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
-  [ $# -eq 0 ] || printf 'JST_MEMBERS=%s\n' "$*" >> "$MAIN/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
+  [ $# -eq 0 ] || sed -i "s|^MEMBERS=.*|MEMBERS=$*|" "$MAIN/stack.d/stack.conf"
   printf 'jira-sdlc-tools.local.env\n' > "$MAIN/.jst/.gitignore"
   printf '%bWORKTREES_DIR=%s\n' "$CREDS" "$WT" > "$MAIN/.jst/jira-sdlc-tools.local.env"
   for m in "$@"; do git -C "$MAIN" submodule add -q -b development "git@github.com:acme/$m.git" "$m"; done
@@ -2510,6 +2514,64 @@ is "  …that sweep took the fetch-then-look-again path (app fetched, then read 
 rm -rf "$ST" "$ST0"; git --git-dir "$R/parent.git" update-ref refs/heads/development "$DEV"
 fi   # section 5
 
+# --- 5b. a hotfix with members (JSW-149): each repo's production branch its base, the lander into the root's ---------
+if section 5b; then
+echo "5b. a hotfix with members: each member's PR into its own production, the lander into the workspace's production"
+mkworld wh app server
+# server's production is called live (its own stack.d/stack.conf, JSW-148, JSW-151): the names differ per repo.
+SV=$(push_change server development stack.d/stack.conf "$(printf 'MEMBERS=none\nBASE_BRANCH=development\nPRODUCTION_BRANCH=live\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none')")
+pointer development server "$SV"
+git -C "$MAIN" pull -q origin development; git -C "$MAIN" submodule update -q --init
+# Released: each repo's production at development's tip; then the sprint goes on, unreleased.
+git --git-dir "$R/parent.git" branch main development
+git --git-dir "$R/app.git" branch main development; git --git-dir "$R/server.git" branch live development
+push_change app development sprint.txt unreleased >/dev/null
+# The hotfix, as the assigner cuts it (5C, 6A): hotfix/ in the root from main, each member's from its own production.
+H=hotfix/XX-70-prod-fix
+ctl issue XX-70 Bug "Prod fix"; git --git-dir "$R/parent.git" branch "$H" main
+push_change app "$H" fix.txt fix main >/dev/null; push_change server "$H" fix.txt fix live >/dev/null
+ctl pr acme/app 71 "$H" main; ctl pr acme/server 72 "$H" live
+for m in app server; do ctl status "$(tip "$m" "$H")" jsw/review success "v1 approved · reviewer · run app:701"; done
+is "hotfix: both member PRs approved, each on its own production: merge them, then land" "$(nx XX-70)" "approved merge user"
+is "  …next's base is the root's production, each row its repo's own" \
+  "$(rpo "$MAIN" next XX-70 --role reviewer | sed -n 's/^base=//p'; rpo "$MAIN" next XX-70 --role reviewer | awk -F'\t' '$3 ~ /^[0-9]+$/ { print $1, $5 }')" \
+  "main
+app main
+server live"
+# A member PR into its development instead: off its base, stopped (the hotfix never takes the sprint's base).
+ctl pr acme/app 73 "$H" development
+is "  …a second PR into a member's development: stopped" "$(nx XX-70 state code)" "stopped several-open"
+ctl close acme/app 73 >/dev/null
+M71=$(ctl merge acme/app 71); M72=$(ctl merge acme/server 72)
+is "  …both merged into their production: landing, the lander's" "$(nx XX-70)" "landing land script"
+out=$(lab XX-70); LH=$(tip parent "$H")
+is "the lander: one commit on the root's hotfix branch, on main's tip, nothing but the two pointers" \
+  "$(field "$out" result) $(git --git-dir "$R/parent.git" rev-parse "$LH^1") $(git --git-dir "$R/parent.git" diff --name-only main "$LH" | paste -sd' ' -)" \
+  "landed $(tip parent main) app server"
+is "  …each pointer its PR's merge commit, on that member's production" \
+  "$(git --git-dir "$R/parent.git" ls-tree "$LH" app server | awk '{ print $3 }' | paste -sd' ' -) $(git --git-dir "$R/app.git" merge-base --is-ancestor "$M71" main && echo main) $(git --git-dir "$R/server.git" merge-base --is-ancestor "$M72" live && echo live)" \
+  "$M71 $M72 main live"
+NH=$(python3 -c "import json; print(max(p['number'] for p in json.load(open('$FAKE_STATE/gh.json'))['repos']['acme/parent']['prs'] if p['head'] == '$H'))")
+is "  …its landing PR opened into the root's production, main" \
+  "$(python3 -c "import json; p=[p for p in json.load(open('$FAKE_STATE/gh.json'))['repos']['acme/parent']['prs'] if p['number']==$NH][0]; print(p['base'], p['title'])")" \
+  "main XX-70: Prod fix"
+is "  …its head covered (nothing of the root's own under it): merging, the user's" \
+  "$(nx XX-70) $(rpo "$MAIN" next XX-70 --role reviewer | awk -F'\t' '$1 == "." { print $5, $7 }')" "merging merge user main success"
+is "land --check --base main: a lander commit, each member PR merged into its own production" \
+  "$(rpo "$MAIN" land --check --commit "$LH" --base main | grep -E '^(app|server)|^check=' | cut -f1,4)" \
+  "app	ok: $H merged into main
+server	ok: $H merged into live
+check=lander: 1 lander commit(s) of XX-70"
+is "  …checked against development instead: not a lander commit (a hotfix's pins are production's)" \
+  "$(rpo "$MAIN" land --check --commit "$LH" | tail -1)" "check=not-lander: app#71 merged into main, not app's base"
+is "  …land again: nothing to do" "$(field "$(lab XX-70)" result)" nothing
+ctl merge acme/parent "$NH" >/dev/null
+is "  …the landing PR merged into main: merged, ready for Done" "$(nx XX-70 state notice)" "merged ready-for-done"
+is "  …main records each member's merge commit, development none of it" \
+  "$(git --git-dir "$R/parent.git" ls-tree main app server | awk '{ print $3 }' | paste -sd' ' -) $(git --git-dir "$R/parent.git" ls-tree development app | awk '{ print $3 }' | grep -c "$M71")" \
+  "$M71 $M72 0"
+fi   # section 5b
+
 # --- 6. refresh (JSW-89, stories-spec.md §7, §8): R1–R6, members first, the pointer recipe, refresh features ---------
 if section 6; then
 echo "6. refresh: clean (the approval kept), refresh-broke-gates, a conflict pushes nothing anywhere, a story's conflict a refresh feature (once), a story with members that stuck at refresh"
@@ -2875,8 +2937,9 @@ fi   # section 8
 
 # --- 10. JSW-89 revision 3: JSW-104's failed reads meet refresh and land (each failed on the merge with development) --
 if section 10; then
-# JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a .gitmodules read that
-# fails, and s_list an error= line (exit 2) for a member checkout git can't read. Neither may become a branch name, a
+# JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a branch record it can't
+# read (JSW-148, JSW-151: the member's own stack.d/stack.conf; before, a .gitmodules read that failed), and s_list an error= line
+# (exit 2) for a member checkout git can't read. Neither may become a branch name, a
 # refresh feature, a move or "a single repo": unknown, and nothing written.
 echo "10. JSW-104's failed reads in refresh and land: unknown, nothing written"
 # no answer, or unknown, with a non-zero exit: never a success or a verdict
@@ -2884,9 +2947,11 @@ noverdict() { case "$(field "$1" result):$(field "$1" exit)" in :0|unknown:0) ec
 # a story whose every feature merged and landed; development records app past it and has root work: refresh (R4)
 mkworld x1 app; one_in
 pointer development app "$(push_change app development other.txt o)"; push_change parent development dev.txt "root work" >/dev/null
-BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+# brfail / brok: app's branch record unreadable (member_base: error), then readable again
+brfail() { chmod 000 "$MAIN/app/stack.d/stack.conf"; }; brok() { chmod 644 "$MAIN/app/stack.d/stack.conf"; }
 before=$(vworld)
-gitfail "$BR"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
+brfail; out=$(rp "$MAIN" refresh XX-40 --role executor); brok
 is "10a. refresh: app's base unreadable (member_base: error): unknown, exit 4" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
 is "  …and nothing written: no branch moves, no refresh feature" "$(vworld)" "$before"
 gitfail "$TOP"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
@@ -2896,14 +2961,15 @@ out=$(rp "$MAIN" refresh XX-40 --role executor)
 is "  …while the same refresh, nothing failing, refreshes" "$(field "$out" result)" refreshed
 # land at R5: the story's own PRs open and approved, its member PR merged, development moved
 mkworld x2 app; one_in
-BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
 for r in parent app; do ctl status "$(tip $r $VSB)" jsw/qa success "v1 passed · round 1 · run app:2"; done
 ctl pr acme/app 20 $VSB development; ctl pr acme/parent 30 $VSB development; for r in parent app; do okd "$(tip $r $VSB)"; done
 ctl merge acme/app 20 >/dev/null; push_change parent development notes.txt "root work" >/dev/null
 before=$(vworld)
-for f in "$BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: error=)" \
+for f in "BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: error=)" \
          '*" --get-regexp ^submodule"*".path$ "*:.gitmodules'"'"'s members (s_list: error=)'; do
-  gitfail "${f%%:*}"; out=$(rp "$MAIN" land XX-40 --role reviewer); gitok
+  if [ "${f%%:*}" = BR ]; then brfail; out=$(rp "$MAIN" land XX-40 --role reviewer); brok
+  else gitfail "${f%%:*}"; out=$(rp "$MAIN" land XX-40 --role reviewer); gitok; fi
   is "10c. land: ${f#*:} unreadable: unknown, exit 4, never nothing" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
   is "  …and nothing written" "$(vworld)" "$before"
 done

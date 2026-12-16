@@ -5,7 +5,7 @@
 # checked-by: scripts/check-repos.sh
 # what: `repos.sh playground <name> [--base <b>]`, from the main checkout (JSW-120): a worktree with no issue,
 # <WORKTREES_DIR>/worktree-playground-<name>, on playground/<name> in the root and every member (each from
-# origin/<its base>, its parentbranch that base), nothing pushed. With a stack under the stack contract 3, its
+# origin/<its base>, its parentbranch that base), nothing pushed. With a stack under the stack contract 4, its
 # `./stack clone <name> --base <b>` makes it and records its instance (STACK_WORKTREES_DIR=WORKTREES_DIR, the clone's
 # progress on stderr), then `./stack start --instance N` starts it (JSW-133: no hook for a stack project, a
 # `.jst/bootstrap.sh` there is never run; the start's output on stderr). A project with no stack: made in git, then its
@@ -100,7 +100,7 @@ stderr: refused: the branch playground/taken already exists in server
 exit=1
 
 === old-stack
-error=this project's ./stack isn't under the stack contract 3: regenerate it with the stack plugin's /stack:build
+error=this project's ./stack isn't under the stack contract 4: move it with the stack plugin's /stack:survey (contract 3), or regenerate it with /stack:build
 exit=1
 
 === single

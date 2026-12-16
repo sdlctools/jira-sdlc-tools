@@ -6,23 +6,23 @@ plugins/controlfreak/skills/space-init/stack.md, instances/README.md). Owned her
 What `/stack:build` writes from a confirmed `stack.d/STACK.md`. The stack is the project's own
 tool: the person runs it in the main checkout every day, and a host (or the person) runs it as
 **instance N** in any other checkout: an issue's worktree, a job's environment, a playground. It
-follows the [stack contract](contract.md), version 3: an instance's verbs with `--instance N|auto`
+follows the [stack contract](contract.md), version 4: an instance's verbs with `--instance N|auto`
 (`./stack` hands out its own numbers), and the main checkout's `clone`, `discard` and `update`.
 
 ## What you write
 
 ```text
-./stack                    bash, executable, line 2: # stack-contract: 3
+./stack                    bash, executable, line 2: # stack-contract: 4
 stack.d/resources.conf     the host resources, plain KEY=value (the contract's keys and the project's own)
 stack.d/lib.sh             the helpers (take the example's: named steps, read_conf, the ranges, the owner record,
-                           --instance auto's numbers, the members, PID files, waits)
-stack.d/main.sh            the main checkout's verbs, clone, discard and update (take the example's unchanged; ./stack supplies update's hooks)
+                           --instance auto's numbers, PID files, waits)
+stack.d/main.sh            the main checkout's verbs, clone, discard and update, and the members (stack.conf's MEMBERS) (take the example's unchanged; ./stack supplies update's hooks)
 stack.d/README.md          what you decided and why (readme-spec.md: every section)
 stack.d/…                  anything else the stack needs (a compose file for an instance's services)
 ```
 
-`stack.d/STACK.md` is already there: the survey wrote it, and `./stack` reads its `Members:` line
-(`lib.sh`'s `members`). No per-checkout hook: a host runs `./stack start --instance auto --kind issue`
+`stack.d/STACK.md` and `stack.d/stack.conf` are already there: the survey wrote them, and `./stack` reads the
+members from `stack.conf`'s `MEMBERS` (`main.sh`'s `members`: the stack plugin's one reader, stack contract 4). No per-checkout hook: a host runs `./stack start --instance auto --kind issue`
 itself (a host's own hook files: *What the repo already has*).
 
 Start from the closest example and adapt it; don't write one from nothing:
@@ -95,7 +95,8 @@ Most projects are a mix: take the closest page and add what the document says be
 `clone`, `discard` and `update` are the contract's for every project, generic: take the example's
 [`stack.d/main.sh`](examples/vite-spa/stack.d/main.sh) unchanged, and dispatch them from `./stack`
 (`main_verb "$VERB" "${ARGS[@]}"`, after the arguments are read and the ranges checked). They run in
-the main checkout only, read the members from `stack.d/STACK.md`, and end on one JSON line each
+the main checkout only, read the members from `stack.d/stack.conf` (and each member's base from its own
+`stack.conf`), and end on one JSON line each
 (the contract's table).
 
 - `clone <name> [--base <b>]` and `discard <name> [--confirm]` need nothing from the project: git,
@@ -167,7 +168,7 @@ stack-resources.sh propose --prefix <prefix> --services <the long-running servic
   them in `stack.d/README.md`.
 - Find the main checkout with the contract's `main_worktree` (the git common dir's parent,
   or its `core.worktree` inside a submodule), never `git worktree list`'s first entry alone.
-- The members only from `stack.d/STACK.md`'s `Members:` line, never from `.gitmodules` alone.
+- The members only from `stack.d/stack.conf`'s `MEMBERS`, never from `.gitmodules` alone or a line of `STACK.md`.
 
 ## Checking it
 
