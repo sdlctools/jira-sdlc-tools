@@ -120,7 +120,7 @@ end to end. Neither pushes: each commits on a local branch (`stack/survey`,
 `stack/build`), and jira-sdlc delivers it as a PR with its own credentials
 (`repos.sh deliver`, or the web app's Stack tab, which runs both skills). A
 project with a stack then has **no hook at all**: when `./stack`'s line 2 is
-`# stack-contract: 3`, the executor runs `./stack start --instance auto --kind issue`
+`# stack-contract: 4`, the executor runs `./stack start --instance auto --kind issue`
 in each worktree itself, and `./stack` hands out the instance numbers (below).
 The rest of this section is for a project with no stack.
 

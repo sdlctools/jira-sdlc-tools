@@ -13,7 +13,7 @@ You are building **the user's project's stack**: the tool that runs the app in t
 checkout every day and as **instance N** in any other checkout (an issue's worktree, a playground,
 a job's environment), so each gets a fully working copy of the app beside the others. `./stack`
 hands out its own instance numbers, makes and removes a playground (`clone`, `discard`) and
-updates the main checkout (`update`), with no plugin and no host: the stack contract's version 3.
+updates the main checkout (`update`), with no plugin and no host: the stack contract's version 4.
 You build it from one input, the confirmed `stack.d/STACK.md` with its `stack.d/stack.conf`, and prove it with the trial.
 
 **Conventions** (as in `/stack:survey`): run from the project root (with member repos, the

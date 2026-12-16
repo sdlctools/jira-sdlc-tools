@@ -71,9 +71,9 @@ A project's running instances come from a second plugin of this marketplace, **s
 gets its own copy of), `/stack:build` builds `./stack` from it and tries it end to end. Each commits on a local branch
 (`stack/survey`, `stack/build`) and never pushes: jira-sdlc delivers the branch with its own credentials,
 `repos.sh deliver` from the main checkout (members first, one PR each), and the web app's Stack tab runs both skills and
-delivers for them. Merging the survey's PR confirms the document. The document is required, not only for a stack:
-its *Branches* section records the project's base and production branch, which every jira-sdlc script reads from it
-(statuscheck's `base_branch` and `production_branch` rows), so `jst-install` runs `/stack:survey` when it is missing. Once `./stack` carries `# stack-contract: 3`, the
+delivers for them. Merging the survey's PR confirms the document. The survey is required, not only for a stack:
+it also writes `stack.d/stack.conf`, the project's base and production branch and its members, which every jira-sdlc script reads from it
+(statuscheck's `base_branch` and `production_branch` rows), so `jst-install` runs `/stack:survey` when it is missing. Once `./stack` carries `# stack-contract: 4`, the
 executor starts each issue worktree's instance with `./stack start --instance auto --kind issue` (the stack hands out
 the numbers), and the reviewer's report says to `./stack teardown --instance auto` before the worktree goes: a stack
 project has no `.jst/bootstrap.sh`. jira-sdlc removes its own hooks (`.jst/bootstrap.sh`, `.jst/teardown.sh` and their

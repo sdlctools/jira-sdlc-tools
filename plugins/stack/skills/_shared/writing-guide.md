@@ -6,17 +6,17 @@ plugins/controlfreak/skills/space-init/stack.md, instances/README.md). Owned her
 What `/stack:build` writes from a confirmed `stack.d/STACK.md`. The stack is the project's own
 tool: the person runs it in the main checkout every day, and a host (or the person) runs it as
 **instance N** in any other checkout: an issue's worktree, a job's environment, a playground. It
-follows the [stack contract](contract.md), version 3: an instance's verbs with `--instance N|auto`
+follows the [stack contract](contract.md), version 4: an instance's verbs with `--instance N|auto`
 (`./stack` hands out its own numbers), and the main checkout's `clone`, `discard` and `update`.
 
 ## What you write
 
 ```text
-./stack                    bash, executable, line 2: # stack-contract: 3
+./stack                    bash, executable, line 2: # stack-contract: 4
 stack.d/resources.conf     the host resources, plain KEY=value (the contract's keys and the project's own)
 stack.d/lib.sh             the helpers (take the example's: named steps, read_conf, the ranges, the owner record,
-                           --instance auto's numbers, the members, PID files, waits)
-stack.d/main.sh            the main checkout's verbs, clone, discard and update (take the example's unchanged; ./stack supplies update's hooks)
+                           --instance auto's numbers, PID files, waits)
+stack.d/main.sh            the main checkout's verbs, clone, discard and update, and the members (stack.conf's MEMBERS) (take the example's unchanged; ./stack supplies update's hooks)
 stack.d/README.md          what you decided and why (readme-spec.md: every section)
 stack.d/…                  anything else the stack needs (a compose file for an instance's services)
 ```
