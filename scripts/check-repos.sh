@@ -174,15 +174,21 @@ mkrepo() { # mkrepo <dir> — a committed repo on development, no .jst/
   git -C "$1" config user.email t@t; git -C "$1" config user.name t
   echo x > "$1/README.md"; git -C "$1" add README.md; git -C "$1" commit -qm init
 }
-mkproj() { # mkproj <dir> — a repo with .jst/ as jst-install leaves it (untracked)
+# mkbranches <dir> — commit the repo's branch record (JSW-148: stack.d/STACK.md's `Branches: .` line, the one source
+# of a repo's base and production branch; a member's base is its own document's)
+mkbranches() {
+  mkdir -p "$1/stack.d"; printf '# Stack\n\n## Branches\n\nBranches: . base=development production=main\n' > "$1/stack.d/STACK.md"
+  git -C "$1" add stack.d; git -C "$1" commit -qm "stack: branches"
+}
+mkproj() { # mkproj <dir> — a repo with .jst/ as jst-install leaves it (untracked), and no branch record
   mkrepo "$1"; mkdir -p "$1/.jst" "$1/src"
-  printf 'PROJECT-KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\n' > "$1/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT-KEY=XX\n' > "$1/.jst/jira-sdlc-tools.env"
   printf 'jira-sdlc-tools.local.env\n' > "$1/.jst/.gitignore"
   printf 'JIRA_ACCOUNT_URL=example.invalid\nGITHUB_PAT_TOKEN=\n' > "$1/.jst/jira-sdlc-tools.local.env"
 }
 mkremote() { # mkremote <remotes-dir> <name> [<nested-name>] — a bare repo, optionally holding a submodule
   local r="$1" n="$2"
-  mkrepo "$r/seed-$n"
+  mkrepo "$r/seed-$n"; mkbranches "$r/seed-$n"
   if [ -n "${3:-}" ]; then
     gsub -C "$r/seed-$n" submodule add -q "$r/$3.git" "$3"; git -C "$r/seed-$n" commit -qm "add $3"
   fi
@@ -209,7 +215,7 @@ expect_root() { # expect_root <label> <run-in> <want>
   [ -n "$PORTS" ] && is "$1 (win)" "$(root_ps "$2")" "$3"
 }
 
-mkproj "$LAB/single"
+mkproj "$LAB/single"; mkbranches "$LAB/single"
 expect_root "single repo"                      "$LAB/single"     "$LAB/single"
 expect_root "single repo, subfolder"           "$LAB/single/src" "$LAB/single"
 
@@ -264,6 +270,15 @@ else
     cred_filt() { cat; }
   fi
 
+  # JSW-148 moved the base and production branch from the .jst keys to stack.d/STACK.md (and dropped branch_pair): the
+  # fixtures here have no branch record, so against a base that still reads the keys the branch rows differ by design
+  # (base_branch FAILs here); drop them from both sides. (The rows with a record are check-credentials.sh's cases.)
+  if grep -q 'cfg DEFAULT_BASE_BRANCH' "$LAB/old/$SCRIPTS/posix/statuscheck.sh"; then
+    br_filt() { grep -vE '^\| (branch|base_branch|production_branch|branch_pair|parent_branch) \||^- `(base_branch|branch_pair)`:'; }
+  else
+    br_filt() { cat; }
+  fi
+
   # Each run gets a freshly built fixture at the same path: statuscheck
   # provisions .jst/ in a worktree, so a second run would start from another state.
   f_main()   { mkproj "$1"; }
@@ -313,8 +328,8 @@ else
     local perm_row='^\| gh_permissions \| INFO \| '
     local win_row='^\| story_machine \| INFO \| not supported on Windows yet' win_want=0
     [ "$3" = ps ] && win_want=1
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.new.base"
-    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt > "$LAB/sc.old.base"
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.new.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt | br_filt > "$LAB/sc.new.base"
+    grep -v '^| repo_strategy | INFO | single' "$LAB/sc.old.out" | grep -Ev "$stack_none" | grep -Ev "$machine_rows" | grep -Ev "$ci_rows" | grep -Ev "$qa_row" | grep -Ev "$ask_row" | grep -Ev "$perm_row" | grep -Ev "$win_row" | gh_filt | cred_filt | br_filt > "$LAB/sc.old.base"
     added=$(( $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out") - $(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.old.out") ))
     if [ "$(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out")" = 1 ] && [ "$added" -ge 0 ] \
        && [ "$(grep -cE "$stack_none" "$LAB/sc.new.out")" = 2 ] \
@@ -364,7 +379,7 @@ echo "repos.sh — strategy and list, golden output"
 # root reads clean.
 mkremote "$R" server
 M="$LAB/m"
-mkproj "$M"; git -C "$M" remote add origin git@github.com:acme/parent.git
+mkproj "$M"; mkbranches "$M"; git -C "$M" remote add origin git@github.com:acme/parent.git
 addsub "$M" "$R/app.git" app; addsub "$M" "$R/server.git" server; addsub "$M" "$R/vendored.git" vendor/lib
 git -C "$M" config -f .gitmodules submodule.server.url ../server.git   # relative, resolved against origin
 git -C "$M/app" remote set-url origin git@github.com:acme/app.git
@@ -390,7 +405,7 @@ golden "worktree: members detached" "$LAB/mw" list \
 
 gsub -C "$M" submodule deinit -q -f server
 golden "uninitialized member: slug from .gitmodules, relative URL resolved" "$M" list \
-  "$H\n.\troot\tyes\tacme/parent\tdevelopment\tdevelopment\tno\t-\napp\tmember\tyes\tacme/app\tdevelopment\tdevelopment\tno\t0\nserver\tmember\tno\tacme/server\tdevelopment\t-\t-\t-\nexit=0"
+  "$H\n.\troot\tyes\tacme/parent\tdevelopment\tdevelopment\tno\t-\napp\tmember\tyes\tacme/app\tdevelopment\tdevelopment\tno\t0\nserver\tmember\tno\tacme/server\t-\t-\t-\t-\nexit=0"
 gsub -C "$M" submodule update -q --init server
 git -C "$M/server" switch -q development   # re-init leaves it detached at the gitlink
 git -C "$M/server" remote set-url origin https://github.com/acme/server.git
@@ -461,7 +476,7 @@ GHA="| gh_auth | OK | GITHUB_PAT_TOKEN authenticates as fake (GET /user, per req
 RSOK='| repo_strategy | OK | submodules — members: app server · pinned: vendor/lib |'
 APPOK='| member_repo[app] | OK | acme/app · base development · on development |'
 rows "every member usable (server has no main: WARN)" \
-  "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | WARN | acme/server · base development · on development — no 'main' branch there, so a hotfix can't touch this member |"
+  "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | WARN | acme/server · base development · on development — no 'main' branch there (its production, server/stack.d/STACK.md), so a hotfix can't touch this member |"
 # On Windows repos.sh doesn't run (JSW-93): story_machine says so, JST_MEMBERS names the members, none is checked.
 SMW="| story_machine | INFO | not supported on Windows yet: repos.sh has no Windows port, and the executor and the reviewer run it for every issue, a single repo's too (provision, push, prs, open-prs; the reviewer's state check is next, its verdict record review), as the story machine does (next, story, advance, refresh, record, land, merge, cut): stories-spec.md §13, backlog item 160 — run the executor and the reviewer under WSL, for any issue |"
 rows "on Windows: story_machine, and the members named, unchecked" \
@@ -486,10 +501,11 @@ rows "a member's base isn't on GitHub" \
 git -C "$M/server" remote set-url origin /not/github
 rows "a member whose origin isn't GitHub" \
   "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | WARN | origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it |"
-git -C "$M" config -f .gitmodules submodule.server.branch .
-rows "a member with 'branch = .'" \
-  "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | FAIL | .gitmodules sets 'branch = .' for server — a member's base has to be a real branch name |"
-git -C "$M" config -f .gitmodules submodule.server.branch development
+# A member's base is its own stack.d/STACK.md's (JSW-148), never .gitmodules' branch: none there FAILs, naming the survey.
+rm "$M/server/stack.d/STACK.md"
+rows "a member with no branch record" \
+  "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | FAIL | no server/stack.d/STACK.md: the stack records the repo's base and production branch there; run /stack:survey |"
+git -C "$M/server" checkout -q -- stack.d/STACK.md
 gsub -C "$M" submodule deinit -q -f server
 rows "a member not checked out" "$GHA\n$RSOK\n$APPOK\n| member_repo[server] | FAIL | not checked out |"
 setmembers "$M" "app nope"
@@ -510,13 +526,13 @@ for n in parent app server solo; do
   git config --global "url.$LR/$n.git.insteadOf" "git@github.com:acme/$n.git"
 done
 for n in app server; do mkremote "$LR" "$n"; done
-mkrepo "$LR/seed-parent"; git clone -q --bare "$LR/seed-parent" "$LR/parent.git"
-mkrepo "$LR/seed-solo";   git clone -q --bare "$LR/seed-solo"   "$LR/solo.git"
+mkrepo "$LR/seed-parent"; mkbranches "$LR/seed-parent"; git clone -q --bare "$LR/seed-parent" "$LR/parent.git"
+mkrepo "$LR/seed-solo";   mkbranches "$LR/seed-solo";   git clone -q --bare "$LR/seed-solo"   "$LR/solo.git"
 
 L="$LAB/L"
 git clone -q git@github.com:acme/parent.git "$L"
 mkdir -p "$L/.jst"
-printf 'PROJECT-KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nJST_MEMBERS = app server\n' > "$L/.jst/jira-sdlc-tools.env"
+printf 'PROJECT-KEY=XX\nJST_MEMBERS = app server\n' > "$L/.jst/jira-sdlc-tools.env"
 printf 'jira-sdlc-tools.local.env\n' > "$L/.jst/.gitignore"
 printf 'JIRA_ACCOUNT_URL=example.atlassian.net\nGITHUB_PAT_TOKEN=fake-token\n%b' "$FAKE_JIRA" > "$L/.jst/jira-sdlc-tools.local.env"
 git -C "$L" submodule add -q -b development git@github.com:acme/app.git app
@@ -699,7 +715,7 @@ rpis "prs --state open drops the rest" "$W" \
   "$PH\n.\tacme/parent\t-\tnone\t-\t-\napp\tacme/app\t-\tnone\t-\t-\nserver\tacme/server\t-\tnone\t-\t-\nexit=0" prs --state open --branch feature/XX-6-other
 clearfgh
 SO="$LAB/solo"; git clone -q git@github.com:acme/solo.git "$SO"; mkdir -p "$SO/.jst"
-printf 'DEFAULT_BASE_BRANCH=development\n' > "$SO/.jst/jira-sdlc-tools.env"
+printf 'PROJECT-KEY=XX\n' > "$SO/.jst/jira-sdlc-tools.env"
 # land — the lander (JSW-88) is POSIX only, and a single repo has nothing to land; its scenarios are
 # scripts/check-machine.sh's (stateful fakes of GitHub and Jira).
 is "single: land has nothing to land" "$(rp "$SO" land XX-7 --role reviewer)" \
@@ -719,10 +735,10 @@ mk5() { # mk5 <ns> [none] — build $LAB/<ns>/W, the issue worktree, with app on
   mkdir -p "$r"
   for n in parent app server; do git config --global "url.$r/$n.git.insteadOf" "git@github.com:$ns/$n.git"; done
   mkremote "$r" app; mkremote "$r" server
-  mkrepo "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
+  mkrepo "$r/seed-parent"; mkbranches "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
   git clone -q "git@github.com:$ns/parent.git" "$LAB/$ns/main"
   mkdir -p "$LAB/$ns/main/.jst"
-  printf 'DEFAULT_BASE_BRANCH=development\nJST_MEMBERS = app server\n' > "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT-KEY=XX\nJST_MEMBERS = app server\n' > "$LAB/$ns/main/.jst/jira-sdlc-tools.env"
   git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/app.git" app
   git -C "$LAB/$ns/main" submodule add -q -b development "git@github.com:$ns/server.git" server
   git -C "$LAB/$ns/main" add .jst; git -C "$LAB/$ns/main" commit -qm members; git -C "$LAB/$ns/main" push -q origin development
@@ -884,7 +900,7 @@ fi   # the remove-check sweeps' fixture
 # Single repo: push always pushes, open-prs opens the root's PR with no PR-set section.
 if runs; then
 S5="$LAB/solo5"
-git clone -q git@github.com:acme/solo.git "$S5"; mkdir -p "$S5/.jst"; printf 'DEFAULT_BASE_BRANCH=development\n' > "$S5/.jst/jira-sdlc-tools.env"
+git clone -q git@github.com:acme/solo.git "$S5"; mkdir -p "$S5/.jst"; printf 'PROJECT-KEY=XX\n' > "$S5/.jst/jira-sdlc-tools.env"
 git -C "$S5" switch -qc "feature/XX-9-solo"; echo x > "$S5/x.txt"; git -C "$S5" add x.txt; git -C "$S5" commit -qm x
 is "single: provision has nothing to do" "$(rp "$S5" provision)" "$(printf 'provisioned=\npinned=\nexit=0')"
 is "single: push pushes the branch" "$(rp "$S5" push)" "$(printf 'pushed=.\nexit=0')"
@@ -1007,7 +1023,7 @@ git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-edit origin/dev
 is "  …a merge that merged clean isn't one" "$(rp "$W1" resolutions | sed -n 2p | cut -f3)" "agent"
 # JSW-105: each git read resolutions makes failing in turn is an error row (exit 4), never a shorter clean listing.
 # server has no branch of this issue: it takes no part, and its base is never read.
-vsweep resolutions j_resolutions "an agent's merge, a hand merge and a clean one" "$W1" "* --get submodule.server.branch *"
+vsweep resolutions j_resolutions "an agent's merge, a hand merge and a clean one" "$W1" ""
 is "resolutions: …git rev-list failing: an error row, never no resolutions" \
   "$(failing "* rev-list --merges *" rp "$W1" resolutions | grep -E '^app|^exit')" \
   "$(printf 'app\t-\terror\tgit rev-list failed: fatal: injected\nexit=4')"
@@ -1022,9 +1038,9 @@ is "  …a resolution and a clean base merge since, the resolution review" "$(rp
   "$(printf 'verdict=resolution-review\nreason=1 conflict-resolving merge(s) since the approval, the rest clean merges of origin/development\n%s\n%s\tresolution\n%s\tbase-merge\nexit=0' "$SNH" "$AGENTM" "$BASEM")"
 cr repos-resolutions since-resolution-review rpc "$W1" since --repo app --commit "$HANDM"
 # JSW-105: each git read since makes failing in turn is verdict=error (exit 4): never approved, never another verdict.
-vsweep since j_since "approved: the approved commit is the head" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
-vsweep since j_since "approved: a clean base merge since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$AGENTM"
-vsweep since j_since "resolution-review" "$W1" "* --get submodule.server.branch *" --repo app --commit "$HANDM"
+vsweep since j_since "approved: the approved commit is the head" "$W1" "" --repo app --commit "$BASEM"
+vsweep since j_since "approved: a clean base merge since" "$W1" "" --repo app --commit "$AGENTM"
+vsweep since j_since "resolution-review" "$W1" "" --repo app --commit "$HANDM"
 is "since: …git rev-list failing: verdict=error, never no commits since (approved)" \
   "$(failing "* rev-list --reverse *" rp "$W1" since --repo app --commit "$AGENTM" | sed -n '1,2p;$p')" \
   "$(printf 'verdict=error\nreason=git rev-list failed: fatal: injected\nexit=4')"
@@ -1034,7 +1050,7 @@ edit "$W1/app" extra.txt late "XX-11 a commit after the approval"; PLAIN=$(git -
 is "  …a plain commit since is a full re-review" "$(rp "$W1" since --repo app --commit "$BASEM")" \
   "$(printf 'verdict=full\nreason=1 commit(s) since the approval no review read (a commit, or a merge that isn'"'"'t a clean one of origin/development)\n%s\n%s\tcommit\nexit=0' "$SNH" "$PLAIN")"
 cr repos-resolutions since-full rpc "$W1" since --repo app --commit "$BASEM"
-vsweep since j_since "full: a plain commit since" "$W1" "* --get submodule.server.branch *" --repo app --commit "$BASEM"
+vsweep since j_since "full: a plain commit since" "$W1" "" --repo app --commit "$BASEM"
 edit "$SC" other3.txt z "base: another clean change"
 git -C "$W1/app" fetch -q origin; git -C "$W1/app" merge -q --no-commit origin/development >/dev/null 2>&1
 echo "slipped in" > "$W1/app/README.md"; git -C "$W1/app" add README.md; git -C "$W1/app" commit -qm "XX-11 merge development"
@@ -1108,8 +1124,8 @@ if runs conflicts; then   # the rest is the conflicts sweeps' fixture (since's a
     "$(failing "* merge-base --is-ancestor *" rp "$W4" conflicts --branch "$C6" | grep '^app')" \
     "$(printf 'app\torigin/development\terror\tgit merge-base failed: fatal: injected\t-\t-')"
   # server has no branch of these issues: it takes no part, and its base is never read.
-  csweep "one migration number under two names, against the base and another branch" "$W4" "* --get submodule.server.branch *" --against "$C5"
-  csweep "a migration the merge base has, edited (sensitive)" "$W4" "* --get submodule.server.branch *" --branch "$C8"
+  csweep "one migration number under two names, against the base and another branch" "$W4" "" --against "$C5"
+  csweep "a migration the merge base has, edited (sensitive)" "$W4" "" --branch "$C8"
 
   # Member pointers (P16). Another issue's landing moved app's pointer on the root's base to A1;
   # this issue's app PR merged after it, so its merge commit MC contains A1.
@@ -1194,6 +1210,69 @@ is "provision --add server: the story grows into server first" "$(rp "$W61" prov
 is "  …server's origin has the story's branch (from its base) and the feature's, its parentbranch the story's" \
   "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
 fi   # section 7
+
+# --- 7b. a hotfix with members (JSW-149) ------------------------------------------------------------------------------
+# Every repo's base is its own production branch: the root's main, app's main, server's live (its own stack.d/STACK.md,
+# JSW-148), each cut there with development's unreleased work left out. provision --add cuts each member's hotfix branch
+# from it, open-prs targets it (and refuses a root --base that isn't production), prs reads it, sync merges it.
+if runs; then
+echo "repos.sh — a hotfix with members: each repo's production branch (fake gh, real git)"
+ns="hf"; r="$LAB/$ns/remotes"; HM="$LAB/$ns/main"; H=hotfix/XX-70-prod-fix; WH="$LAB/$ns/WH"
+mkdir -p "$r"
+for n in parent app server; do git config --global "url.$r/$n.git.insteadOf" "git@github.com:$ns/$n.git"; done
+mkremote "$r" app; mkremote "$r" server
+git clone -q "git@github.com:$ns/server.git" "$LAB/$ns/srv"   # server's production is called live
+printf '# Stack\n\n## Branches\n\nBranches: . base=development production=live\n' > "$LAB/$ns/srv/stack.d/STACK.md"
+git -C "$LAB/$ns/srv" commit -qam "stack: production live"; git -C "$LAB/$ns/srv" push -q origin development
+mkrepo "$r/seed-parent"; mkbranches "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
+git clone -q "git@github.com:$ns/parent.git" "$HM"; mkdir -p "$HM/.jst"
+printf 'PROJECT-KEY=XX\nJST_MEMBERS = app server\n' > "$HM/.jst/jira-sdlc-tools.env"
+git -C "$HM" submodule add -q -b development "git@github.com:$ns/app.git" app
+git -C "$HM" submodule add -q -b development "git@github.com:$ns/server.git" server
+git -C "$HM" add .jst; git -C "$HM" commit -qm members; git -C "$HM" push -q origin development
+# Released: each repo's production at what development has now; then the sprint goes on, unreleased.
+git -C "$HM" push -q origin development:main
+git -C "$HM/app" push -q origin development:main; git -C "$HM/server" push -q origin development:live
+APROD=$(git -C "$HM/app" rev-parse HEAD); SPROD=$(git -C "$HM/server" rev-parse HEAD)
+edit "$HM/app" sprint.txt s "XX-69 sprint work, unreleased"; edit "$HM/server" sprint.txt s "XX-69 sprint work, unreleased"
+git -C "$HM" add app server; git -C "$HM" commit -qm "XX-69: land app server"; git -C "$HM" push -q origin development
+# The assigner's hotfix: cut from origin/main, its parentbranch main (jira-task-assigner 5C).
+git -C "$HM" fetch -q origin; git -C "$HM" branch "$H" origin/main; git -C "$HM" push -q -u origin "$H"
+git -C "$HM" config "branch.$H.parentbranch" main; git -C "$HM" worktree add -q "$WH" "$H"
+is "hotfix: provision --add \"app server\": each member's hotfix branch cut and pushed" "$(rp "$WH" provision --add "app server")" \
+  "$(printf 'provisioned=app server\npinned=\nexit=0')"
+is "  …from each member's own production, never development (its sprint work left out)" \
+  "$(git -C "$WH/app" rev-parse HEAD) $(git -C "$WH/server" rev-parse HEAD)" "$APROD $SPROD"
+is "  …each one's parentbranch its production" \
+  "$(git -C "$WH/app" config "branch.$H.parentbranch") $(git -C "$WH/server" config "branch.$H.parentbranch")" "main live"
+for m in app server; do echo f > "$WH/$m/fix.txt"; git -C "$WH/$m" add fix.txt; git -C "$WH/$m" commit -qm "XX-70 the fix in $m"; done
+is "hotfix: push: both members" "$(rp "$WH" push)" "$(printf 'pushed=app server\nexit=0')"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 20 > "$FGH/next"; printf 'XX-70.\n' > "$LAB/$ns/body.md"
+is "hotfix: open-prs refuses a root --base that isn't production, opening nothing" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" --base development)" \
+  "$(printf 'error=%s is a hotfix: its PRs go into each repo'"'"'s production branch, the root'"'"'s main, not '"'"'development'"'"' — nothing opened\nexit=1' "$H")"
+is "  …nothing created" "$(cat "$FGH/created" 2>/dev/null)" ""
+is "hotfix: open-prs: each member's PR, into its own production" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" --base main | cut -f1,2,4)" \
+  "$(printf 'repo\tslug\taction\napp\t%s/app\tcreated\nserver\t%s/server\tcreated\nexit=0' "$ns" "$ns")"
+is "  …app's into main, server's into live" "$(cut -d' ' -f1-3 "$FGH/created")" "$(printf '%s/app main %s\n%s/server live %s' "$ns" "$H" "$ns" "$H")"
+is "hotfix: open-prs with no --base: the root's production too" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" | cut -f1,4)" "$(printf 'repo\taction\napp\texists\nserver\texists\nexit=0')"
+is "hotfix: prs reads each repo's PR on its production" "$(rp "$WH" prs | cut -f1,4,5)" \
+  "$(printf 'repo\tstate\tbase\n.\tnone\t-\napp\tOPEN\tmain\nserver\tOPEN\tlive\nexit=0')"
+git -C "$LAB/$ns/srv" fetch -q origin; git -C "$LAB/$ns/srv" switch -qc live origin/live
+edit "$LAB/$ns/srv" live.txt l "a fix straight on live"
+LTIP=$(git -C "$LAB/$ns/srv" rev-parse HEAD)
+is "hotfix: sync merges each member's production, not development" "$(rp "$WH" sync)" "$(printf 'synced=app server\nexit=0')"
+is "  …server has live's new commit, and still none of development's sprint work" \
+  "$(git -C "$WH/server" merge-base --is-ancestor "$LTIP" HEAD && echo live) $(git -C "$WH/server" ls-files sprint.txt | wc -l | tr -d ' ')" "live 0"
+# A member whose document names no production can't take part in a hotfix: provision says which, and why.
+git -C "$WH/app" switch -q --detach; git -C "$WH/app" branch -q -D "$H"; git -C "$WH/app" push -q origin --delete "$H"
+printf '# Stack\n' > "$WH/app/stack.d/STACK.md"
+is "hotfix: a member with no production recorded is refused, naming it" "$(rp "$WH" provision --add app | cut -c1-97)" \
+  "$(printf 'error=app: its production branch (a hotfix'"'"'s base) can'"'"'t be read: app/stack.d/STACK.md records no\nexit=1')"
+git -C "$WH/app" checkout -q -- stack.d/STACK.md
+fi   # section 7b
 
 # --- 8. playgrounds: playground, diff, to-issue (JSW-120) -------------------------------------------------------------
 # A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance recorded (a
@@ -1316,7 +1395,7 @@ is "  …and with it the member's playground commit (in no other clone)" \
 is "  …the root's branch stays (delete it by hand)" "$(git -C "$PM" branch --list playground/scratch | tr -d ' *')" playground/scratch
 # A single repo: the root alone, with no stack and no bootstrap.
 SP="$LAB/solopg"; git clone -q git@github.com:acme/solo.git "$SP"; mkdir -p "$SP/.jst" "$LAB/solopg-wts"
-printf 'DEFAULT_BASE_BRANCH=development\n' > "$SP/.jst/jira-sdlc-tools.env"
+printf 'PROJECT-KEY=XX\n' > "$SP/.jst/jira-sdlc-tools.env"
 withtok "$SP"; printf 'WORKTREES_DIR=%s\n' "$LAB/solopg-wts" >> "$SP/.jst/jira-sdlc-tools.local.env"
 printf '/.jst/\n' >> "$(git -C "$SP" rev-parse --path-format=absolute --git-path info/exclude)"   # a project that keeps .jst/ untracked
 # A ./stack under an older contract: refused, nothing made (no compatibility: /stack:build regenerates it), never the
@@ -1464,11 +1543,26 @@ is "  …app's branch on its origin, the local one's commit" \
 # A single repo: the root alone.
 echo 22 > "$FGH/next"
 DS="$LAB/dlsolo"; git clone -q git@github.com:acme/solo.git "$DS"; mkdir -p "$DS/.jst"
-printf 'DEFAULT_BASE_BRANCH=development\n' > "$DS/.jst/jira-sdlc-tools.env"; withtok "$DS"
+printf 'PROJECT-KEY=XX\n' > "$DS/.jst/jira-sdlc-tools.env"; withtok "$DS"
 printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path info/exclude)"
 git -C "$DS" switch -qc stack/survey; mkdir -p "$DS/stack.d"; echo "# survey" > "$DS/stack.d/STACK.md"
 git -C "$DS" add stack.d; git -C "$DS" commit -qm "stack survey: stack.d/STACK.md"; git -C "$DS" switch -q development
 cr repos-deliver single rpc "$DS" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file "$LAB/$ns/body.md"
+# JSW-148: a first survey: the root records no branches yet, so the base is the one the delivered branch records; with
+# none there either, refused naming /stack:survey, nothing pushed.
+DF="$LAB/dlfirst"; git clone -q git@github.com:acme/solo.git "$DF"; mkdir -p "$DF/.jst"
+printf 'PROJECT-KEY=XX\n' > "$DF/.jst/jira-sdlc-tools.env"; withtok "$DF"
+printf '/.jst/\n' >> "$(git -C "$DF" rev-parse --path-format=absolute --git-path info/exclude)"
+git -C "$DF" rm -q stack.d/STACK.md; git -C "$DF" commit -qm "no record yet"
+git -C "$DF" switch -qc stack/survey; mkdir -p "$DF/stack.d"; printf '# survey\n' > "$DF/stack.d/STACK.md"
+git -C "$DF" add stack.d; git -C "$DF" commit -qm "stack survey: no line"; git -C "$DF" switch -q development
+is "deliver: neither the root nor the branch records a base: refused, naming /stack:survey" \
+  "$(rp "$DF" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | grep -c '^error=no base: no stack.d/STACK.md: .*run /stack:survey, nor does stack/survey record one')" 1
+git -C "$DF" switch -q stack/survey; printf 'Branches: . base=development production=main\n' > "$DF/stack.d/STACK.md"
+git -C "$DF" commit -qam "stack survey: the record"; git -C "$DF" switch -q development
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 23 > "$FGH/next"
+is "deliver: a first survey goes into the base its own record names" \
+  "$(rp "$DF" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | grep '^base=')" "base=development"
 # JSW-137: a stack/build whose ./stack is under contract 3 ends jira-sdlc's .jst hooks: a commit on it removes the ones
 # it tracks, before the push (the build's worktree follows it); an older contract, a stack/survey or none tracked: none.
 ns="dlhk"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"

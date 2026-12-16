@@ -10,9 +10,10 @@ sidebar_label: SDLC & branching
 > as long-lived integration branches, and the manual release logic all assume. It's
 > already generic (no project names, no company specifics — reviewed
 > before publishing this repo). If your process differs, adapt this
-> document to match yours, then update `<DEFAULT_BASE_BRANCH>` in
-> `.jst/jira-sdlc-tools.env` in the project root (see `../skills/_shared/project-config.md`)
-> and the branch-prefix rules in
+> document to match yours, then update the base and production branch in
+> the project's `stack.d/STACK.md` (its *Branches* section's
+> `Branches: . base=<branch> production=<branch>` line, which `/stack:survey`
+> writes) and the branch-prefix rules in
 > `jira-task-assigner` and `jira-api-reference.md` §12 to match.
 
 # Software Development Life Cycle (SDLC) & Branching Strategy
@@ -182,6 +183,23 @@ git merge main
 git push origin development
 
 ```
+
+### In a workspace with members
+
+A workspace that holds its repos as git submodules (its members) runs the same flow in every repo the fix touches,
+each on its own branches: each repo's base and production branch are the ones its own `stack.d/STACK.md` records, so a
+member's production may be called something else than the workspace's.
+
+1. **Branch**: `hotfix/ISSUE-KEY-…` is cut in the workspace from its production branch, and in each member the fix
+   touches from that member's production branch (`repos.sh provision --add` does it on a `hotfix/` branch).
+2. **Fix and validate**: as above, each member's commits on its own hotfix branch.
+3. **Merge**: each member's PR targets that member's production branch, and merges first; its own release workflow
+   tags the merge commit (a patch), and a failed release, run again, tags the same commit. Then the lander
+   (`repos.sh land`) pins those merge commits on the workspace's hotfix branch, the head of its landing PR into the
+   workspace's production branch, which merges last, once its checks pass: the workspace's release tags it. The pin
+   is the member's release.
+4. **Synchronize**: each repo's release workflow back-merges its production into its development; the workspace's
+   keeps development's own member pins, so development's members move on only when their own development does.
 
 ______________________________________________________________________
 

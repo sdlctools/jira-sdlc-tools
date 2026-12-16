@@ -235,27 +235,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Branch names are <TOKEN>s from the team-shared env file, never
-          # literals in this workflow (AGENTS.md). Only the base branch is
-          # needed here; the assigner derives the project key itself.
-          cfg() {
-            grep -E "^[[:space:]]*$1[[:space:]]*=" .jst/jira-sdlc-tools.env \
-              | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//'
+          # The base and production branch: the repo's own stack.d/STACK.md, its
+          # one `Branches: . base=<branch> production=<branch>` line (the stack
+          # plugin's /stack:survey writes it; jira-sdlc and the release workflows
+          # read the same line), never literals in this workflow (AGENTS.md).
+          # Identical in every job's copy (see the header): keep them diffable.
+          line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md) || {
+            echo "::error::stack.d/STACK.md needs exactly one 'Branches: . base=<branch> production=<branch>' line: run /stack:survey and merge its document"
+            exit 1
           }
-          for k in DEFAULT_BASE_BRANCH; do
-            v=$(cfg "$k")
-            if [ -z "$v" ]; then
-              echo "::error::$k is unset in .jst/jira-sdlc-tools.env"
-              exit 1
-            fi
-            echo "$(echo "$k" | tr '[:upper:]' '[:lower:]')=$v" >> "$GITHUB_OUTPUT"
-            echo "$k=$v"
-          done
+          base=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\1/p')
+          prod=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\2/p')
+          if [ -z "$base" ] || [ -z "$prod" ] || [ "$base" = "$prod" ]; then
+            echo "::error::stack.d/STACK.md: '$line' isn't 'Branches: . base=<branch> production=<branch>' with two different branches"
+            exit 1
+          fi
+          echo "base_branch=$base" >> "$GITHUB_OUTPUT"
+          echo "production_branch=$prod" >> "$GITHUB_OUTPUT"
+          echo "base=$base production=$prod"
 
       - name: Stand on the base branch
         shell: bash
         env:
-          BASE: ${{ steps.config.outputs.default_base_branch }}
+          BASE: ${{ steps.config.outputs.base_branch }}
         run: |
           set -euo pipefail
           # The assigner skill requires running from a *main checkout* (`.git`

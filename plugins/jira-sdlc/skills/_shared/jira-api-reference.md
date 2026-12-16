@@ -630,14 +630,14 @@ jira.sh issue comment list <KEY>        # raw JSON on stdout
 Every change goes on its own branch, `feature/<KEY>-<slug>` or
 `hotfix/<KEY>-<slug>` — no "small enough to commit straight to the working
 branch" shortcut. **The prefix follows the base branch, not the issue type**
-(SDLC.md §2): `feature/` = branched from `<DEFAULT_BASE_BRANCH>`
+(SDLC.md §2): `feature/` = branched from `<PROJECT_BASE>`
 (`development`), covering all planned work — features *and* bug fixes alike;
-`hotfix/` = an emergency fix branched from `<PRODUCTION_BRANCH>`.
+`hotfix/` = an emergency fix branched from `<PROD_BRANCH>`.
 `jira-task-assigner` pre-creates the branch and worktree for every leaf issue
 and takes its prefix from the base it was told to use (its step 5C):
 `feature/` by default, `hotfix/` only when the user explicitly asks for the
 emergency production flow, in which case it cuts a single leaf from
-`origin/<PRODUCTION_BRANCH>`. So a `hotfix/` branch comes from either that
+`origin/<PROD_BRANCH>`. So a `hotfix/` branch comes from either that
 path or the no-assigner provisioning below.
 
 GitHub-for-Jira links a branch to an issue purely by finding the issue key
@@ -653,7 +653,7 @@ Slugify the title: lowercase, spaces → hyphens, strip punctuation.
 
 **A story's branches** (`stories-spec.md` §4, §19): the story's is
 `feature/<STORY-KEY>-<slug>`, a long-lived integration branch from
-`<DEFAULT_BASE_BRANCH>`; each feature's is `feature/<FEATURE-KEY>-<slug>`, cut
+`<PROJECT_BASE>`; each feature's is `feature/<FEATURE-KEY>-<slug>`, cut
 **from the story's branch** (never from another feature's) when the story
 machine reads it `ready` (`repos.sh next`; `repos.sh advance` cuts it), and its
 PRs target the story's branch. With member repos each has the same name in the workspace
@@ -677,8 +677,8 @@ branch is missing. When an issue was created without `jira-task-assigner` (e.g.
 an ad-hoc `Bug`), provision it manually **before** invoking the executor:
 
 1. Pick the prefix from the **base branch you're branching from**:
-   `<PRODUCTION_BRANCH>` (an emergency production fix) → `hotfix/`; any other
-   base, such as `<DEFAULT_BASE_BRANCH>` (`development`) → `feature/`.
+   `<PROD_BRANCH>` (an emergency production fix) → `hotfix/`; any other
+   base, such as `<PROJECT_BASE>` (`development`) → `feature/`.
 2. From the intended base branch — checked out and up to date with origin;
    this is what the PR will target:
    ```bash
@@ -700,7 +700,7 @@ Every leaf issue's PR needs a base branch. The assigner records it in two
 places — one local (`git config branch.<branch>.parentbranch`), one durable (a
 `PR target branch: …` Jira comment that survives a fresh clone). The resolver
 checks both, then — for a sub-task (a story's feature), whose real base is its
-parent's branch and never the env default — recovers by searching for that
+parent's branch and never the project's default — recovers by searching for that
 parent branch.
 
 **It is a script, not a snippet to copy.** `_shared/scripts/posix/pr_base.sh`
@@ -714,7 +714,7 @@ bash pr_base.sh --role <role> [--branch <BRANCH>] [--parent-key <PARENT-KEY>] [I
 
 `--parent-key` is not an env var: it's a sub-task's `fields.parent.key` from
 the issue fetch (§10), and omitting it for a sub-task is what would wrongly let
-the env default through. An Epic parent isn't one: when `--parent-key` is set,
+the project's default through. An Epic parent isn't one: when `--parent-key` is set,
 source 3 first reads the issue's type, and for an issue that isn't a sub-task
 it drops the key with a stderr line and resolves it as top-level (JSW-75). `--branch` resolves the base for a branch other than the
 checked-out one; branch config lives in the shared `.git/config`, so this
@@ -725,7 +725,7 @@ prints exactly two lines and exits non-zero when unresolved:
 
 ```
 base=<branch>     # empty when unresolved
-source=git-config|jira-comment|branch-search|env-default|unresolved
+source=git-config|jira-comment|branch-search|stack-default|unresolved
 ```
 
 Exit 1 with `source=unresolved` means a sub-task whose parent-branch search
@@ -750,9 +750,9 @@ did the old CLI's output. Sources, in the order tried:
      by branch search**, not read from the primary sources.
    - Zero or multiple matches → `base=` empty, `source=unresolved`, exit 1.
      **Stop before `gh pr create` and ask the user** — do not fall back to
-     `<DEFAULT_BASE_BRANCH>`, which is never a sub-task's base.
-4. `source=env-default` — `<DEFAULT_BASE_BRANCH>` from
-   `.jst/jira-sdlc-tools.env`, reachable **only for a top-level issue** (no
+     `<PROJECT_BASE>`, which is never a sub-task's base.
+4. `source=stack-default` — `<PROJECT_BASE>`, the project's base from its
+   `stack.d/STACK.md` (`project-config.md` → *The branches*), reachable **only for a top-level issue** (no
    `--parent-key`) and correct for a planned-work one. Still call it out in the
    report, and check it against the prefix first (below).
 
@@ -762,8 +762,8 @@ did the old CLI's output. Sources, in the order tried:
 `PARENT_KEY` — the only case that can reach source 4) the two are a matched
 pair, and a disagreement means one of them is wrong:
 
-- branch `hotfix/…` with a base that isn't `<PRODUCTION_BRANCH>`
-- branch `feature/…` with a base that *is* `<PRODUCTION_BRANCH>`
+- branch `hotfix/…` with a base that isn't `<PROD_BRANCH>`
+- branch `feature/…` with a base that *is* `<PROD_BRANCH>`
 
 **Stop and ask which is right** rather than opening the PR. The first case is
 the one that actually happens: a hotfix whose `PR target branch:` comment was

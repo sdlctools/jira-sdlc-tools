@@ -22,7 +22,7 @@ change, and the second is the one that bites.
 
 > **Reading this before JST-271 lands?** This guide is merged ahead of the
 > change it describes, so the method is available to the next person instead
-> of trailing behind it. Until JST-271 reaches `<DEFAULT_BASE_BRANCH>`, the
+> of trailing behind it. Until JST-271 reaches `<PROJECT_BASE>`, the
 > four-prefix convention described below is the state of *that* branch, not
 > of the one you are reading this on. The examples hold either way — they
 > document what the work did, not what is currently merged.
@@ -201,8 +201,8 @@ rule: *is this still a function?* A one-to-one mapping becoming one-to-many
 breaks every consumer that assumed uniqueness.
 
 **d. A resolver whose fallback is now wrong (L3 consequence).** `pr_base`
-resolves a PR base from four sources in order, ending at
-`DEFAULT_BASE_BRANCH`. For a release-branch fix that default is *actively
+resolves a PR base from four sources in order, ending at the project's base
+branch (`stack.d/STACK.md`). For a release-branch fix that default is *actively
 harmful* — it aims the PR at `development`, and the fix misses the release it
 exists to fix. The script did not change; what changed is that the durable
 Jira `PR target branch:` comment became **load-bearing** rather than a
@@ -214,7 +214,7 @@ somewhere durable.
 mirror-image guard. The three non-hotfix paths all cut from your own
 checkout, so:
 
-- on `PRODUCTION_BRANCH`, decision is *not* hotfix → stop
+- on `<PROD_BRANCH>`, decision is *not* hotfix → stop
 - on `release/*`, decision is *not* QA-fix → stop (you would cut next
   sprint's work off a branch about to be tagged and closed)
 
@@ -245,7 +245,7 @@ Teaching `statuscheck` that `release/*` is legal-for-the-assigner-only would
 have forced role branches into a role-agnostic script — the one thing its
 design forbids. So the assigner's `branch` row documentation absorbed it
 instead: *"the script only knows the base branch by name, so it reports
-`PRODUCTION_BRANCH` and a `release/*` branch alike as neither; match those
+`<PROD_BRANCH>` and a `release/*` branch alike as neither; match those
 yourself."*
 
 **Rule of thumb:** put it in the script when it is deterministic and
@@ -354,10 +354,11 @@ ______________________________________________________________________
   on every run into `skills/_shared/*.md` when the skill reads better for it,
   not to meet a number. `check-skill-size.sh` reports the sizes only
   (AGENTS.md, *Editing a skill*).
-- **The `.env` token rule.** Never hardcode a real project's branch names.
-  `DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH` and friends are tokens resolved
-  from `.jst/jira-sdlc-tools.env`. A literal `development` in a `SKILL.md`
-  body breaks the next project that installs this.
+- **The token rule.** Never hardcode a real project's branch names.
+  `<PROJECT_BASE>` and `<PROD_BRANCH>` are tokens read from statuscheck's
+  `base_branch` and `production_branch` rows (the project's `stack.d/STACK.md`),
+  the rest from `.jst/jira-sdlc-tools.env`. A literal `development` in a
+  `SKILL.md` body breaks the next project that installs this.
 - **Renames are not self-contained.** If a change renames a skill or the
   plugin, grep first — several skills hardcode `/jira-sdlc:...` slash
   commands and cross-reference each other by name. AGENTS.md lists the sites.

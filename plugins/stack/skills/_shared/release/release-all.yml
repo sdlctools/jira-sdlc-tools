@@ -1,9 +1,9 @@
 # Release all: a workspace's whole release (JSW-143), the same file in every workspace that runs it. Manual dispatch,
 # and starting it is the decision: for each member that releases with the workspace (stack.d/STACK.md's
-# `Release members:` line, in that order), when the commit development pins isn't in the member's latest release, it
+# `Release members:` line, in that order), when the commit the base pins isn't in the member's latest release, it
 # cuts that member here, as the member's own cut-release.yml would (its latest tag plus the bump, release/X.Y.Z pushed
-# from the member's development, a PR into main with the cut's text), merges that PR, which starts the member's own
-# release.yml, and waits for it to tag the release. Starting no workflow in a member, it works on a member's first
+# from the member's base, a PR into its production branch with the cut's text), merges that PR, which starts the
+# member's own release.yml, and waits for it to tag the release. Starting no workflow in a member, it works on a member's first
 # release too, before its default branch has a cut-release.yml. A member already released is skipped. The first member
 # that fails stops it, before the workspace's cut. Then it runs this workspace's cut (cut-release.yml), which pins every
 # member at its release and opens the workspace's release PR, listing each member's version, for a person to merge.
@@ -12,7 +12,12 @@
 # read, on the member repos and this one): it pushes each member's release branch, opens and merges its PR, and reads
 # its runs to name a failed release; the cut pushes and opens the workspace's PR with it, so that PR's checks run.
 # Without it, only members already released pass; the cut then uses the built-in token, and its PR says its content
-# passed CI on development.
+# passed CI on the base.
+#
+# The branches are stack.d/STACK.md's (JSW-147): the workspace's `Branches: . …` line names its base, which this run
+# checks out (the ref it was dispatched on holds the line); each member's are its own stack.d/STACK.md's, read at the
+# commit the base pins (one record per repo: the workspace's names no member's). No branch name in this file: the same
+# in every workspace.
 #
 # The logic is .github/release/release.sh; this file only calls it. Written by the stack plugin's /stack:release
 # (skills/_shared/release/) in a workspace: change the plugin's copy, never this one. Each member runs the plugin's
@@ -37,21 +42,32 @@ on:
 permissions:
   contents: read
 
-env:
-  RELEASE_BASE_BRANCH: development
-  RELEASE_PRODUCTION_BRANCH: main
-
 jobs:
   members:
-    name: Release each member development pins unreleased
+    name: Release each member the base pins unreleased
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
       bump: ${{ steps.config.outputs.bump }}
     steps:
+      # The ref the run was dispatched on: its stack.d/STACK.md names the base.
+      - uses: actions/checkout@v6
+
+      - name: Read the branches (stack.d/STACK.md)
+        id: branches
+        run: |
+          set -euo pipefail
+          if ! bash .github/release/release.sh branches > branches.txt 2> branches.err; then
+            while IFS= read -r line; do echo "::error::${line#release.sh: }"; done < branches.err
+            exit 1
+          fi
+          tee -a "$GITHUB_OUTPUT" < branches.txt
+          rm -f branches.txt branches.err
+
+      # The base: the members it pins are the ones released, and its stack.d/STACK.md decides from here.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_BASE_BRANCH }}
+          ref: ${{ steps.branches.outputs.base }}
 
       - name: Read the release decisions (stack.d/STACK.md's Release section)
         id: config

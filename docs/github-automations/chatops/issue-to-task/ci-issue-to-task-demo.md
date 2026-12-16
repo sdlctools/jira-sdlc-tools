@@ -35,7 +35,7 @@ sidebar_label: Issue to task
 
 A maintainer comments `/make-task` (or `/make-bug`) on a GitHub issue. One job
 turns the issue into planned, assigned work: a Jira issue, a
-`feature/<KEY>-<slug>` branch cut from `<DEFAULT_BASE_BRANCH>` and pushed, and
+`feature/<KEY>-<slug>` branch cut from `<PROJECT_BASE>` and pushed, and
 a worktree. Then it stops — nothing is implemented, no PR is opened.
 
 ```mermaid
@@ -139,14 +139,16 @@ branch, and no `git worktree add` anywhere. `fetch-depth: 0` is still needed —
 the assigner cuts the new branch from a fetched `origin/<base>`, which a
 shallow single-branch clone doesn't have.
 
-The base branch is read from the team-shared config, never hardcoded:
+The base branch is read from the repo's `stack.d/STACK.md`, never hardcoded:
+its one `Branches: . base=<branch> production=<branch>` line, which the stack
+plugin's `/stack:survey` writes and jira-sdlc's own scripts read too:
 
 ```bash
-cfg() { grep -E "^[[:space:]]*$1[[:space:]]*=" .jst/jira-sdlc-tools.env | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md)
 ```
 
-A missing `DEFAULT_BASE_BRANCH` fails the step loudly rather than defaulting to
-a guess.
+A missing document, a missing or repeated line, or one branch named twice fails
+the step loudly rather than defaulting to a guess.
 
 ## The issue text is data, never script
 
@@ -235,7 +237,7 @@ triggering issue.
 
 - **A Jira issue** (a Task for `/make-task`, a Bug for `/make-bug`), assigned
   to the executor, with the assigner's plan posted as a Jira comment.
-- **A pushed `feature/<KEY>-<slug>` branch** off `<DEFAULT_BASE_BRANCH>`.
+- **A pushed `feature/<KEY>-<slug>` branch** off `<PROJECT_BASE>`.
 - **One artifact**, `assigner-log` — the full transcript, which is where the
   keys, branches, and worktree paths are reported.
 
@@ -267,7 +269,8 @@ read like a task description, not a question.
 1. Add the keys from the table above as **repository secrets** — see
    [APPLICATIONS.md §3.3](../../GITHUB-AUTOMATIONS.md#33-setting-secrets-via-github-cli)
    for the `gh secret set` commands.
-2. Confirm `.jst/jira-sdlc-tools.env` sets `DEFAULT_BASE_BRANCH`.
+2. Confirm the repo's `stack.d/STACK.md` has its `Branches: .` line (run
+   `/stack:survey` if it has no document).
 3. Open a GitHub issue whose title and body read as a task description (or the
    bug report you want turned into a Jira Bug).
 4. Comment `/make-task` (or `/make-bug`) on it, as an OWNER — bare,

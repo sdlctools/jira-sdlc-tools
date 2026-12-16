@@ -42,7 +42,7 @@ create-if-missing or an overwrite of a value the user just confirmed, and
   from your own runtime now — you know your OS without running anything — and
   use it throughout. The blocks below are the POSIX form. On Windows, run each as
   `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/<X>.ps1" …` (`powershell` for `pwsh` on 5.1), the arguments as in the POSIX block: the one Windows form allowed-tools pre-approves.
-- **`<TOKEN>`s** (`<PROJECT-KEY>`, `<DEFAULT_BASE_BRANCH>`, `<STATUS_*>`, …)
+- **`<TOKEN>`s** (`<PROJECT-KEY>`, `<PROJECT_BASE>`, `<STATUS_*>`, …)
   are what you are *collecting* here; they don't exist yet. Every one of them
   is described in `../_shared/project-config.md`.
 - **Doc references are published-site URLs** under `https://sdlctools.github.io/plugins/docs/`, never plugin-relative
@@ -98,14 +98,14 @@ purpose, and saying so keeps the user from chasing them:
 | section | rows this section settles (OK, or INFO where the row has no OK form) | rows still expected to fail |
 | -- | -- | -- |
 | 1 · tooling & scaffold | `jst_dir`, `env_local` (INFO when a profile replaces it), `env_local_ignored`, `credentials`, `platform` (OK on Windows, INFO on POSIX) | `env_config`, `gh_auth`, `gh_repo_access`, `jira_*` |
-| 2 · GitHub | `gh_auth`, `gh_repo_access`, `git_repo`, `base_branch`, `branch_pair`, `worktrees_dir`, `repo_strategy` (INFO for a single repo), `member_repo[…]` (one per `JST_MEMBERS` path; none for a single repo) | `jira_auth`, `jira_project` |
+| 2 · GitHub | `gh_auth`, `gh_repo_access`, `git_repo`, `base_branch`, `production_branch`, `stack_doc`, `worktrees_dir`, `repo_strategy` (INFO for a single repo), `member_repo[…]` (one per `JST_MEMBERS` path; none for a single repo) | `jira_auth`, `jira_project` |
 | 3 · Jira | `env_config`, `jira_auth`, `jira_project` | — |
 | 4 · healthcheck | every row, for all three roles | — |
 
 `worktree`, `branch`, `branch_project`, `issue_key`, `parent_branch`,
 `current_pr` (it WARNs `skipped` off an issue branch), `working_tree`,
-`bootstrap`, `stack_doc`, `stack` and `instance` are about *running an issue*,
-not installing (4e only offers the last three's skills).
+`bootstrap`, `stack` and `instance` are about *running an issue*,
+not installing (4e only offers the last two's skill; `stack_doc` is 2d's).
 Ignore them here — a main checkout on the base branch with no issue key is
 exactly right for this skill.
 
@@ -248,10 +248,11 @@ ______________________________________________________________________
 
 The skills assume Gitflow (https://sdlctools.github.io/plugins/docs/sdlc): they never invent branch
 names, they follow the policy. Two **distinct** long-lived branches are yours to
-create — `PRODUCTION_BRANCH` (releases land here, default `main`) and
-`DEFAULT_BASE_BRANCH` (feature work branches from and merges back into it,
-default `development`). The skills create `feature/<KEY>-<slug>` and
-`hotfix/<KEY>-<slug>` themselves, one per issue.
+create — the production branch (releases land here, default `main`) and the
+base branch (feature work branches from and merges back into it, default
+`development`). The skills create `feature/<KEY>-<slug>` and
+`hotfix/<KEY>-<slug>` themselves, one per issue. Their names are the stack's
+record, never `.jst/` config (2d).
 
 **A single-branch repo is not a configuration this plugin supports**, so never
 offer one: collapse the pair and the assigner's planned path and its hotfix path
@@ -278,7 +279,7 @@ git switch main && git switch -c development && git push -u origin development
 
 Substitute the names the user confirmed — `main`/`development` are this
 plugin's documented defaults, not a naming rule, and a repo using `master` or
-`develop` keeps its own names in the env file.
+`develop` keeps its own names in its branch record (2d).
 
 Mention that protecting both branches is recommended — everything reaches them
 through a reviewed PR, which is the flow the skills already produce — but don't
@@ -295,14 +296,29 @@ create the directory in the wrong place. The
 directory must exist before the assigner runs — it refuses to create one, so a
 missing directory is a first-run failure rather than a self-repair.
 
-**2d. Record both branches** in the team-shared file — this one you write
-yourself, so add the two confirmed names to `.jst/jira-sdlc-tools.env` (1c
-created it; section 3 adds the rest of the Jira half):
+**2d. Record both branches — the stack plugin's `/stack:survey`** (JSW-148: jira-sdlc
+requires it). Every skill reads the base and production branch from one line of the
+project's `stack.d/STACK.md`, `Branches: . base=<branch> production=<branch>`, which
+the stack plugin writes; there is no `.jst/` key for them and no fallback
+(`../_shared/project-config.md` → *The branches*). Read the gate's `base_branch` row:
 
-```
-DEFAULT_BASE_BRANCH=development
-PRODUCTION_BRANCH=main
-```
+- **INFO `<branch> (stack.d/STACK.md)`** → the project already has its record:
+  check it names the two branches 2a/2b settled, and go on.
+- **FAIL naming `/stack:survey`** (no document, or no valid line) → run
+  `/stack:survey` now (the stack plugin, `/plugin install stack@sdlctools`; a second
+  plugin of this marketplace). It reads the repo and asks only what it can't tell,
+  the two branch names among them (confirm the ones from 2a/2b). A project with
+  nothing to run (a library, a plugin) gets its short document: only its branches
+  and release. It commits `stack.d/STACK.md` on the local branch `stack/survey` and
+  never pushes: deliver it from the main checkout,
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file <a file saying what it is>`
+  (members first, one PR each), or let the web app's Stack tab run and deliver it.
+  The row reads INFO once that PR is merged into the base and pulled here.
+
+A project set up before JSW-148 may still carry `DEFAULT_BASE_BRANCH` and
+`PRODUCTION_BRANCH` lines in `.jst/jira-sdlc-tools.env`: nothing reads them any
+more. Once the survey's record is merged, offer to delete the two lines (the names
+should match the record; if they don't, the record wins: ask which is right).
 
 **2e. Member repos — only when the project holds its repos as git
 submodules** (a `.gitmodules` at the root; skip this step otherwise). A
@@ -337,8 +353,12 @@ submodules. Then tell them two things the gate can't check:
 - **Done is the landing PR's merge**, not the first member PR's. If GitHub
   for Jira (or a Jira automation rule) moves issues to Done on merge, scope it
   to this repo, or the first member merge closes the issue early.
-- **Each member needs this repo's base and production branch names** on its
-  `origin`, since member PRs target the member's own base.
+- **Each member records its own branches** in its own `stack.d/STACK.md`
+  (its `Branches: .` line; never `.gitmodules`' `branch =`, never a line in this
+  repo's document), and member PRs target that base. A member with no record
+  FAILs its `member_repo[…]` row naming `/stack:survey`: run the survey in the
+  member (its short document), or `/stack:release` (2f), which adds the line to
+  each member that releases with the workspace.
 
 **2f. Release workflows — the stack plugin's `/stack:release`** (JSW-143). One generic pair, the same files in
 every repo: `cut-release.yml` cuts `release/<X.Y.Z>` from the base branch (the latest `vX.Y.Z` tag plus a bump) with a
@@ -351,7 +371,7 @@ project's type and `Members:` line, written by `/stack:survey`), asks only the r
 which members release with the workspace, the credential), records them in the document's Release section, copies the
 workflows unchanged (into each member that releases with the workspace too) and commits on the local branch
 `stack/release`. No `stack.d/STACK.md` yet → it stops (`RELEASE NOT WRITTEN: no stack.d/STACK.md on <base>`): come
-back to it after 4e's survey is delivered. It never pushes: deliver its branch as 4e's,
+back to it after 2d's survey is delivered. It never pushes: deliver its branch as 4e's,
 `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/release --title "stack release: the release workflows" --body-file <a file saying what it is>`
 (members first), or the web app's Stack tab runs it (Release) and delivers it. Its report lists the settings the user
 changes by hand (Actions may open PRs; the `RELEASE_MEMBERS_TOKEN` secret when chosen: Contents and Pull requests write and Actions read, on the members and this repo; other branch names than
@@ -367,9 +387,9 @@ not 403, so it reads like a typo — and with an SSH `origin` nothing breaks unt
 `gh pr create` fails mid-task. On a FAIL there, relay the row's remedy: add the
 repo at github.com/settings/personal-access-tokens, keeping Contents and Pull
 requests at read/write, and expect org-owned repos to need admin approval.
-`base_branch`/`production_branch` should now read what 2d wrote, with
-`branch_pair` OK — it FAILs if those two names are equal — and `worktrees_dir`
-the directory 2c created. With members (2e), `repo_strategy` reads OK with
+`base_branch`/`production_branch` should now read the record 2d's survey wrote
+(`<branch> (stack.d/STACK.md)`; `base_branch` FAILs while there is none, or when
+it names one branch twice), and `worktrees_dir` the directory 2c created. With members (2e), `repo_strategy` reads OK with
 their paths, and each `member_repo[<path>]` row checks what `gh_repo_access`
 checks, per member: a 404 there is the same fine-grained-PAT gap, fixed on the
 same settings page. `jira_*` stays red; say so, so nobody goes looking.
@@ -569,7 +589,7 @@ team-shared, meant to be committed) and the `.gitignore` 1b put beside it, and
 `.claude/settings.json` when 1b's ask rule made it new. This
 skill leaves them on purpose; they're the payload of the first task below. Say
 so, because the consequence isn't one the user will predict — **a worktree cut
-from `<DEFAULT_BASE_BRANCH>` is born without `.jst/` at all**, since a linked
+from `<PROJECT_BASE>` is born without `.jst/` at all**, since a linked
 worktree shares only *tracked* files and git has nothing to carry yet.
 `ensure_local_env.sh` covers for that — every skill runs it first, and it syncs
 `.gitignore`, `jira-sdlc-tools.env` and `jira-sdlc-tools.local.env` across from
@@ -581,7 +601,7 @@ Recommend committing them *as* this project's first real task, so the fix and
 an end-to-end test of all three skills are the same run; committing the two
 files by hand instead is a fine alternative, and setup is complete either way.
 For the first-task route, hand them this to paste into a **new** Claude
-session, run from the project root on `<DEFAULT_BASE_BRANCH>`:
+session, run from the project root on `<PROJECT_BASE>`:
 
 ```
 /jira-sdlc:jira-task-assigner "JIRA-SDLC-TOOLS setup — a retroactive first
@@ -602,8 +622,8 @@ rule inside `.jst/` in the first place: `git add .jst` then stages
 Copy across only the env file and that worktree ends up holding three Jira role
 tokens and a GitHub PAT with nothing ignoring them.
 
-**4e. Offer each issue its own running instance — the stack plugin's `/stack:survey`,
-then `/stack:build`.** **Optional**: raise it, don't push it, and never write
+**4e. Offer each issue its own running instance — the stack plugin's `/stack:build`**
+(on 2d's survey). **Optional**: raise it, don't push it, and never write
 a stack or hook here — you'd have to guess the project's stack. Name the gap
 rather than the tools: the assigner gives each issue its own worktree, but a
 worktree is a *source tree*, not a *running instance*. Anything the app reaches
@@ -614,20 +634,20 @@ migration-driven database corrupt each other silently.
 Ask whether they'll want to run more than one worktree's app at a time. Yes, or
 unsure → the stack plugin closes it: a second plugin of this marketplace
 (`/plugin install stack@sdlctools`), which a project without jira-sdlc can use
-too. `/stack:survey` reads the project and commits `stack.d/STACK.md` (its members, and
-what each worktree shares and what it gets its own copy of) on the local branch
-`stack/survey`; once that's delivered and merged, `/stack:build` builds `./stack`,
-tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
+too. 2d's `/stack:survey` already recorded the project in `stack.d/STACK.md` (its
+branches and members, and what each worktree shares and what it gets its own copy
+of; a short document for a project with nothing to run, where this step ends);
+`/stack:build` builds `./stack` from it, tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
 delivers each branch with its own credentials, from the main checkout,
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file <a file saying what it is>`
-(members first, one PR each), or the web app's Stack tab runs both skills and
-delivers for them. From then on each worktree gets its own instance in
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/build --title "stack build: ./stack" --body-file <a file saying what it is>`
+(members first, one PR each), or the web app's Stack tab runs it and delivers
+for them. From then on each worktree gets its own instance in
 `jira-task-executor`'s step 1, fail-soft. A project that needs only a toolchain per
 worktree gets just `stack.d/README.md`. With member repos it matters more: a
 worktree's members arrive without their venvs, `node_modules` or git-ignored env
 files. Background:
 https://sdlctools.github.io/plugins/docs/running-multiple-copies.
-Statuscheck's `bootstrap`, `stack_doc` and `stack` rows report either way and
+Statuscheck's `bootstrap` and `stack` rows report either way and
 never block. No → say those rows will read "no …" and that this is fine, so
 nobody reads them as an unfinished step.
 

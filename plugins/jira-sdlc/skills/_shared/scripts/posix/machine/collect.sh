@@ -283,7 +283,7 @@ mc_ci_for() {
 mc_parent_ref() {
   local sha
   if [ "$2" = member ] && [ -s "$MC_DIR/pointers.json" ]; then
-    sha=$(jq -r --arg b "$4" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json") || { printf 'pointers.json'; return 1; }
+    sha=$(jq -r --arg b "$(mc_root_branch "$3" "$4")" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json") || { printf 'pointers.json'; return 1; }
     if [ -n "$sha" ]; then
       git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null \
         || { $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
@@ -292,6 +292,14 @@ mc_parent_ref() {
     fi
   fi
   printf 'refs/remotes/origin/%s' "$4"
+}
+# mc_root_branch <member> <branch> — the root's branch that records <member>'s pointer for the member's <branch>: its
+# production on a hotfix is the root's production, its base the root's base (JSW-149: each repo names its own, in its
+# own stack.d/STACK.md, JSW-148); any other branch (a story's) has the same name in every repo.
+mc_root_branch() {
+  if [ -n "$MC_HOTFIX" ] && [ "$2" = "$(member_prod "$1")" ]; then printf '%s' "$PROD_BRANCH"
+  elif [ "$2" = "$(member_base "$1")" ]; then printf '%s' "$BASE_BRANCH"
+  else printf '%s' "$2"; fi
 }
 # mc_parent_error <repo> <branch> <sha> — classify's row for a recorded commit the member doesn't have: an error, read
 # as unknown (never the member's own tip instead).
@@ -307,11 +315,11 @@ mc_repo() {
   local b k t tip r reach lines n moid pb
   dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
   [ "$slug" != - ] || { mc_fail "origin isn't a github.com remote, so its PRs can't be read"; return; }
-  # member_base's `error` (a .gitmodules read that failed, or `branch = .`, which names none: JSW-104) is no branch name
-  [ "$obase" != error ] || { mc_fail "its base can't be read from .gitmodules: read again"; return; }
   if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
     mc_fail "not checked out here, so it can't be read"; return
   fi
+  # member_base's `error` (its own stack.d/STACK.md names no base, JSW-148) is no branch name
+  if [ "$obase" = error ]; then jst_branches "$dir"; mc_fail "its base can't be read: $JST_BR_ERR"; return; fi
   # The root's one fetch also brings the ledger of statuses the machine posted (machine/lock.sh): a glob refspec, so
   # no ledger yet is no error.
   if [ "$role" = root ]; then   # fetched already, before the Jira read (mc_collect)
@@ -325,12 +333,18 @@ mc_repo() {
     [ "$(printf '%s' "$sb" | grep -c .)" -le 1 ] || { mc_fail "several branches of $MC_STORY on origin: keep one"; return; }
   fi
   # This repo's base for the issue: a feature's is its story's branch (the root's name, read first, when
-  # this member lacks it: the feature then takes no part here); a single issue's on hotfix/, production.
+  # this member lacks it: the feature then takes no part here); a single issue on hotfix/ (the root's branch, read
+  # first: MC_HOTFIX), each repo's production (JSW-149: the root's and each member's own stack.d/STACK.md, JSW-148).
   base=$obase
   case "$MC_KIND" in
     feature) base=${sb:-${MC_STORY_BRANCH:-$obase}} ;;
-    single)  printf '%s\n' "$br" | awk -F'\t' '{ print $1 }' | grep -q '^hotfix/' && [ "$role" = root ] \
-               && base=$(cfg PRODUCTION_BRANCH || echo "$obase") ;;
+    single)  if [ "$role" = root ]; then
+               printf '%s\n' "$br" | awk -F'\t' '{ print $1 }' | grep -q '^hotfix/' && MC_HOTFIX=1
+               [ -z "$MC_HOTFIX" ] || base=$PROD_BRANCH
+             elif [ -n "$MC_HOTFIX" ]; then
+               base=$(member_prod "$repo")
+               if [ "$base" = error ]; then jst_branches "$dir"; mc_fail "its production branch (a hotfix's base) can't be read: $JST_BR_ERR"; return; fi
+             fi ;;
   esac
   refs=$(printf '%s\n%s\n%s\n' "$base" "$obase" "$(printf '%s\n' "$br" | awk -F'\t' '$3 != "" { print $1 }')" | awk 'NF && !s[$0]++')
   heads=$(printf '%s\n' "$br" | awk -F'\t' 'NF { print $1 }')
@@ -525,7 +539,7 @@ EOF
   if [ "$role" = member ] && [ -s "$MC_DIR/pointers.json" ]; then
     while IFS=$'\t' read -r n moid pb ph; do
       [ -n "$n" ] || continue
-      mp=$(jq -r --arg b "$pb" --arg m "$repo" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
+      mp=$(jq -r --arg b "$(mc_root_branch "$repo" "$pb")" --arg m "$repo" '.[$b][$m] // ""' "$MC_DIR/pointers.json")
       if [ -z "$mp" ]; then r=no
       else git -C "$dir" merge-base --is-ancestor "$moid" "$mp" 2>/dev/null; rc=$?
         case "$rc" in 0) r=yes ;; 1) r=no ;; *) r=unknown ;; esac
@@ -609,12 +623,15 @@ $(printf '%s' "$out" | jq -r --arg k "$MC_KEY" '.prs[] | select(.state == "OPEN"
 EOF
     fi
   fi
-  printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" \
+  # Its production branch (the root's, or the member's own document's: `error` when none): a landing into the root's
+  # production (a hotfix's, JSW-149) pins only member commits merged into each member's own (facts.jq lander_moves_ok).
+  local oprod=$PROD_BRANCH; [ "$role" = root ] || oprod=$(member_prod "$repo")
+  printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" --arg op "$oprod" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
     --argjson staged "$staged" --argjson landers "$landers" \
     --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" --argjson carry "$carry" \
     --argjson qplans "$qplans" --arg qat "$qat" --argjson qst "$qst" --argjson qkept "$qkept" --argjson qcarry "$qcarry" '
-    {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob,
+    {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob, own_prod: $op,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
      story_branch: (if $sb == "" then null else $sb end), story_tip: (if $sb == "" then null else .refs[$sb].oid end),
      story_qa: $qst, story_qa_at: (if $qat == "" then null else $qat end), story_qa_kept: $qkept, story_qa_carry: $qcarry,
@@ -645,7 +662,9 @@ MC_QA_AGAIN="" MC_MEMBERS="" MC_STORY_BRANCH="" MC_REFRESH_KEYS="" MC_KEY="" MC_
 mc_collect() {
   local list repo role init slug base rest wt out
   MC_KEY="$1"; MC_VERB="$2"
-  MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH=""
+  MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH="" MC_HOTFIX=""
+  # The root's branches are its stack.d/STACK.md's (JSW-148): none readable, nothing to decide on.
+  [ -z "$BASE_ERR" ] || { MC_REFUSE=$BASE_ERR; return 0; }
   # The root's one fetch, first: it also brings the ledger of the statuses this machine posted (machine/lock.sh) and
   # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob
   # refspecs, so none yet is no error.
@@ -673,6 +692,11 @@ mc_collect() {
     [ -n "$repo" ] || continue
     out=$(mc_repo "$repo" "$slug" "$role" "$base"); printf '%s\n' "$out" >> "$MC_DIR/repos.jsonl"
     [ "$repo" = . ] && MC_STORY_BRANCH=$(printf '%s' "$out" | jq -r '.story_branch // empty')
+    # A single issue whose root branch is hotfix/: every member's base is its production (mc_repo runs in a subshell)
+    if [ "$repo" = . ] && [ "$MC_KIND" = single ] \
+       && printf '%s' "$out" | jq -e '[.branches[]?.name | select(startswith("hotfix/"))] | length > 0' >/dev/null 2>&1; then
+      MC_HOTFIX=1
+    fi
   done <<EOF
 $(printf '%s\n' "$list" | tail -n +2)
 EOF
@@ -718,7 +742,7 @@ EOF
 $(printf '%s' "$wt" | jq -r '.[]' | sort -u)
 EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
-    --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
+    --arg prod "$PROD_BRANCH" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson wheads "$wth" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
     --arg at "${MC_AT:--}" --arg lerr "$lerr" --arg lhold "$lhold" --arg lstart "$lstart" --argjson lexp "$lexp" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \

@@ -12,9 +12,9 @@ published and merged back, and, in a workspace, how the whole set of repos ships
 
 | Skill | Does | Ends on |
 | -- | -- | -- |
-| `/stack:survey` | reads the repo as a new team member would, decides its member repos once, asks at most four questions, and writes `stack.d/STACK.md`: what runs, and what another checkout shares with the main checkout or gets its own copy of | `SURVEY WRITTEN <branch>` · `SURVEY NOT WRITTEN: <reason>` |
+| `/stack:survey` | reads the repo as a new team member would, decides its member repos once, asks at most four questions, and writes `stack.d/STACK.md`: what runs, what another checkout shares with the main checkout or gets its own copy of, and its base and production branch. A project with nothing to run gets the short document: its type, its branches and its release | `SURVEY WRITTEN <branch>` · `SURVEY NOT WRITTEN: <reason>` |
 | `/stack:build` | writes `./stack` and `stack.d/` from the confirmed document (stack contract 3), then tries it end to end with the trial, fixing what fails (two rounds per run) | `STACK WRITTEN <branch>` · `STACK WRITTEN, TRIAL NOT RUN: <reason> <branch>` · `STACK WRITTEN, TRIAL FAILED: <step> <branch>` · `STACK SKIPPED <branch>` · `STACK NOT WRITTEN: <reason>` |
-| `/stack:release` | asks the release questions (the default bump, which members release with the workspace, the credential), records them in the document's Release section, and copies the release workflows unchanged: `cut-release.yml`, `release.yml` and their logic, `release.sh`, and in a workspace `release-all.yml` | `RELEASE WRITTEN <branch>` · `RELEASE NOT WRITTEN: <reason>` |
+| `/stack:release` | asks the release questions (the default bump, which members release with the workspace, the credential, the branches when a repo's document has none), records them in the document's Release and Branches sections (a member's branches in its own document), and copies the release workflows unchanged: `cut-release.yml`, `release.yml` and their logic, `release.sh`, and in a workspace `release-all.yml` | `RELEASE WRITTEN <branch>` · `RELEASE NOT WRITTEN: <reason>` |
 
 The marker is the last line of each run, for a host that runs the skills headless.
 
@@ -34,6 +34,18 @@ Then, from the project's root (a workspace's root, with member repos):
 3. `/stack:release` (any time after the survey) → the release workflows on the local branch
    `stack/release`. Deliver it the same way, then release from GitHub: Actions → Cut release (Release
    all in a workspace). The cycle: https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle
+
+**The branch model lives in the document** (JSW-147): one line under its *Branches* section,
+`Branches: . base=<branch> production=<branch>`, the one record of where the repo's features merge and what it
+releases. Each repo's document records its own branches, and only them: a workspace's has no line for a member,
+whose branches are its own document's (read in its checked-out folder, `release.sh branches <member>`, or by Release
+all at the commit the workspace pins, which refuses a member that records none). The release workflows name no
+branch: `release.sh` reads the line, so the copies stay identical in every repo whatever its branches are called, and
+hosts (jira-sdlc) read it too.
+
+**A project with nothing to run** (a library, a CLI, a repo of scripts: the `toolchain` pattern) still gets a
+document, the short one: what it is, its type and `Members:` line, its branches, its release. `/stack:build` has
+nothing to build for it (`STACK SKIPPED`), and no `./stack` verb is required.
 
 **The plugin never pushes.** Each skill works in its own worktree
 (`<main checkout>-worktrees/worktree-stack-survey`, `…-build`, `…-release`), commits on its local branch and
@@ -89,5 +101,6 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
 numbering, clone and discard, the scripts (propose's layout and block), and the example's whole
-trial, with Node faked) and `bash scripts/check-release.sh` (the release logic on scratch repos,
-release-all with a fake `gh`, and the repo's own copies of the templates).
+trial, with Node faked; `stack-release.sh`'s branch checks and the short document) and `bash scripts/check-release.sh`
+(the release logic on scratch repos, the branches read from the document under any names, release-all with a fake
+`gh`, and the repo's own copies of the templates).

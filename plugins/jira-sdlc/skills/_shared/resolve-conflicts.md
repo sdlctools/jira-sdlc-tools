@@ -38,19 +38,19 @@ it.
 
 **A refresh feature** (JSW-89, `stories-spec.md` §8) is the one other shape: a
 story's sub-task "Refresh: development into the story", which `repos.sh refresh`
-creates when the story conflicts with `<DEFAULT_BASE_BRANCH>`. Its branch is cut
+creates when the story conflicts with `<PROJECT_BASE>`. Its branch is cut
 from the story's, so it has no conflict against its own base: its
-conflict is with `<DEFAULT_BASE_BRANCH>`. `repos.sh next <KEY> --role executor`
+conflict is with `<PROJECT_BASE>`. `repos.sh next <KEY> --role executor`
 reads `kind=refresh` and `state=conflict`, its `reason=` naming each repo and its
 files. For it, read R1 to R7 with these changes:
 
-- **R1**: the work is `repos.sh conflicts --branch <its branch> --against <DEFAULT_BASE_BRANCH>`'s
-  rows against `<DEFAULT_BASE_BRANCH>`, not the base's.
+- **R1**: the work is `repos.sh conflicts --branch <its branch> --against <PROJECT_BASE>`'s
+  rows against `<PROJECT_BASE>`, not the base's.
 - **R3**: merge what development's *workspace* records, never a member's own
   tip, into every member whose branch lacks it (a conflict row or not: the
   root's pointer needs a commit that contains both sides),
-  `git -C <member> merge --no-ff --no-commit "$(git rev-parse origin/<DEFAULT_BASE_BRANCH>:<member>)"`;
-  the root, `git merge --no-ff --no-commit origin/<DEFAULT_BASE_BRANCH>`, each
+  `git -C <member> merge --no-ff --no-commit "$(git rev-parse origin/<PROJECT_BASE>:<member>)"`;
+  the root, `git merge --no-ff --no-commit origin/<PROJECT_BASE>`, each
   member pointer then set to that member's merge commit (R4's `gitlink` recipe).
 - **R7**: `repos.sh next <KEY>` must read anything but `conflict`. Then open
   its PRs into the story's branch (step 10's `open-prs`) and move it to

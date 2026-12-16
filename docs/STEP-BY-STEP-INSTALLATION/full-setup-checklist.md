@@ -73,12 +73,20 @@ git --version; gh --version; $PSVersionTable.PSVersion
   this toolkit repo: the skills run *in your project*, and read their
   config from your project's root.
 - [ ] **It has a production branch and a base branch.** Two distinct branches:
-  `PRODUCTION_BRANCH` (what releases land on, default `main`) and
-  `DEFAULT_BASE_BRANCH` (what feature work branches from and merges back
-  into, default `development`). The second is the one people are missing —
-  a repo with only `main` needs a `development` branch created before the
-  assigner has anywhere to branch from.
+  production (what releases land on, default `main`) and the base (what
+  feature work branches from and merges back into, default `development`).
+  The second is the one people are missing — a repo with only `main` needs a
+  `development` branch created before the assigner has anywhere to branch from.
   `bash     git branch -a --list 'main' 'development'   # or your own two names     `
+- [ ] **Its `stack.d/STACK.md` records the two.** The stack plugin's
+  `/stack:survey` writes the document, with the line
+  `Branches: . base=development production=main` in its *Branches* section;
+  every jira-sdlc script and the release workflows read the branches there, and
+  nowhere else. `jst-install` runs the survey when the document is missing (a
+  project with nothing to run gets the short document: its branches and
+  release). A project already managed is surveyed once, from the web app's
+  Stack tab or by `jst-install`. See
+  [Split production from base](environment-setup/github/split-production-from-base.md).
 - [ ] **It can follow Gitflow.** The skills assume `feature/<KEY>-<slug>` and
   `hotfix/<KEY>-<slug>` branches, PRs into the base branch, and releases
   merging into production. If your repo uses trunk-based development with
@@ -192,10 +200,6 @@ this toolkit's. Every `<TOKEN>` in the skills resolves from them. Full per-varia
 **`.jst/jira-sdlc-tools.env`** — team-shared, committed:
 
 ```bash
-# GITHUB SETTINGS (shared/team)
-DEFAULT_BASE_BRANCH=development
-PRODUCTION_BRANCH=main
-
 # JIRA SETTINGS (shared/team)
 PROJECT_KEY=PROJ
 STATUS_TODO=To Do
@@ -279,9 +283,9 @@ onto this checklist:
 | `gh_repo_access` | that PAT can actually see the repo `origin` points at (`gh api repos/<OWNER>/<REPO>`) |
 | `jira_auth` | the `--role` you passed authenticates — `jira.sh --role <role> whoami` |
 | `jira_project` | `PROJECT_KEY` resolves to a real Jira project |
-| `base_branch` | `DEFAULT_BASE_BRANCH` is set |
+| `base_branch` | the base branch, from `stack.d/STACK.md`'s `Branches:` line (FAIL, naming `/stack:survey`, when there is no document or no valid line: missing, repeated, or one branch named twice) |
+| `production_branch` | the production branch, from the same line |
 | `worktrees_dir` | `WORKTREES_DIR` is absolute (FAIL if not; on Windows drive-letter and UNC forms count, and an MSYS `/c/…` value WARNs) and exists (WARN if missing — the assigner won't create it) |
-| `branch_pair` | `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH` are two *different* branches |
 
 Every FAIL row prints its own remedy line under the table. Relay those rather
 than guessing — and note the checklist items the script *can't* see: whether

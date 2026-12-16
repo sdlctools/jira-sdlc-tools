@@ -17,6 +17,17 @@ holds its settings, a secret among them.
 
 Members: none
 
+## Branches
+
+| Repo | Base | Production | Why |
+| -- | -- | -- | -- |
+| this repo (`.`) | `development` | `main` | features merge into `development`; `main` is what is released |
+
+Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the merge is a patch
+release (`release.yml` tags it), merged back into the base.
+
+Branches: . base=development production=main
+
 ## Components
 
 | Component | What it does | Runs as | Listens on (main) | Ready when |
@@ -88,3 +99,4 @@ none
 
 - 2026-12-13 /stack:survey: written.
 - 2026-12-14 the stack plugin's new defaults: *Instances and ports* (ranges 2-31, one port per instance).
+- 2026-12-16 JSW-147: *Branches*, the branch model the release workflows read.

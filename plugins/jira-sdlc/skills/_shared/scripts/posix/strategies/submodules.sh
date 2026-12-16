@@ -41,18 +41,19 @@ s_strategy() {
   if [ -n "$ERR" ]; then printf 'error=%s\n' "$ERR"; exit 2; fi
 }
 
-# member_base <name> — the member's base: its .gitmodules branch, else the
-# project's DEFAULT_BASE_BRANCH. `branch = .` ("same as the superproject")
-# can't name a base, so it reads as `error`; so does a read that fails (git's 1 is "unset": JSW-104).
+# member_base <path> — the member's base: its own stack.d/STACK.md's `Branches: .`
+# line (JSW-148: each repo records its own branches, never .gitmodules or .jst/
+# config). `error` when it can't be read (no document, or no valid line):
+# MEMBER_ERR says why. s_list prints `-` for a member not checked out. member_prod <path>: its
+# production branch, the same way.
+MEMBER_ERR=""
 member_base() {
-  local b
-  b=$(git config -f "$ROOT/.gitmodules" --get "submodule.$1.branch" 2>/dev/null)
-  case $? in 0|1) ;; *) printf 'error'; return ;; esac
-  case "$b" in
-    .)  printf 'error' ;;
-    "") printf '%s' "${BASE_BRANCH:--}" ;;
-    *)  printf '%s' "$b" ;;
-  esac
+  if jst_branches "$ROOT/$1"; then MEMBER_ERR=""; printf '%s' "$JST_BASE"
+  else MEMBER_ERR=$JST_BR_ERR; printf 'error'; fi
+}
+member_prod() {
+  if jst_branches "$ROOT/$1"; then MEMBER_ERR=""; printf '%s' "$JST_PROD"
+  else MEMBER_ERR=$JST_BR_ERR; printf 'error'; fi
 }
 
 s_list() {
@@ -73,11 +74,11 @@ s_list() {
       top=$(git -C "$ROOT/$p" rev-parse --show-toplevel 2>/dev/null) || { printf 'error=%s\n' "git can't read $p's checkout"; exit 2; }
     fi
     if [ "$top" = "$ROOT/$p" ]; then
-      repo_row "$p" member "$(member_base "$name")" ""
+      repo_row "$p" member "$(member_base "$p")" ""
     else
       url=$(git config -f "$ROOT/.gitmodules" --get "submodule.$name.url" 2>/dev/null || true)
       slug=$(gh_slug "$(resolve_url "$root_url" "$url")" 2>/dev/null) || slug=-
-      printf '%s\tmember\tno\t%s\t%s\t-\t-\t-\n' "$p" "$slug" "$(member_base "$name")"
+      printf '%s\tmember\tno\t%s\t-\t-\t-\t-\n' "$p" "$slug"   # not checked out: its own document can't be read
     fi
   done
 }

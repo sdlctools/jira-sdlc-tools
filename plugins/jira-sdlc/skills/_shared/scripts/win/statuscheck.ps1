@@ -15,10 +15,11 @@
 #   e.g. a role name passed positionally instead of via --role — is
 #   ignored, not compared.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH from the project's .jst/ env
-# files through _jst_config.ps1, the one reader (local overrides team; `NAME = value`
-# lines, parsed not sourced), which also decides where the credentials come from
-# (the `credentials` row) — exactly as statuscheck.sh does.
+# Config: resolves PROJECT-KEY from the project's .jst/ env files through
+# _jst_config.ps1, the one reader (local overrides team; `NAME = value` lines,
+# parsed not sourced), which also decides where the credentials come from (the
+# `credentials` row) and reads the base and production branch from the project's
+# stack.d/STACK.md (Get-JstBranches, JSW-148) — exactly as statuscheck.sh does.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
 #            2 = usage error (bad/missing --role) — printed on stderr, no table.
@@ -260,8 +261,11 @@ Initialize-JstConfig $CfgRoot
 function Get-Cfg { param([string]$Pattern) Get-JstCfg $Pattern }  # Get-Cfg <NAME-PATTERN> -> value (the local env overrides the team's)
 
 $ProjectKey       = Get-Cfg 'PROJECT[-_]KEY'
-$BaseBranch       = Get-Cfg 'DEFAULT_BASE_BRANCH'
-$ProductionBranch = Get-Cfg 'PRODUCTION_BRANCH'
+# The base and production branch: the project's stack.d/STACK.md (JSW-148), never .jst/ config.
+$Branches    = Get-JstBranches $CfgRoot
+$BaseBranch  = $Branches.Base
+$ProdBranch  = $Branches.Prod
+$BranchesErr = $Branches.Err
 if (-not (Test-Path -LiteralPath (Join-Path $CfgDir $TeName))) {
     # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
     # here clears the row while leaving a second file that drifts from the main
@@ -331,12 +335,12 @@ $BranchOk = $false
 if (-not $Br) {
     Add-Row branch INFO "detached HEAD or no current branch"
 } elseif ($BaseBranch -and ($Br -ceq $BaseBranch)) {
-    Add-Row branch INFO "$Br (base branch — matches DEFAULT_BASE_BRANCH)"
+    Add-Row branch INFO "$Br (base branch — stack.d/STACK.md's base)"
 } elseif (($Br -clike 'feature/*') -or ($Br -clike 'hotfix/*')) {
     $BranchOk = $true
     Add-Row branch INFO "$Br (feature/hotfix issue branch)"
 } else {
-    Add-Row branch INFO "$Br (neither DEFAULT_BASE_BRANCH nor a feature/hotfix issue branch)"
+    Add-Row branch INFO "$Br (neither the base branch nor a feature/hotfix issue branch)"
 }
 
 if ($BranchOk -and $ProjectKey) {
@@ -516,9 +520,9 @@ if ($WtRoot -and $OS -eq 'windows') {
             $mRow = "member_repo[$mPath]"
             if ($mInit -ne 'yes') {
                 Add-Row $mRow FAIL 'not checked out' "run 'git submodule update --init $mPath' in the project root, then $Rerun."
-            } elseif ($mBase -eq 'error') {
-                Add-Row $mRow FAIL ".gitmodules sets 'branch = .' for $mPath — a member's base has to be a real branch name" `
-                    "name its base explicitly: git submodule set-branch --branch <base> $mPath, commit .gitmodules, then $Rerun."
+            } elseif (($mBr = Get-JstBranches (Join-Path $WtRoot $mPath)).Err) {   # a member's branches are its own stack.d/STACK.md's (JSW-148)
+                Add-Row $mRow FAIL $mBr.Err `
+                    "run /stack:survey in $mPath (its own document records its base and production branch: the Branches section), merge it into the member's base and move the workspace's pointer, then $Rerun."
             } elseif ($mSlug -eq '-') {
                 Add-Row $mRow WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
             } elseif (-not $GhOk) {
@@ -541,9 +545,9 @@ if ($WtRoot -and $OS -eq 'windows') {
                         Add-Row $mRow WARN "$mSlug reachable, but listing its branches failed — base '$mBase' unchecked"
                     } elseif (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $mBase) {
                         Add-Row $mRow FAIL "base branch '$mBase' isn't on $mSlug — issue branches are cut from it and PRs target it" `
-                            "push '$mBase' to $mSlug, or set the member's base in .gitmodules (git submodule set-branch --branch <base> $mPath), then $Rerun."
-                    } elseif ($ProductionBranch -and (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $ProductionBranch)) {
-                        Add-Row $mRow WARN "$mSlug · base $mBase · on $mBranch — no '$ProductionBranch' branch there, so a hotfix can't touch this member"
+                            "push '$mBase' to $mSlug, or correct the base in $mPath/stack.d/STACK.md (its Branches section), then $Rerun."
+                    } elseif (@($mBranches | ForEach-Object { ([string]$_).Trim() }) -cnotcontains $mBr.Prod) {
+                        Add-Row $mRow WARN "$mSlug · base $mBase · on $mBranch — no '$($mBr.Prod)' branch there (its production, $mPath/stack.d/STACK.md), so a hotfix can't touch this member"
                     } else {
                         Add-Row $mRow OK "$mSlug · base $mBase · on $mBranch"
                     }
@@ -645,7 +649,7 @@ if (-not $GhOk) {
     Add-Row current_pr WARN "skipped (origin is not a github.com remote — see gh_repo_access)"
 } elseif (-not $Br) {
     Add-Row current_pr WARN "skipped (detached HEAD — no branch to look PRs up for)"
-} elseif (($Br -ceq $BaseBranch) -or ($Br -ceq $ProductionBranch)) {
+} elseif ($Br -and (($Br -ceq $BaseBranch) -or ($Br -ceq $ProdBranch))) {
     Add-Row current_pr WARN "skipped ($Br is a base branch, not an issue branch)"
 } elseif (-not $BranchOk) {
     Add-Row current_pr WARN "skipped ($Br is not a feature/hotfix issue branch)"
@@ -736,24 +740,16 @@ if ($JiraOk -and $ProjectKey) {
 }
 
 # --- context rows (never block) ----------------------------------------------
-Add-Row base_branch INFO "DEFAULT_BASE_BRANCH=$(if ($BaseBranch) { $BaseBranch } else { 'unset' })"
-Add-Row production_branch INFO "PRODUCTION_BRANCH=$(if ($ProductionBranch) { $ProductionBranch } else { 'unset' })"
-
-# Gitflow needs the two long-lived branches to be DIFFERENT branches. Its own
-# row rather than a FAIL state on the pair above, so those two keep printing the
-# plain values several skills quote verbatim. FAIL, not WARN: a collapsed pair is
-# invalid config, not a judgement call — with one branch every feature PR targets
-# production, the assigner's hotfix path (step 5C) resolves to the same branch as
-# its planned path, and the release workflows have no branch name left to key the
-# version off (docs/SDLC.md §5). Unset is not "equal to unset": mid-install both
-# read unset until jst-install writes the file, and that is not a config error.
-if ((-not $BaseBranch) -or (-not $ProductionBranch)) {
-    Add-Row branch_pair INFO "skipped (DEFAULT_BASE_BRANCH or PRODUCTION_BRANCH unset — see the two rows above)"
-} elseif ($BaseBranch -ceq $ProductionBranch) {
-    Add-Row branch_pair FAIL "DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH are both '$BaseBranch' — Gitflow needs two distinct long-lived branches, and a single-branch repo isn't a supported configuration" `
-        "point DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH at two different branches in .jst/jira-sdlc-tools.env (the documented pair is development / main — any two names work, but create the second branch first), then $Rerun."
+# The base and production branch (JSW-148): the project's stack.d/STACK.md, as
+# statuscheck.sh has it (its comment carries the why). No document, or no valid
+# line, FAILs on base_branch, naming /stack:survey: no fallback.
+if ($BranchesErr) {
+    Add-Row base_branch FAIL $BranchesErr `
+        "run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/STACK.md (a project with nothing to run gets its short document); merge its branch into the base, then $Rerun."
+    Add-Row production_branch INFO 'unread (see base_branch)'
 } else {
-    Add-Row branch_pair OK "$BaseBranch (base) and $ProductionBranch (production) are distinct"
+    Add-Row base_branch INFO "$BaseBranch (stack.d/STACK.md)"
+    Add-Row production_branch INFO "$ProdBranch (stack.d/STACK.md)"
 }
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
@@ -880,7 +876,7 @@ if (Test-Path -LiteralPath $StackDocPath -PathType Leaf) {
     $sdM = if ($sdMembers) { $sdMembers } else { 'not recorded: rerun /stack:survey' }
     Add-Row stack_doc INFO "stack.d/STACK.md (layout $sdL, pattern $sdP, members $sdM)"
 } else {
-    Add-Row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+    Add-Row stack_doc INFO "no stack.d/STACK.md (required: it records the branches, see base_branch — /stack:survey writes it, then /stack:build builds the stack from it)"
 }
 if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
     if ($stackLine2 -eq '# stack-contract: 3') {
@@ -912,7 +908,7 @@ if (Test-Path -LiteralPath $StackPath -PathType Leaf) {
     Add-Row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 }
 
-Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"
+Add-Row parent_branch INFO "$(if ($Parent) { $Parent } else { 'unset' }) (PR base; unset → fall back to Jira 'PR target branch' comment, then the base branch)"
 
 $dirtyOut = (& git status --porcelain 2>$null)
 $Dirty = if ($dirtyOut) { @($dirtyOut).Count } else { 0 }

@@ -27,10 +27,12 @@
 #   nor jira-task-reviewer pass a key — both take no issue-key argument,
 #   so the branch is their sole source of truth for the key.
 #
-# Config: resolves PROJECT-KEY / DEFAULT_BASE_BRANCH itself from the project's
-# .jst/ env files (local overrides team; see ../project-config.md) through
-# _jst_config.sh, the one reader, which also decides where the credentials come
-# from: the project's own .jst/, or a credential profile (the `credentials` row).
+# Config: resolves PROJECT-KEY itself from the project's .jst/ env files (local
+# overrides team; see ../project-config.md) through _jst_config.sh, the one
+# reader, which also decides where the credentials come from: the project's own
+# .jst/, or a credential profile (the `credentials` row), and reads the base and
+# production branch from the project's stack.d/STACK.md (jst_branches, JSW-148:
+# the `base_branch` row FAILs, naming /stack:survey, when it records none).
 # The files use `NAME = value` lines, so they are parsed, not sourced.
 #
 # Exit code: 0 = all required checks OK; 1 = at least one FAIL row;
@@ -326,8 +328,9 @@ cfg() { jst_cfg "$@"; }   # cfg <NAME-PATTERN> -> value (the local env overrides
 # both spellings occur in the wild: PROJECT_KEY (shell-sourceable env
 # files) and PROJECT-KEY (the token name in project-config.md's tables)
 PROJECT_KEY=$(cfg 'PROJECT[-_]KEY' || true)
-BASE_BRANCH=$(cfg DEFAULT_BASE_BRANCH || true)
-PRODUCTION_BRANCH=$(cfg PRODUCTION_BRANCH || true)
+# The base and production branch: the project's stack.d/STACK.md (JSW-148), never .jst/ config.
+BASE_BRANCH="" PROD_BRANCH="" BRANCHES_ERR=""
+if jst_branches "$CFG_ROOT"; then BASE_BRANCH=$JST_BASE PROD_BRANCH=$JST_PROD; else BRANCHES_ERR=$JST_BR_ERR; fi
 if [ ! -f "$CFG_DIR/$JST_TEAM_ENV_NAME" ]; then
   # In a worktree the obvious remedy is the wrong one: hand-authoring a copy
   # here clears the row while leaving a second file that drifts from the main
@@ -406,14 +409,14 @@ BRANCH_OK=""
 if [ -z "$BR" ]; then
   row branch INFO "detached HEAD or no current branch"
 elif [ -n "$BASE_BRANCH" ] && [ "$BR" = "$BASE_BRANCH" ]; then
-  row branch INFO "$BR (base branch — matches DEFAULT_BASE_BRANCH)"
+  row branch INFO "$BR (base branch — stack.d/STACK.md's base)"
 else
   case "$BR" in
     feature/*|hotfix/*)
       BRANCH_OK=1
       row branch INFO "$BR (feature/hotfix issue branch)" ;;
     *)
-      row branch INFO "$BR (neither DEFAULT_BASE_BRANCH nor a feature/hotfix issue branch)" ;;
+      row branch INFO "$BR (neither the base branch nor a feature/hotfix issue branch)" ;;
   esac
 fi
 
@@ -574,9 +577,9 @@ elif [ -n "$WT_ROOT" ]; then
       if [ "$M_INIT" != yes ]; then
         row "$M_ROW" FAIL "not checked out" \
           "run 'git submodule update --init $M_PATH' in the project root, then $RERUN."
-      elif [ "$M_BASE" = error ]; then
-        row "$M_ROW" FAIL ".gitmodules sets 'branch = .' for $M_PATH — a member's base has to be a real branch name" \
-          "name its base explicitly: git submodule set-branch --branch <base> $M_PATH, commit .gitmodules, then $RERUN."
+      elif ! jst_branches "$WT_ROOT/$M_PATH"; then   # a member's branches are its own stack.d/STACK.md's (JSW-148)
+        row "$M_ROW" FAIL "$JST_BR_ERR" \
+          "run /stack:survey in $M_PATH (its own document records its base and production branch: the Branches section), merge it into the member's base and move the workspace's pointer, then $RERUN."
       elif [ "$M_SLUG" = - ]; then
         row "$M_ROW" WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
       elif [ -z "$GH_OK" ]; then
@@ -595,9 +598,9 @@ elif [ -n "$WT_ROOT" ]; then
         row "$M_ROW" WARN "$M_SLUG reachable, but listing its branches failed — base '$M_BASE' unchecked"
       elif ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$M_BASE"; then
         row "$M_ROW" FAIL "base branch '$M_BASE' isn't on $M_SLUG — issue branches are cut from it and PRs target it" \
-          "push '$M_BASE' to $M_SLUG, or set the member's base in .gitmodules (git submodule set-branch --branch <base> $M_PATH), then $RERUN."
-      elif [ -n "$PRODUCTION_BRANCH" ] && ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$PRODUCTION_BRANCH"; then
-        row "$M_ROW" WARN "$M_SLUG · base $M_BASE · on $M_BRANCH — no '$PRODUCTION_BRANCH' branch there, so a hotfix can't touch this member"
+          "push '$M_BASE' to $M_SLUG, or correct the base in $M_PATH/stack.d/STACK.md (its Branches section), then $RERUN."
+      elif ! printf '%s\n' "$M_BRANCHES" | grep -qxF "$JST_PROD"; then
+        row "$M_ROW" WARN "$M_SLUG · base $M_BASE · on $M_BRANCH — no '$JST_PROD' branch there (its production, $M_PATH/stack.d/STACK.md), so a hotfix can't touch this member"
       else
         row "$M_ROW" OK "$M_SLUG · base $M_BASE · on $M_BRANCH"
       fi
@@ -692,7 +695,7 @@ elif [ -z "$CP_SLUG" ]; then
   row current_pr WARN "skipped (origin is not a github.com remote — see gh_repo_access)"
 elif [ -z "$BR" ]; then
   row current_pr WARN "skipped (detached HEAD — no branch to look PRs up for)"
-elif [ "$BR" = "$BASE_BRANCH" ] || [ "$BR" = "$PRODUCTION_BRANCH" ]; then
+elif [ "$BR" = "$BASE_BRANCH" ] || [ "$BR" = "$PROD_BRANCH" ]; then
   row current_pr WARN "skipped ($BR is a base branch, not an issue branch)"
 elif [ -z "$BRANCH_OK" ]; then
   row current_pr WARN "skipped ($BR is not a feature/hotfix issue branch)"
@@ -764,24 +767,20 @@ else
 fi
 
 # --- context rows (never block) -------------------------------------------
-row base_branch INFO "DEFAULT_BASE_BRANCH=${BASE_BRANCH:-unset}"
-row production_branch INFO "PRODUCTION_BRANCH=${PRODUCTION_BRANCH:-unset}"
-
-# Gitflow needs the two long-lived branches to be DIFFERENT branches. Its own
-# row rather than a FAIL state on the pair above, so those two keep printing the
-# plain values several skills quote verbatim. FAIL, not WARN: a collapsed pair is
-# invalid config, not a judgement call — with one branch every feature PR targets
-# production, the assigner's hotfix path (step 5C) resolves to the same branch as
-# its planned path, and the release workflows have no branch name left to key the
-# version off (docs/SDLC.md §5). Unset is not "equal to unset": mid-install both
-# read unset until jst-install writes the file, and that is not a config error.
-if [ -z "$BASE_BRANCH" ] || [ -z "$PRODUCTION_BRANCH" ]; then
-  row branch_pair INFO "skipped (DEFAULT_BASE_BRANCH or PRODUCTION_BRANCH unset — see the two rows above)"
-elif [ "$BASE_BRANCH" = "$PRODUCTION_BRANCH" ]; then
-  row branch_pair FAIL "DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH are both '$BASE_BRANCH' — Gitflow needs two distinct long-lived branches, and a single-branch repo isn't a supported configuration" \
-    "point DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH at two different branches in .jst/jira-sdlc-tools.env (the documented pair is development / main — any two names work, but create the second branch first), then $RERUN."
+# The base and production branch (JSW-148): the project's stack.d/STACK.md, its
+# `Branches: . base=<b> production=<b>` line, the one record (the stack plugin
+# writes it; the release workflows read it too). The two rows print the plain
+# values several skills quote verbatim. No document, or no valid line (missing,
+# repeated, malformed, or one branch named twice: Gitflow needs two long-lived
+# branches), FAILs on base_branch: every skill branches from it, and there is no
+# fallback.
+if [ -n "$BRANCHES_ERR" ]; then
+  row base_branch FAIL "$BRANCHES_ERR" \
+    "run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/STACK.md (a project with nothing to run gets its short document); merge its branch into the base, then $RERUN."
+  row production_branch INFO "unread (see base_branch)"
 else
-  row branch_pair OK "$BASE_BRANCH (base) and $PRODUCTION_BRANCH (production) are distinct"
+  row base_branch INFO "$BASE_BRANCH (stack.d/STACK.md)"
+  row production_branch INFO "$PROD_BRANCH (stack.d/STACK.md)"
 fi
 
 # The Jira site domain, used to build browse links (https://<URL>/browse/<KEY>).
@@ -919,7 +918,7 @@ if [ -f "$SD_DOC" ]; then
   SD_MEMBERS=$(sed -n 's/^Members:[[:space:]]*//p' "$SD_DOC" | head -1 | tr -s ' \t' ' ' | sed 's/ *$//')
   row stack_doc INFO "stack.d/STACK.md (layout ${SD_LAYOUT:-?}, pattern ${SD_PATTERN:-?}, members ${SD_MEMBERS:-not recorded: rerun /stack:survey})"
 else
-  row stack_doc INFO "no stack.d/STACK.md (optional — /stack:survey writes it, then /stack:build builds the stack from it)"
+  row stack_doc INFO "no stack.d/STACK.md (required: it records the branches, see base_branch — /stack:survey writes it, then /stack:build builds the stack from it)"
 fi
 if [ -f "$CFG_ROOT/stack" ]; then
   if [ "$SC_LINE2" = "# stack-contract: 3" ]; then
@@ -949,7 +948,7 @@ else
   row stack INFO "no ./stack (optional — /stack:build builds one from stack.d/STACK.md)"
 fi
 
-row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then DEFAULT_BASE_BRANCH)"
+row parent_branch INFO "${PARENT:-unset} (PR base; unset → fall back to Jira 'PR target branch' comment, then the base branch)"
 
 DIRTY=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 if [ "${DIRTY:-0}" -gt 0 ]; then

@@ -47,8 +47,7 @@ mkproj() {
   git -C "$1" config user.email t@t; git -C "$1" config user.name t
   echo x > "$1/README.md"; git -C "$1" add README.md; git -C "$1" commit -qm init
   mkdir -p "$1/.jst"
-  printf 'PROJECT-KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\n' \
-    > "$1/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT-KEY=XX\n' > "$1/.jst/jira-sdlc-tools.env"
   printf 'jira-sdlc-tools.local.env\n' > "$1/.jst/.gitignore"
   printf 'JIRA_ACCOUNT_URL=example.invalid\nGITHUB_PAT_TOKEN=\n' \
     > "$1/.jst/jira-sdlc-tools.local.env"

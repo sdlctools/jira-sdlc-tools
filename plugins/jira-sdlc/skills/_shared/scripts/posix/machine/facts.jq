@@ -37,9 +37,12 @@ def lander_moves_ok($F; $c):
         | ((($c.base // []) | index($m)) != null)
           or ([$F.repos[] | select(.repo == $m and .ok) | . as $r | .prs[]
                # invariant 3: merged into that member's base for the set (the story's branch for a feature's landing,
-               # else the member's own base), and still on it: the same rule as land --check's
+               # a hotfix's landing into the root's production the member's own production (JSW-149), else the
+               # member's own base), and still on it: the same rule as land --check's
                | select(.state == "MERGED" and .merge_oid == $s and .key == $c.key and (.cross | not)
-                        and (if (($c.want // "-") | test("^(feature|hotfix)/")) then .base == $c.want else .base == $r.own_base end)
+                        and (if (($c.want // "-") | test("^(feature|hotfix)/")) then .base == $c.want
+                             elif ($c.want // "-") == ($F.config.production // "") then .base == $r.own_prod
+                             else .base == $r.own_base end)
                         and .reach == "yes")] | length > 0)] | all);
 # A PR whose head is a chain of lander commits is covered by the review of the commit under them (invariant 4), or
 # needs none when that commit is on its base already (no work of the root's own).
@@ -299,7 +302,9 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
         branch: $branch,
         held: $held, worktree: $wtpath, refresh_files: $rconf, refresh_sensitive: $rsens,
         behind: (if $branch == null then "-" elif $is_behind then "yes" else "no" end),
-        moves: $moves, land_base: (if ($mmerged | length) > 0 then $mmerged[0].eff.base else null end),
+        # the root's base for the set (the story's branch, the root's base, a hotfix's production): what the landing PR
+        # targets, whatever each member's own branch is called (JSW-149)
+        moves: $moves, land_base: (if ($mmerged | length) > 0 then ($RV.exp // $mmerged[0].eff.base) else null end),
         merged_labels: [$merged[] | prlabel(.r; .eff)],
         rows: [$F.repos[] as $r
                | if ($r.ok | not) then {repo: $r.repo, slug: $r.slug, pr: "-", state: "error", base: "-", head: "-", review: "-", ci: "-"}

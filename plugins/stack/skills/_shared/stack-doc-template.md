@@ -6,7 +6,8 @@ plugins/controlfreak/skills/space-init/survey/template.md). Owned here. -->
 `/stack:survey` writes `stack.d/STACK.md` from this, keeping every section (write "none" where it
 applies). The human confirms it by merging the survey's branch into the base; `/stack:build`
 builds the stack from it, and refuses to start while any `- [ ]` remains under *Before the build*
-or *Open questions*.
+or *Open questions*. A project with nothing to run gets the short document instead (*The short
+document*, below).
 
 **The `Members:` line is read by scripts**: `/stack:build`, the trial (`stack-trial.sh`) and
 `./stack` itself take the members from it, and from nowhere else. Exactly one line, starting
@@ -15,6 +16,17 @@ or *Open questions*.
 member (a vendored library nobody changes) isn't on it. So are the *Release* section's
 `Release bump:` and `Release members:` lines, which `/stack:release` writes and the repo's
 `.github/release/release.sh release-config` reads.
+
+**So is the *Branches* section's `Branches:` line** (JSW-147), the one record of the branch model:
+`Branches: . base=<branch> production=<branch>`, at the start of a line, exactly once. `.` is the
+document's own repo, and only it: **each repo's document records its own branches**, so a
+workspace's document has no line for a member. The base is where features merge; production is
+what is released (a release PR merges into it, and a hotfix is cut from it). Two different
+branches. The repo's `.github/release/release.sh branches` reads the line (the release workflows
+name no branch of their own), and so does jira-sdlc. Where a workspace needs a member's branches,
+it reads the member's own document: in a checkout, `<member>/stack.d/STACK.md`
+(`release.sh branches <member>`); in Release all, the member's document at the commit the
+workspace pins, fetched from the member's remote, which refuses a member that records none there.
 
 ````markdown
 # Stack: <repo name>
@@ -33,6 +45,21 @@ Two to five sentences: what the app does, its parts, and how they talk to each o
 | Run pattern | `toolchain` / `vite-spa` / `spa-api` / `compose-services` / `submodule-workspace` / `multi-repo-workers` | one line: why this one |
 
 Members: none
+
+## Branches
+
+This repo's branch model: where features merge (the base), what is released (production), and
+how a hotfix goes. Asked, or read from the repo (its default branch, its release workflows, the
+branches on origin), with the evidence in *Why*. A member's are in its own document, never here.
+
+| Repo | Base | Production | Why |
+| -- | -- | -- | -- |
+| this repo (`.`) | `development` | `main` | features merge into `development`; `main` is what is released |
+
+Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
+merge is a patch release (`release.yml` tags it), merged back into the base.
+
+Branches: . base=development production=main
 
 ## Components
 
@@ -124,6 +151,7 @@ outside the stack. "none" otherwise.
 ## Release
 
 /stack:release's (JSW-143): the survey writes none, and keeps one it finds as it is.
+/stack:release writes the *Branches* section too when the document has none (an older survey's).
 
 | Decision | Value | Why |
 | -- | -- | -- |
@@ -138,6 +166,50 @@ Release members: none
 
 - <date> /stack:survey: written.
 ````
+
+## The short document: a project with nothing to run
+
+A `toolchain` project (a library, a CLI, a repo of scripts: nothing listens, `/stack:build` writes no
+`./stack`) gets only what its release and its hosts read. Its sections, in this order: *What it
+is*, *Project type* (with its `Members:` line), *Branches*, *Release* (when `/stack:release` has
+run), *Changes*; *Notes* and *Open questions* only when they hold something. Every reader takes
+it: `/stack:release` and `release.sh` read its lines, jira-sdlc's statuscheck its type, and
+`/stack:build` has nothing to build (`STACK SKIPPED`).
+
+```markdown
+# Stack: <repo name>
+
+Written by /stack:survey on <date> from <base branch> at <short sha>: the short document (nothing
+to run).
+
+## What it is
+
+One to three sentences: what the library, CLI or scripts do, and who uses them.
+
+## Project type
+
+| | Value | Evidence |
+| -- | -- | -- |
+| Repo layout | `single` | no `.gitmodules` |
+| Run pattern | `toolchain` | nothing listens: no server, no port, no state |
+
+Members: none
+
+## Branches
+
+| Repo | Base | Production | Why |
+| -- | -- | -- | -- |
+| this repo (`.`) | `development` | `main` | … |
+
+Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
+merge is a patch release (`release.yml` tags it), merged back into the base.
+
+Branches: . base=development production=main
+
+## Changes
+
+- <date> /stack:survey: written (the short document).
+```
 
 **The diagram**: a Mermaid `flowchart` with one subgraph per place, short labels, quoted
 when they hold punctuation. Databases as `[(…)]`. An arrow means "uses". A resource both

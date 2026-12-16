@@ -26,8 +26,9 @@ bash repos.sh diff [--fetch] [--base <b>]
 bash repos.sh to-issue <KEY> <slug> [--push]          # in a playground's worktree
 ```
 
-`--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to
-`DEFAULT_BASE_BRANCH`. A member's base is its own: its `.gitmodules` `branch`, else `DEFAULT_BASE_BRANCH` — except
+`--branch` defaults to the root's current branch. `--base` is the root PR's expected base, defaulting to the
+workspace's base, its `stack.d/STACK.md`'s `Branches:` line. A member's base is its own: its own
+`<member>/stack.d/STACK.md`'s line (JSW-148; no fallback, and `.gitmodules`' `branch` isn't read) — except
 for a story's feature (JSW-72): when `--base` names an issue branch (`feature/<KEY>-…`, a story's), or there is no
 `--base` and the root's `branch.<branch>.parentbranch` names one (a feature's worktree, as `cut` leaves it), that
 branch is the base of **every** repo in the set, since a story's branch has the same name in the workspace and each
@@ -143,7 +144,8 @@ a crash between the member merges and the pointers is finished by the next `adva
 `land --check --commit <sha>` is its rule: the commit's subject is `<KEY>: land …`; with one parent it changes nothing
 but member pointers, with two (the branch, then its base) nothing that differs from their merge but member pointers;
 each pointer it moves goes forward, to the merge commit of a PR of `<KEY>` merged into that member's base for the set
-(the story's branch for a feature, else the member's own base) and still on it (or, merging the base in, to the base's
+(the story's branch for a feature; with `--base` the workspace's production, a hotfix's landing, JSW-149, the
+member's own production; else the member's own base) and still on it (or, merging the base in, to the base's
 own pointer); a second parent must be on the base, merging the two may conflict on member pointers only, and no
 pointer may stay behind the second parent's (a merge keeping an old pointer would roll another landing back). These
 are checked against the commit's own parents, which is what the lander had when it wrote it. That is why a lander commit needs no review, and why a landing PR whose head is one is
@@ -171,7 +173,7 @@ the story's worktree for QA; refreshes (R1, R2, R4); runs the lander; reconciles
 `cut` does one cut by `next`'s answer, from the main checkout or any worktree, never moving the checkout it runs in: a
 ready (or in-progress) feature gets its branch from the latest `origin/<story branch>` (pushed), its `parentbranch`,
 its worktree `<WORKTREES_DIR>/worktree-<KEY>` and `provision --add` with the members the story's branch is on; a story
-with no branch gets one from `origin/<--base or DEFAULT_BASE_BRANCH>`, and with `--add` in those members too, pushed to
+with no branch gets one from `origin/<--base or the workspace's base>`, and with `--add` in those members too, pushed to
 each one's origin from its own base without a checkout; a story past its features (`qa`, or its own branch's
 lifecycle) gets its worktree. It refuses while `next` reads the feature blocked, stopped, unknown or merged, a story
 still collecting, and `--add` anywhere but a new story's branch.
@@ -186,7 +188,7 @@ it, then, once it's right, made into one issue whose PRs carry the work. The thr
 every project, so the web app and a project's own `./stack` call one script.
 
 - **`playground <name>`**, from the main checkout: `<WORKTREES_DIR>/worktree-playground-<name>` on `playground/<name>`,
-  cut from `origin/<base>` (`--base`, default `DEFAULT_BASE_BRANCH`), and in every member `playground/<name>` from
+  cut from `origin/<base>` (`--base`, default the workspace's base), and in every member `playground/<name>` from
   `origin/<its own base>`; each repo's `branch.<b>.parentbranch` is its base, and no branch tracks anything. With a
   `./stack` under the stack contract 3, `./stack clone` makes all that and records its instance (the lowest free N of
   `PLAYGROUND_RANGE`), then `./stack start --instance N` starts it (no hook for a stack project): its output goes to
@@ -229,6 +231,9 @@ deletes it). So a Discard (`.jst/teardown.sh`, then the worktree's removal) is f
   commits ahead of its base or a PR on the branch; an empty issue branch doesn't count. `open-prs` opens a root PR
   when the root has commits of its own (it merges last, after the lander), and always when no member takes part (a
   workspace-only issue, whose PR goes into `--base` like a single repo's).
+- **A hotfix** (a `hotfix/` branch, JSW-149), either layout: every repo's base is its production branch, the root's
+  and each member's own (its `stack.d/STACK.md`): `provision --add` cuts from it, `open-prs` targets it (and refuses a
+  root `--base` that isn't the root's production), `prs` and `sync` read it, and `next` reads each row against it.
 
 ## What the web app reads
 

@@ -99,8 +99,8 @@ sequenceDiagram
         opt an open PR already exists (the re-run after a reject)
             Executor->>GIT: gh pr comment on each OPEN PR — what this run fixed in its repo<br/>(step 9's push already updated it — no second PR)
         end
-        Executor->>Executor: pr_base.sh --role executor --parent-key <PARENT_KEY><br/>git config → Jira "PR target branch:" comment →<br/>parent-branch search (a feature) → env default (top-level issues only)
-        Note right of Executor: source=unresolved → stop & ask · source=branch-search → proceed,<br/>naming the branch in the report · source=env-default → proceed, say so ·<br/>prefix and base disagreeing — a hotfix/ off production, or a feature/ on it<br/>(top-level only — a feature is exempt, its base is the story's branch) → stop & ask
+        Executor->>Executor: pr_base.sh --role executor --parent-key <PARENT_KEY><br/>git config → Jira "PR target branch:" comment →<br/>parent-branch search (a feature) → stack.d/STACK.md base (top-level issues only)
+        Note right of Executor: source=unresolved → stop & ask · source=branch-search → proceed,<br/>naming the branch in the report · source=stack-default → proceed, say so ·<br/>prefix and base disagreeing — a hotfix/ off production, or a feature/ on it<br/>(top-level only — a feature is exempt, its base is the story's branch) → stop & ask
         Executor->>GIT: repos.sh open-prs --title --body-file --base PR_BASE — every run<br/>(creates the missing PRs, leaves the open ones alone, keeps the PR-set section current ·<br/>body links https://<JIRA_ACCOUNT_URL>/browse/<KEY-A>)
         GIT-->>Executor: one row per PR — created | exists, with its URL
         Note right of Executor: error= (repo permissions · network) → report the error and still<br/>hand back the compare URL per repo so the user can open the PR by hand
@@ -216,18 +216,18 @@ sequenceDiagram
   `gh pr comment` saying what it fixed in that repo — for the reviewer's next
   pass. Then it resolves the base with `pr_base.sh`, which tries git config →
   the Jira `PR target branch:` comment → a parent-branch search (a feature,
-  whose base is its story's branch) → the env default (top-level issues only,
-  never a feature), and runs `repos.sh open-prs` **every time**: it creates
+  whose base is its story's branch) → the project's base from
+  `stack.d/STACK.md` (top-level issues only, never a feature), and runs `repos.sh open-prs` **every time**: it creates
   the missing PRs, leaves the open ones alone, and keeps the PR-set section
   current in all of them. `source=unresolved` stops the run and asks, as does
   a prefix that disagrees with the resolved base — a `hotfix/` branch not
   targeting the production branch, or a `feature/` branch that is. That check
   is **top-level-only** (a feature is exempt — its base is the story's
   branch), and the first case is the one that actually happens: a hotfix that
-  fell through to `env-default`, where retargeting a production fix at
+  fell through to `stack-default`, where retargeting a production fix at
   staging neither ships it nor gets it versioned. The two sources that *do*
   proceed still owe the report a sentence: `branch-search` names the branch it
-  recovered, `env-default` says that it fell through to the default.
+  recovered, `stack-default` says that it fell through to the project's base.
 - **Status transitions the executor owns** — to *In Progress* on start,
   to *In Review* on PR open (both JIRA). Each is **skipped when the issue
   already reads that status**: workflows generally offer no transition into

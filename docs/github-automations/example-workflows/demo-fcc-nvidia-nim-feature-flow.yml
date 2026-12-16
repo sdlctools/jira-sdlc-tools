@@ -16,7 +16,7 @@
 # reviewer, each running one skill headlessly in its own runner VM, each as its
 # own Jira identity, with the issue key and branch handed forward through job
 # outputs — but on the regular feature flow: `feature/<KEY>-<slug>` cut from
-# `<DEFAULT_BASE_BRANCH>`, a PR targeting `<DEFAULT_BASE_BRANCH>`, and no
+# `<PROJECT_BASE>`, a PR targeting `<PROJECT_BASE>`, and no
 # hotfix directive in the assigner prompt (so assigner step 5C never engages
 # and scope, a single issue or a story, is the assigner's own judgement).
 #
@@ -113,7 +113,7 @@
 #     the role, so a diff between two jobs shows only what genuinely differs.
 #  2. **`git config branch.<b>.parentbranch` is machine-local**, so it never
 #     survives to jobs 2/3; they re-set it from job 1's outputs. Here that
-#     value is `<DEFAULT_BASE_BRANCH>` — *not* `<PRODUCTION_BRANCH>`, which is
+#     value is `<PROJECT_BASE>` — *not* `<PROD_BRANCH>`, which is
 #     the one line of this pair that differs from the hotfix demo, and the one
 #     most likely to be copied over wrongly. The assigner's
 #     `PR target branch: …` Jira comment is the durable fallback the skills
@@ -146,7 +146,7 @@
 #     base branch, for a different reason: the assigner refuses to run from an
 #     issue branch (its step 2), and an `issue_comment` event checks out the
 #     repo's *default* branch, which is not necessarily
-#     `<DEFAULT_BASE_BRANCH>` — so the bootstrap switches to the base branch
+#     `<PROJECT_BASE>` — so the bootstrap switches to the base branch
 #     explicitly rather than trusting the event's default.
 #
 # ── Secrets ───────────────────────────────────────────────────────────────
@@ -238,13 +238,13 @@ jobs:
     outputs:
       issue_key: ${{ steps.assigned.outputs.issue_key }}
       branch: ${{ steps.assigned.outputs.branch }}
-      pr_base: ${{ steps.config.outputs.default_base_branch }}
+      pr_base: ${{ steps.config.outputs.base_branch }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           # Full history + every remote ref: the assigner cuts the feature
-          # branch from a fetched origin/<DEFAULT_BASE_BRANCH>, which a shallow
+          # branch from a fetched origin/<PROJECT_BASE>, which a shallow
           # single-branch clone doesn't have. It also lets the `git switch`
           # below work regardless of which ref the issue_comment event
           # defaulted to (caveat 5).
@@ -300,33 +300,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Branch names and the project key are <TOKEN>s from the team-shared
-          # env file, never literals in this workflow (AGENTS.md).
-          cfg() {
-            grep -E "^[[:space:]]*$1[[:space:]]*=" .jst/jira-sdlc-tools.env \
-              | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//'
+          # The base and production branch: the repo's own stack.d/STACK.md, its
+          # one `Branches: . base=<branch> production=<branch>` line (the stack
+          # plugin's /stack:survey writes it; jira-sdlc and the release workflows
+          # read the same line), never literals in this workflow (AGENTS.md).
+          # Identical in every job's copy (see the header): keep them diffable.
+          line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md) || {
+            echo "::error::stack.d/STACK.md needs exactly one 'Branches: . base=<branch> production=<branch>' line: run /stack:survey and merge its document"
+            exit 1
           }
-          for k in DEFAULT_BASE_BRANCH PROJECT_KEY; do
-            v=$(cfg "$k")
-            if [ -z "$v" ]; then
-              echo "::error::$k is unset in .jst/jira-sdlc-tools.env"
-              exit 1
-            fi
-            echo "$(echo "$k" | tr '[:upper:]' '[:lower:]')=$v" >> "$GITHUB_OUTPUT"
-            echo "$k=$v"
-          done
+          base=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\1/p')
+          prod=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\2/p')
+          if [ -z "$base" ] || [ -z "$prod" ] || [ "$base" = "$prod" ]; then
+            echo "::error::stack.d/STACK.md: '$line' isn't 'Branches: . base=<branch> production=<branch>' with two different branches"
+            exit 1
+          fi
+          echo "base_branch=$base" >> "$GITHUB_OUTPUT"
+          echo "production_branch=$prod" >> "$GITHUB_OUTPUT"
+          echo "base=$base production=$prod"
+          # The project key: the team-shared env file.
+          key=$(grep -E '^[[:space:]]*PROJECT_KEY[[:space:]]*=' .jst/jira-sdlc-tools.env \
+            | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//' || true)
+          if [ -z "$key" ]; then
+            echo "::error::PROJECT_KEY is unset in .jst/jira-sdlc-tools.env"
+            exit 1
+          fi
+          echo "project_key=$key" >> "$GITHUB_OUTPUT"
+          echo "PROJECT_KEY=$key"
 
       - name: Stand on the base branch
         shell: bash
         env:
-          BASE: ${{ steps.config.outputs.default_base_branch }}
+          BASE: ${{ steps.config.outputs.base_branch }}
         run: |
           set -euo pipefail
           # The assigner requires a *main checkout* (`.git` is a directory) on
           # the base branch and hard-stops on an issue branch or inside a linked
           # worktree (its step 2) — it *creates* worktrees, it doesn't run in
           # one. An issue_comment event checks out the repo's default branch,
-          # which is not by definition <DEFAULT_BASE_BRANCH>, so switch
+          # which is not by definition <PROJECT_BASE>, so switch
           # explicitly instead of trusting the event. This checkout is also what
           # supplies the skill prompts (caveat 5).
           git switch "$BASE"
@@ -542,7 +554,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           KEY: ${{ steps.assigned.outputs.issue_key }}
           BRANCH: ${{ steps.assigned.outputs.branch }}
-          PR_BASE: ${{ steps.config.outputs.default_base_branch }}
+          PR_BASE: ${{ steps.config.outputs.base_branch }}
           ROLE: assigner
           JOB_LABEL: 1 · assigner
           ARTIFACT: assigner-log
@@ -753,27 +765,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Byte-identical to job 1's copy except the key list — the three
-          # copies are deliberately duplicated (see the header), so keep them
-          # diffable rather than letting each grow its own variant.
-          cfg() {
-            grep -E "^[[:space:]]*$1[[:space:]]*=" .jst/jira-sdlc-tools.env \
-              | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//'
+          # The base and production branch: the repo's own stack.d/STACK.md, its
+          # one `Branches: . base=<branch> production=<branch>` line (the stack
+          # plugin's /stack:survey writes it; jira-sdlc and the release workflows
+          # read the same line), never literals in this workflow (AGENTS.md).
+          # Identical in every job's copy (see the header): keep them diffable.
+          line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md) || {
+            echo "::error::stack.d/STACK.md needs exactly one 'Branches: . base=<branch> production=<branch>' line: run /stack:survey and merge its document"
+            exit 1
           }
-          for k in DEFAULT_BASE_BRANCH; do
-            v=$(cfg "$k")
-            if [ -z "$v" ]; then
-              echo "::error::$k is unset in .jst/jira-sdlc-tools.env"
-              exit 1
-            fi
-            echo "$(echo "$k" | tr '[:upper:]' '[:lower:]')=$v" >> "$GITHUB_OUTPUT"
-            echo "$k=$v"
-          done
+          base=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\1/p')
+          prod=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\2/p')
+          if [ -z "$base" ] || [ -z "$prod" ] || [ "$base" = "$prod" ]; then
+            echo "::error::stack.d/STACK.md: '$line' isn't 'Branches: . base=<branch> production=<branch>' with two different branches"
+            exit 1
+          fi
+          echo "base_branch=$base" >> "$GITHUB_OUTPUT"
+          echo "production_branch=$prod" >> "$GITHUB_OUTPUT"
+          echo "base=$base production=$prod"
 
       - name: Stand on the base branch
         shell: bash
         env:
-          BASE: ${{ steps.config.outputs.default_base_branch }}
+          BASE: ${{ steps.config.outputs.base_branch }}
         run: |
           set -euo pipefail
           # The workspace stays a *main checkout* (`.git` is a directory) on a
@@ -1108,27 +1122,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Byte-identical to job 1's copy except the key list — the three
-          # copies are deliberately duplicated (see the header), so keep them
-          # diffable rather than letting each grow its own variant.
-          cfg() {
-            grep -E "^[[:space:]]*$1[[:space:]]*=" .jst/jira-sdlc-tools.env \
-              | tail -1 | sed -e 's/^[^=]*=[[:space:]]*//' -e 's/[[:space:]]*$//'
+          # The base and production branch: the repo's own stack.d/STACK.md, its
+          # one `Branches: . base=<branch> production=<branch>` line (the stack
+          # plugin's /stack:survey writes it; jira-sdlc and the release workflows
+          # read the same line), never literals in this workflow (AGENTS.md).
+          # Identical in every job's copy (see the header): keep them diffable.
+          line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md) || {
+            echo "::error::stack.d/STACK.md needs exactly one 'Branches: . base=<branch> production=<branch>' line: run /stack:survey and merge its document"
+            exit 1
           }
-          for k in DEFAULT_BASE_BRANCH; do
-            v=$(cfg "$k")
-            if [ -z "$v" ]; then
-              echo "::error::$k is unset in .jst/jira-sdlc-tools.env"
-              exit 1
-            fi
-            echo "$(echo "$k" | tr '[:upper:]' '[:lower:]')=$v" >> "$GITHUB_OUTPUT"
-            echo "$k=$v"
-          done
+          base=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\1/p')
+          prod=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\2/p')
+          if [ -z "$base" ] || [ -z "$prod" ] || [ "$base" = "$prod" ]; then
+            echo "::error::stack.d/STACK.md: '$line' isn't 'Branches: . base=<branch> production=<branch>' with two different branches"
+            exit 1
+          fi
+          echo "base_branch=$base" >> "$GITHUB_OUTPUT"
+          echo "production_branch=$prod" >> "$GITHUB_OUTPUT"
+          echo "base=$base production=$prod"
 
       - name: Stand on the base branch
         shell: bash
         env:
-          BASE: ${{ steps.config.outputs.default_base_branch }}
+          BASE: ${{ steps.config.outputs.base_branch }}
         run: |
           set -euo pipefail
           # Same as job 2: the workspace stays a main checkout on a long-lived
