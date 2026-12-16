@@ -264,7 +264,8 @@
 #             holds and its base lacks (that <b>, into its own base; a commit its origin holds moves the pointer alone;
 #             one neither holds, or a submodule outside JST_MEMBERS whose commit its origin lacks, is refused before
 #             anything is pushed), then the root (into --base, default the root's base; pushed under
-#             push.recurseSubmodules=check). A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
+#             push.recurseSubmodules=check). A repo whose checkout records no base yet (a first survey, JSW-148) goes
+#             into the base its <b>'s own stack.d/STACK.md records; neither → refused. A <b> with no commit origin/<base> lacks is refused (nothing to deliver).
 #             Origin's <b>, when the local one contains it, is fast-forwarded; when they diverged it is replaced
 #             (--force-with-lease) only when no PR from it is open and its tip is a merged or closed PR's head (a past
 #             delivery), else refused: an open PR's commits come first, and a branch pushed any other way is someone's.
@@ -1419,6 +1420,15 @@ deliver_hooks() {
   REMOVED=$files
 }
 
+# branch_record_base <dir> <branch> — the base the branch's own stack.d/STACK.md records (JSW-148), for a repo whose
+# checkout records none yet; 1 when it records none either.
+branch_record_base() {
+  local txt
+  txt=$(git -C "$1" show "refs/heads/$2:stack.d/STACK.md" 2>/dev/null) || return 1
+  jst_branches_in "$txt" "$2's stack.d/STACK.md" || return 1
+  printf '%s' "$JST_BASE"
+}
+
 v_deliver() {
   local set mem repo slug base role rec targets="" root_row held fork moved row
   [ -n "$OPT_BRANCH" ] || die_usage "deliver needs --branch <the local branch to deliver>"
@@ -1431,6 +1441,11 @@ v_deliver() {
     *) die_usage "deliver is for the stack plugin's branches (stack/survey, stack/build, stack/release), not $OPT_BRANCH" ;;
   esac
   git -C "$ROOT" rev-parse -q --verify "refs/heads/$OPT_BRANCH^{commit}" >/dev/null || fail "no local branch $OPT_BRANCH in the root: nothing to deliver"
+  # No base recorded yet (JSW-148): a first survey's branch carries the record its base lacks, so its own base= is
+  # where it goes.
+  if [ -z "$ROOT_BASE" ]; then
+    ROOT_BASE=$(branch_record_base "$ROOT" "$OPT_BRANCH") || fail "no base: $BASE_ERR, nor does $OPT_BRANCH record one — or pass --base <b>"
+  fi
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
   git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
@@ -1455,6 +1470,10 @@ v_deliver() {
       || fail "$repo: $OPT_BRANCH moves its pointer, but it isn't checked out here: nothing delivered"
     if [ -n "$row" ] && git -C "$ROOT/$repo" merge-base --is-ancestor "$rec" "refs/heads/$OPT_BRANCH" 2>/dev/null; then
       IFS=$'\t' read -r repo slug base role <<<"$row"
+      case "$base" in error|-|"")   # the member records no base yet: its own branch's record, as the root's
+        base=$(branch_record_base "$ROOT/$repo" "$OPT_BRANCH") || { jst_branches "$ROOT/$repo"; fail "$repo: no base: $JST_BR_ERR, nor does its $OPT_BRANCH record one"; }
+        row=$(printf '%s\t%s\t%s\t%s' "$repo" "$slug" "$base" "$role") ;;
+      esac
       git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
         || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
       # Its own <b> holds the commit: it takes part (pushed, its PR opened or kept), unless its base has it all.

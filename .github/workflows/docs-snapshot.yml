@@ -2,8 +2,9 @@
 # (the generic release.yml, which has no hooks), it cuts the Docusaurus snapshot of the new release's docs
 # (`docusaurus docs:version X.Y.Z`), commits it to main right after the tag, brings development in step with the same
 # commit, and publishes the docs site. main and development are this repo's production and base branch, which the
-# workflow reads from its stack.d/STACK.md's `Branches: .` line (`release.sh branches`, JSW-148), never names. Rerun it by dispatch, with the tag (empty: the latest release). A no-op when
-# website/versioned_docs/version-X.Y.Z already exists.
+# workflow reads from its stack.d/STACK.md's `Branches: .` line (`release.sh branches`, JSW-148), never names. Rerun it
+# by dispatch, with the tag (empty: the latest release). A no-op when website/versioned_docs/version-X.Y.Z already
+# exists.
 #
 # Why these triggers. Not `push: tags: v*`: release.yml pushes the tag with GITHUB_TOKEN, and a push made with it starts
 # no workflow run. workflow_run does start, and its run is at refs/heads/main (the default branch, where this file must

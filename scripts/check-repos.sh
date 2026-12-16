@@ -1485,6 +1485,21 @@ printf '/.jst/\n' >> "$(git -C "$DS" rev-parse --path-format=absolute --git-path
 git -C "$DS" switch -qc stack/survey; mkdir -p "$DS/stack.d"; echo "# survey" > "$DS/stack.d/STACK.md"
 git -C "$DS" add stack.d; git -C "$DS" commit -qm "stack survey: stack.d/STACK.md"; git -C "$DS" switch -q development
 cr repos-deliver single rpc "$DS" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file "$LAB/$ns/body.md"
+# JSW-148: a first survey: the root records no branches yet, so the base is the one the delivered branch records; with
+# none there either, refused naming /stack:survey, nothing pushed.
+DF="$LAB/dlfirst"; git clone -q git@github.com:acme/solo.git "$DF"; mkdir -p "$DF/.jst"
+printf 'PROJECT-KEY=XX\n' > "$DF/.jst/jira-sdlc-tools.env"; withtok "$DF"
+printf '/.jst/\n' >> "$(git -C "$DF" rev-parse --path-format=absolute --git-path info/exclude)"
+git -C "$DF" rm -q stack.d/STACK.md; git -C "$DF" commit -qm "no record yet"
+git -C "$DF" switch -qc stack/survey; mkdir -p "$DF/stack.d"; printf '# survey\n' > "$DF/stack.d/STACK.md"
+git -C "$DF" add stack.d; git -C "$DF" commit -qm "stack survey: no line"; git -C "$DF" switch -q development
+is "deliver: neither the root nor the branch records a base: refused, naming /stack:survey" \
+  "$(rp "$DF" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | grep -c '^error=no base: no stack.d/STACK.md: .*run /stack:survey, nor does stack/survey record one')" 1
+git -C "$DF" switch -q stack/survey; printf 'Branches: . base=development production=main\n' > "$DF/stack.d/STACK.md"
+git -C "$DF" commit -qam "stack survey: the record"; git -C "$DF" switch -q development
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 23 > "$FGH/next"
+is "deliver: a first survey goes into the base its own record names" \
+  "$(rp "$DF" deliver --branch stack/survey --title t --body-file "$LAB/$ns/body.md" | grep '^base=')" "base=development"
 # JSW-137: a stack/build whose ./stack is under contract 3 ends jira-sdlc's .jst hooks: a commit on it removes the ones
 # it tracks, before the push (the build's worktree follows it); an older contract, a stack/survey or none tracked: none.
 ns="dlhk"; mk5 "$ns" none; DM="$LAB/$ns/main"; DW="$LAB/$ns/wt-build"
