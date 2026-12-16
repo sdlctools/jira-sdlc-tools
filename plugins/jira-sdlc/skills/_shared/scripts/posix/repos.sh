@@ -41,6 +41,10 @@
 # one (a feature's worktree, as cut leaves it). Otherwise the root's base is
 # --base (default the root's base, its stack.d/STACK.md's `Branches: .` line,
 # JSW-148) and each member's is its own (the member's own stack.d/STACK.md).
+# A hotfix (--branch hotfix/<KEY>-…, JSW-149) is based on production in every
+# repo: the root's production branch (--base, when given, must name it for
+# open-prs), each member's its own document's production: provision --add cuts
+# from it, open-prs targets it, sync merges it.
 #   strategy  which strategy applies — key=value lines:
 #               strategy=single|submodules
 #               root=<project root>
@@ -109,7 +113,8 @@
 #             member's base inside the member's own git directory (a worktree's
 #             members have their own); the rest stay pinned at their gitlinks.
 #             --add <paths> (space- or comma-separated) first creates the issue
-#             branch in each of those members from origin/<base> and pushes it:
+#             branch in each of those members from origin/<base> and pushes it
+#             (a hotfix's: origin/<the member's production branch>):
 #             the assigner's in-scope members, or the executor's scope growth.
 #             Every listed path must be a member. A feature's member whose
 #             origin lacks the story's branch gets it first, from the member's
@@ -595,9 +600,12 @@ is_issue_branch() { printf '%s' "$1" | grep -Eq '^(feature|hotfix)/[A-Za-z][A-Za
 
 # set_bases — the story base rule (the header): STORY_BASE, the base of every repo in the set, from
 # --base when it names an issue branch, else from the root's parentbranch for --branch when that does.
-STORY_BASE=""
+# The hotfix rule (JSW-149): --branch a hotfix/ branch → HOTFIX, every repo's base its own production branch (the
+# root's, unless --base names another; each member's, its own stack.d/STACK.md's).
+STORY_BASE="" HOTFIX=""
 set_bases() {
   local pb
+  case "$OPT_BRANCH" in hotfix/*) HOTFIX=1; [ -n "$OPT_BASE" ] || ROOT_BASE=$PROD_BRANCH ;; esac
   if [ -n "$OPT_BASE" ]; then is_issue_branch "$OPT_BASE" && STORY_BASE=$OPT_BASE; return 0; fi
   pb=$(git -C "$ROOT" config "branch.$OPT_BRANCH.parentbranch" 2>/dev/null)
   case $? in 0|1) ;; *) die_usage "git can't read branch.$OPT_BRANCH.parentbranch, so its base can't be told (JSW-104)" ;; esac
@@ -614,10 +622,19 @@ need_branch() {
 # repo_set — "repo\tslug\tbase\trole" per repo, root first (from s_list). An
 # invalid JST_MEMBERS ends the run here with s_list's error= line, exit 2.
 repo_set() {
-  local out
+  local out repo slug base role
   out=$(s_list) || { printf '%s\n' "$out"; exit 2; }
-  printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
-    '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }'
+  out=$(printf '%s\n' "$out" | tail -n +2 | awk -F'\t' -v rb="$ROOT_BASE" -v sb="$STORY_BASE" \
+    '{ b = (sb != "") ? sb : (($2 == "root" && rb != "") ? rb : $5); print $1 "\t" $4 "\t" b "\t" $2 }')
+  [ -n "$HOTFIX" ] || { printf '%s\n' "$out"; return 0; }
+  # A hotfix: each checked-out member's base is its production branch (`error` when its document names none)
+  while IFS=$'\t' read -r repo slug base role; do
+    [ -n "$repo" ] || continue
+    [ "$role" != member ] || [ "$base" = - ] || base=$(member_prod "$repo")
+    printf '%s\t%s\t%s\t%s\n' "$repo" "$slug" "$base" "$role"
+  done <<EOF
+$out
+EOF
 }
 
 urlenc() { printf '%s' "$1" | sed 's#/#%2F#g'; }   # a branch name inside an API path
@@ -1141,7 +1158,8 @@ v_provision() {
   mem=$(members_of "$set")
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
-    case "$base" in error|-|"") jst_branches "$ROOT/$repo"; fail "$repo: its base can't be read: ${JST_BR_ERR:-not checked out}" ;; esac
+    case "$base" in error|-|"") jst_branches "$ROOT/$repo"
+      fail "$repo: its $(if [ -n "$HOTFIX" ]; then echo "production branch (a hotfix's base)"; else echo base; fi) can't be read: ${JST_BR_ERR:-not checked out}" ;; esac
     if case " $OPT_ADD " in *" $repo "*) true ;; *) false ;; esac \
        && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$OPT_BRANCH" >/dev/null 2>&1; then
       if [ -n "$STORY_BASE" ] && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$base" >/dev/null 2>&1; then
@@ -1241,6 +1259,10 @@ v_open_prs() {
   need_branch
   [ -n "$OPT_TITLE" ] || die_usage "open-prs needs --title"
   [ -f "$OPT_BODY" ] || die_usage "open-prs needs --body-file <an existing file>"
+  # A hotfix's PRs go into production, the root's included (SDLC §4): a --base that isn't is a hotfix provisioned off
+  # the wrong base, or a planned base passed by mistake (JSW-149). Nothing opened; the members' are their own production.
+  [ -z "$HOTFIX" ] || [ "$ROOT_BASE" = "$PROD_BRANCH" ] \
+    || fail "$OPT_BRANCH is a hotfix: its PRs go into each repo's production branch, the root's $PROD_BRANCH, not '$ROOT_BASE' — nothing opened"
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
   key=$(printf '%s' "${OPT_BRANCH#*/}" | grep -oE '^[A-Za-z][A-Za-z0-9]*-[0-9]+' || true)

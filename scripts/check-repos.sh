@@ -1211,6 +1211,69 @@ is "  …server's origin has the story's branch (from its base) and the feature'
   "$(git ls-remote --heads "$LAB/$ns/remotes/server.git" "$SB" "$F" | wc -l | tr -d ' ') $(git -C "$W61/server" config "branch.$F.parentbranch")" "2 $SB"
 fi   # section 7
 
+# --- 7b. a hotfix with members (JSW-149) ------------------------------------------------------------------------------
+# Every repo's base is its own production branch: the root's main, app's main, server's live (its own stack.d/STACK.md,
+# JSW-148), each cut there with development's unreleased work left out. provision --add cuts each member's hotfix branch
+# from it, open-prs targets it (and refuses a root --base that isn't production), prs reads it, sync merges it.
+if runs; then
+echo "repos.sh — a hotfix with members: each repo's production branch (fake gh, real git)"
+ns="hf"; r="$LAB/$ns/remotes"; HM="$LAB/$ns/main"; H=hotfix/XX-70-prod-fix; WH="$LAB/$ns/WH"
+mkdir -p "$r"
+for n in parent app server; do git config --global "url.$r/$n.git.insteadOf" "git@github.com:$ns/$n.git"; done
+mkremote "$r" app; mkremote "$r" server
+git clone -q "git@github.com:$ns/server.git" "$LAB/$ns/srv"   # server's production is called live
+printf '# Stack\n\n## Branches\n\nBranches: . base=development production=live\n' > "$LAB/$ns/srv/stack.d/STACK.md"
+git -C "$LAB/$ns/srv" commit -qam "stack: production live"; git -C "$LAB/$ns/srv" push -q origin development
+mkrepo "$r/seed-parent"; mkbranches "$r/seed-parent"; git clone -q --bare "$r/seed-parent" "$r/parent.git"
+git clone -q "git@github.com:$ns/parent.git" "$HM"; mkdir -p "$HM/.jst"
+printf 'PROJECT-KEY=XX\nJST_MEMBERS = app server\n' > "$HM/.jst/jira-sdlc-tools.env"
+git -C "$HM" submodule add -q -b development "git@github.com:$ns/app.git" app
+git -C "$HM" submodule add -q -b development "git@github.com:$ns/server.git" server
+git -C "$HM" add .jst; git -C "$HM" commit -qm members; git -C "$HM" push -q origin development
+# Released: each repo's production at what development has now; then the sprint goes on, unreleased.
+git -C "$HM" push -q origin development:main
+git -C "$HM/app" push -q origin development:main; git -C "$HM/server" push -q origin development:live
+APROD=$(git -C "$HM/app" rev-parse HEAD); SPROD=$(git -C "$HM/server" rev-parse HEAD)
+edit "$HM/app" sprint.txt s "XX-69 sprint work, unreleased"; edit "$HM/server" sprint.txt s "XX-69 sprint work, unreleased"
+git -C "$HM" add app server; git -C "$HM" commit -qm "XX-69: land app server"; git -C "$HM" push -q origin development
+# The assigner's hotfix: cut from origin/main, its parentbranch main (jira-task-assigner 5C).
+git -C "$HM" fetch -q origin; git -C "$HM" branch "$H" origin/main; git -C "$HM" push -q -u origin "$H"
+git -C "$HM" config "branch.$H.parentbranch" main; git -C "$HM" worktree add -q "$WH" "$H"
+is "hotfix: provision --add \"app server\": each member's hotfix branch cut and pushed" "$(rp "$WH" provision --add "app server")" \
+  "$(printf 'provisioned=app server\npinned=\nexit=0')"
+is "  …from each member's own production, never development (its sprint work left out)" \
+  "$(git -C "$WH/app" rev-parse HEAD) $(git -C "$WH/server" rev-parse HEAD)" "$APROD $SPROD"
+is "  …each one's parentbranch its production" \
+  "$(git -C "$WH/app" config "branch.$H.parentbranch") $(git -C "$WH/server" config "branch.$H.parentbranch")" "main live"
+for m in app server; do echo f > "$WH/$m/fix.txt"; git -C "$WH/$m" add fix.txt; git -C "$WH/$m" commit -qm "XX-70 the fix in $m"; done
+is "hotfix: push: both members" "$(rp "$WH" push)" "$(printf 'pushed=app server\nexit=0')"
+clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 20 > "$FGH/next"; printf 'XX-70.\n' > "$LAB/$ns/body.md"
+is "hotfix: open-prs refuses a root --base that isn't production, opening nothing" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" --base development)" \
+  "$(printf 'error=%s is a hotfix: its PRs go into each repo'"'"'s production branch, the root'"'"'s main, not '"'"'development'"'"' — nothing opened\nexit=1' "$H")"
+is "  …nothing created" "$(cat "$FGH/created" 2>/dev/null)" ""
+is "hotfix: open-prs: each member's PR, into its own production" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" --base main | cut -f1,2,4)" \
+  "$(printf 'repo\tslug\taction\napp\t%s/app\tcreated\nserver\t%s/server\tcreated\nexit=0' "$ns" "$ns")"
+is "  …app's into main, server's into live" "$(cut -d' ' -f1-3 "$FGH/created")" "$(printf '%s/app main %s\n%s/server live %s' "$ns" "$H" "$ns" "$H")"
+is "hotfix: open-prs with no --base: the root's production too" \
+  "$(rp "$WH" open-prs --title "XX-70: fix" --body-file "$LAB/$ns/body.md" | cut -f1,4)" "$(printf 'repo\taction\napp\texists\nserver\texists\nexit=0')"
+is "hotfix: prs reads each repo's PR on its production" "$(rp "$WH" prs | cut -f1,4,5)" \
+  "$(printf 'repo\tstate\tbase\n.\tnone\t-\napp\tOPEN\tmain\nserver\tOPEN\tlive\nexit=0')"
+git -C "$LAB/$ns/srv" fetch -q origin; git -C "$LAB/$ns/srv" switch -qc live origin/live
+edit "$LAB/$ns/srv" live.txt l "a fix straight on live"
+LTIP=$(git -C "$LAB/$ns/srv" rev-parse HEAD)
+is "hotfix: sync merges each member's production, not development" "$(rp "$WH" sync)" "$(printf 'synced=app server\nexit=0')"
+is "  …server has live's new commit, and still none of development's sprint work" \
+  "$(git -C "$WH/server" merge-base --is-ancestor "$LTIP" HEAD && echo live) $(git -C "$WH/server" ls-files sprint.txt | wc -l | tr -d ' ')" "live 0"
+# A member whose document names no production can't take part in a hotfix: provision says which, and why.
+git -C "$WH/app" switch -q --detach; git -C "$WH/app" branch -q -D "$H"; git -C "$WH/app" push -q origin --delete "$H"
+printf '# Stack\n' > "$WH/app/stack.d/STACK.md"
+is "hotfix: a member with no production recorded is refused, naming it" "$(rp "$WH" provision --add app | cut -c1-97)" \
+  "$(printf 'error=app: its production branch (a hotfix'"'"'s base) can'"'"'t be read: app/stack.d/STACK.md records no\nexit=1')"
+git -C "$WH/app" checkout -q -- stack.d/STACK.md
+fi   # section 7b
+
 # --- 8. playgrounds: playground, diff, to-issue (JSW-120) -------------------------------------------------------------
 # A worktree with no issue, from the main checkout: its branch in every repo, nothing pushed; its instance recorded (a
 # stack under the contract, a scratch HOME) and started (./stack start, no hook: JSW-133); diff per repo; to-issue renames

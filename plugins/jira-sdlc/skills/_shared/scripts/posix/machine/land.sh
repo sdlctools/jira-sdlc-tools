@@ -62,15 +62,16 @@ land_shape_contains() {
   LS_ERR="$1: git merge-base can't tell whether ${3:0:12} contains ${2:0:12}: $(mc_err)"; return 2
 }
 
-# land_repos — "repo\trole\tslug\tbase" for the root, then each member: what land --check reads of the project's repos,
+# land_repos — "repo\trole\tslug\tbase\tproduction" for the root, then each member (production `-` when its document
+# names none: only a hotfix's landing reads it): what land --check reads of the project's repos,
 # every read checked (JSW-104), never s_list's rows, whose columns land --check doesn't need and whose reads are best
 # effort. 1 with LS_ERR when one fails, or when a member isn't checked out here (its commits can't be read).
 land_repos() {
-  local url slug p name base top sm
+  local url slug p name base prod top sm
   url=$(git -C "$ROOT" config --get remote.origin.url 2>"$ERRF") || { LS_ERR="the root's origin URL can't be read: $(mc_err)"; return 1; }
   slug=$(gh_slug "$url" 2>/dev/null) || { LS_ERR="the root's origin ($url) names no GitHub repo"; return 1; }
   [ -n "$BASE_BRANCH" ] || { LS_ERR="the root's base can't be read: $BASE_ERR"; return 1; }
-  printf '.\troot\t%s\t%s\n' "$slug" "$BASE_BRANCH"
+  printf '.\troot\t%s\t%s\t%s\n' "$slug" "$BASE_BRANCH" "${PROD_BRANCH:--}"
   [ -n "$MEMBERS_CFG" ] || return 0
   sm=$(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>"$ERRF") \
     || { LS_ERR=".gitmodules can't be read: $(mc_err)"; return 1; }
@@ -82,7 +83,8 @@ land_repos() {
     url=$(git -C "$ROOT/$p" config --get remote.origin.url 2>"$ERRF") || { LS_ERR="$p's origin URL can't be read: $(mc_err)"; return 1; }
     slug=$(gh_slug "$url" 2>/dev/null) || { LS_ERR="$p's origin ($url) names no GitHub repo"; return 1; }
     base=$(member_base "$p"); [ "$base" != error ] || { jst_branches "$ROOT/$p"; LS_ERR="$p's base can't be read: $JST_BR_ERR"; return 1; }
-    printf '%s\tmember\t%s\t%s\n' "$p" "$slug" "$base"
+    prod=$(member_prod "$p"); [ "$prod" != error ] || prod=-
+    printf '%s\tmember\t%s\t%s\t%s\n' "$p" "$slug" "$base" "$prod"
   done
 }
 
@@ -279,7 +281,7 @@ land_record() {
 }
 
 v_land_check() {
-  local c cur key covers rc=0 line m sha via mslug pr n head base mbase why="" checked=0 rec slug merged moid unk="" shape=0 anc repos
+  local c cur key covers rc=0 line m sha via mslug pr n head base mbase mprod why="" checked=0 rec slug merged moid unk="" shape=0 anc repos
   [ -n "$OPT_COMMIT" ] || die_usage "land --check needs --commit <sha>: the commit to check"
   command -v jq >/dev/null 2>&1 || die_usage "jq is required: install it"
   # origin/<base> decides a second parent and covers=: as last fetched, it may predate what landed (JSW-102).
@@ -307,6 +309,7 @@ v_land_check() {
       if [ "$via" = base ]; then printf '%s\t%s\t-\tok: the base'"'"'s pointer\n' "$m" "${sha:0:12}" >> "$ERRF.rows"; continue; fi
       mslug=$(printf '%s\n' "$repos" | awk -F'\t' -v r="$m" '$1 == r { print $3 }')
       mbase=$(printf '%s\n' "$repos" | awk -F'\t' -v r="$m" '$1 == r { print $4 }')
+      mprod=$(printf '%s\n' "$repos" | awk -F'\t' -v r="$m" '$1 == r { print $5 }')
       # The PR: the one the commit names, else the one GitHub's index has (yet); then read by number. A read that
       # failed, or an index with nothing yet, is unknown (read again): only the PR's own record says no.
       if ! n=$(land_named_pr "$cur" "$m" "$mslug" "$sha"); then
@@ -339,7 +342,11 @@ v_land_check() {
       elif is_issue_branch "$ROOT_BASE" && [ "$base" != "$ROOT_BASE" ]; then
         printf '%s\t%s\t%s#%s\tmerged into %s, not the story'"'"'s branch %s\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$ROOT_BASE" >> "$ERRF.rows"
         why=${why:-"$m#$n merged into $base, not the story's branch $ROOT_BASE"}; rc=1
-      elif ! is_issue_branch "$ROOT_BASE" && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
+      # A hotfix's landing (--base the root's production, JSW-149): its member PRs merged into each member's production.
+      elif [ -n "$PROD_BRANCH" ] && [ "$ROOT_BASE" = "$PROD_BRANCH" ] && [ "$base" != "$mprod" ]; then
+        printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s production (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mprod" >> "$ERRF.rows"
+        why=${why:-"$m#$n merged into $base, not $m's production $mprod (a landing into $PROD_BRANCH)"}; rc=1
+      elif ! is_issue_branch "$ROOT_BASE" && [ "$ROOT_BASE" != "$PROD_BRANCH" ] && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
         printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s base (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mbase" >> "$ERRF.rows"
         why=${why:-"$m#$n merged into $base, not $m's base"}; rc=1
       elif ! $TMOUT_CMD git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
