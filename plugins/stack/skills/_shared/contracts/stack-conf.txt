@@ -1,0 +1,192 @@
+# contract: stack-conf
+# kind: file
+# source: plugins/stack/skills/_shared/contract.md (stack.d/stack.conf, stack contract 4)
+# parser: the stack plugin's scripts/_stack.sh, examples/vite-spa/stack.d/main.sh and release/release.sh (stackconf_read, one block, byte-identical); jira-sdlc's _jst_config.sh (stackconf_read, the same block) and _jst_config.ps1 (Read-JstStackConf); jira-sdlc-web core/stack_conf.py (parse, read)
+# checked-by: scripts/check-stack.sh (_stack.sh, main.sh), scripts/check-release.sh (release.sh), scripts/check-contracts.sh (jira-sdlc's bash and PowerShell readers, the block's copies byte-identical); jira-sdlc-web core/tests/test_contracts.py (stack_conf.py)
+# what: a repo's machine-read stack values (JSW-151, stack contract 4): stack.d/stack.conf, one per repo, which the
+# survey writes and every reader reads from there and nowhere else (stack.d/STACK.md is for people only). The format is
+# resources.conf's: KEY=value lines, # comments and blank lines; no quotes, $, backquotes or backslashes, no spaces
+# around =. A list is its words separated by single spaces, `none` for an empty one. All five keys, each once, and no
+# other: MEMBERS (the member repos' paths, the workspace's; `none` for a single repo), BASE_BRANCH and
+# PRODUCTION_BRANCH (this repo's own, two different branches; a workspace never names a member's: each member's are its
+# own stack.conf's), RELEASE_BUMP (patch, minor or major: the cut's default bump) and RELEASE_MEMBERS (the members
+# Release all releases, a subset of MEMBERS; `none`). A member path is relative, made of letters, digits, `.`, `_`,
+# `-` and `/`, with no empty, `.` or `..` part; a branch has those characters only, starts with a letter or digit, and
+# has no `..`, `//`, part starting with `.`, nor ends with `/`, `.` or `.lock`. Each case's body is a stack.conf; on its
+# `===` line, `members=` and `release=` (comma-separated, `none`), `base=`, `production=` and `bump=` are what every
+# reader reads from it, `reads=invalid` a file every reader refuses. A repo with no stack.d/stack.conf is refused by every
+# reader with a message naming /stack:survey (no fallback: never stack.d/STACK.md, .jst/ or .gitmodules).
+
+=== workspace members=jira-sdlc-plugin,jira-sdlc-web base=development production=main bump=minor release=jira-sdlc-plugin,jira-sdlc-web
+# stack.d/stack.conf: the stack's machine-read values (stack contract 4); stack.d/STACK.md says why.
+MEMBERS=jira-sdlc-plugin jira-sdlc-web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=jira-sdlc-plugin jira-sdlc-web
+
+=== single members=none base=development production=main bump=minor release=none
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== other-names members=apps/web base=trunk production=release/stable bump=patch release=none
+
+# any order, blank lines and comments between
+RELEASE_MEMBERS=none
+RELEASE_BUMP=patch
+PRODUCTION_BRANCH=release/stable
+   # an indented comment
+BASE_BRANCH=trunk
+MEMBERS=apps/web
+
+=== release-subset members=web,api,lib base=dev production=prod bump=major release=api
+MEMBERS=web api lib
+BASE_BRANCH=dev
+PRODUCTION_BRANCH=prod
+RELEASE_BUMP=major
+RELEASE_MEMBERS=api
+
+=== missing-key reads=invalid
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+
+=== twice reads=invalid
+MEMBERS=none
+BASE_BRANCH=development
+BASE_BRANCH=dev
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== unknown-key reads=invalid
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+DEFAULT_BASE_BRANCH=development
+
+=== quoted reads=invalid
+MEMBERS=none
+BASE_BRANCH="development"
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== spaced-equals reads=invalid
+MEMBERS = none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== double-space reads=invalid
+MEMBERS=web  api
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== leading-space reads=invalid
+MEMBERS= none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== empty-value reads=invalid
+MEMBERS=
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== none-and-more reads=invalid
+MEMBERS=none web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== member-twice reads=invalid
+MEMBERS=web web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== member-path-up reads=invalid
+MEMBERS=../web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== member-path-absolute reads=invalid
+MEMBERS=/srv/web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== same-branch reads=invalid
+MEMBERS=none
+BASE_BRANCH=main
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== two-bases reads=invalid
+MEMBERS=none
+BASE_BRANCH=development dev
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== bad-branch reads=invalid
+MEMBERS=none
+BASE_BRANCH=feature..x
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== branch-lock reads=invalid
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main.lock
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== bad-bump reads=invalid
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minorish
+RELEASE_MEMBERS=none
+
+=== release-not-member reads=invalid
+MEMBERS=web
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=api
+
+=== lowercase-key reads=invalid
+members=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+
+=== stack-md-line reads=invalid
+Branches: . base=development production=main
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none

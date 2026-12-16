@@ -93,43 +93,105 @@ function Get-JstCfg {
     return (Get-JstCfgRaw $Pattern)
 }
 
-# Get-JstBranchesIn <lines> <label> — @{ Base; Prod; Err } from the text's
-# `Branches: .` line, as jst_branches_in has it (JSW-148): Err set, Base and Prod
-# empty, when the line is missing, repeated or malformed, or names one branch twice.
-function Get-JstBranchesIn {
-    param([string[]]$Lines, [string]$Label)
-    $r = @{ Base = ''; Prod = ''; Err = '' }
-    $found = @($Lines | Where-Object { $f = -split $_; $f.Count -ge 2 -and $f[0] -ceq 'Branches:' -and $f[1] -ceq '.' })
-    if ($found.Count -eq 0) {
-        $r.Err = "$Label records no branches: its Branches section needs the line ``Branches: . base=<branch> production=<branch>`` (/stack:survey writes it)"; return $r
+# Read-JstStackConf <file> <label> — @{ Members; Base; Prod; Bump; Release; Err }, a repo's stack.d/stack.conf (stack
+# contract 4: the stack plugin's contracts/stack-conf.txt), as the stack plugin's stackconf_read block reads it in
+# _jst_config.sh (JSW-151): Members and Release space-separated, '' for none; Err set, the rest empty, when the file is
+# missing or isn't the contract's. The same rules and messages, line for line.
+function Read-JstStackConf {
+    param([string]$File, [string]$Label)
+    $r = @{ Members = ''; Base = ''; Prod = ''; Bump = ''; Release = ''; Err = '' }
+    $fail = { param($m) return @{ Members = ''; Base = ''; Prod = ''; Bump = ''; Release = ''; Err = $m } }
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) {
+        return (& $fail "no ${Label}: it records the repo's members, branches and release (stack contract 4); run /stack:survey")
     }
-    if ($found.Count -ne 1) { $r.Err = "$Label records its branches $($found.Count) times: keep one ``Branches: . …`` line"; return $r }
-    $line = $found[0]
-    if ($line -cnotmatch '^Branches:\s+\.\s+base=(\S+)\s+production=(\S+)\s*$') {
-        $r.Err = "${Label}: '$($line.TrimEnd("`r"))' isn't ``Branches: . base=<branch> production=<branch>``"; return $r
+    $keys = @('MEMBERS', 'BASE_BRANCH', 'PRODUCTION_BRANCH', 'RELEASE_BUMP', 'RELEASE_MEMBERS')
+    $seen = @{}
+    $n = 0
+    $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $File).ProviderPath)
+    $lines = $text -split "`n"
+    if ($text.EndsWith("`n")) { $lines = $lines[0..($lines.Count - 2)] }
+    foreach ($line in $lines) {
+        $n++
+        if ($line -cmatch '^\s*$') { continue }
+        if ($line -cmatch '^\s*#') { continue }
+        $eq = $line.IndexOf('=')
+        $k = if ($eq -ge 0) { $line.Substring(0, $eq) } else { '' }
+        $v = if ($eq -ge 0) { $line.Substring($eq + 1) } else { '' }
+        if ($k -cnotmatch '^[A-Z][A-Z0-9_]*$') { return (& $fail "${Label}:$n is not KEY=value: $line") }
+        if ($v -eq '' -or $v.StartsWith(' ') -or $v.EndsWith(' ') -or $v.Contains('  ') -or $v -match '["''$`\\\t\r]') {
+            return (& $fail "${Label}:${n}: $k's value is empty or has quotes, `$, backquotes, backslashes or stray spaces (a list: single spaces; empty: none)")
+        }
+        if ($seen.ContainsKey($k)) { return (& $fail "${Label}:${n}: $k is set twice") }
+        $seen[$k] = $true
+        switch -CaseSensitive ($k) {
+            { $_ -eq 'MEMBERS' -or $_ -eq 'RELEASE_MEMBERS' } {
+                $list = @()
+                if ($v -cnotmatch '^[A-Za-z0-9._/ -]+$') { return (& $fail "${Label}:${n}: ${k}: '$v' isn't a list of members' relative paths") }
+                if ($v -cne 'none') {
+                    foreach ($w in ($v -split ' ')) {
+                        if ($w -ceq 'none') { return (& $fail "${Label}:${n}: $k is 'none' or a list, not both") }
+                        if ($w -match '^/|/$|//|^\.\.?$|^\.\.?/|/\.\.?$|/\.\.?/') { return (& $fail "${Label}:${n}: ${k}: '$w' isn't a member's relative path") }
+                        if ($list -ccontains $w) { return (& $fail "${Label}:${n}: $k names $w twice") }
+                        $list += $w
+                    }
+                }
+                if ($k -ceq 'MEMBERS') { $r.Members = ($list -join ' ') } else { $r.Release = ($list -join ' ') }
+                break
+            }
+            { $_ -eq 'BASE_BRANCH' -or $_ -eq 'PRODUCTION_BRANCH' } {
+                if ($v -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or $v -match '/$|\.$|\.\.|//|\.lock$|/\.') {
+                    return (& $fail "${Label}:${n}: ${k}: '$v' isn't a branch name")
+                }
+                if ($k -ceq 'BASE_BRANCH') { $r.Base = $v } else { $r.Prod = $v }
+                break
+            }
+            'RELEASE_BUMP' {
+                if (@('patch', 'minor', 'major') -cnotcontains $v) { return (& $fail "${Label}:${n}: RELEASE_BUMP is patch, minor or major, not '$v'") }
+                $r.Bump = $v
+                break
+            }
+            default { return (& $fail "${Label}:${n}: $k isn't a stack.conf key (MEMBERS, BASE_BRANCH, PRODUCTION_BRANCH, RELEASE_BUMP, RELEASE_MEMBERS)") }
+        }
     }
-    if ($Matches[1] -ceq $Matches[2]) { $r.Err = "${Label}: the base and production are both '$($Matches[1])': they are two branches"; return $r }
-    $r.Base = $Matches[1]; $r.Prod = $Matches[2]
+    foreach ($k in $keys) {
+        if (-not $seen.ContainsKey($k)) { return (& $fail "$Label sets no $k (stack contract 4: all five keys; /stack:survey writes them)") }
+    }
+    if ($r.Base -ceq $r.Prod) { return (& $fail "${Label}: BASE_BRANCH and PRODUCTION_BRANCH are both '$($r.Base)': they are two branches") }
+    $members = @($r.Members -split ' ' | Where-Object { $_ })
+    foreach ($w in @($r.Release -split ' ' | Where-Object { $_ })) {
+        if ($members -cnotcontains $w) { return (& $fail "${Label}: RELEASE_MEMBERS names $w, which MEMBERS doesn't") }
+    }
     return $r
 }
 
-# Get-JstBranches [<dir>] — @{ Base; Prod; Err }, the base and production branch
-# of the repo at <dir> (default: the project root), from its stack.d/STACK.md, as
-# jst_branches has it: no document, or no valid line, is Err (no fallback).
+# Get-JstStackLabel <dir> — <dir>/stack.d/stack.conf as the project root sees it.
+function Get-JstStackLabel {
+    param([string]$Dir)
+    $root = $script:JstCfgRoot.TrimEnd('/', '\')
+    $d = $Dir.TrimEnd('/', '\')
+    if ($d -eq $root) { return 'stack.d/stack.conf' }
+    if ($d.StartsWith("$root/") -or $d.StartsWith("$root\")) { return ($d.Substring($root.Length + 1) -replace '\\', '/') + '/stack.d/stack.conf' }
+    return "$Dir/stack.d/stack.conf"
+}
+
+# Get-JstBranches [<dir>] — @{ Base; Prod; Err }, the base and production branch of the repo at <dir> (default: the
+# project root), from its stack.d/stack.conf, as jst_branches has it: no file, or an invalid one, is Err (no fallback).
 function Get-JstBranches {
     param([string]$Dir)
     if (-not $script:JstCfgRoot) { Initialize-JstConfig }
     if (-not $Dir) { $Dir = $script:JstCfgRoot }
-    $root = $script:JstCfgRoot.TrimEnd('/', '\')
-    $d = $Dir.TrimEnd('/', '\')
-    if ($d -eq $root) { $label = 'stack.d/STACK.md' }
-    elseif ($d.StartsWith("$root/") -or $d.StartsWith("$root\")) { $label = ($d.Substring($root.Length + 1) -replace '\\', '/') + '/stack.d/STACK.md' }
-    else { $label = "$Dir/stack.d/STACK.md" }
-    $doc = Join-Path $Dir 'stack.d/STACK.md'
-    if (-not (Test-Path -LiteralPath $doc -PathType Leaf)) {
-        return @{ Base = ''; Prod = ''; Err = "no ${label}: the stack records the repo's base and production branch there; run /stack:survey" }
-    }
-    return (Get-JstBranchesIn @(Get-Content -LiteralPath $doc) $label)
+    $c = Read-JstStackConf (Join-Path $Dir 'stack.d/stack.conf') (Get-JstStackLabel $Dir)
+    return @{ Base = $c.Base; Prod = $c.Prod; Err = $c.Err }
+}
+
+# Get-JstMembers [<dir>] — @{ List; Err }, the workspace's members (space-separated, '' for a single repo) from
+# stack.d/stack.conf's MEMBERS, as jst_members has it (.jst/'s JST_MEMBERS is retired, JSW-151).
+function Get-JstMembers {
+    param([string]$Dir)
+    if (-not $script:JstCfgRoot) { Initialize-JstConfig }
+    if (-not $Dir) { $Dir = $script:JstCfgRoot }
+    $c = Read-JstStackConf (Join-Path $Dir 'stack.d/stack.conf') (Get-JstStackLabel $Dir)
+    return @{ List = $c.Members; Err = $c.Err }
 }
 
 function Get-JstConfigHome {
@@ -208,7 +270,7 @@ function Get-JstGitConfig {
 }
 
 # Get-JstProjectOwners — the GitHub owners of the root's and each member's
-# origin, lowercased, sorted, space-separated ('' when none).
+# origin (stack.d/stack.conf's MEMBERS), lowercased, sorted, space-separated ('' when none).
 function Get-JstProjectOwners {
     if (-not $script:JstCfgDir) { Initialize-JstConfig }
     $root = $script:JstCfgRoot
@@ -216,7 +278,7 @@ function Get-JstProjectOwners {
     $rootUrl = Get-JstGitConfig @('-C', $root, 'config', '--get', 'remote.origin.url')
     $o = Get-JstOwner $rootUrl
     if ($o) { $owners.Add($o) }
-    $members = Get-JstCfgRaw 'JST_MEMBERS'
+    $members = (Get-JstMembers).List
     if ($members) {
         foreach ($p in ($members -split '\s+' | Where-Object { $_ })) {
             $url = $null

@@ -4,7 +4,7 @@
 #
 # A playground is a worktree with no issue: live work first, an issue after (Convert to issue). `playground <name>`
 # makes it from the main checkout (playground/<name> in the root and every member, nothing pushed, no PR, no Jira):
-# through the project's ./stack clone when it follows the stack contract 3 (the stack makes the worktree and records
+# through the project's ./stack clone when it follows the stack contract 4 (the stack makes the worktree and records
 # its instance; this adds jira-sdlc's part, the parentbranch config and the local env, then starts the instance with
 # ./stack start --instance N, JSW-133), else in git here, then the project's .jst/bootstrap.sh (a project with no
 # stack); `diff` says what a worktree changed against each repo's base;
@@ -12,7 +12,7 @@
 # repos-diff.txt and repos-to-issue.txt.
 
 PG_NAME_RE='[a-z0-9]+(-[a-z0-9]+)*'   # a playground's name, a slug's: lowercase letters, digits, single hyphens
-STACK_MARKER='# stack-contract: 3'   # ./stack's second line, as statuscheck's stack row reads it
+STACK_MARKER='# stack-contract: 4'   # ./stack's second line, as statuscheck's stack row reads it
 
 # first_err — the first non-blank line git wrote to ERRF.
 first_err() { awk 'NF{print; exit}' "$ERRF"; }
@@ -96,13 +96,13 @@ v_playground() {
   [ ! -e "$PG_WT" ] || fail "$PG_WT already exists: pick another name, or remove that worktree"
   [ -n "$ROOT_BASE" ] || fail "no base: $BASE_ERR — or pass --base <b>"
 
-  # A ./stack that isn't under the stack contract 3 is refused, never the git path (no compatibility: the project
+  # A ./stack that isn't under the stack contract 4 is refused, never the git path (no compatibility: the project
   # regenerates its stack with the stack plugin's /stack:build). The git path is only for a project with no ./stack.
   if [ -e "$ROOT/stack" ] && { [ "$(sed -n 2p "$ROOT/stack" 2>/dev/null)" != "$STACK_MARKER" ] || [ ! -x "$ROOT/stack" ]; }; then
-    fail "this project's ./stack isn't under the stack contract 3: regenerate it with the stack plugin's /stack:build"
+    fail "this project's ./stack isn't under the stack contract 4: move it with the stack plugin's /stack:survey (contract 3), or regenerate it with /stack:build"
   fi
   if [ -e "$ROOT/stack" ]; then
-    # The project's stack makes it (stack contract 3): ./stack clone, in the project's worktrees folder; its
+    # The project's stack makes it (stack contract 4): ./stack clone, in the project's worktrees folder; its
     # progress on stderr, its last stdout line the playground. Refused (exit 2): nothing made, its reason relayed.
     ilog="$ERRF.clone"
     out=$(cd "$ROOT" && STACK_WORKTREES_DIR="$wtdir" ./stack clone "$name" --base "$ROOT_BASE" 2>"$ilog" </dev/null); rc=$?

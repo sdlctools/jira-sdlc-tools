@@ -36,7 +36,7 @@ read_conf() {
   done <"$file"
 }
 
-# --- the instance ranges (stack contract 3) ---------------------------------------------------------------------
+# --- the instance ranges (stack contract 4) ---------------------------------------------------------------------
 # ISSUE_RANGE, PLAYGROUND_RANGE, JOB_RANGE and TRIAL_RANGE are <first>-<last>, each an aligned power-of-two block
 # (its size a power of two, <first> a multiple of it), within 1-1000, not overlapping; the highest N's ports fit the
 # block (N x PORTS_PER_INSTANCE <= PORT_COUNT) and, with SUBNET, it is 254 at most (<a.b>.N.0/24).
@@ -85,7 +85,7 @@ in_ranges() {
   return 1
 }
 
-# --- the owner record (stack contract 3): N's home's owner file names the checkout whose instance it is ---------
+# --- the owner record (stack contract 4): N's home's owner file names the checkout whose instance it is ---------
 
 # this_checkout DIR: the checkout a caller runs ./stack from: a workspace's worktree when DIR is a member in one.
 this_checkout() {
@@ -108,7 +108,7 @@ own_instance() {
   exit 3
 }
 
-# --- ./stack's own numbers (stack contract 3): --instance auto -------------------------------------------------
+# --- ./stack's own numbers (stack contract 4): --instance auto -------------------------------------------------
 # STATE_DIR (~/.local/state/<NAME_PREFIX>, set by ./stack after read_conf) holds every instance's home. A function that
 # refuses exits its command substitution: call each as `x=$(f …) || exit $?`.
 
@@ -174,18 +174,6 @@ auto_instance() {
     [ "$(owner_at "$n")" != "$me" ] || { printf '%s' "$n"; return 0; }   # a run of this checkout took it meanwhile
   done
   refuse "full: no free instance in the ${kind} range $range: tear down one that is done (./stack teardown --instance N)"
-}
-
-# --- the members (stack contract 3): stack.d/STACK.md's "Members:" line, the survey's decision -----------------
-# members: the member repos' paths, one per line; nothing for a single repo ("Members: none"). No document, or no line
-# in it, refuses: the members are decided once, by the survey, and read from there by every reader.
-members() {
-  local doc="$HERE/stack.d/STACK.md" line
-  [ -f "$doc" ] || refuse "no stack.d/STACK.md: the members are the survey's (/stack:survey)"
-  line=$(sed -n 's/^Members:[[:space:]]*//p' "$doc" | head -1)
-  [ -n "$line" ] || refuse "stack.d/STACK.md has no 'Members:' line"
-  [ "$line" = none ] || tr ' ' '\n' <<<"$line" | grep .
-  return 0
 }
 
 # a directory that exists and is not a symlink

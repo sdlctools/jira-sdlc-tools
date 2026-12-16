@@ -4,7 +4,7 @@
 # POSIX only, as repos.sh (JSW-93).
 
 s_strategy() {
-  # Submodules the project has but doesn't list in JST_MEMBERS stay pinned —
+  # Submodules the project has but doesn't list in stack.d/stack.conf's MEMBERS stay pinned —
   # shown so a project that could opt in can see what it would be opting in.
   local pinned
   pinned=$(submodules | cut -f2 | paste -sd' ' -)

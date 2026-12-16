@@ -33,7 +33,7 @@
 #      fallback, survives a fresh clone.
 #   3. a search for the parent's branch — SUB-TASKS ONLY, and only decisive when
 #      it matches exactly one branch.
-#   4. the project's base branch, its stack.d/STACK.md's `Branches: .` line
+#   4. the project's base branch, its stack.d/stack.conf's BASE_BRANCH
 #      (JSW-148) — TOP-LEVEL ISSUES ONLY. A sub-task's base is its parent's
 #      branch, never the project's default; that is the mistake this resolver
 #      exists to prevent.

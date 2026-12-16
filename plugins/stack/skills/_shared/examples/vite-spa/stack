@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# stack-contract: 3
+# stack-contract: 4
 # stack: this app's stack (the stack plugin's Vite SPA example), in the main checkout or as instance N, a running copy
 # of a checkout (an issue's worktree, a playground, a job's environment).
 #
@@ -14,14 +14,14 @@
 #                                      an instance first records N as this checkout's (its owner file)
 #
 # --instance auto: the N this checkout holds; in one that holds none, start and bootstrap take the lowest free N of
-# --kind's range (ISSUE_RANGE, JOB_RANGE) and record it. Stack contract 3: ./stack hands out its own numbers.
+# --kind's range (ISSUE_RANGE, JOB_RANGE) and record it. Stack contract 4: ./stack hands out its own numbers.
 #
 # The main checkout's verbs (stack.d/main.sh, generic: the hooks below are this app's part):
 #   ./stack clone <name> [--base <b>]  a playground: playground/<name>, its worktree, its instance bootstrapped
 #   ./stack discard <name> [--confirm] remove it; refused (exit 3) while it holds unpushed work
 #   ./stack update                     ff-only pull, install what changed, restart what needs it
 #
-# The values: stack.d/resources.conf; the members: stack.d/STACK.md's "Members:" line. The helpers: stack.d/lib.sh.
+# The values: stack.d/resources.conf; the members and branches: stack.d/stack.conf. The helpers: stack.d/lib.sh.
 # Instance N has its dev server on PORT_BASE + (N - 1) x PORTS_PER_INSTANCE; the main checkout's on MAIN_WEB_PORT.
 # Instance N's home (PID files, logs, its owner file) is STACK_INSTANCE_HOME, else ~/.local/state/<NAME_PREFIX>/iN.
 # The main checkout (node_modules, .env.local to copy) is STACK_MAIN_CHECKOUT, else the repository's main worktree.

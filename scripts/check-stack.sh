@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-stack.sh — the stack plugin's checks (plugins/stack, JSW-131): ./stack's own instance numbers (stack contract 3),
+# check-stack.sh — the stack plugin's checks (plugins/stack, JSW-131): ./stack's own instance numbers (stack contract 4),
 # run against the example's ./stack (skills/_shared/examples/vite-spa), and the plugin's scripts.
 #
 #   1. --instance auto: an issue's and a job's N is the lowest free of its kind's range, recorded by its owner file; a
@@ -10,7 +10,8 @@
 #   3. Concurrent auto bootstraps: many checkouts get distinct Ns; one checkout's many runs end on one N, every time.
 #   4. A full range refuses (exit 2), recording nothing. A checkout holding two Ns refuses auto.
 #   5. A bad resources.conf: a misaligned range names the nearest aligned block; overlapping ranges refuse.
-#   6. The members: the main checkout's verbs read stack.d/STACK.md's "Members:" line; without it they refuse.
+#   6. The members: the main checkout's verbs read stack.d/stack.conf's MEMBERS; without it they refuse (stack contract 4),
+#      never reading a STACK.md line instead.
 #   7. clone and discard (stack.d/main.sh), on a scratch main checkout whose member is named unlike its path (ported
 #      from jira-sdlc's former instance checks' section 9, review runs 694, 696 and 698).
 #   8. stack-worktree.sh: the folder, a new branch, continue, a dirty worktree, reset once delivered (merged, or
@@ -33,10 +34,13 @@
 #      rows (a shared prefix through STACK_CONFS, a misaligned range, a grown range, PORTS_PER_INSTANCE not a power of two, or not a number: abc, 08);
 #      another project's PORT_BASE or PORT_COUNT not a number (item 504): check's other_conf FAIL row naming the file,
 #      propose's refusal, never a bash error.
-#  10. stack-trial.sh: its refusals (no ./stack, an older marker, no "Members:" line, a shared port nothing listens on,
+#  10. stack-trial.sh: its refusals (no ./stack, an older marker (contract 3's too), no MEMBERS, no resources.conf at the
+#      root or in a member (stack_resources_at: a workspace reads its one member's), a shared port nothing listens on,
 #      an option without its value), then the example's whole trial: TRIAL PASSED, its claim on N released; two trials
 #      at once on two Ns; a status naming N on its second line fails; a project with an uninitialised vendored
 #      submodule passes.
+#  11. stack.d/stack.conf (stack contract 4): the stack-conf cases through _stack.sh's and main.sh's reader, the block
+#      byte-identical in _stack.sh, the example's main.sh and release.sh.
 #
 # Review run 706's: 1 (a build's only change a member pointer, section 8), 2 (item 468: other deleted worktrees kept
 # by the trial, section 10). Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
@@ -197,40 +201,47 @@ st "$BC" status 2>"$LAB/err" >/dev/null; rc=$?
 is "overlapping ranges: exit 2" "$rc" 2
 has "  …naming both" "PLAYGROUND_RANGE (24-31) overlaps ISSUE_RANGE (16-31)" "$LAB/err"
 
-echo "== 6. the members: stack.d/STACK.md's Members: line =="
-cp "$M/stack.d/STACK.md" "$LAB/STACK.md.keep"
-sed -i '/^Members:/d' "$M/stack.d/STACK.md"
+echo "== 6. the members: stack.d/stack.conf's MEMBERS (stack contract 4) =="
+cp "$M/stack.d/stack.conf" "$LAB/stack.conf.keep"
+sed -i '/^MEMBERS=/d' "$M/stack.d/stack.conf"
 st "$M" update >/dev/null 2>"$LAB/err"; rc=$?
-is "no Members: line: the main checkout's verbs refuse (exit 2)" "$rc" 2
-has "  …saying so" "has no 'Members:' line" "$LAB/err"
-rm "$M/stack.d/STACK.md"
+is "no MEMBERS: the main checkout's verbs refuse (exit 2)" "$rc" 2
+has "  …saying so" "sets no MEMBERS" "$LAB/err"
+printf 'Members: none\n' >> "$M/stack.d/STACK.md"; cp "$LAB/stack.conf.keep" "$M/stack.d/stack.conf"
+printf 'MEMBERS=none\n' >> "$M/stack.d/stack.conf"
+st "$M" update >/dev/null 2>"$LAB/err"; rc=$?
+is "MEMBERS twice: refused (exit 2), never a STACK.md line read instead" "$rc:$(grep -c 'MEMBERS is set twice' "$LAB/err")" 2:1
+rm "$M/stack.d/stack.conf"
 st "$M" clone x >/dev/null 2>"$LAB/err"; rc=$?
-is "no stack.d/STACK.md: refused too" "$rc" 2
-cp "$LAB/STACK.md.keep" "$M/stack.d/STACK.md"
+is "no stack.d/stack.conf: refused too, naming the survey" "$rc:$(grep -c 'run /stack:survey' "$LAB/err")" 2:1
+cp "$LAB/stack.conf.keep" "$M/stack.d/stack.conf"; sed -i '/^Members: none$/d' "$M/stack.d/STACK.md"
 
 echo "== 7. clone and discard (stack.d/main.sh) =="
 # A scratch main checkout of the example, its origin a bare repo, Node and Yarn faked (FAKE_YARN_EXIT fails the
-# install step with that code). Its member lib is named libname in .gitmodules, and is on stack.d/STACK.md's
-# Members: line. The homes are under the scratch HOME's ~/.local/state/vitespa.
+# install step with that code). Its member lib is named libname in .gitmodules, and is in stack.d/stack.conf's
+# MEMBERS. The homes are under the scratch HOME's ~/.local/state/vitespa.
 X="$LAB/ex"; XS="$STATE"; mkdir -p "$X/wts"
 git init -q --bare -b development "$X/origin.git"
 git init -q -b development "$X/main"; git -C "$X/main" remote add origin "$X/origin.git"
 cp -a "$EX/stack" "$EX/stack.d" "$X/main/"
-sed -i 's/^Members: none$/Members: lib/' "$X/main/stack.d/STACK.md"
+sed -i 's/^MEMBERS=none$/MEMBERS=lib/' "$X/main/stack.d/stack.conf"
 printf '.env.local\nnode_modules/\n.stack/\n' > "$X/main/.gitignore"; echo 'A=1' > "$X/main/.env.local"
 # A member whose submodule name isn't its path (libname, at lib: git keys its git dir and settings by the name), its
-# .gitmodules branch trunk, which origin has apart from development.
+# base trunk (its own stack.d/stack.conf's BASE_BRANCH, stack contract 4; .gitmodules names no branch), which origin
+# has apart from development.
 git init -q --bare -b development "$X/lib.git"; git init -q -b development "$X/libsrc"
 git -C "$X/libsrc" commit -q --allow-empty -m lib; git -C "$X/libsrc" remote add origin "$X/lib.git"
 git -C "$X/libsrc" push -q origin development 2>/dev/null
-git -C "$X/libsrc" switch -q -c trunk; git -C "$X/libsrc" commit -q --allow-empty -m trunk; git -C "$X/libsrc" push -q origin trunk 2>/dev/null
+git -C "$X/libsrc" switch -q -c trunk; mkdir -p "$X/libsrc/stack.d"
+printf 'MEMBERS=none\nBASE_BRANCH=trunk\nPRODUCTION_BRANCH=main\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$X/libsrc/stack.d/stack.conf"
+git -C "$X/libsrc" add stack.d; git -C "$X/libsrc" commit -q -m trunk; git -C "$X/libsrc" push -q origin trunk 2>/dev/null
 TRUNK=$(git -C "$X/libsrc" rev-parse HEAD)
 # and a release tag on a commit no remote branch holds (as jira-sdlc-plugin's lab tags): never a playground's work
 git -C "$X/libsrc" switch -q -c release; git -C "$X/libsrc" commit -q --allow-empty -m release-only
 git -C "$X/libsrc" tag v9.9.9-lab.1; git -C "$X/libsrc" push -q origin v9.9.9-lab.1 2>/dev/null
 git -C "$X/libsrc" switch -q trunk; git -C "$X/libsrc" branch -q -D release
-git -C "$X/main" submodule add -q --name libname -b trunk "$X/lib.git" lib 2>/dev/null
-# and a vendored submodule that isn't a member (not on the Members: line): review run 704's finding 2
+git -C "$X/main" submodule add -q --name libname "$X/lib.git" lib 2>/dev/null; git -C "$X/main/lib" checkout -q trunk
+# and a vendored submodule that isn't a member (not in MEMBERS): review run 704's finding 2
 git init -q --bare -b development "$X/vendor.git"; git init -q -b development "$X/vendorsrc"
 git -C "$X/vendorsrc" commit -q --allow-empty -m vendor; git -C "$X/vendorsrc" remote add origin "$X/vendor.git"
 git -C "$X/vendorsrc" push -q origin development 2>/dev/null
@@ -252,7 +263,7 @@ json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "in
 out=$(xs clone one); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
 is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:8
 is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 8
-is "  …a member named unlike its path, cut from its own .gitmodules branch (read by its name)" \
+is "  …a member named unlike its path, cut from its own base (its own stack.conf's BASE_BRANCH)" \
   "$(git -C "$X/wts/worktree-playground-one/lib" rev-parse HEAD)" "$TRUNK"
 # a step's own exit 3 is a failed bootstrap, never "N held": one N, a valid line, discard leaves no owner
 out=$(FAKE_YARN_EXIT=3 xs clone two); rc=$?; line=$(printf '%s\n' "$out" | tail -1)
@@ -525,14 +536,15 @@ srl() { bash "$SCRIPTS/stack-release.sh" "$@" >"$LAB/srl.out" 2>"$LAB/srl.err"; 
 (cd "$X/main" && bash "$SW" release --dir "$X/sw") >"$LAB/sw.out" 2>"$LAB/sw.err"; rc=$?; WR=$(swv worktree)
 is "stack-worktree.sh release: stack/release, in its own worktree" \
   "$rc:$(swv branch):$(git -C "$WR" branch --show-current):$(basename "$WR")" "0:stack/release:stack/release:worktree-stack-release"
-# The branches first (JSW-147): the workspace's own line only (its document records no member's), refused without it.
-cp "$WR/stack.d/STACK.md" "$LAB/wr.doc"; sed -i '/^Branches: \. /d' "$WR/stack.d/STACK.md"
+# The values first (stack contract 4): the workspace's own stack.conf (it names no member's branches), refused without
+# its branches.
+cp "$WR/stack.d/stack.conf" "$LAB/wr.conf"; sed -i '/^BASE_BRANCH=/d' "$WR/stack.d/stack.conf"
 srl copy "$WR"; rc=$?
-is "stack-release.sh copy with no Branches line of its own: refused (exit 2), nothing copied" \
-  "$rc:$(grep -c 'write the Branches section first: stack.d/STACK.md records no branches' "$LAB/srl.err"):$([ -e "$WR/.github" ] && echo copied)" "2:1:"
-cp "$LAB/wr.doc" "$WR/stack.d/STACK.md"
+is "stack-release.sh copy with no BASE_BRANCH of its own: refused (exit 2), nothing copied" \
+  "$rc:$(grep -c 'write stack.d/stack.conf first (/stack:survey): stack.d/stack.conf sets no BASE_BRANCH' "$LAB/srl.err"):$([ -e "$WR/.github" ] && echo copied)" "2:1:"
+cp "$LAB/wr.conf" "$WR/stack.d/stack.conf"
 srl copy "$WR"; rc=$?
-is "stack-release.sh copy in a workspace (Members: lib): the pair, release.sh and release-all.yml, its own branches" \
+is "stack-release.sh copy in a workspace (MEMBERS=lib): the pair, release.sh and release-all.yml, its own branches" \
   "$rc:$(paste -sd' ' "$LAB/srl.out")" \
   "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh .github/workflows/release-all.yml release_all=yes base=development production=main"
 is "  …which the copied release.sh reads the same" "$(cd "$WR" && bash .github/release/release.sh branches | paste -sd' ')" \
@@ -550,42 +562,45 @@ srl member "$WR" lib; rc=$?
 is "member without the pair: put on stack/release at the recorded commit, the pair copied in" \
   "$rc:$(cat "$LAB/srl.out"):$(git -C "$WR/lib" branch --show-current):$(cmp -s "$TPL/release.yml" "$WR/lib/.github/workflows/release.yml" && echo same)" \
   "0:member=lib action=added sha=$RSHA:stack/release:same"
-# The pair committed, but no document of its own yet: not current (its own release.yml would refuse the merge).
-git -C "$WR/lib" add .github; git -C "$WR/lib" commit -qm "stack release: the release workflows"
+# The pair committed, but no stack.conf of its own (taken out here): not current (its own release.yml would refuse the
+# merge).
+git -C "$WR/lib" rm -q stack.d/stack.conf; git -C "$WR/lib" add .github; git -C "$WR/lib" commit -qm "stack release: the release workflows"
 git -C "$WR" add .github lib; git -C "$WR" commit -qm "stack release: the release workflows (workspace)"
 LSHA=$(git -C "$WR/lib" rev-parse HEAD)
 srl member "$WR" lib; rc=$?
-is "  …its pair committed, no Branches line of its own: not current, kept on stack/release" "$rc:$(cat "$LAB/srl.out")" \
+is "  …its pair committed, no stack.conf of its own: not current, kept on stack/release" "$rc:$(cat "$LAB/srl.out")" \
   "0:member=lib action=kept sha=$LSHA"
-# The skill writes the member's own document (the short one), its branches its own (trunk and stable here).
+# The skill writes the member's own stack.conf (and its short document), its branches its own (trunk and stable here).
 mkdir -p "$WR/lib/stack.d"
-printf '# Stack: lib\n\n## Project type\n\n| | Value | Evidence |\n| -- | -- | -- |\n| Repo layout | `single` | none |\n| Run pattern | `toolchain` | nothing listens |\n\nMembers: none\n\n## Branches\n\nBranches: . base=trunk production=stable\n' \
-  > "$WR/lib/stack.d/STACK.md"
+printf '# Stack: lib\n\nA library: nothing to run.\n' > "$WR/lib/stack.d/STACK.md"
+printf 'MEMBERS=none\nBASE_BRANCH=trunk\nPRODUCTION_BRANCH=stable\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$WR/lib/stack.d/stack.conf"
 git -C "$WR/lib" add stack.d; git -C "$WR/lib" commit -qm "lib: its branches"
 git -C "$WR" add lib; git -C "$WR" commit -qm "lib's branches"
 srl member "$WR" lib; rc=$?
 is "  …again, its recorded commit has the pair and its own branches: current, left alone" "$rc:$(cat "$LAB/srl.out")" "0:member=lib action=current"
-is "  …the copied release.sh reads them from the member's folder, not the workspace's document" \
+is "  …the copied release.sh reads them from the member's folder, not the workspace's stack.conf" \
   "$(cd "$WR" && bash .github/release/release.sh branches lib | paste -sd' ')" "base=trunk production=stable"
 srl member "$WR" nope; rc=$?
 is "member at a path the root records no submodule at: refused (exit 2)" "$rc:$(grep -c 'records no submodule there' "$LAB/srl.err")" 2:1
 git -C "$X/main/lib" worktree remove --force "$WR/lib"; git -C "$X/main" worktree remove --force "$WR"
 S1="$LAB/single1"; git init -q -b development "$S1"; mkdir -p "$S1/stack.d"
-# The short document (JSW-147): a project with nothing to run, only its type, branches and release.
-printf '# Stack: single1\n\nWritten by /stack:survey: the short document (nothing to run).\n\n## What it is\n\nA library.\n\n## Project type\n\n| | Value | Evidence |\n| -- | -- | -- |\n| Repo layout | `single` | no `.gitmodules` |\n| Run pattern | `toolchain` | nothing listens |\n\nMembers: none\n\n## Branches\n\nBranches: . base=trunk production=stable\n\n## Changes\n\n- written\n' \
-  > "$S1/stack.d/STACK.md"; git -C "$S1" add stack.d; git -C "$S1" commit -qm survey
+# The short document (JSW-147): a project with nothing to run, only its type, branches and release; its values in its
+# stack.conf (stack contract 4).
+printf '# Stack: single1\n\nWritten by /stack:survey: the short document (nothing to run).\n\n## What it is\n\nA library.\n\n## Changes\n\n- written\n' \
+  > "$S1/stack.d/STACK.md"
+printf 'MEMBERS=none\nBASE_BRANCH=trunk\nPRODUCTION_BRANCH=stable\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$S1/stack.d/stack.conf"; git -C "$S1" add stack.d; git -C "$S1" commit -qm survey
 (cd "$S1" && bash "$SW" release --create-dir) >"$LAB/sw.out" 2>"$LAB/sw.err"; WS1=$(swv worktree)
 is "stack-worktree.sh on a short document: present" "$(swv doc)" present
 srl copy "$WS1"; rc=$?
-is "copy in a single repo with the short document (Members: none): the pair and release.sh, no release-all.yml" "$rc:$(paste -sd' ' "$LAB/srl.out"):$([ -e "$WS1/.github/workflows/release-all.yml" ] && echo all)" \
+is "copy in a single repo with the short document (MEMBERS=none): the pair and release.sh, no release-all.yml" "$rc:$(paste -sd' ' "$LAB/srl.out"):$([ -e "$WS1/.github/workflows/release-all.yml" ] && echo all)" \
   "0:copied=.github/workflows/cut-release.yml .github/workflows/release.yml .github/release/release.sh release_all=no base=trunk production=stable:"
-sed -i '/^Branches:/d' "$WS1/stack.d/STACK.md"
+sed -i '/^PRODUCTION_BRANCH=/d' "$WS1/stack.d/stack.conf"; printf 'Branches: . base=trunk production=stable\n' >> "$WS1/stack.d/STACK.md"
 srl copy "$WS1"; rc=$?
-is "copy with no Branches line for the repo itself: refused (exit 2)" "$rc:$(grep -c 'records no branches' "$LAB/srl.err")" 2:1
-git -C "$WS1" checkout -q -- stack.d/STACK.md
-git -C "$WS1" rm -q stack.d/STACK.md
+is "copy with no PRODUCTION_BRANCH for the repo itself: refused (exit 2), never read from STACK.md" "$rc:$(grep -c 'sets no PRODUCTION_BRANCH' "$LAB/srl.err")" 2:1
+git -C "$WS1" checkout -q -- stack.d/stack.conf stack.d/STACK.md
+git -C "$WS1" rm -q stack.d/stack.conf
 srl copy "$WS1"; rc=$?
-is "copy with no stack.d/STACK.md: refused (exit 2), pointing at the survey" "$rc:$(grep -c 'run /stack:survey first' "$LAB/srl.err")" 2:1
+is "copy with no stack.d/stack.conf: refused (exit 2), pointing at the survey" "$rc:$(grep -c 'run /stack:survey' "$LAB/srl.err")" 2:1
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"
@@ -700,11 +715,18 @@ is "an option without its value: usage (exit 2), never a loop (item 464)" "$rc" 
 cp -a "$EX/stack" "$EX/stack.d" "$T/"; sed -i '2s/.*/# stack-contract: 2/' "$T/stack"
 git -C "$T" add -A; git -C "$T" commit -qm old
 tr_run; rc=$?
-is "an older marker: refused (exit 2)" "$rc:$(grep -c "has no '# stack-contract: 3' on line 2" "$LAB/tr.out")" 2:1
-cp "$EX/stack" "$T/stack"; sed -i '/^Members:/d' "$T/stack.d/STACK.md"; git -C "$T" commit -qam marker
+is "an older marker: refused (exit 2)" "$rc:$(grep -c "has no '# stack-contract: 4' on line 2" "$LAB/tr.out")" 2:1
+sed -i '2s/.*/# stack-contract: 3/' "$T/stack"; git -C "$T" commit -qam contract3
 tr_run; rc=$?
-is "no Members: line: refused (exit 2)" "$rc:$(grep -c "no stack.d/STACK.md with a 'Members:' line" "$LAB/tr.out")" 2:1
-cp "$EX/stack.d/STACK.md" "$T/stack.d/STACK.md"; echo 'SHARED_PORTS=1' >> "$T/stack.d/resources.conf"; git -C "$T" commit -qam shared
+is "contract 3's marker: refused too (exit 2: /stack:survey moves it)" "$rc:$(grep -c "has no '# stack-contract: 4' on line 2" "$LAB/tr.out")" 2:1
+cp "$EX/stack" "$T/stack"; sed -i '/^MEMBERS=/d' "$T/stack.d/stack.conf"; git -C "$T" commit -qam marker
+tr_run; rc=$?
+is "no MEMBERS in stack.d/stack.conf: refused (exit 2)" "$rc:$(grep -c "stack.d/stack.conf at HEAD sets no MEMBERS" "$LAB/tr.out")" 2:1
+cp "$EX/stack.d/stack.conf" "$T/stack.d/stack.conf"; git -C "$T" rm -q stack.d/resources.conf; git -C "$T" commit -qam no-resources
+tr_run; rc=$?
+is "no stack.d/resources.conf, and no member with one: refused (exit 2)" "$rc:$(grep -c "no stack.d/resources.conf at HEAD" "$LAB/tr.out")" 2:1
+git -C "$T" checkout -q HEAD~1 -- stack.d/resources.conf
+echo 'SHARED_PORTS=1' >> "$T/stack.d/resources.conf"; git -C "$T" commit -qam shared
 tr_run; rc=$?
 is "a shared port nothing listens on: refused (exit 2)" "$rc:$(grep -c 'nothing listens on the main checkout.s shared port(s) 1' "$LAB/tr.out")" 2:1
 [ ! -d "$HOME/.local/state/stack-trials" ] && ok "  …the refusals made no run folder" || no "  …a refusal made a run folder: $(ls "$HOME/.local/state/stack-trials")"
@@ -754,6 +776,32 @@ is "  …another deleted worktree's entry kept, in the root and in the member" \
   "$(git -C "$X/main" worktree list | grep -c gone-root):$(git -C "$X/main/lib" worktree list | grep -c gone-member)" 1:1
 is "  …and the trial's own entries gone" \
   "$(git -C "$X/main" worktree list | grep -c stack-trials):$(git -C "$X/main/lib" worktree list | grep -c stack-trials)" 0:0
+# stack_resources_at (stack contract 4): a workspace whose instances are a member's has no resources.conf of its own;
+# the trial (and a host's resources page) reads the one member's that has one.
+sra() { ( . "$SCRIPTS/_stack.sh"; stack_resources_at "$X/main" "$1" "$LAB/sra.conf" lib ) 2>"$LAB/sra.err"; }
+is "stack_resources_at: the root's own, when it has one" "$(sra HEAD):$(cmp -s "$LAB/sra.conf" "$X/main/stack.d/resources.conf" && echo same)" "stack.d/resources.conf:same"
+cp "$X/main/stack.d/resources.conf" "$X/main/lib/stack.d/resources.conf"
+git -C "$X/main/lib" add stack.d; git -C "$X/main/lib" commit -qm resources
+git -C "$X/main" rm -q stack.d/resources.conf; git -C "$X/main" add lib; git -C "$X/main" commit -qm "the member's resources"
+is "  …none at the root: the one member's that has one" "$(sra HEAD):$(cmp -s "$LAB/sra.conf" "$X/main/lib/stack.d/resources.conf" && echo same)" \
+  "lib/stack.d/resources.conf:same"
+is "  …none at the root and no member named with one: refused (exit 2)" \
+  "$( ( . "$SCRIPTS/_stack.sh"; stack_resources_at "$X/main" HEAD "$LAB/sra.conf" ) 2>&1 >/dev/null; echo "rc=$?")" \
+  "stack: no stack.d/resources.conf at the root or in a member
+rc=2"
+
+echo "== 11. stack.d/stack.conf (stack contract 4): the cases, through each copy of the reader =="
+# One block, stackconf_read, byte-identical in _stack.sh, the example's main.sh (copied unchanged into every stack) and release.sh;
+# its cases are contracts/stack-conf.txt (check-release.sh runs them through release.sh, check-contracts.sh through
+# jira-sdlc's readers).
+for f in "$SCRIPTS/_stack.sh" "$EX/stack.d/main.sh"; do
+  while IFS= read -r line; do
+    case $line in "ok "*) ok "${f#"$ROOT"/}: ${line#ok }" ;; *) no "${f#"$ROOT"/}: ${line#FAIL }" ;; esac
+  done < <(bash "$ROOT/scripts/lib/stack-conf-cases.sh" "$f")
+done
+while IFS= read -r line; do
+  case $line in "ok "*) ok "${line#ok }" ;; *) no "${line#FAIL }" ;; esac
+done < <(bash "$ROOT/scripts/lib/stack-conf-cases.sh" --same "$SCRIPTS/_stack.sh" "$EX/stack.d/main.sh" "$SP/release/release.sh")
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

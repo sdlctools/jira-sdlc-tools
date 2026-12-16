@@ -3,16 +3,16 @@
 # pre-approve: the release workflows copied from the plugin's templates (skills/_shared/release/), never retyped.
 #
 #   stack-release.sh copy <W>                 the templates into <W>: .github/workflows/cut-release.yml and release.yml,
-#                                             .github/release/release.sh (executable), and, when <W>/stack.d/STACK.md's
-#                                             Members: line names members, .github/workflows/release-all.yml. First,
-#                                             the document must record its own branches (JSW-147: its `Branches: .`
-#                                             line; each repo's document records only its own): refused, nothing copied
-#   stack-release.sh member <W> <member>...   each member's own pair and its own branches: current already at the
-#                                             commit <W> records (the pair, and a `Branches: .` line in the member's
-#                                             own stack.d/STACK.md) → left alone; else the member put in <W> on
-#                                             stack/release (as stack-build.sh member does for stack/build) and
-#                                             cut-release.yml, release.yml and release.sh copied into it, for the skill
-#                                             to commit there with its document (written when it records no branches)
+#                                             .github/release/release.sh (executable), and, when <W>/stack.d/stack.conf's
+#                                             MEMBERS names members, .github/workflows/release-all.yml. First, the repo's
+#                                             stack.d/stack.conf must be valid (stack contract 4: its own branches and
+#                                             release; each repo's records only its own): refused, nothing copied
+#   stack-release.sh member <W> <member>...   each member's own pair and its own stack.conf: current already at the
+#                                             commit <W> records (the pair, and a valid stack.d/stack.conf in the member)
+#                                             → left alone; else the member put in <W> on stack/release (as
+#                                             stack-build.sh member does for stack/build) and cut-release.yml,
+#                                             release.yml and release.sh copied into it, for the skill to commit there
+#                                             with its stack.conf (written when it has none)
 #
 # <W> is the skill's worktree (stack-worktree.sh release's worktree=): a checkout of the project's root, on
 # stack/release, never the main checkout.
@@ -57,14 +57,11 @@ put() {
 }
 
 if [ "$VERB" = copy ]; then
-  doc="$W/stack.d/STACK.md"
-  [ -f "$doc" ] || refuse "no stack.d/STACK.md in $W: run /stack:survey first"
-  members=$(sed -n 's/^Members: *//p' "$doc" | head -1)
-  [ -n "$members" ] || refuse "stack.d/STACK.md has no Members: line"
-  # The branches (JSW-147): the repo's own, which the copied release.sh reads. A member's are its own document's.
-  bm=$(stack_branches_of < "$doc" 2>&1) || refuse "write the Branches section first: ${bm#stack: }"
+  # The repo's own values (stack contract 4), which the copied release.sh reads. A member's are its own stack.conf's.
+  stackconf_read "$W/stack.d/stack.conf" stack.d/stack.conf || refuse "write stack.d/stack.conf first (/stack:survey): $SC_ERR"
+  members=$SC_MEMBERS bm="$SC_BASE $SC_PROD"
   files=$PAIR all=no
-  if [ "$members" != none ]; then files+=" workflows/release-all.yml"; all=yes; fi
+  if [ -n "$members" ]; then files+=" workflows/release-all.yml"; all=yes; fi
   # shellcheck disable=SC2086 # the files, one word each
   put "$W" $files
   printf 'copied=%s\nrelease_all=%s\nbase=%s\nproduction=%s\n' "$(printf '.github/%s ' $files | sed 's/ $//')" "$all" "${bm% *}" "${bm#* }"
@@ -79,8 +76,8 @@ current() {
   done
 }
 
-# own_branches <m> <rec>: the member's own stack.d/STACK.md at <rec> records its branches
-own_branches() { git -C "$MAIN/$1" show "$2:stack.d/STACK.md" 2>/dev/null | stack_branches_of >/dev/null 2>&1; }
+# own_branches <m> <rec>: the member's own stack.d/stack.conf at <rec> is valid (its branches, stack contract 4)
+own_branches() { stack_values_at "$MAIN/$1" "$2" "$1/stack.d/stack.conf"; }
 
 for m in "$@"; do
   m=${m%/}

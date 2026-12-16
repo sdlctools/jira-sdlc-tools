@@ -1,6 +1,6 @@
 # Release all: a workspace's whole release (JSW-143), the same file in every workspace that runs it. Manual dispatch,
-# and starting it is the decision: for each member that releases with the workspace (stack.d/STACK.md's
-# `Release members:` line, in that order), when the commit the base pins isn't in the member's latest release, it
+# and starting it is the decision: for each member that releases with the workspace (stack.d/stack.conf's
+# RELEASE_MEMBERS, in that order), when the commit the base pins isn't in the member's latest release, it
 # cuts that member here, as the member's own cut-release.yml would (its latest tag plus the bump, release/X.Y.Z pushed
 # from the member's base, a PR into its production branch with the cut's text), merges that PR, which starts the
 # member's own release.yml, and waits for it to tag the release. Starting no workflow in a member, it works on a member's first
@@ -14,8 +14,8 @@
 # Without it, only members already released pass; the cut then uses the built-in token, and its PR says its content
 # passed CI on the base.
 #
-# The branches are stack.d/STACK.md's (JSW-147): the workspace's `Branches: . …` line names its base, which this run
-# checks out (the ref it was dispatched on holds the line); each member's are its own stack.d/STACK.md's, read at the
+# The branches are stack.d/stack.conf's (stack contract 4): the workspace's BASE_BRANCH names its base, which this run
+# checks out (the ref it was dispatched on holds the file); each member's are its own stack.d/stack.conf's, read at the
 # commit the base pins (one record per repo: the workspace's names no member's). No branch name in this file: the same
 # in every workspace.
 #
@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Bump level for each member it releases and the workspace (default — stack.d/STACK.md's Release bump).
+        description: Bump level for each member it releases and the workspace (default — stack.d/stack.conf's RELEASE_BUMP).
         type: choice
         required: true
         default: default
@@ -50,10 +50,10 @@ jobs:
     outputs:
       bump: ${{ steps.config.outputs.bump }}
     steps:
-      # The ref the run was dispatched on: its stack.d/STACK.md names the base.
+      # The ref the run was dispatched on: its stack.d/stack.conf names the base.
       - uses: actions/checkout@v6
 
-      - name: Read the branches (stack.d/STACK.md)
+      - name: Read the branches (stack.d/stack.conf)
         id: branches
         run: |
           set -euo pipefail
@@ -64,12 +64,12 @@ jobs:
           tee -a "$GITHUB_OUTPUT" < branches.txt
           rm -f branches.txt branches.err
 
-      # The base: the members it pins are the ones released, and its stack.d/STACK.md decides from here.
+      # The base: the members it pins are the ones released, and its stack.d/stack.conf decides from here.
       - uses: actions/checkout@v6
         with:
           ref: ${{ steps.branches.outputs.base }}
 
-      - name: Read the release decisions (stack.d/STACK.md's Release section)
+      - name: Read the release decisions (stack.d/stack.conf's RELEASE_BUMP and RELEASE_MEMBERS)
         id: config
         env:
           BUMP: ${{ inputs.bump }}

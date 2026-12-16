@@ -3,12 +3,12 @@
 # MEMBERS_CFG, LIST_HEADER and the helpers. One function per verb: s_<verb>.
 # POSIX only, as repos.sh (JSW-93).
 #
-# Members are the paths JST_MEMBERS lists, in that order; .gitmodules checks
+# Members are the paths stack.d/stack.conf's MEMBERS lists (JSW-151), in that order; .gitmodules checks
 # them rather than defining them, so a vendored submodule can never become a
 # member by accident. Every other top-level submodule is pinned. Nested
 # submodules (a member's own) are never members.
 
-# members_check — fill MEMBERS (validated paths, JST_MEMBERS order), PINNED and
+# members_check — fill MEMBERS (validated paths, MEMBERS's order), PINNED and
 # ERR (the first problem found, empty when valid). On an error MEMBERS and
 # PINNED are left empty: a half-validated list would read as a real one.
 members_check() {
@@ -18,15 +18,16 @@ members_check() {
 _members_check() {
   local all p seen=" "
   MEMBERS="" PINNED="" ERR=""
+  if [ -n "$MEMBERS_ERR" ]; then ERR=$MEMBERS_ERR; return; fi
   if [ ! -f "$ROOT/.gitmodules" ]; then
-    ERR="JST_MEMBERS is set, but the project has no .gitmodules — list the submodule paths that take part in issues, or leave it empty for a single-repo project"
+    ERR="stack.d/stack.conf's MEMBERS names members, but the project has no .gitmodules — list the submodule paths that take part in issues, or MEMBERS=none for a single repo"
     return
   fi
   all=$(submodules) || { ERR="git can't read .gitmodules"; return; }
   all=" $(printf '%s\n' "$all" | cut -f2 | paste -sd' ' -) "
   for p in $MEMBERS_CFG; do
-    case "$seen" in *" $p "*) ERR="JST_MEMBERS lists '$p' twice"; return ;; esac
-    case "$all" in *" $p "*) ;; *) ERR="JST_MEMBERS lists '$p', which isn't a top-level submodule in .gitmodules"; return ;; esac
+    case "$seen" in *" $p "*) ERR="stack.d/stack.conf's MEMBERS lists '$p' twice"; return ;; esac
+    case "$all" in *" $p "*) ;; *) ERR="stack.d/stack.conf's MEMBERS lists '$p', which isn't a top-level submodule in .gitmodules"; return ;; esac
     seen="$seen$p "
     MEMBERS="${MEMBERS:+$MEMBERS }$p"
   done
@@ -41,9 +42,9 @@ s_strategy() {
   if [ -n "$ERR" ]; then printf 'error=%s\n' "$ERR"; exit 2; fi
 }
 
-# member_base <path> — the member's base: its own stack.d/STACK.md's `Branches: .`
-# line (JSW-148: each repo records its own branches, never .gitmodules or .jst/
-# config). `error` when it can't be read (no document, or no valid line):
+# member_base <path> — the member's base: its own stack.d/stack.conf's BASE_BRANCH
+# (JSW-148, JSW-151: each repo records its own branches, never .gitmodules or .jst/
+# config). `error` when it can't be read (no stack.conf, or an invalid one):
 # MEMBER_ERR says why. s_list prints `-` for a member not checked out. member_prod <path>: its
 # production branch, the same way.
 MEMBER_ERR=""
