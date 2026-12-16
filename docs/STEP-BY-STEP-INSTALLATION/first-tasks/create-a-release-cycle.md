@@ -23,7 +23,9 @@ The strategy is Gitflow with sprint releases, defined in
 1. **Cut.** Run **Cut release** (Actions → Cut release → Run workflow) and pick
    a bump level (`patch` / `minor` / `major`, default `minor`). It computes the
    next version from the latest `vX.Y.Z` tag, creates `release/<X.Y.Z>` from
-   `development`, and opens a **draft** PR into `main`.
+   the base branch (`development` below), and opens a **draft** PR into the
+   production branch (`main` below). Both come from the stack document (see
+   *Branch names*).
 2. **Harden.** QA runs on the release branch. Fixes are PRs into
    `release/<X.Y.Z>`; no new features go in.
 3. **Merge.** Mark the draft PR ready and merge it into `main`.
@@ -42,6 +44,7 @@ A `hotfix/*` PR merged into `main` runs the same step 4 with a patch bump.
 | `release/sprint-<X.Y.Z>` | the same: the name releases were cut under before JSW-141 | as above |
 | `hotfix/*` | latest `vX.Y.Z` tag + patch | the job fails if no release tag exists yet |
 | any other branch | no release | `release.yml`'s job-level `if:` skips it |
+| `release/*` or `hotfix/*` merged anywhere but the production branch | no release | its first job reads the branches and stops |
 
 The first release, with no `v*` tag yet, is `v0.1.0`. A release branch whose
 version isn't above the latest release fails. Tags are pure SemVer, no PR label
@@ -61,10 +64,12 @@ warning is expected.
 The stack plugin's `/stack:release` writes them (jira-sdlc's
 `/jira-sdlc:jst-install` calls it, Section 2, step 2f). It reads the project's
 stack document, `stack.d/STACK.md` (written by `/stack:survey`: the project's
-type and its `Members:` line), asks only the release questions (the default
-bump, which members release with the workspace, the credential), records them
-in the document's **Release** section, copies the workflows unchanged, and
-commits on the local branch `stack/release`, which you (or jira-sdlc) deliver:
+type, its `Members:` line and each repository's branches), asks only the
+release questions (the default bump, which members release with the workspace,
+the credential, and the branches when the document has none yet), records them
+in the document's **Release** and **Branches** sections, copies the workflows
+unchanged, and commits on the local branch `stack/release`, which you (or
+jira-sdlc) deliver:
 
 ```text
 /stack:release
@@ -95,12 +100,32 @@ copies against the templates). Then:
 - **Settings → Actions → General → "Allow GitHub Actions to create and approve
   pull requests"** on. Without it `cut-release.yml` cannot open its draft PR
   with the built-in token, and `release.yml` cannot open a conflict sync PR.
-- **Branch names.** The pair names `development` and `main` (each file's
-  `env:`, and `release.yml`'s `on: pull_request: branches:`). A repository
-  with other names changes those lines in its copies.
+
+- **Branch names.** The copies name no branch (JSW-147). `release.sh` reads
+  them from the stack document's **Branches** section, one line, at the
+  commit a workflow checked out:
+
+  ```text
+  Branches: . base=development production=main
+  ```
+
+  `.` is the repository itself, and only it: each repository's document
+  records its own branches, so a workspace's has no line for a member (the
+  member's own document has it). A repository with other names writes them
+  there, never in the copies, which stay identical in every repository.
+  Without the line a workflow fails, saying what to write. Cut release reads
+  the line at the ref it is run from: run it from the base branch, so a
+  changed line counts before a release has carried it to production (the cut
+  refuses when the base's line differs from that ref's).
+  `release.yml` runs on every closed PR, and its first job reads whether it
+  went into the production branch. A project with nothing to run (a library)
+  gets the stack document's short form from `/stack:survey`: its type, its
+  branches and its release.
+
 - **Token.** The default `GITHUB_TOKEN` is enough while `main` and
   `development` are unprotected. With branch protection enabled, the pushes
   need a token allowed to bypass it.
+
 - **The release PR's checks.** A branch pushed with `GITHUB_TOKEN` starts no
   workflow, so the release PR's checks don't run: its body says its content
   passed CI on `development`. Set a `RELEASE_MEMBERS_TOKEN` secret (below) and
@@ -111,7 +136,7 @@ copies against the templates). Then:
 In a repository whose members are git submodules (a workspace, such as the
 jira-sdlc one), the cut does one more thing: on `release/<X.Y.Z>`, each
 member's gitlink moves to that member's latest `vX.Y.Z` tag, provided that tag
-contains the commit `development` pins. Otherwise the cut fails before pushing
+contains the commit the base pins. Otherwise the cut fails before pushing
 anything, and names each member to release first: one with no release yet, or
 whose latest release predates its pin. So a workspace release pins only
 released members, and its release notes list each member's version.
@@ -121,7 +146,7 @@ released members, and its release notes list each member's version.
   `Release members:` line, in order) whose pinned commit isn't in its latest
   release, it cuts that member itself, as the member's own Cut release would
   (its latest tag plus the bump, `release/<X.Y.Z>` pushed from the member's
-  `development`, a release PR into `main` with the cut's text), merges that PR
+  base, a release PR into its production branch with the cut's text), merges that PR
   (starting the action is the decision), which starts the member's own
   `release.yml`, and waits for it to tag the release. It starts no workflow in
   a member, so it works on a member's first release too, before its default
@@ -130,6 +155,10 @@ released members, and its release notes list each member's version.
   `release.yml` is named by its run). Then it runs the
   workspace's cut, whose release PR lists every member's version, for you to
   merge. Its bump defaults to the Release section's `Release bump:`.
+  A member's branches are its own document's, read at the commit the
+  workspace pins (its own `release.yml` reads the same line): Release all
+  refuses a member whose document there records none, before cutting any
+  member.
 - **Or release the members by hand**, each with its own pair (the same
   workflows, installed in the member), then cut the workspace.
 - **`development` keeps its own pins.** The back-merge after a release keeps
@@ -158,8 +187,8 @@ GitHub rules decide the trigger:
   pushes the tag with `GITHUB_TOKEN`, and a push made with it starts no
   workflow run.
 - **`on: workflow_run` of `Release` does**, when its run completes. Keep only
-  a success (`if: github.event.workflow_run.conclusion == 'success'`): every PR
-  closed into `main` starts a Release run, skipped unless it is a release. The
+  a success (`if: github.event.workflow_run.conclusion == 'success'`): every
+  closed PR starts a Release run, skipped unless it is a release. The
   run is at the default branch, and only the default branch's copy of the
   workflow fires; it finds the new release as the latest `vX.Y.Z` tag
   (`.github/release/release.sh latest-tag`). Add `workflow_dispatch` with a
@@ -185,8 +214,8 @@ skills install it:
 repository, following
 https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle:
 copy the stack plugin's cut-release.yml, release.yml and release.sh unchanged
-(and release-all.yml in a workspace), or run /stack:release, adjust
-the branch names to .jst/jira-sdlc-tools.env's if they differ, and make any
+(and release-all.yml in a workspace), or run /stack:release, record the
+branch names in stack.d/STACK.md's Branches section (never in the copies), and make any
 release step of this project's own a workflow of its own (on: workflow_run of
 Release). Lint the workflows with
 actionlint, and list the repository settings a human must change."

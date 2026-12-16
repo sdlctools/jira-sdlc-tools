@@ -56,12 +56,43 @@ project that mixes two names the main one and the other's part.
 
 | Pattern | Looks like | An instance is |
 | -- | -- | -- |
-| `toolchain` | a library, CLI or scripts: no long-running services | a venv or `node_modules` per worktree, nothing listening |
+| `toolchain` | a library, CLI or scripts: no long-running services | nothing: no `./stack`, and the survey writes the short document (only the type, the branches and the release) |
 | `vite-spa` | one front end with a dev server, no backend of its own (or a remote one) | one dev server on its own port |
 | `spa-api` | a front end and an API, often a database | the API, the front end (proxying to its own API), its own database |
 | `compose-services` | several services, most in Docker Compose | its own compose project, network and volumes |
 | `submodule-workspace` | any of the above spread across member repos | the above, with members on the issue branch |
 | `multi-repo-workers` | an API plus host worker processes, a broker, a scarce resource (a GPU) | its own API, DB and workers; the broker shared with its topics named per instance; the scarce resource taken one at a time |
+
+## The branches
+
+The document records its own repo's **base** (where features merge, and a release is cut from) and
+**production** branch (what is released: a release PR merges into it, a hotfix is cut from it), once,
+on its `Branches: .` line (`stack-doc-template.md` → *Branches*). They are two different branches.
+The release workflows read them from there and name none of their own; so does a host such as
+jira-sdlc. **One record per repo**: a member's branches are the member's own document's, never a
+line in the workspace's.
+
+Read them as evidence, in this order, and ask only when they disagree or say nothing:
+
+1. A document already recording them (a re-survey): keep it unless the repo now contradicts it.
+2. The repo's release workflows (`.github/workflows/*release*.yml`): the branch a cut starts
+   from and the one a release PR merges into (an older copy of this plugin's names them in
+   `env:`: `RELEASE_BASE_BRANCH`, `RELEASE_PRODUCTION_BRANCH`).
+3. A host's committed config that names them (jira-sdlc's `.jst/jira-sdlc-tools.env`:
+   `DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH`). A committed, secret-free file only, never an
+   ignored env file.
+4. The branches on origin (`git ls-remote --heads origin`) and its default branch
+   (`git ls-remote --symref origin HEAD`): `development` and `main` together are the usual pair;
+   a repo with only `main` (or `master`, `trunk`) has one branch, and a base and a production
+   branch can't be one: ask which second branch it takes, recommending `development` as the
+   base.
+
+With member repos, look at each member's own `stack.d/STACK.md` in the main checkout: one that
+records no branches is named in the report (`/stack:release` writes it there, or the member's own
+survey does). **Hotfixes** follow one
+rule, the same for every repo: cut `hotfix/<name>` from production, its pull request into
+production, the merge a patch release, merged back into the base. Record it under the table; it
+isn't a question.
 
 ## An existing stack or hook
 
@@ -161,6 +192,7 @@ or what can't be duplicated.
 At most four questions, in one `AskUserQuestion` call, each a decision with
 consequences, offered with the evidence and your recommendation first. Good ones:
 
+- the repo's base or production branch, when *The branches*' evidence says nothing or disagrees;
 - an instance's database: empty + migrated (the default), or a copy of the main one?
 - which shared services the human keeps running in the main checkout;
 - where a secret an instance needs comes from;
