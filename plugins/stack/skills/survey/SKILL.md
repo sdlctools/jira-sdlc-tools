@@ -1,6 +1,6 @@
 ---
 name: survey
-description: Survey a project and write its stack document, `stack.d/STACK.md` — what the project is (repo layout, its member repos, run pattern), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document on the local branch `stack/survey` in its own worktree. Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
+description: Survey a project and write its stack document, `stack.d/STACK.md` — what the project is (repo layout, its member repos, run pattern), each repo's base and production branch (the branch model the release workflows read), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). A project with nothing to run (a library, a CLI) gets a short document: its type, its branches and its release. Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document on the local branch `stack/survey` in its own worktree. Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
@@ -18,7 +18,10 @@ branch's changes breaking another copy.
 
 The document is the **only** thing `/stack:build` reads. A fact the stack needs and the
 document lacks becomes a guess later, so the document's job is to be complete and plainly
-right: describe what **is**, don't design what isn't there.
+right: describe what **is**, don't design what isn't there. It is also **the one record of the
+branch model** (each repo's base and production branch), which the release workflows and hosts
+such as jira-sdlc read, so every project gets one, even a project with nothing to run (the short
+path, below).
 
 **Conventions:**
 
@@ -103,8 +106,15 @@ git -C "<main>" ls-files --others --ignored --exclude-standard --directory   # p
 
 Settle the project type: the layout and **the members** (`survey-method.md` → *The project
 type*: from `.gitmodules`, weighing `STACK_MEMBERS`; a submodule nobody changes here is not one),
-the run pattern, the components and how each is known to be ready, each resource's value in both
-places, and the host needs. Don't choose how instance N is picked: `./stack` hands it out. Do
+the run pattern, and **each repo's branches** (the root and each member: `survey-method.md` →
+*The branches*). Then the components and how each is known to be ready, each resource's value in
+both places, and the host needs.
+
+**The short path: a project with nothing to run.** When the run pattern is `toolchain` (a library,
+a CLI, a repo of scripts: nothing listens), stop reading after the type and the branches: there is
+no instance to describe, no component, resource, diagram or port. Write the short document
+(`stack-doc-template.md` → *The short document*), ask only what the branches leave open, and
+say so in the report: `/stack:build` will have nothing to build. Don't choose how instance N is picked: `./stack` hands it out. Do
 decide *Instances and ports* (`survey-method.md` → *The two places*): the four ranges (the defaults,
 or the project's), the long-running services (reached by address: test and check servers take a
 free port at their start and don't count) and their count rounded up to a power of two, the ports
@@ -114,7 +124,8 @@ per instance.
 
 Follow `survey-method.md` → *Ask only what the repo can't tell*: at most four questions in **one**
 `AskUserQuestion` call, each with the evidence and your recommendation as the first option.
-Typical: whether a submodule is a member, an instance's database (empty + migrated is the
+Typical: whether a submodule is a member, a repo's base or production branch when the repo
+doesn't show it, an instance's database (empty + migrated is the
 default; a copy brings the main DB's queued jobs with it), which shared services the main
 checkout keeps running, where an instance's secret comes from, whether a part of the repo is run
 at all. Never what becomes of a host's hook files (such as `.jst/bootstrap.sh`): that is the host's,
@@ -132,9 +143,13 @@ when it truly is the user's.
 
 ## 4 · Write `stack.d/STACK.md`
 
-In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it applies). The
-header names the base and its short sha (`base=`, `base_sha=`). **The `Members:` line**, exactly
-one, under *Project type*: the members' paths, space-separated, or `none`. Values the repo gave
+In `<W>`, from `stack-doc-template.md`, keeping every section ("none" where it applies), or its
+short document on the short path. The header names the base and its short sha (`base=`,
+`base_sha=`). **The `Members:` line**, exactly one, under *Project type*: the members' paths,
+space-separated, or `none`. **The `Branches:` lines**, under *Branches*: one per repo,
+`Branches: <repo> base=<branch> production=<branch>`, `.` first, then each member in the
+`Members:` line's order. Re-surveying a document that has them: keep them unless the repo now
+contradicts them. Values the repo gave
 you are facts; values you decided carry their reason in the *Why* column. No secret values
 anywhere: names of env files and variables only.
 
@@ -156,7 +171,7 @@ A pre-commit hook that fails: show its output and stop, no `--no-verify`. Nothin
 ## 6 · Report
 
 To the user, briefly: the project type and the members (and each submodule left out, and why),
-the components, the decisions you made and why, the answers you used (and which were assumed),
+each repo's branches (and which were asked or assumed), the components (none on the short path), the decisions you made and why, the answers you used (and which were assumed),
 the changes to an existing stack, what must happen before the build and what's still open, and
 where the document is: `stack.d/STACK.md` on `stack/survey`, in `<W>`
 (`git -C "<main>" diff <base>...stack/survey` shows it). Then the next step: review it (edit it

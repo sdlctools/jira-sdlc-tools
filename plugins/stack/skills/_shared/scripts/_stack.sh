@@ -156,3 +156,24 @@ stack_members_of() {
   [ -n "$line" ] || { printf 'stack: stack.d/STACK.md has no "Members:" line\n' >&2; return 2; }
   [ "$line" = none ] || printf '%s\n' "$line"
 }
+
+# stack_branches_of <repo> <STACK.md text on stdin> — "<base> <production>", <repo>'s `Branches:` line (`.`: the
+# document's own repo; a member's path in a workspace's; JSW-147). Return 2, the reason on stderr, when the line is
+# missing, repeated or malformed. The release workflows' release.sh reads the same line (`release.sh branches`).
+stack_branches_of() {
+  local lines n
+  lines=$(awk -v r="$1" '$1 == "Branches:" && $2 == r')
+  n=$(printf '%s' "$lines" | grep -c . || true)
+  [ "$n" = 1 ] || {
+    if [ "$n" = 0 ]; then printf 'stack: stack.d/STACK.md records no branches for %s (a "Branches: %s base=<branch> production=<branch>" line)\n' "$1" "$1" >&2
+    else printf 'stack: stack.d/STACK.md records the branches of %s %s times\n' "$1" "$n" >&2; fi
+    return 2
+  }
+  if [[ $lines =~ ^Branches:[[:space:]]+[^[:space:]]+[[:space:]]+base=([^[:space:]]+)[[:space:]]+production=([^[:space:]]+)[[:space:]]*$ ]] \
+     && [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]; then
+    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else
+    printf 'stack: stack.d/STACK.md: "%s" isn'"'"'t "Branches: %s base=<branch> production=<branch>" (two branches)\n' "$lines" "$1" >&2
+    return 2
+  fi
+}
