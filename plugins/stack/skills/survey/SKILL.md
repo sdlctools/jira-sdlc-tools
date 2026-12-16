@@ -61,7 +61,7 @@ Two reference files hold the substance; read both before step 3:
 - `../_shared/survey-method.md`: how to read the repo, the project type and its members, the
   two places, the shared/own-copy test and its usual answers, what to ask.
 - `../_shared/stack-doc-template.md`: the document's sections, `stack.d/stack.conf`'s keys and the
-  diagram rules (`../_shared/contract.md` → *`stack.d/stack.conf`* is the file's format).
+  diagram rules (the stack contract, this plugin's `skills/_shared/contract.md` → *`stack.d/stack.conf`*, is the file's format).
 
 ## 1 · The branch and its worktree
 

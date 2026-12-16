@@ -44,7 +44,7 @@ Exit and rows as in `/stack:survey`'s step 1 (0 ready, `worktree=` is `<W>`; 2 r
 
 ## 2 · Read
 
-In `<W>`: `stack.d/stack.conf` (stack contract 4: `../_shared/contract.md` → *`stack.d/stack.conf`*), its **`MEMBERS`**
+In `<W>`: `stack.d/stack.conf` (stack contract 4: this plugin's `skills/_shared/contract.md` → *`stack.d/stack.conf`*), its **`MEMBERS`**
 (the members, from nowhere else), its **`BASE_BRANCH` and `PRODUCTION_BRANCH`** (this repo's own branches, which the
 workflows read; a member's are in the member's own `stack.conf`, never here) and its **`RELEASE_BUMP` and
 `RELEASE_MEMBERS`** (the decisions so far: keep them unless the user changes them); and `stack.d/STACK.md`'s *Project
