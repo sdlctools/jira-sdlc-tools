@@ -75,9 +75,10 @@ profile() {
 mkproj() {
   mkdir -p "$1/.jst"; git -C "$1" init -q
   git -C "$1" remote add origin "git@github.com:$2/app.git"
-  printf 'PROJECT_KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nJIRA_ACCOUNT_URL=example.invalid\n' > "$1/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.invalid\n' > "$1/.jst/jira-sdlc-tools.env"
   printf 'jira-sdlc-tools.local.env\n' > "$1/.jst/.gitignore"
-  git -C "$1" add .jst && git -C "$1" commit -qm init
+  mkdir -p "$1/stack.d"; printf '# Stack\n\n## Branches\n\nBranches: . base=development production=main\n' > "$1/stack.d/STACK.md"
+  git -C "$1" add .jst stack.d && git -C "$1" commit -qm init
 }
 local_env() { ( umask 077; cat > "$1/.jst/jira-sdlc-tools.local.env" ); }
 
@@ -174,6 +175,16 @@ contract_run statuscheck worktrees-missing scwt "$LAB/own"
 mkdir -p "$LAB/own-worktrees"
 contract_run statuscheck worktrees-present scwt "$LAB/own"
 cp "$LAB/own-local.env" "$LAB/own/.jst/jira-sdlc-tools.local.env"; rm -rf "$LAB/own-local.env" "$LAB/own-worktrees"
+# The branches (JSW-148): the base_branch and production_branch rows read the project's stack.d/STACK.md, the one record;
+# none, or a line naming one branch twice, FAILs base_branch naming /stack:survey. Both ports alike.
+scbr() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| (base|production)_branch \||^- `base_branch`'; return "$rc"; }
+contract_run statuscheck branches-read scbr "$LAB/own"
+mv "$LAB/own/stack.d/STACK.md" "$LAB/own-STACK.md"
+contract_run statuscheck branches-missing scbr "$LAB/own"
+printf 'Branches: . base=main production=main\n' > "$LAB/own/stack.d/STACK.md"
+contract_run statuscheck branches-same scbr "$LAB/own"
+mv "$LAB/own-STACK.md" "$LAB/own/stack.d/STACK.md"
 
 # --- 2. a named profile ---------------------------------------------------------
 echo "2. a project naming a profile uses it"
@@ -402,8 +413,8 @@ if [ -n "$PORTS" ]; then
       a=$( (cd "$LAB/$d" && bash "$P/gh.sh" api user --jq .login 2>&1; echo "rc=$?") )
       b=$( (cd "$LAB/$d" && pwsh -NoProfile -File "$W/gh.ps1" api user --jq .login 2>&1; echo "rc=$?") )
       is "  gh: $d" "$b" "$a"
-      a=$( (cd "$LAB/$d" && bash "$P/statuscheck.sh" --role executor 2>/dev/null) | grep -E '^\| (env_local|env_local_ignored|credentials) \|')
-      b=$( (cd "$LAB/$d" && STATUSCHECK_FORCE_OS=linux pwsh -NoProfile -File "$W/statuscheck.ps1" --role executor 2>/dev/null) | grep -E '^\| (env_local|env_local_ignored|credentials) \|')
+      a=$( (cd "$LAB/$d" && bash "$P/statuscheck.sh" --role executor 2>/dev/null) | grep -E '^\| (env_local|env_local_ignored|credentials|base_branch|production_branch) \|')
+      b=$( (cd "$LAB/$d" && STATUSCHECK_FORCE_OS=linux pwsh -NoProfile -File "$W/statuscheck.ps1" --role executor 2>/dev/null) | grep -E '^\| (env_local|env_local_ignored|credentials|base_branch|production_branch) \|')
       is "  statuscheck rows: $d" "$b" "$a"
     done
     for args in "pr merge 7 -R acme/app --merge" "pr -R acme/app merge 7" "pr view merge"; do

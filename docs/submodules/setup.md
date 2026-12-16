@@ -47,9 +47,11 @@ A token that can't see a repo gets a 404 from GitHub, not a 403, so it looks lik
 
 ## 4. Give each member its branches
 
-A member's PRs target that member's **base**: its `branch` in `.gitmodules`, else the workspace's
-`DEFAULT_BASE_BRANCH`. Each member needs that branch on its `origin`, and the production branch too, for hotfixes
-later. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
+A member's PRs target that member's **base**, which the member records itself: the `Branches:` line of its own
+`stack.d/STACK.md` (`Branches: . base=<branch> production=<branch>`, JSW-148), never the workspace's document,
+`.gitmodules` or `.jst/`. Run `/stack:survey` in each member that has no document yet (a member with nothing to run
+gets the short one), and merge it into the member's base. Each member needs its base on its `origin`, and its
+production branch too, for hotfixes later. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
 `origin`, so SSH and HTTPS clones both work.
 
 ## 5. Scope merge → Done automation to the workspace

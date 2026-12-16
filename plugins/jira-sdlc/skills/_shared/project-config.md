@@ -12,7 +12,7 @@ below), and then the second file is optional.
 Each skill's "Conventions used below" section names the tokens it needs
 (e.g. `<PROJECT-KEY>`). Resolve them from the **healthcheck table** each
 skill prints in its first step — `statuscheck` reports `PROJECT-KEY`,
-`DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH`, `WORKTREES_DIR` and
+the base and production branch (*The branches* below), `WORKTREES_DIR` and
 `JIRA_ACCOUNT_URL` as rows precisely so a run never has to open the files
 to get them. The tables below describe what each variable means; read
 *Reading config safely* before opening either file yourself.
@@ -21,7 +21,7 @@ to get them. The tables below describe what each variable means; read
 
 | File | Purpose | Committed? |
 | -- | -- | -- |
-| `.jst/jira-sdlc-tools.env` | Team-shared settings (project key, status names, default branch). Same for every developer. | **Yes** — checked into the repo |
+| `.jst/jira-sdlc-tools.env` | Team-shared settings (project key, status names). Same for every developer. | **Yes** — checked into the repo |
 | `.jst/jira-sdlc-tools.local.env` | Developer/machine-specific settings (worktrees path, and the credentials unless a profile supplies them). Different per machine; optional when the project uses a profile. | **No** — ignored by `.jst/.gitignore`, which lists it as `jira-sdlc-tools.local.env` |
 | `.jst/.gitignore` | One line, `jira-sdlc-tools.local.env` — keeps the credential file out of git. It lives here rather than in the root `.gitignore` so it travels with any copy of `.jst/`, into a worktree for instance. | **Yes** — checked into the repo |
 | `.jst/bootstrap.sh` / `.jst/bootstrap.ps1` | **Optional.** A script, not variables: turns a fresh worktree into a *runnable* instance. `jira-task-executor` runs it. Absence is normal — see below. | **Yes** — checked into the repo |
@@ -41,13 +41,13 @@ is why "just read the config" is the wrong instinct:
 
 | File | Contents | Reading it |
 | -- | -- | -- |
-| `jira-sdlc-tools.env` | `PROJECT_KEY`, `DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH`, `JIRA_ACCOUNT_URL`, the four `STATUS_*` names, and the optional `JST_MEMBERS` and `JST_CREDENTIALS` | Committed and secret-free — read it whole, freely |
+| `jira-sdlc-tools.env` | `PROJECT_KEY`, `JIRA_ACCOUNT_URL`, the four `STATUS_*` names, and the optional `JST_MEMBERS` and `JST_CREDENTIALS` | Committed and secret-free — read it whole, freely |
 | `jira-sdlc-tools.local.env` | `WORKTREES_DIR`, `CONVERSATIONS_*`, maybe a `JIRA_ACCOUNT_URL` override — **mixed in with** `JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_TOKEN` and `GITHUB_PAT_TOKEN` when the project carries its own credentials | **Never dump it.** One `cat` puts three live Jira API tokens and a GitHub PAT into the session transcript |
 | a credential profile (`~/.config/jira-sdlc/profiles/<name>.env`) | the three role pairs, `GITHUB_PAT_TOKEN`, `PROFILE_GITHUB_OWNERS` | **Never read it at all**: it is nothing but secrets. statuscheck's `credentials` row names the profile and its owners |
 
 Almost nothing needs the second file (or a profile): `statuscheck`'s rows already carry
-`PROJECT-KEY`, `WORKTREES_DIR`, `JIRA_ACCOUNT_URL`, `DEFAULT_BASE_BRANCH` and
-`PRODUCTION_BRANCH`, so read the value off the row you already printed.
+`PROJECT-KEY`, `WORKTREES_DIR`, `JIRA_ACCOUNT_URL` and the two branches
+(`base_branch`, `production_branch`), so read the value off the row you already printed.
 
 When a value genuinely has no row, read **that one key** — the file never has
 to be opened whole:
@@ -171,13 +171,36 @@ without it halts rather than running half-configured.
 | Token | What it is | Example |
 | -- | -- | -- |
 | `<PROJECT-KEY>` | Your Jira project key. | `PROJ` |
-| `<DEFAULT_BASE_BRANCH>` | The branch new top-level work starts from when there's no parent context yet. | `development` |
-| `<PRODUCTION_BRANCH>` | The production branch that hotfixes branch from and target. | `main` |
 | `<JIRA_ACCOUNT_URL>` | Your Jira Cloud site URL (the `*.atlassian.net` domain). It belongs to the **project**, not to an account: one Atlassian account (all three roles) works on several sites, so a credential profile carries no site. `jira.sh` uses it to resolve the cloud id (from `_edge/tenant_info`), and it is the only source for issue browse links — see below. `jira-sdlc-tools.local.env` may still set it (overriding this one), which is where projects set up before JSW-37 keep it. | `your-site.atlassian.net` |
 | `<STATUS_TODO>` | Status used for newly created issues. No skill reads or transitions to this value — it exists so it can be documented/offered as the default landing status, and so the optional `jira_issue_transition_on_branch.yml` GitHub Action (see https://sdlctools.github.io/plugins/docs/state-transitions-with-github-actions) has a value to mirror into its hardcoded `SOURCE=` literal, since that workflow can't read this file. | `To Do` |
 | `<STATUS_IN_PROGRESS>` | Status `jira-task-executor` transitions an issue to when it starts work. | `In Progress` |
 | `<STATUS_IN_REVIEW>` | Status used when a PR is opened and under review. | `In Review` |
 | `<STATUS_DONE>` | Final status reached when PRs are merged (typically by GitHub-for-Jira automation when a PR is merged into the base/parent branch). No skill transitions to this state, nor asks to (stories-spec D9): once merged, `repos.sh advance` prints a "ready for Done" notice, and the move is yours (by hand, or a manual `jira.sh issue transition <KEY> --to "<STATUS_DONE>"`) or your project's automation's. Must match your workflow's real status name exactly. | `Done` |
+
+## The branches (in `stack.d/STACK.md`, not `.jst/`)
+
+A repo's base and production branch are the stack's record, never `.jst/` config
+(JSW-148: the keys `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH` are retired, with no
+fallback). The record is one line of the repo's own `stack.d/STACK.md`, which the
+stack plugin's `/stack:survey` (or `/stack:release`) writes:
+`Branches: . base=<branch> production=<branch>`. The scripts read it through one
+reader (`jst_branches` in `_jst_config.sh`, `Get-JstBranches` in its twin; the format
+is `contracts/stack-branches.txt`), and statuscheck prints the values as rows:
+
+| Token | What it is | Row | Example |
+| -- | -- | -- | -- |
+| `<PROJECT_BASE>` | The branch new top-level work starts from when there's no parent context yet: the root's `base=`. | `base_branch` | `development` |
+| `<PROD_BRANCH>` | The production branch that hotfixes branch from and target: the root's `production=`. | `production_branch` | `main` |
+
+**jira-sdlc requires the record.** A project with no `stack.d/STACK.md`, or none
+with a valid `Branches: .` line (missing, repeated, malformed, or one branch named
+twice), FAILs statuscheck's `base_branch` row, naming `/stack:survey`; jst-install
+runs the survey when the document is missing (a project with nothing to run gets
+its short document: only the branches and the release). With member repos, **each
+member's branches are its own** `<member>/stack.d/STACK.md`'s (never `.gitmodules`'
+`branch =`, never a line in the workspace's), read by `repos.sh` (each repo's
+`base` column) and checked on each `member_repo[…]` row. To change a branch, edit
+the line (or survey again) and merge it like any change.
 
 ## Optional (in `.jst/jira-sdlc-tools.env`)
 
@@ -192,10 +215,10 @@ same file (a local env may override each, as any plain key):
 | Token | What it is | Default |
 | -- | -- | -- |
 | `<JST_QA>` | Story QA (`stories-spec.md` §9, §10): `off` (none: the story passes its QA gate as soon as it is current), `reported` (QA runs, its result is shown at Land, a failure doesn't hold), `required` (QA must pass on the exact heads that land, or the user's recorded override, "Land without passing QA": a push since QA makes it due again). A value that is none of these reads as `required` (statuscheck's `story_qa` row warns) | `reported` |
-| `<JST_STORY_QA_ON_REFRESH>` | what the Land (R5) does when `DEFAULT_BASE_BRANCH` moved since the story's QA: `keep-if-clean` (refresh, and keep the QA result on the refreshed heads when the refresh is clean, re-posted as `… · kept over a clean refresh of <sha12>` and verified on every read; a resolved conflict is QA'd again), `hold` (refresh, QA again, and hold the project's landing lock for the story until it lands, so nothing else lands meanwhile: the story's own work, its features and fixes features, lands under it; it ends when the story lands or closes, or by the user's `user.sh release-hold <STORY> --reason <text>` for a stopped or abandoned story), `ask` (stop, and let the user choose: `repos.sh refresh <STORY> --qa keep` or `--qa again`). An invalid value reads as `ask` | `keep-if-clean` |
+| `<JST_STORY_QA_ON_REFRESH>` | what the Land (R5) does when the base branch moved since the story's QA: `keep-if-clean` (refresh, and keep the QA result on the refreshed heads when the refresh is clean, re-posted as `… · kept over a clean refresh of <sha12>` and verified on every read; a resolved conflict is QA'd again), `hold` (refresh, QA again, and hold the project's landing lock for the story until it lands, so nothing else lands meanwhile: the story's own work, its features and fixes features, lands under it; it ends when the story lands or closes, or by the user's `user.sh release-hold <STORY> --reason <text>` for a stopped or abandoned story), `ask` (stop, and let the user choose: `repos.sh refresh <STORY> --qa keep` or `--qa again`). An invalid value reads as `ask` | `keep-if-clean` |
 | `<JST_STORY_QA_ROUNDS>` | under `JST_QA=required`, failed QA rounds before nothing more is automatic (the story reads `stopped code=qa-rounds`; no fixes feature past it). Under `reported` a failure never holds the story, so neither does the limit: the user may confirm a fixes feature after any failed round (`stories-spec.md` §10) | `3` |
 | `<JST_QA_HOLD_TTL>` | seconds a `hold` on the landing lock (`JST_STORY_QA_ON_REFRESH=hold`) blocks every other landing before it is stale: the backstop, for a story nobody lands, closes or releases (a landing of the story's own busy under an expired hold still holds the lock until `JST_LOCK_TTL`) | `86400` |
-| `<JST_CI_REQUIRED>` | the CI every PR into `DEFAULT_BASE_BRANCH` must pass: space-separated `<repo>:<workflow file or name>` items (`.` or a bare workflow is the root's), e.g. `.:validator.yml jira-sdlc-web:ci.yml`. A listed workflow with no run yet is pending; empty is no CI gate | empty |
+| `<JST_CI_REQUIRED>` | the CI every PR into the base branch must pass: space-separated `<repo>:<workflow file or name>` items (`.` or a bare workflow is the root's), e.g. `.:validator.yml jira-sdlc-web:ci.yml`. A listed workflow with no run yet is pending; empty is no CI gate | empty |
 | `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch (the workflow must run on PRs into story branches: a `pull_request` trigger on `feature/**`, the owner's choice) | empty |
 | `<JST_LOCK_TTL>` | seconds after which a story's lock (`refs/jsw/lock/<STORY>` on origin) is stale, taken over and reported | `600` |
 | `<JST_LEASE_TTL>` | seconds after which a run's worktree lease (`repos.sh lease`) is stale | `21600` |
@@ -404,12 +427,16 @@ The README's usage walkthrough assumes these filled-in files:
 ```
 PROJECT-KEY           = PROJ
 JIRA_ACCOUNT_URL      = your-site.atlassian.net
-DEFAULT_BASE_BRANCH   = development
-PRODUCTION_BRANCH     = main
 STATUS_TODO           = To Do
 STATUS_IN_PROGRESS    = In Progress
 STATUS_IN_REVIEW      = In Review
 STATUS_DONE           = Done
+```
+
+**`stack.d/STACK.md` (committed; `/stack:survey` writes it), its *Branches* section's line:**
+
+```
+Branches: . base=development production=main
 ```
 
 **`.jst/jira-sdlc-tools.local.env` (gitignored):**

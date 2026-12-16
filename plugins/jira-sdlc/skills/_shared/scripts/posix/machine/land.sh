@@ -69,7 +69,8 @@ land_repos() {
   local url slug p name base top sm
   url=$(git -C "$ROOT" config --get remote.origin.url 2>"$ERRF") || { LS_ERR="the root's origin URL can't be read: $(mc_err)"; return 1; }
   slug=$(gh_slug "$url" 2>/dev/null) || { LS_ERR="the root's origin ($url) names no GitHub repo"; return 1; }
-  printf '.\troot\t%s\t%s\n' "$slug" "${BASE_BRANCH:--}"
+  [ -n "$BASE_BRANCH" ] || { LS_ERR="the root's base can't be read: $BASE_ERR"; return 1; }
+  printf '.\troot\t%s\t%s\n' "$slug" "$BASE_BRANCH"
   [ -n "$MEMBERS_CFG" ] || return 0
   sm=$(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>"$ERRF") \
     || { LS_ERR=".gitmodules can't be read: $(mc_err)"; return 1; }
@@ -80,7 +81,7 @@ land_repos() {
     [ "$top" = "$ROOT/$p" ] || { LS_ERR="$p isn't checked out here, so its commits can't be read"; return 1; }
     url=$(git -C "$ROOT/$p" config --get remote.origin.url 2>"$ERRF") || { LS_ERR="$p's origin URL can't be read: $(mc_err)"; return 1; }
     slug=$(gh_slug "$url" 2>/dev/null) || { LS_ERR="$p's origin ($url) names no GitHub repo"; return 1; }
-    base=$(member_base "$name"); [ "$base" != error ] || { LS_ERR="$p's base can't be read from .gitmodules"; return 1; }
+    base=$(member_base "$p"); [ "$base" != error ] || { jst_branches "$ROOT/$p"; LS_ERR="$p's base can't be read: $JST_BR_ERR"; return 1; }
     printf '%s\tmember\t%s\t%s\n' "$p" "$slug" "$base"
   done
 }

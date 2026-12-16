@@ -87,7 +87,7 @@ sequenceDiagram
     Reviewer->>JIRA: Step 1 — fetch <RUN-KEY> from the branch key<br/>(summary, description, issuetype, status, parent, subtasks)
     JIRA-->>Reviewer: issue fields
     Reviewer->>Reviewer: Step 1 — resolve <BASE_BRANCH><br/>pr_base.sh --role reviewer --parent-key <PARENT_KEY, empty when none>
-    Note right of Reviewer: git-config · jira-comment → proceed · branch-search · env-default → proceed, flag it ·<br/>unresolved → ask · a hotfix/ branch resolving to the default base →<br/>the env default fired on a production fix → stop and ask which base is right
+    Note right of Reviewer: git-config · jira-comment → proceed · branch-search · stack-default → proceed, flag it ·<br/>unresolved → ask · a hotfix/ branch resolving to the project's base →<br/>the stack default fired on a production fix → stop and ask which base is right
     Note over Reviewer: Step 1 — what kind of issue it is<br/>no parent, no subtasks → a single issue ·<br/>a parent → a feature of that story, <BASE_BRANCH> = the story's branch ·<br/>subtasks → the story itself
 
     Reviewer->>Reviewer: Phase check — repos.sh next <RUN-KEY> --role reviewer<br/>(the story machine: one Jira search, one GraphQL query and one fetch per repo)
@@ -187,11 +187,12 @@ sequenceDiagram
   config the assigner (or `repos.sh cut`) wrote — the phase-1 → phase-3
   thread, and for a feature the story's branch — then the issue's
   `PR target branch:` Jira comment, then, for a feature only, a search for the
-  story's branch, then the env default, reachable only for a top-level issue
-  (a single issue, or the story itself). `branch-search` and `env-default`
+  story's branch, then the project's base from `stack.d/STACK.md`, reachable
+  only for a top-level issue (a single issue, or the story itself).
+  `branch-search` and `stack-default`
   proceed but are flagged in the report; `unresolved` is a question. A
-  top-level `hotfix/` branch that resolves to the default base means the env
-  default fired on a production fix, so the run stops and asks which base is
+  top-level `hotfix/` branch that resolves to the project's base means the
+  stack default fired on a production fix, so the run stops and asks which base is
   right.
 - **The phase check is the story machine's answer, `repos.sh next`** — one
   answer for every kind of issue, read in full every time (one Jira search,

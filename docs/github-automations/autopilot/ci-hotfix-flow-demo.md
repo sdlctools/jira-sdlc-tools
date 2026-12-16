@@ -33,10 +33,10 @@ branch handed forward through job outputs:
 
 1. **assigner** — turns the issue's title + body into a Jira `Bug`, cuts
    `hotfix/<KEY>-<slug>` from the freshly fetched
-   `origin/<PRODUCTION_BRANCH>`, pushes it, and assigns the issue to the
+   `origin/<PROD_BRANCH>`, pushes it, and assigns the issue to the
    executor.
 2. **executor** — rebuilds a linked worktree for that branch, implements the
-   fix, pushes, and opens a PR targeting `<PRODUCTION_BRANCH>`.
+   fix, pushes, and opens a PR targeting `<PROD_BRANCH>`.
 3. **reviewer** — rebuilds the worktree again, reviews the PR, records its
    verdict as the `jsw/review` commit status on the PR's head, and posts its
    report to both GitHub and Jira.
@@ -45,7 +45,7 @@ Each job also comments its skill's report back on the triggering GitHub issue,
 so the whole run is visible where the fix was requested.
 
 Nothing is merged. The run ends with an open, reviewed PR into
-`<PRODUCTION_BRANCH>`; merging it is a human act, after which the repo's
+`<PROD_BRANCH>`; merging it is a human act, after which the repo's
 `release.yml` patch-bumps the tag as for any `hotfix/*` merge
 ([SDLC.md §5](../../process/SDLC.md)).
 
@@ -54,9 +54,9 @@ flowchart TB
     C([issue comment<br>/make-hotfix — optionally plus prose]) --> GA{{"guard — body is /make-hotfix, bare or plus a separator<br>author_association OWNER<br>not a PR comment"}}
     GA -->|no match| X([no run — silently skipped])
     GA -->|match| G1{{"approve<br>assigner run"}}
-    G1 --> J1["job 1 · assigner<br>Jira Bug + hotfix branch<br>cut from origin/PRODUCTION_BRANCH"]
+    G1 --> J1["job 1 · assigner<br>Jira Bug + hotfix branch<br>cut from origin/production"]
     J1 --> G2{{"approve<br>executor run"}}
-    G2 --> J2["job 2 · executor<br>implement in linked worktree<br>push + open PR into PRODUCTION_BRANCH"]
+    G2 --> J2["job 2 · executor<br>implement in linked worktree<br>push + open PR into production"]
     J2 --> G3{{"approve<br>reviewer run"}}
     G3 --> J3["job 3 · reviewer<br>review the PR<br>verdict to GitHub + Jira"]
     J3 --> H([human merges the PR<br>release.yml patch-bumps])
@@ -201,7 +201,7 @@ Three things make this step necessary rather than tidy:
    branch does not make a main checkout acceptable.
 2. **The job holds two checkouts at once, deliberately.** The
    `actions/checkout` workspace stays a main checkout standing on
-   `<DEFAULT_BASE_BRANCH>` — the start state the assigner's healthcheck
+   `<PROJECT_BASE>` — the start state the assigner's healthcheck
    demands — while the linked worktree on the `hotfix/*` branch is where
    the skill *runs*. Neither alone satisfies both requirements. (This is the
    same split described below: where a job *stands* is not what it *works on*.
@@ -215,9 +215,9 @@ Three things make this step necessary rather than tidy:
    `cd <WORKTREES_DIR>/worktree-<KEY> && claude`.
 
 ⚠️ **The fourth line is the one that differs from the feature demo.** Here
-`$PR_BASE` is job 1's `pr_base` output resolved from `<PRODUCTION_BRANCH>`;
+`$PR_BASE` is job 1's `pr_base` output resolved from `<PROD_BRANCH>`;
 in [ci-feature-flow-demo.md](ci-feature-flow-demo.md) the identical-looking
-line resolves to `<DEFAULT_BASE_BRANCH>`. Copying this step between the two
+line resolves to `<PROJECT_BASE>`. Copying this step between the two
 demos without changing that value produces a hotfix PR aimed at the wrong
 branch.
 
@@ -227,20 +227,20 @@ Jobs 2/3 re-set it from job 1's `pr_base` output — the assigner's durable
 "PR target branch" Jira comment is the fallback the skills would otherwise
 resolve it from.
 
-**The checkout stands on `<DEFAULT_BASE_BRANCH>` — and the hotfix still comes
-from `<PRODUCTION_BRANCH>`.** The obvious objection ("a hotfix must branch
+**The checkout stands on `<PROJECT_BASE>` — and the hotfix still comes
+from `<PROD_BRANCH>`.** The obvious objection ("a hotfix must branch
 from production!") confuses where the assigner *stands* with what it *cuts
-from*. Assigner step 5C sets its cut point to `origin/<PRODUCTION_BRANCH>`,
+from*. Assigner step 5C sets its cut point to `origin/<PROD_BRANCH>`,
 the freshly fetched remote ref, regardless of the local checkout — precisely
 so a stale local production branch can never poison a hotfix. The checkout
 branch only decides that the assigner's start-state check passes — it does
 **not** decide which version of the skill prompts gets loaded, which comes
 from the marketplace install below. What still favours the base branch is
-assigner step 5C: it hard-stops if it started on `<PRODUCTION_BRANCH>` and the
+assigner step 5C: it hard-stops if it started on `<PROD_BRANCH>` and the
 run turns out to be planned work, and a headless run has no turn in which to
 recover. The switch is explicit rather than inherited, because an
 `issue_comment` event checks out the repo's *default* branch, which is not by
-definition `<DEFAULT_BASE_BRANCH>`.
+definition `<PROJECT_BASE>`.
 
 **The skills come from the marketplace, not from the checkout.** Every job
 installs the plugin the way a consumer would, which is what makes these
@@ -411,7 +411,7 @@ A production incident response. A real hotfix in this repo is a human
 decision end to end ([SDLC.md §4](../../process/SDLC.md)): a human cuts or requests the
 branch, reviews the fix, and merges it. What the demo borrows from that flow
 is only the *branch semantics* — assigner step 5C's
-`hotfix/<KEY>-<slug>` cut from `origin/<PRODUCTION_BRANCH>`, a single issue
+`hotfix/<KEY>-<slug>` cut from `origin/<PROD_BRANCH>`, a single issue
 forced (never a story), PR aimed at production — which are real and identical to what
 the skills do on a developer machine. The wiring around them (the comment
 trigger and its gate, job chaining, output handoff, reporting back to the issue) is the CI pattern this document exists to

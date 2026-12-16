@@ -13,6 +13,14 @@
 #   gitignored) overrides .jst/jira-sdlc-tools.env (team-shared, tracked).
 #   JIRA_ACCOUNT_URL is plain config: the site belongs to the project.
 #
+# The branches — jst_branches [<dir>] (JSW-148): a repo's base and production
+#   branch are never .jst/ config. The stack records them, one line in the
+#   repo's own stack.d/STACK.md (`Branches: . base=<b> production=<b>`, the
+#   stack plugin's stack-doc-template.md → Branches), which /stack:survey and
+#   /stack:release write and the release workflows read too. One source, no
+#   fallback: no document, or no valid line, is an error naming /stack:survey.
+#   A member's are its own document's (<root>/<member>/stack.d/STACK.md).
+#
 # Credentials — jst_cred <KEY>, for the seven keys of the credential group:
 #   JIRA_{ASSIGNER,EXECUTOR,REVIEWER}_{EMAIL,TOKEN} and GITHUB_PAT_TOKEN.
 #   They come from ONE source, decided per group, never per key (JSW-37):
@@ -36,6 +44,7 @@
 # message names keys, files and owners only.
 #
 # contract: credential-profile (contracts/credential-profile.txt): read by jira-sdlc-web core/credential_profiles.py (create_profile, update_profile, owners_of, template).
+# contract: stack-branches (contracts/stack-branches.txt): jst_branches; read alike by jira-sdlc-web core/stack_branches.py (parse_branches).
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 JST_LOCAL_ENV_NAME=jira-sdlc-tools.local.env
@@ -101,6 +110,49 @@ jst_cfg() {
   [ -n "$JST_CFG_DIR" ] || jst_config_init
   if jst_is_cred_key "$1"; then jst_cred "$1"; return; fi
   jst_cfg_raw "$1"
+}
+
+# jst_branches_in <document text> <label> — JST_BASE and JST_PROD from the text's
+# `Branches: .` line; return 1 with JST_BR_ERR when the line is missing,
+# repeated or malformed, or names one branch twice. The rules are the stack's
+# (its _stack.sh stack_branches_of and release.sh branches_in read the same line).
+jst_branches_in() {
+  local lines n
+  JST_BASE="" JST_PROD="" JST_BR_ERR=""
+  lines=$(printf '%s\n' "$1" | awk '$1 == "Branches:" && $2 == "."')
+  n=$(printf '%s' "$lines" | grep -c . || true)
+  if [ "$n" = 0 ]; then
+    JST_BR_ERR="$2 records no branches: its Branches section needs the line \`Branches: . base=<branch> production=<branch>\` (/stack:survey writes it)"; return 1
+  fi
+  [ "$n" = 1 ] || { JST_BR_ERR="$2 records its branches $n times: keep one \`Branches: . …\` line"; return 1; }
+  if ! [[ $lines =~ ^Branches:[[:space:]]+\.[[:space:]]+base=([^[:space:]]+)[[:space:]]+production=([^[:space:]]+)[[:space:]]*$ ]]; then
+    JST_BR_ERR="$2: '${lines%$'\r'}' isn't \`Branches: . base=<branch> production=<branch>\`"; return 1
+  fi
+  if [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]; then
+    JST_BR_ERR="$2: the base and production are both '${BASH_REMATCH[1]}': they are two branches"; return 1
+  fi
+  JST_BASE=${BASH_REMATCH[1]} JST_PROD=${BASH_REMATCH[2]}
+}
+
+# jst_branches [<dir>] — JST_BASE and JST_PROD, the base and production branch of
+# the repo at <dir> (default: the project root), from its stack.d/STACK.md.
+# Return 1 with JST_BR_ERR (naming the document as the root sees it) when there
+# is no document or no valid line: no fallback (JSW-148).
+jst_branches() {
+  local dir=${1:-} label
+  [ -n "$JST_CFG_ROOT" ] || jst_config_init
+  [ -n "$dir" ] || dir=$JST_CFG_ROOT
+  case "$dir" in
+    "$JST_CFG_ROOT") label="stack.d/STACK.md" ;;
+    "$JST_CFG_ROOT"/*) label="${dir#"$JST_CFG_ROOT"/}/stack.d/STACK.md" ;;
+    *) label="$dir/stack.d/STACK.md" ;;
+  esac
+  if [ ! -f "$dir/stack.d/STACK.md" ]; then
+    JST_BASE="" JST_PROD=""
+    JST_BR_ERR="no $label: the stack records the repo's base and production branch there; run /stack:survey"
+    return 1
+  fi
+  jst_branches_in "$(cat "$dir/stack.d/STACK.md")" "$label"
 }
 
 # jst_config_home — <config>/jira-sdlc.

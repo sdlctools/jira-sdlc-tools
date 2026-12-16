@@ -29,9 +29,11 @@ marker. On any other branch, this skill runs as below and never reads it.
   the diff.) A first line `backlog-request=<id>` means the jira-sdlc web app
   started this run to plan its backlog request `<id>`: the rest is the request.
   Say so in the report (step 7), never that you ran from a terminal.
-- `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<DEFAULT_BASE_BRANCH>`,
-  `<PRODUCTION_BRANCH>` — read all four off step 1's healthcheck rows
-  (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`).
+- `<PROJECT-KEY>`, `<WORKTREES_DIR>`, `<PROJECT_BASE>`,
+  `<PROD_BRANCH>` — read all four off step 1's healthcheck rows
+  (`env_config`, `worktrees_dir`, `base_branch`, `production_branch`). The
+  two branches are the project's `stack.d/STACK.md` (its `Branches: .` line),
+  never `.jst/` config; a member's are its own document's.
   **Never dump `.jst/jira-sdlc-tools.local.env`**, nor open a credential
   profile — they hold three role Jira tokens and the GitHub PAT. A value no row carries is a single-key `grep`,
   never a whole-file read: `../_shared/project-config.md` § *Reading config
@@ -102,8 +104,8 @@ Override the rerun hint so its remedies name this skill:
 STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-assigner" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role assigner
 ```
 
-It resolves `<PROJECT-KEY>` and `<DEFAULT_BASE_BRANCH>` from the env files
-itself, so you don't pre-resolve tokens here, and prints one markdown table
+It resolves `<PROJECT-KEY>` from the env files and `<PROJECT_BASE>` from
+`stack.d/STACK.md` itself (no record → `base_branch` FAILs, naming `/stack:survey`), so you don't pre-resolve tokens here, and prints one markdown table
 (`check | status | detail`) — `OK`, `FAIL` (blocks, with a remedy printed
 under the table), `WARN` (suspicious, not blocking), `INFO` (context only) —
 exiting non-zero if any row is `FAIL`.
@@ -119,7 +121,7 @@ long-lived branch — the opposite reading from the executor/reviewer:
 | row | what it verifies / gathers |
 | -- | -- |
 | `worktree` | INFO: *main checkout* (`.git` is a directory) vs. *linked worktree* (`.git` is a file). **The assigner requires the main checkout** — it *creates* worktrees, it doesn't run inside one; on a linked-worktree reading, stop and tell the user to cd into the main checkout (a playground's worktree never gets here: the playground mode, above) |
-| `branch` | INFO: the script only knows the base branch by name, so it reports `<PRODUCTION_BRANCH>` as *neither* — match that yourself against the `production_branch` row. Step 2 judges every reading |
+| `branch` | INFO: the script only knows the base branch by name, so it reports `<PROD_BRANCH>` as *neither* — match that yourself against the `production_branch` row. Step 2 judges every reading |
 | `worktrees_dir` | INFO when `<WORKTREES_DIR>` exists, WARN when missing or unset, FAIL when it isn't an absolute path. **The assigner requires it present** — it creates a worktree per leaf issue there and never `mkdir`s it; on WARN, stop and ask rather than creating the directory (the convention may have changed) |
 | `repo_strategy` | `single`, or `submodules` with its member repos — an issue's work can then span them (steps 3, 5D, 6A and 6C). Each member's `member_repo[…]` row FAILs when the PAT can't reach it or its base branch is missing, which blocks like any FAIL |
 
@@ -148,15 +150,15 @@ Read the `branch` row from step 1's healthcheck to determine your
 starting point (the script already ran `git branch --show-current`; don't
 re-run it):
 
-- **Base branch (`<DEFAULT_BASE_BRANCH>`)**: you're standing where this skill
+- **Base branch (`<PROJECT_BASE>`)**: you're standing where this skill
   expects to run. Proceed to investigate and plan the work — step 5C decides
   what the new branches get cut *from*, which isn't necessarily the branch
   you're standing on.
-- **`<PRODUCTION_BRANCH>`**: a valid start state, but only for a hotfix.
+- **`<PROD_BRANCH>`**: a valid start state, but only for a hotfix.
   Proceed and let step 5C decide as it always does — don't try to settle
   hotfix-vs-planned here, before you've investigated; 5C is the single place
   that decision is made and confirmed with the user, and it stops there if it
-  lands on planned work. (You cut from `origin/<PRODUCTION_BRANCH>` either
+  lands on planned work. (You cut from `origin/<PROD_BRANCH>` either
   way, so standing here is permitted, never required.)
 - **`feature/<KEY>-...` or `hotfix/<KEY>-...` issue branch, or a detached
   HEAD**: **STOP.** An issue branch isn't a supported starting point, and a
@@ -244,24 +246,24 @@ code that never sat in staging.
 
 |  | planned work (default) | emergency hotfix |
 | -- | -- | -- |
-| `<BASE_BRANCH>` — what the PR targets | `<DEFAULT_BASE_BRANCH>` | `<PRODUCTION_BRANCH>` |
-| `<BRANCH_FROM>` — what you cut from | `<DEFAULT_BASE_BRANCH>` (your checkout) | `origin/<PRODUCTION_BRANCH>` |
+| `<BASE_BRANCH>` — what the PR targets | `<PROJECT_BASE>` | `<PROD_BRANCH>` |
+| `<BRANCH_FROM>` — what you cut from | `<PROJECT_BASE>` (your checkout) | `origin/<PROD_BRANCH>` |
 | `<PREFIX>` | `feature/` | `hotfix/` |
 | scope from (A) | a single issue or a story | **a single issue, always** |
 
 If step 2 landed on "any other branch" and the user accepted it as the base,
 that branch is both `<BRANCH_FROM>` and `<BASE_BRANCH>` — what you cut from and
 what the PR targets — with `<PREFIX>` = `feature/` (it isn't
-`<PRODUCTION_BRANCH>`, so it isn't the hotfix flow).
+`<PROD_BRANCH>`, so it isn't the hotfix flow).
 
 The issue type still comes from B, where an emergency production fix lands on
 `Bug` like any other defect. Two entries in the hotfix column carry the weight:
 
-- **`origin/<PRODUCTION_BRANCH>`, not your local copy and not
-  `<DEFAULT_BASE_BRANCH>`.** Cutting from the freshly fetched remote ref works
+- **`origin/<PROD_BRANCH>`, not your local copy and not
+  `<PROJECT_BASE>`.** Cutting from the freshly fetched remote ref works
   identically from either start state step 2 allows, and a stale local
-  `<PRODUCTION_BRANCH>` can't poison the branch. Cutting from
-  `<DEFAULT_BASE_BRANCH>` instead would carry every unreleased sprint feature
+  `<PROD_BRANCH>` can't poison the branch. Cutting from
+  `<PROJECT_BASE>` instead would carry every unreleased sprint feature
   into a production release — the accident SDLC §4 exists to prevent, and
   it stays invisible until the release ships.
 - **A single issue overrides (A).** Splitting an emergency into a story
@@ -271,15 +273,14 @@ The issue type still comes from B, where an emergency production fix lands on
 
 The prefix is what makes the release machinery work, not just a label: CI
 resolves the version from the branch name, patch-bumping a `hotfix/*` merge
-into `<PRODUCTION_BRANCH>` (SDLC §5). A `feature/` branch merged there
+into `<PROD_BRANCH>` (SDLC §5). A `feature/` branch merged there
 matches nothing and is never tagged or released.
 
-**On the hotfix path only**, if step 1's `production_branch` row read
-`unset`, stop and ask — don't invent a name for the branch you're about to
-point a PR at. Planned work never reads it.
+**On the hotfix path**, `<PROD_BRANCH>` is step 1's `production_branch` row
+(the record's `production=`): never invent one. Planned work never reads it.
 
-If step 2 started you on `<PRODUCTION_BRANCH>` and this decision lands on
-**planned work**, stop and tell the user to checkout `<DEFAULT_BASE_BRANCH>`:
+If step 2 started you on `<PROD_BRANCH>` and this decision lands on
+**planned work**, stop and tell the user to checkout `<PROJECT_BASE>`:
 the planned path cuts from your own checkout (step 6), so continuing from here
 would branch tomorrow's feature off production.
 
@@ -318,7 +319,7 @@ Before any branch creation, refresh from the remote. Which of the two
 commands you need follows step 5C's `<BRANCH_FROM>`:
 
 ```bash
-git fetch origin                        # both paths — also refreshes origin/<PRODUCTION_BRANCH>
+git fetch origin                        # both paths — also refreshes origin/<PROD_BRANCH>
 git pull --ff-only origin <BRANCH_FROM>  # planned work only
 ```
 
@@ -335,9 +336,9 @@ the message before you stop: that one means there is nothing to pull, so skip
 the pull and carry on.
 
 On the hotfix path **skip the pull**: you cut from the fetched
-`origin/<PRODUCTION_BRANCH>`, which the fetch already brought up to date.
+`origin/<PROD_BRANCH>`, which the fetch already brought up to date.
 Pulling would only move whichever branch you happen to be standing on —
-nothing the hotfix needs, and from `<DEFAULT_BASE_BRANCH>` it quietly merges
+nothing the hotfix needs, and from `<PROJECT_BASE>` it quietly merges
 production into your checkout.
 
 **A. Create the Issue, Branch, and Worktree (a single issue)**
@@ -403,7 +404,7 @@ PR target branch: <BASE_BRANCH>. Worktree: <WORKTREES_DIR>/worktree-<PARENT-KEY>
 branch as the base.)
 
 On the hotfix path this comment is load-bearing rather than a convenience: the
-PR-base resolver's last fallback is `<DEFAULT_BASE_BRANCH>`
+PR-base resolver's last fallback is `<PROJECT_BASE>`
 (`../_shared/jira-api-reference.md` §13), so a hotfix whose comment never
 landed can look like ordinary planned work to a later session. Confirm the
 comment posted before reporting back.
@@ -477,7 +478,7 @@ list:
   what)
 
 On the hotfix path, add that the fix also has to reach
-`<DEFAULT_BASE_BRANCH>` after it lands on `<PRODUCTION_BRANCH>`
+`<PROJECT_BASE>` after it lands on `<PROD_BRANCH>`
 (https://sdlctools.github.io/plugins/docs/sdlc §4 step 4) —
 automatically if the project's release workflow back-merges, by hand
 otherwise. Without it the bug returns with the next sprint release, and this

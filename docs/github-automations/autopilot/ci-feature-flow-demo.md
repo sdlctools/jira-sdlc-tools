@@ -31,10 +31,10 @@ skill under its own Jira identity, with the issue key and branch handed
 forward through job outputs — carry it to a reviewed PR:
 
 1. **assigner** — turns the issue's title + body into a Jira issue, cuts
-   `feature/<KEY>-<slug>` from `<DEFAULT_BASE_BRANCH>`, pushes it, and
+   `feature/<KEY>-<slug>` from `<PROJECT_BASE>`, pushes it, and
    assigns the issue to the executor.
 2. **executor** — rebuilds a linked worktree for that branch, implements the
-   change, pushes, and opens a PR targeting `<DEFAULT_BASE_BRANCH>`.
+   change, pushes, and opens a PR targeting `<PROJECT_BASE>`.
 3. **reviewer** — rebuilds the worktree again, reviews the PR, records its
    verdict as the `jsw/review` commit status on the PR's head, and posts its
    report to both GitHub and Jira.
@@ -43,7 +43,7 @@ Each job also comments its skill's report back on the triggering GitHub issue,
 so the whole run is visible where the work was requested.
 
 Nothing is merged. The run ends with an open, reviewed PR into
-`<DEFAULT_BASE_BRANCH>`. Merging it is a human act — and from there the
+`<PROJECT_BASE>`. Merging it is a human act — and from there the
 ordinary release path applies ([SDLC.md](../../process/SDLC.md)), with no tag bump of its
 own.
 
@@ -52,9 +52,9 @@ flowchart TB
     C([issue comment<br>/make-feature — optionally plus prose]) --> GA{{"guard — body is /make-feature, bare or plus a separator<br>author_association OWNER<br>not a PR comment"}}
     GA -->|no match| X([no run — silently skipped])
     GA -->|match| G1{{"approve<br>assigner run"}}
-    G1 --> J1["job 1 · assigner<br>Jira issue + feature branch<br>cut from DEFAULT_BASE_BRANCH"]
+    G1 --> J1["job 1 · assigner<br>Jira issue + feature branch<br>cut from the base branch"]
     J1 --> G2{{"approve<br>executor run"}}
-    G2 --> J2["job 2 · executor<br>implement in linked worktree<br>push + open PR into DEFAULT_BASE_BRANCH"]
+    G2 --> J2["job 2 · executor<br>implement in linked worktree<br>push + open PR into the base branch"]
     J2 --> G3{{"approve<br>reviewer run"}}
     G3 --> J3["job 3 · reviewer<br>review the PR<br>verdict to GitHub + Jira"]
     J3 --> H([human merges the PR])
@@ -72,8 +72,8 @@ into the other goes wrong:
 |  | hotfix demo | this one |
 | :- | :- | :- |
 | trigger | `issue_comment` — `/make-hotfix` on an issue | `issue_comment` — `/make-feature` on an issue |
-| branch | `hotfix/<KEY>-<slug>` off `origin/<PRODUCTION_BRANCH>` | `feature/<KEY>-<slug>` off `<DEFAULT_BASE_BRANCH>` |
-| PR base / `parentbranch` | `<PRODUCTION_BRANCH>` | `<DEFAULT_BASE_BRANCH>` |
+| branch | `hotfix/<KEY>-<slug>` off `origin/<PROD_BRANCH>` | `feature/<KEY>-<slug>` off `<PROJECT_BASE>` |
+| PR base / `parentbranch` | `<PROD_BRANCH>` | `<PROJECT_BASE>` |
 | assigner prompt | the issue text **plus** an explicit hotfix directive, which engages assigner step 5C (forces a single issue, never a story, cut from production) | issue title + body only — no directive, so scope is the assigner's own judgement |
 
 Everything else — the guard on the trigger, the report comment and
@@ -233,7 +233,7 @@ Three things make this step necessary rather than tidy:
    branch does not make a main checkout acceptable.
 2. **The job holds two checkouts at once, deliberately.** The
    `actions/checkout` workspace stays a main checkout standing on
-   `<DEFAULT_BASE_BRANCH>` — the start state the assigner's healthcheck
+   `<PROJECT_BASE>` — the start state the assigner's healthcheck
    demands — while the linked worktree on the issue branch is where the
    skill *runs*. Neither alone satisfies both requirements. (Neither is where
    the *skills* come from: those are installed from the marketplace, below.)
@@ -250,14 +250,14 @@ why it is the one line here most easily copied over wrongly.
 **`parentbranch` is machine-local.** The assigner records the PR target in
 `git config branch.<branch>.parentbranch`, which evaporates with job 1's VM.
 Jobs 2/3 re-set it from job 1's `pr_base` output — here
-`<DEFAULT_BASE_BRANCH>`, and that is the single line most likely to be copied
+`<PROJECT_BASE>`, and that is the single line most likely to be copied
 over wrongly from the hotfix demo, where the same line is
-`<PRODUCTION_BRANCH>`. The assigner's durable `PR target branch: …` Jira
+`<PROD_BRANCH>`. The assigner's durable `PR target branch: …` Jira
 comment is the fallback the skills would otherwise resolve from.
 
 **The checkout must be switched to the base branch explicitly.** An
 `issue_comment` event checks out the repo's *default* branch, which is not by
-definition `<DEFAULT_BASE_BRANCH>` — and the assigner hard-stops unless it
+definition `<PROJECT_BASE>` — and the assigner hard-stops unless it
 runs in a main checkout on the base branch (it *creates* worktrees, it doesn't
 run inside one).
 

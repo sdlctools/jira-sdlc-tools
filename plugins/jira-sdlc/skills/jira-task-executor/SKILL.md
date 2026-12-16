@@ -125,8 +125,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role 
 `--role executor` is required (there is no default credential) and no issue-key
 argument is passed: the branch is the only source of the key.
 
-It resolves `<PROJECT-KEY>` and `<DEFAULT_BASE_BRANCH>` from the env files
-itself, so you don't pre-resolve tokens for this section, and prints one
+It resolves `<PROJECT-KEY>` from the env files and `<PROJECT_BASE>` from
+`stack.d/STACK.md` (its `Branches: .` line; none → the `base_branch` row FAILs,
+naming `/stack:survey`) itself, so you don't pre-resolve tokens for this section, and prints one
 markdown table (`check | status | detail`) — `OK`, `FAIL` (blocks, with a
 remedy line printed under the table), `WARN` (suspicious, not blocking),
 `INFO` (context only) — exiting non-zero if any row is `FAIL`.
@@ -143,10 +144,10 @@ note below**:
 | row | what it verifies / gathers |
 | -- | -- |
 | `worktree` | INFO: *linked worktree* (`.git` is a file) vs. *main checkout* (`.git` is a directory). **Anything but a linked worktree → stop**: this skill runs only from an issue's own worktree. `cd` into the one `jira-task-assigner` created (`worktree-<KEY>`) and rerun |
-| `branch` | INFO: base branch vs. `feature/*`/`hotfix/*` issue branch (`../_shared/jira-api-reference.md` §12) vs. neither. **Anything but an issue branch → stop** (same remedy) — sitting on `<DEFAULT_BASE_BRANCH>` means you're not in an issue's worktree |
+| `branch` | INFO: base branch vs. `feature/*`/`hotfix/*` issue branch (`../_shared/jira-api-reference.md` §12) vs. neither. **Anything but an issue branch → stop** (same remedy) — sitting on `<PROJECT_BASE>` means you're not in an issue's worktree |
 | `issue_key` | the key derived from the branch name — becomes `<KEY>` for the rest of the run |
 | `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
-| `production_branch` | INFO: `<PRODUCTION_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
+| `production_branch` | INFO: `<PROD_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
 | `stack` | INFO (WARN for an older contract): whether `./stack` follows the stack contract. `stack contract 3` → step 1a starts this worktree's instance with `./stack` itself; anything else → no instance from a stack |
 | `bootstrap` | INFO, printed only for a project with no contract-3 stack: whether it ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
 | `jira_account_url` | INFO: `<JIRA_ACCOUNT_URL>` — step 10 builds the PR body's issue link from it, so it never has to open the credential-bearing `.jst/jira-sdlc-tools.local.env` |
@@ -481,8 +482,8 @@ context.
     - Resolve the PR base with `pr_base.sh`, which *is*
       `../_shared/jira-api-reference.md` §13 (git config → the Jira
       `PR target branch:` comment → a parent-branch search for sub-tasks → the
-      env default for top-level issues only). Passing step 1's `PARENT_KEY`
-      is what keeps a sub-task from defaulting to the env base:
+      project's base, stack.d/STACK.md's, for top-level issues only). Passing step 1's `PARENT_KEY`
+      is what keeps a sub-task from defaulting to the project's base:
 
       ```bash
       bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" --role executor \
@@ -495,19 +496,20 @@ context.
       - **`source=unresolved`** (exit 1) — a sub-task whose parent-branch
         search matched zero or several branches. **Stop and ask the user which
         branch is the base.** Don't open the PR, and don't substitute
-        `<DEFAULT_BASE_BRANCH>`: a sub-task's base is its parent's branch, and
+        `<PROJECT_BASE>`: a sub-task's base is its parent's branch, and
         silently defaulting is the bug this resolver exists to prevent.
       - **`source=branch-search`** — the two recorded sources were both empty
         and the base was recovered by searching. Proceed, and name the branch
         explicitly in the final report.
-      - **`source=env-default`** — top-level issues only. Proceed, and say so
+      - **`source=stack-default`** — top-level issues only (`stack.d/STACK.md`'s
+        base). Proceed, and say so
         explicitly in the final report.
       - **Prefix and base disagree** (top-level issues only — the §13 sanity
-        check): you're on `hotfix/…` but `<PR_BASE>` isn't `<PRODUCTION_BRANCH>`
+        check): you're on `hotfix/…` but `<PR_BASE>` isn't `<PROD_BRANCH>`
         (Discovery's `production_branch` row), or on `feature/…` but it is.
         §12 ties the prefix to the base, so one of
         the two is wrong — **stop and ask.** A hotfix that fell through to
-        `source=env-default` is the realistic case, and
+        `source=stack-default` is the realistic case, and
         retargeting a production fix at staging neither ships it nor gets it
         versioned. A sub-task is exempt: its base is its parent's branch.
 

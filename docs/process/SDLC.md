@@ -10,9 +10,10 @@ sidebar_label: SDLC & branching
 > as long-lived integration branches, and the manual release logic all assume. It's
 > already generic (no project names, no company specifics — reviewed
 > before publishing this repo). If your process differs, adapt this
-> document to match yours, then update `<DEFAULT_BASE_BRANCH>` in
-> `.jst/jira-sdlc-tools.env` in the project root (see `../skills/_shared/project-config.md`)
-> and the branch-prefix rules in
+> document to match yours, then update the base and production branch in
+> the project's `stack.d/STACK.md` (its *Branches* section's
+> `Branches: . base=<branch> production=<branch>` line, which `/stack:survey`
+> writes) and the branch-prefix rules in
 > `jira-task-assigner` and `jira-api-reference.md` §12 to match.
 
 # Software Development Life Cycle (SDLC) & Branching Strategy

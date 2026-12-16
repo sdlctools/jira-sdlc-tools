@@ -124,8 +124,8 @@ a fresh clone can fetch it only until the server garbage-collects it (*"upload-p
   with members: the story's branch exists in the workspace and in each member it touches, and the base rule in
   [`repos.sh`](./repos-sh.md#the-story-machine-next-story-advance-cut) makes a feature's member PRs target it, so a feature lands into the story's
   branch exactly as an issue lands into `development`, and the story lands into `development` once.
-- **Hotfixes across members** need each member's production branch as the PR base, which isn't modelled (members
-  have a base only).
+- **Hotfixes across members** need each member's production branch as the PR base, which isn't modelled yet (each
+  member's own `stack.d/STACK.md` records its production branch, JSW-148, but the hotfix path reads only its base).
 - **Other layouts** (git-ignored clones, manifests) would each be one more `strategies/` file
   ([Other layouts](./other-layouts.md)).
 

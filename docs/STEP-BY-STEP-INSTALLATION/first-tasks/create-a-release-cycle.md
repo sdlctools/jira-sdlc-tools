@@ -6,8 +6,9 @@ sidebar_label: Create a release cycle
 
 # Create a release cycle
 
-The skills finish at a merged PR: every issue lands on `DEFAULT_BASE_BRANCH`
-(or, for a hotfix, on `PRODUCTION_BRANCH`). Getting from there to a tagged,
+The skills finish at a merged PR: every issue lands on the base branch (or, for
+a hotfix, on the production branch), both read from the stack document's
+**Branches** section (see *Branch names*). Getting from there to a tagged,
 released version is a release cycle, and the **stack plugin** ships one (since
 JSW-143; jira-sdlc shipped it before): two GitHub Actions workflows any
 repository runs unchanged, `cut-release.yml` and `release.yml`, with their logic
@@ -113,6 +114,7 @@ copies against the templates). Then:
   records its own branches, so a workspace's has no line for a member (the
   member's own document has it). A repository with other names writes them
   there, never in the copies, which stay identical in every repository.
+  jira-sdlc's scripts read the same line (JSW-148), so it is the one record.
   Without the line a workflow fails, saying what to write. Cut release reads
   the line at the ref it is run from: run it from the base branch, so a
   changed line counts before a release has carried it to production (the cut
