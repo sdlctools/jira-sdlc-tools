@@ -46,8 +46,8 @@ shared Kafka broker with per-instance topics, a shared GPU service, and
 - **Every member is checked out**: in an issue's worktree, the host puts the members the issue
   touches on its branch (jira-sdlc's `repos.sh provision`) and leaves the rest at the commit the
   workspace records; in a playground, `clone` puts every member on its branch; in the trial's
-  checkout, every member is at its recorded commit. The members are `stack.d/STACK.md`'s
-  `Members:` line. Each
+  checkout, every member is at its recorded commit. The members are `stack.d/stack.conf`'s
+  `MEMBERS` (stack contract 4). Each
   is a worktree of the human's own member repo. Vendored members stay empty: a stack that needs
   one checks it out itself (`git -C <member> …` is the stack's business;
   never `git submodule update` from a remote in an instance).

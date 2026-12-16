@@ -174,7 +174,7 @@ shares it or gets its own. A project records the answer it landed on in
 an optional, tracked [`.jst/bootstrap.sh` / `.jst/bootstrap.ps1`](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/skills/_shared/project-config.md#jstbootstrapsh--jstbootstrapps1--the-optional-worktree-hook)
 hook ([example](https://github.com/sdlctools/plugins/blob/main/docs/examples/bootstrap.example.sh)); when it exists,
 `jira-task-executor` runs it in the worktree it's about to work in — once
-per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 3)
+per worktree, automatically, fail-soft. A project with a stack (the stack plugin's `./stack`, contract 4)
 needs no hook: the executor runs `./stack start --instance auto --kind issue` instead.
 
 **What the assigner creates.** The assigner runs from a long-lived branch,
@@ -247,7 +247,8 @@ relying on opaque GitHub-for-Jira transition rules:
   between a step and its own Jira move is repaired by the next advance.
 
 **Member repos (git submodules).** A project whose repos are git submodules
-of a workspace repo can list them in `JST_MEMBERS`: one issue then spans
+of a workspace repo records them in its `stack.d/stack.conf`'s `MEMBERS` (the stack plugin's, written by
+`/stack:survey`; `.jst/`'s old `JST_MEMBERS` is retired): one issue then spans
 them, with one branch name and one PR per member; once they merge, the
 workspace's member pointers are landed by the lander (`repos.sh next` names
 it), never by the reviewer. Single-step planned work only, for now.
@@ -449,11 +450,11 @@ Nothing else under `skills/` should need editing. It covers:
 
 Test commands are **not** here anymore — `jira-task-executor` step 7 reads them from the project's own `CLAUDE.md` / `AGENTS.md`.
 
-Your base and production branch aren't in `.jst/` (JSW-148): the project's `stack.d/STACK.md` records them, on its
-`Branches: . base=<branch> production=<branch>` line, which the stack plugin's `/stack:survey` writes (see above).
-jira-sdlc requires it: `jst-install` runs the survey when the document is missing (a project with nothing to run gets
-its short document, the branches and the release only), and an existing project is surveyed once, from the web app's
-Stack tab or by `jst-install`.
+Your base and production branch, and your member repos, aren't in `.jst/` (JSW-148, JSW-151): the project's
+`stack.d/stack.conf` records them (`BASE_BRANCH`, `PRODUCTION_BRANCH`, `MEMBERS`: stack contract 4), which the stack
+plugin's `/stack:survey` writes beside its document (see above). jira-sdlc requires it: `jst-install` runs the survey
+when it is missing (a project with nothing to run gets its short document and the file), and an existing project is
+surveyed once, from the web app's Stack tab or by `jst-install`.
 
 Open `.jst/jira-sdlc-tools.env` and read it top to bottom before your first run; it's short, and every skill points back to it.
 
@@ -712,8 +713,8 @@ target-branch defaults, feature-flag policy, and how the release branch's
 name — not PR labels or commit messages — drives the version bump).
 
 If your branching model differs, adapt that document to match yours, then
-update the base and production branch in the project's `stack.d/STACK.md`
-(its `Branches: .` line) and the
+update the base and production branch in the project's `stack.d/stack.conf`
+(`BASE_BRANCH`, `PRODUCTION_BRANCH`) and the
 `feature/`/`hotfix/` prefix logic in `jira-task-assigner` and
 `jira-api-reference.md` §12 accordingly — the skills follow whatever
 policy `docs/SDLC.md` describes, not the other way around.

@@ -27,7 +27,8 @@
 #      asked of the workspace's document); member (the pair put in a member on stack/release while it lacks the pair or
 #      its own document's `Branches: .` line, then current once its recorded commit has both, the copied release.sh
 #      reading the member's branches from its folder); the short document of a project with nothing to run (present to
-#      stack-worktree.sh, copied for).
+#      stack-worktree.sh, copied for). stack-survey.sh move (stack contract 4, JSW-151): a contract-3 stack's marker set to
+#      4, main.sh and the release files copied again, refused without a valid stack.conf or in the main checkout.
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
@@ -601,6 +602,33 @@ git -C "$WS1" checkout -q -- stack.d/stack.conf stack.d/STACK.md
 git -C "$WS1" rm -q stack.d/stack.conf
 srl copy "$WS1"; rc=$?
 is "copy with no stack.d/stack.conf: refused (exit 2), pointing at the survey" "$rc:$(grep -c 'run /stack:survey' "$LAB/srl.err")" 2:1
+# stack-survey.sh move (stack contract 4, JSW-151): one survey moves a repo whole. A contract-3 stack's marker set to 4,
+# its main.sh and its release files copied again; refused without a valid stack.conf, off stack/survey, in the main
+# checkout.
+ssv() { bash "$SCRIPTS/stack-survey.sh" "$@" >"$LAB/ssv.out" 2>"$LAB/ssv.err"; }
+(cd "$X/main" && bash "$SW" survey --dir "$X/sw") >"$LAB/sw.out" 2>"$LAB/sw.err"; rc=$?; WV=$(swv worktree)
+is "stack-worktree.sh survey: stack/survey, in its own worktree" "$rc:$(git -C "$WV" branch --show-current)" "0:stack/survey"
+sed -i '2s/.*/# stack-contract: 3/' "$WV/stack"; echo '# an older copy' >> "$WV/stack.d/main.sh"
+mkdir -p "$WV/.github/release" "$WV/.github/workflows"; echo old > "$WV/.github/release/release.sh"
+cp "$WV/stack.d/stack.conf" "$LAB/wv.conf"; sed -i '/^RELEASE_BUMP=/d' "$WV/stack.d/stack.conf"
+ssv move "$WV"; rc=$?
+is "stack-survey.sh move with an invalid stack.conf: refused (exit 2), nothing changed" \
+  "$rc:$(grep -c 'write stack.d/stack.conf first: stack.d/stack.conf sets no RELEASE_BUMP' "$LAB/ssv.err"):$(sed -n 2p "$WV/stack")" "2:1:# stack-contract: 3"
+cp "$LAB/wv.conf" "$WV/stack.d/stack.conf"
+ssv move "$WV"; rc=$?
+is "  …valid: the marker 4, main.sh and the release files (a workspace's release-all.yml too) copied again" \
+  "$rc:$(paste -sd' ' "$LAB/ssv.out")" \
+  "0:moved=stack stack.d/main.sh .github/release/release.sh .github/workflows/cut-release.yml .github/workflows/release.yml .github/workflows/release-all.yml stack=3-moved members=lib"
+same=yes; cmp -s "$EX/stack.d/main.sh" "$WV/stack.d/main.sh" || same=no
+for f in workflows/cut-release.yml workflows/release.yml workflows/release-all.yml release/release.sh; do cmp -s "$TPL/$(basename "$f")" "$WV/.github/$f" || same=no; done
+is "  …each the plugin's, release.sh executable, the marker on line 2" "$same:$([ -x "$WV/.github/release/release.sh" ] && echo x):$(sed -n 2p "$WV/stack")" "yes:x:# stack-contract: 4"
+ssv move "$WV"; rc=$?
+is "  …again: nothing to move" "$rc:$(paste -sd' ' "$LAB/ssv.out")" "0:moved= stack=4 members=lib"
+sed -i '2s/.*/# stack-contract: 2/' "$WV/stack"; ssv move "$WV"
+is "  …an older contract's marker: left for /stack:build" "$(sed -n 's/^stack=//p' "$LAB/ssv.out"):$(sed -n 2p "$WV/stack")" "older:# stack-contract: 2"
+ssv move "$X/main"; rc=$?
+is "stack-survey.sh move in the main checkout: refused (exit 2)" "$rc:$(grep -c 'is the main checkout' "$LAB/ssv.err")" 2:1
+git -C "$X/main" worktree remove --force "$WV"
 
 echo "== 9. stack-resources.sh =="
 SR="$SCRIPTS/stack-resources.sh"

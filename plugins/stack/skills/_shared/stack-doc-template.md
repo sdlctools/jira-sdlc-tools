@@ -4,29 +4,39 @@ plugins/controlfreak/skills/space-init/survey/template.md). Owned here. -->
 # The stack document's template
 
 `/stack:survey` writes `stack.d/STACK.md` from this, keeping every section (write "none" where it
-applies). The human confirms it by merging the survey's branch into the base; `/stack:build`
+applies), and `stack.d/stack.conf` beside it (below). The human confirms it by merging the survey's branch into the base; `/stack:build`
 builds the stack from it, and refuses to start while any `- [ ]` remains under *Before the build*
 or *Open questions*. A project with nothing to run gets the short document instead (*The short
 document*, below).
 
-**The `Members:` line is read by scripts**: `/stack:build`, the trial (`stack-trial.sh`) and
-`./stack` itself take the members from it, and from nowhere else. Exactly one line, starting
-`Members: ` at the start of the line, under *Project type*: the member repos' paths (as in
-`.gitmodules`), separated by single spaces, or `none` for a single repo. A submodule that isn't a
-member (a vendored library nobody changes) isn't on it. So are the *Release* section's
-`Release bump:` and `Release members:` lines, which `/stack:release` writes and the repo's
-`.github/release/release.sh release-config` reads.
+**The document is for people; the values scripts read are `stack.d/stack.conf`'s** (stack contract 4, JSW-151;
+`contract.md` → *`stack.d/stack.conf`* is its format): no script parses this document, so it holds no line written for
+one, and none of its tables repeats a value the file records (an edit to a table would change nothing, silently).
+The survey writes both, in the same commit; the document says **why** each value is what it is, in prose.
 
-**So is the *Branches* section's `Branches:` line** (JSW-147), the one record of the branch model:
-`Branches: . base=<branch> production=<branch>`, at the start of a line, exactly once. `.` is the
-document's own repo, and only it: **each repo's document records its own branches**, so a
-workspace's document has no line for a member. The base is where features merge; production is
-what is released (a release PR merges into it, and a hotfix is cut from it). Two different
-branches. The repo's `.github/release/release.sh branches` reads the line (the release workflows
-name no branch of their own), and so does jira-sdlc. Where a workspace needs a member's branches,
-it reads the member's own document: in a checkout, `<member>/stack.d/STACK.md`
-(`release.sh branches <member>`); in Release all, the member's document at the commit the
-workspace pins, fetched from the member's remote, which refuses a member that records none there.
+```text
+# stack.d/stack.conf: the stack's machine-read values (stack contract 4); stack.d/STACK.md says why.
+MEMBERS=none
+BASE_BRANCH=development
+PRODUCTION_BRANCH=main
+RELEASE_BUMP=minor
+RELEASE_MEMBERS=none
+```
+
+- `MEMBERS`: the member repos' paths (as in `.gitmodules`), separated by single spaces, or `none` for a single repo.
+  A submodule that isn't a member (a vendored library nobody changes) isn't in it. `/stack:build`, the trial and
+  `./stack` itself take the members from here, and from nowhere else.
+- `BASE_BRANCH`, `PRODUCTION_BRANCH`: the one record of the branch model. The base is where features merge;
+  production is what is released (a release PR merges into it, and a hotfix is cut from it): two different branches.
+  **Each repo records its own branches**, so a workspace's file names no member's. The repo's
+  `.github/release/release.sh branches` reads them (the release workflows name no branch of their own), and so does
+  jira-sdlc; `./stack clone` reads each member's own, to cut its playground branch (`.gitmodules` names no branch).
+  Where a workspace needs a member's branches, it reads the member's own file: in a checkout,
+  `<member>/stack.d/stack.conf` (`release.sh branches <member>`); in Release all, the member's file at the commit the
+  workspace pins, fetched from the member's remote, which refuses a member that records none there.
+- `RELEASE_BUMP`, `RELEASE_MEMBERS`: the cut's default bump (`patch`, `minor` or `major`) and the members Release all
+  releases, in order (each one of `MEMBERS`; `none`). `/stack:release` asks them; the survey writes `minor` and
+  `none` (a workspace: every member, the order the dependencies give) until it has.
 
 ````markdown
 # Stack: <repo name>
@@ -39,27 +49,17 @@ Two to five sentences: what the app does, its parts, and how they talk to each o
 
 ## Project type
 
-| | Value | Evidence |
-| -- | -- | -- |
-| Repo layout | `single` / `submodules` / `ignored-members` | the members and what each holds; a submodule that isn't a member, and why |
-| Run pattern | `toolchain` / `vite-spa` / `spa-api` / `compose-services` / `submodule-workspace` / `multi-repo-workers` | one line: why this one |
-
-Members: none
+Prose: the repo layout (`single`, `submodules` or `ignored-members`), the members and what each holds (they are
+`stack.d/stack.conf`'s `MEMBERS`), a submodule that isn't a member and why; then the run pattern (`toolchain`,
+`vite-spa`, `spa-api`, `compose-services`, `submodule-workspace` or `multi-repo-workers`) and why this one.
 
 ## Branches
 
-This repo's branch model: where features merge (the base), what is released (production), and
-how a hotfix goes. Asked, or read from the repo (its default branch, its release workflows, the
-branches on origin), with the evidence in *Why*. A member's are in its own document, never here.
-
-| Repo | Base | Production | Why |
-| -- | -- | -- | -- |
-| this repo (`.`) | `development` | `main` | features merge into `development`; `main` is what is released |
-
-Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
-merge is a patch release (`release.yml` tags it), merged back into the base.
-
-Branches: . base=development production=main
+Prose: this repo's branch model, where features merge (the base) and what is released (production), as
+`stack.d/stack.conf` records them, and the evidence: asked, or read from the repo (its default branch, its release
+workflows, the branches on origin). A member's are in its own `stack.conf`, never here. Then how a hotfix goes:
+`hotfix/<name>` is cut from the production branch and its pull request goes into it; the merge is a patch release
+(`release.yml` tags it), merged back into the base.
 
 ## Components
 
@@ -150,17 +150,9 @@ outside the stack. "none" otherwise.
 
 ## Release
 
-/stack:release's (JSW-143): the survey writes none, and keeps one it finds as it is.
-/stack:release writes the *Branches* section too when the document has none (an older survey's).
-
-| Decision | Value | Why |
-| -- | -- | -- |
-| Default bump | `minor` | release-all.yml's, when a run names none |
-| Members released with the workspace | `<paths>` / none | each one's own cut, by release-all.yml |
-| Credential | `RELEASE_MEMBERS_TOKEN` / the built-in token | the release PR's checks run only with the secret |
-
-Release bump: minor
-Release members: none
+/stack:release's (JSW-143): the survey writes none, and keeps one it finds as it is. Prose: why the default bump and
+the members Release all releases (`stack.d/stack.conf`'s `RELEASE_BUMP` and `RELEASE_MEMBERS`) are what they are, and
+the credential (`RELEASE_MEMBERS_TOKEN`, or the built-in token: the release PR's checks run only with the secret).
 
 ## Changes
 
@@ -170,11 +162,10 @@ Release members: none
 ## The short document: a project with nothing to run
 
 A `toolchain` project (a library, a CLI, a repo of scripts: nothing listens, `/stack:build` writes no
-`./stack`) gets only what its release and its hosts read. Its sections, in this order: *What it
-is*, *Project type* (with its `Members:` line), *Branches*, *Release* (when `/stack:release` has
-run), *Changes*; *Notes* and *Open questions* only when they hold something. Every reader takes
-it: `/stack:release` and `release.sh` read its lines, jira-sdlc's statuscheck its type, and
-`/stack:build` has nothing to build (`STACK SKIPPED`).
+`./stack`) gets only what its release and its hosts need, beside its `stack.d/stack.conf` (which every repo has).
+Its sections, in this order: *What it is*, *Project type*, *Branches*, *Release* (when `/stack:release` has run),
+*Changes*; *Notes* and *Open questions* only when they hold something. `/stack:release`, `release.sh` and jira-sdlc read
+the `stack.conf`, and `/stack:build` has nothing to build (`STACK SKIPPED`).
 
 ```markdown
 # Stack: <repo name>
@@ -188,23 +179,13 @@ One to three sentences: what the library, CLI or scripts do, and who uses them.
 
 ## Project type
 
-| | Value | Evidence |
-| -- | -- | -- |
-| Repo layout | `single` | no `.gitmodules` |
-| Run pattern | `toolchain` | nothing listens: no server, no port, no state |
-
-Members: none
+A single repo (no `.gitmodules`), run as the `toolchain` pattern: nothing listens, no server, no port, no state.
 
 ## Branches
 
-| Repo | Base | Production | Why |
-| -- | -- | -- | -- |
-| this repo (`.`) | `development` | `main` | … |
-
-Hotfixes: `hotfix/<name>` is cut from the production branch and its pull request goes into it; the
-merge is a patch release (`release.yml` tags it), merged back into the base.
-
-Branches: . base=development production=main
+Features merge into `development`, and `main` is released (`stack.d/stack.conf`): … (the evidence). Hotfixes:
+`hotfix/<name>` is cut from the production branch and its pull request goes into it; the merge is a patch release
+(`release.yml` tags it), merged back into the base.
 
 ## Changes
 

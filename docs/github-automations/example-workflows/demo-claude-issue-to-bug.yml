@@ -235,19 +235,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The base and production branch: the repo's own stack.d/STACK.md, its
-          # one `Branches: . base=<branch> production=<branch>` line (the stack
-          # plugin's /stack:survey writes it; jira-sdlc and the release workflows
-          # read the same line), never literals in this workflow (AGENTS.md).
+          # The base and production branch: the repo's own stack.d/stack.conf (stack
+          # contract 4: BASE_BRANCH and PRODUCTION_BRANCH; the stack plugin's /stack:survey
+          # writes it; jira-sdlc and the release workflows read the same file), never
+          # literals in this workflow (AGENTS.md).
           # Identical in every job's copy (see the header): keep them diffable.
-          line=$(awk '$1 == "Branches:" && $2 == "." { print; n++ } END { exit (n != 1) }' stack.d/STACK.md) || {
-            echo "::error::stack.d/STACK.md needs exactly one 'Branches: . base=<branch> production=<branch>' line: run /stack:survey and merge its document"
-            exit 1
-          }
-          base=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\1/p')
-          prod=$(printf '%s\n' "$line" | sed -n 's/^Branches:[[:space:]]*\.[[:space:]]*base=\([^[:space:]]*\)[[:space:]]*production=\([^[:space:]]*\)[[:space:]]*$/\2/p')
-          if [ -z "$base" ] || [ -z "$prod" ] || [ "$base" = "$prod" ]; then
-            echo "::error::stack.d/STACK.md: '$line' isn't 'Branches: . base=<branch> production=<branch>' with two different branches"
+          conf=stack.d/stack.conf
+          [ -f "$conf" ] || { echo "::error::no $conf: run /stack:survey and merge it"; exit 1; }
+          base=$(sed -n 's/^BASE_BRANCH=\([A-Za-z0-9._/-]*\)$/\1/p' "$conf")
+          prod=$(sed -n 's/^PRODUCTION_BRANCH=\([A-Za-z0-9._/-]*\)$/\1/p' "$conf")
+          if [ "$(printf '%s\n' "$base" | grep -c .)" != 1 ] || [ "$(printf '%s\n' "$prod" | grep -c .)" != 1 ] \
+             || [ "$base" = "$prod" ]; then
+            echo "::error::$conf needs one BASE_BRANCH and one PRODUCTION_BRANCH, two different branches: run /stack:survey"
             exit 1
           fi
           echo "base_branch=$base" >> "$GITHUB_OUTPUT"

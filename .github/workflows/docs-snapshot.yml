@@ -2,7 +2,7 @@
 # (the generic release.yml, which has no hooks), it cuts the Docusaurus snapshot of the new release's docs
 # (`docusaurus docs:version X.Y.Z`), commits it to main right after the tag, brings development in step with the same
 # commit, and publishes the docs site. main and development are this repo's production and base branch, which the
-# workflow reads from its stack.d/STACK.md's `Branches: .` line (`release.sh branches`, JSW-148), never names. Rerun it
+# workflow reads from its stack.d/stack.conf (`release.sh branches`, JSW-148, JSW-151), never names. Rerun it
 # by dispatch, with the tag (empty: the latest release). A no-op when website/versioned_docs/version-X.Y.Z already
 # exists.
 #
@@ -56,7 +56,7 @@ jobs:
       - name: Read the branches, stand on production
         run: |
           set -euo pipefail
-          # This repo's base and production branch: its stack.d/STACK.md's one `Branches: .` line (release.sh fails,
+          # This repo's base and production branch: its stack.d/stack.conf (release.sh fails,
           # saying what to write, when there is none). Every step below reads them from the environment.
           branches="$(bash .github/release/release.sh branches)"
           base="$(printf '%s\n' "${branches}" | sed -n 's/^base=//p')"

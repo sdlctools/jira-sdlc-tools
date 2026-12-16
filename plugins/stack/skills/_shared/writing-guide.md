@@ -21,8 +21,8 @@ stack.d/README.md          what you decided and why (readme-spec.md: every secti
 stack.d/…                  anything else the stack needs (a compose file for an instance's services)
 ```
 
-`stack.d/STACK.md` is already there: the survey wrote it, and `./stack` reads its `Members:` line
-(`lib.sh`'s `members`). No per-checkout hook: a host runs `./stack start --instance auto --kind issue`
+`stack.d/STACK.md` and `stack.d/stack.conf` are already there: the survey wrote them, and `./stack` reads the
+members from `stack.conf`'s `MEMBERS` (`main.sh`'s `members`: the stack plugin's one reader, stack contract 4). No per-checkout hook: a host runs `./stack start --instance auto --kind issue`
 itself (a host's own hook files: *What the repo already has*).
 
 Start from the closest example and adapt it; don't write one from nothing:
@@ -95,7 +95,8 @@ Most projects are a mix: take the closest page and add what the document says be
 `clone`, `discard` and `update` are the contract's for every project, generic: take the example's
 [`stack.d/main.sh`](examples/vite-spa/stack.d/main.sh) unchanged, and dispatch them from `./stack`
 (`main_verb "$VERB" "${ARGS[@]}"`, after the arguments are read and the ranges checked). They run in
-the main checkout only, read the members from `stack.d/STACK.md`, and end on one JSON line each
+the main checkout only, read the members from `stack.d/stack.conf` (and each member's base from its own
+`stack.conf`), and end on one JSON line each
 (the contract's table).
 
 - `clone <name> [--base <b>]` and `discard <name> [--confirm]` need nothing from the project: git,
@@ -167,7 +168,7 @@ stack-resources.sh propose --prefix <prefix> --services <the long-running servic
   them in `stack.d/README.md`.
 - Find the main checkout with the contract's `main_worktree` (the git common dir's parent,
   or its `core.worktree` inside a submodule), never `git worktree list`'s first entry alone.
-- The members only from `stack.d/STACK.md`'s `Members:` line, never from `.gitmodules` alone.
+- The members only from `stack.d/stack.conf`'s `MEMBERS`, never from `.gitmodules` alone or a line of `STACK.md`.
 
 ## Checking it
 

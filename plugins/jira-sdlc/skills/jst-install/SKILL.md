@@ -98,7 +98,7 @@ purpose, and saying so keeps the user from chasing them:
 | section | rows this section settles (OK, or INFO where the row has no OK form) | rows still expected to fail |
 | -- | -- | -- |
 | 1 · tooling & scaffold | `jst_dir`, `env_local` (INFO when a profile replaces it), `env_local_ignored`, `credentials`, `platform` (OK on Windows, INFO on POSIX) | `env_config`, `gh_auth`, `gh_repo_access`, `jira_*` |
-| 2 · GitHub | `gh_auth`, `gh_repo_access`, `git_repo`, `base_branch`, `production_branch`, `stack_doc`, `worktrees_dir`, `repo_strategy` (INFO for a single repo), `member_repo[…]` (one per `JST_MEMBERS` path; none for a single repo) | `jira_auth`, `jira_project` |
+| 2 · GitHub | `gh_auth`, `gh_repo_access`, `git_repo`, `base_branch`, `production_branch`, `stack_doc`, `worktrees_dir`, `repo_strategy` (INFO for a single repo), `member_repo[…]` (one per `MEMBERS` path of `stack.d/stack.conf`; none for a single repo) | `jira_auth`, `jira_project` |
 | 3 · Jira | `env_config`, `jira_auth`, `jira_project` | — |
 | 4 · healthcheck | every row, for all three roles | — |
 
@@ -296,29 +296,31 @@ create the directory in the wrong place. The
 directory must exist before the assigner runs — it refuses to create one, so a
 missing directory is a first-run failure rather than a self-repair.
 
-**2d. Record both branches — the stack plugin's `/stack:survey`** (JSW-148: jira-sdlc
-requires it). Every skill reads the base and production branch from one line of the
-project's `stack.d/STACK.md`, `Branches: . base=<branch> production=<branch>`, which
-the stack plugin writes; there is no `.jst/` key for them and no fallback
-(`../_shared/project-config.md` → *The branches*). Read the gate's `base_branch` row:
+**2d. Record both branches and the members — the stack plugin's `/stack:survey`** (JSW-148,
+JSW-151: jira-sdlc requires it). Every skill reads the base and production branch, and the
+member repos, from the project's `stack.d/stack.conf` (`BASE_BRANCH`, `PRODUCTION_BRANCH`,
+`MEMBERS`: stack contract 4), which the stack plugin writes; there is no `.jst/` key for them
+and no fallback (`../_shared/project-config.md` → *The branches*). Read the gate's
+`base_branch` row:
 
-- **INFO `<branch> (stack.d/STACK.md)`** → the project already has its record:
+- **INFO `<branch> (stack.d/stack.conf)`** → the project already has its record:
   check it names the two branches 2a/2b settled, and go on.
-- **FAIL naming `/stack:survey`** (no document, or no valid line) → run
+- **FAIL naming `/stack:survey`** (no `stack.conf`, or an invalid one) → run
   `/stack:survey` now (the stack plugin, `/plugin install stack@sdlctools`; a second
   plugin of this marketplace). It reads the repo and asks only what it can't tell,
-  the two branch names among them (confirm the ones from 2a/2b). A project with
-  nothing to run (a library, a plugin) gets its short document: only its branches
-  and release. It commits `stack.d/STACK.md` on the local branch `stack/survey` and
-  never pushes: deliver it from the main checkout,
-  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md" --body-file <a file saying what it is>`
+  the two branch names and the members among them (confirm the ones from 2a/2b, and 2e's
+  members). A project with nothing to run (a library, a plugin) gets its short document:
+  only its type, branches and release. It commits `stack.d/STACK.md` and
+  `stack.d/stack.conf` on the local branch `stack/survey` and never pushes: deliver it
+  from the main checkout,
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md and stack.d/stack.conf" --body-file <a file saying what it is>`
   (members first, one PR each), or let the web app's Stack tab run and deliver it.
   The row reads INFO once that PR is merged into the base and pulled here.
 
-A project set up before JSW-148 may still carry `DEFAULT_BASE_BRANCH` and
-`PRODUCTION_BRANCH` lines in `.jst/jira-sdlc-tools.env`: nothing reads them any
-more. Once the survey's record is merged, offer to delete the two lines (the names
-should match the record; if they don't, the record wins: ask which is right).
+A project set up before JSW-148 or JSW-151 may still carry `DEFAULT_BASE_BRANCH`,
+`PRODUCTION_BRANCH` or `JST_MEMBERS` lines in `.jst/jira-sdlc-tools.env`: nothing reads
+them any more. Once the survey's `stack.conf` is merged, offer to delete them (the values
+should match it; if they don't, `stack.conf` wins: ask which is right).
 
 **2e. Member repos — only when the project holds its repos as git
 submodules** (a `.gitmodules` at the root; skip this step otherwise). A
@@ -335,30 +337,28 @@ git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | cut -d' ' -f2
 git submodule update --init --recursive    # members must be checked out
 ```
 
-Append the chosen paths, space-separated, to `.jst/jira-sdlc-tools.env`, and
-turn on the push-order guard — it refuses to push this repo while it points at
-a member commit no remote has:
-
-```
-JST_MEMBERS=<path> <path>
-```
+The chosen paths are the survey's to record (2d: `stack.d/stack.conf`'s `MEMBERS`, the
+one record; `.jst/` holds no member list): pass them to `/stack:survey` as its suggestion
+(`STACK_MEMBERS="<path> <path>"`), or, surveyed already, check `MEMBERS` names them (else
+survey again). Turn on the push-order guard — it refuses to push this repo while it points
+at a member commit no remote has:
 
 ```bash
 git config push.recurseSubmodules check
 ```
 
-None chosen → write nothing: the project stays single-repo, exactly as without
+None chosen → `MEMBERS=none`: the project stays single-repo, exactly as without
 submodules. Then tell them two things the gate can't check:
 
 - **Done is the landing PR's merge**, not the first member PR's. If GitHub
   for Jira (or a Jira automation rule) moves issues to Done on merge, scope it
   to this repo, or the first member merge closes the issue early.
-- **Each member records its own branches** in its own `stack.d/STACK.md`
-  (its `Branches: .` line; never `.gitmodules`' `branch =`, never a line in this
-  repo's document), and member PRs target that base. A member with no record
-  FAILs its `member_repo[…]` row naming `/stack:survey`: run the survey in the
-  member (its short document), or `/stack:release` (2f), which adds the line to
-  each member that releases with the workspace.
+- **Each member records its own branches** in its own `stack.d/stack.conf`
+  (never `.gitmodules`' `branch =`, never this repo's file), and member PRs target
+  that base. A member with no record FAILs its `member_repo[…]` row naming
+  `/stack:survey`: run the survey in the member (its short document), or
+  `/stack:release` (2f), which writes it in each member that releases with the
+  workspace.
 
 **2f. Release workflows — the stack plugin's `/stack:release`** (JSW-143). One generic pair, the same files in
 every repo: `cut-release.yml` cuts `release/<X.Y.Z>` from the base branch (the latest `vX.Y.Z` tag plus a bump) with a
@@ -366,9 +366,10 @@ draft PR into production; `release.yml`, on that PR's merge, tags, publishes the
 base branch and deletes the branch. Both call `release.sh`; the version lives only in the tag. A workspace also gets
 `release-all.yml`: each member whose pinned commit isn't released yet is released through its own pair, then the
 workspace is cut, pinning them. Offer it (`AskUserQuestion`; it adds files the user commits). Yes → it is the stack
-plugin's (`/plugin install stack@sdlctools`, as in 4e): run `/stack:release`. It reads `stack.d/STACK.md` (the
-project's type and `Members:` line, written by `/stack:survey`), asks only the release questions (the default bump,
-which members release with the workspace, the credential), records them in the document's Release section, copies the
+plugin's (`/plugin install stack@sdlctools`, as in 4e): run `/stack:release`. It reads `stack.d/stack.conf` (the
+members and branches, written by `/stack:survey`) and the document, asks only the release questions (the default bump,
+which members release with the workspace, the credential), records them in `stack.conf` (`RELEASE_BUMP`,
+`RELEASE_MEMBERS`) and the document's Release section, copies the
 workflows unchanged (into each member that releases with the workspace too) and commits on the local branch
 `stack/release`. No `stack.d/STACK.md` yet → it stops (`RELEASE NOT WRITTEN: no stack.d/STACK.md on <base>`): come
 back to it after 2d's survey is delivered. It never pushes: deliver its branch as 4e's,
@@ -388,7 +389,7 @@ not 403, so it reads like a typo — and with an SSH `origin` nothing breaks unt
 repo at github.com/settings/personal-access-tokens, keeping Contents and Pull
 requests at read/write, and expect org-owned repos to need admin approval.
 `base_branch`/`production_branch` should now read the record 2d's survey wrote
-(`<branch> (stack.d/STACK.md)`; `base_branch` FAILs while there is none, or when
+(`<branch> (stack.d/stack.conf)`; `base_branch` FAILs while there is none, or when
 it names one branch twice), and `worktrees_dir` the directory 2c created. With members (2e), `repo_strategy` reads OK with
 their paths, and each `member_repo[<path>]` row checks what `gh_repo_access`
 checks, per member: a 404 there is the same fine-grained-PAT gap, fixed on the
@@ -634,8 +635,8 @@ migration-driven database corrupt each other silently.
 Ask whether they'll want to run more than one worktree's app at a time. Yes, or
 unsure → the stack plugin closes it: a second plugin of this marketplace
 (`/plugin install stack@sdlctools`), which a project without jira-sdlc can use
-too. 2d's `/stack:survey` already recorded the project in `stack.d/STACK.md` (its
-branches and members, and what each worktree shares and what it gets its own copy
+too. 2d's `/stack:survey` already recorded the project in `stack.d/STACK.md` and
+`stack.d/stack.conf` (its branches and members, and what each worktree shares and what it gets its own copy
 of; a short document for a project with nothing to run, where this step ends);
 `/stack:build` builds `./stack` from it, tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
 delivers each branch with its own credentials, from the main checkout,

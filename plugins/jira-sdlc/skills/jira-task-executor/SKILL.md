@@ -126,7 +126,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" --role 
 argument is passed: the branch is the only source of the key.
 
 It resolves `<PROJECT-KEY>` from the env files and `<PROJECT_BASE>` from
-`stack.d/STACK.md` (its `Branches: .` line; none → the `base_branch` row FAILs,
+`stack.d/stack.conf` (its `BASE_BRANCH`; none → the `base_branch` row FAILs,
 naming `/stack:survey`) itself, so you don't pre-resolve tokens for this section, and prints one
 markdown table (`check | status | detail`) — `OK`, `FAIL` (blocks, with a
 remedy line printed under the table), `WARN` (suspicious, not blocking),
@@ -148,7 +148,7 @@ note below**:
 | `issue_key` | the key derived from the branch name — becomes `<KEY>` for the rest of the run |
 | `parent_branch` | INFO: `git config branch.<branch>.parentbranch` — step 10's resolver reads it for itself (step 2's refresh reads the parent from Jira) |
 | `production_branch` | INFO: `<PROD_BRANCH>` — this skill's only source for it, consumed by step 10's prefix/base sanity check |
-| `stack` | INFO (WARN for an older contract): whether `./stack` follows the stack contract. `stack contract 3` → step 1a starts this worktree's instance with `./stack` itself; anything else → no instance from a stack |
+| `stack` | INFO (WARN for an older contract): whether `./stack` follows the stack contract. `stack contract 4` → step 1a starts this worktree's instance with `./stack` itself; anything else → no instance from a stack |
 | `bootstrap` | INFO, printed only for a project with no contract-3 stack: whether it ships an optional `.jst/bootstrap.sh` (POSIX) / `.jst/bootstrap.ps1` (Windows). Present → step 1 runs it; absent → nothing to do, and most projects won't have one |
 | `jira_account_url` | INFO: `<JIRA_ACCOUNT_URL>` — step 10 builds the PR body's issue link from it, so it never has to open the credential-bearing `.jst/jira-sdlc-tools.local.env` |
 | `repo_strategy` | `single`, or `submodules` with its member repos — the issue's work can then span several repos, one PR per member it touches. Steps 1, 2 and 6–12 cover them through `repos.sh`, which does nothing extra for a single repo |
@@ -184,7 +184,7 @@ context.
     A worktree is a source tree, not a running instance. Close that gap from the worktree root,
     **automatically — no confirmation prompt**, by the first of these that applies:
 
-    **A contract stack** (Discovery's `stack` row read `stack contract 3`): `./stack` gives
+    **A contract stack** (Discovery's `stack` row read `stack contract 4`): `./stack` gives
     this worktree its instance itself, with no hook (a `.jst/bootstrap.sh` there is never run):
 
     ```bash
