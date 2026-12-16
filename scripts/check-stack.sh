@@ -28,7 +28,10 @@
 #      its own document's `Branches: .` line, then current once its recorded commit has both, the copied release.sh
 #      reading the member's branches from its folder); the short document of a project with nothing to run (present to
 #      stack-worktree.sh, copied for). stack-survey.sh move (stack contract 4, JSW-151): a contract-3 stack's marker set to
-#      4, main.sh and the release files copied again, refused without a valid stack.conf or in the main checkout.
+#      4, main.sh and the release files copied again, refused without a valid stack.conf or in the main checkout; in a
+#      member's checkout too. stack-survey.sh member (JSW-152): a member of MEMBERS with a valid stack.conf at its
+#      recorded commit current and untouched; one with none put on stack/survey, its pin moved once the skill commits
+#      its stack.conf there; a MEMBERS path with no submodule, the main checkout: refused.
 #   9. stack-resources.sh: propose's default layout (ranges 2-31; PORTS_PER_INSTANCE the services rounded up to a power
 #      of two, PORT_COUNT 32 x it), clear of another project's block, past a transient listener, ignoring the project's
 #      own instances' listeners (--current), keeping its block when it still fits (--keep-base), a grown range; check's
@@ -628,6 +631,48 @@ sed -i '2s/.*/# stack-contract: 2/' "$WV/stack"; ssv move "$WV"
 is "  …an older contract's marker: left for /stack:build" "$(sed -n 's/^stack=//p' "$LAB/ssv.out"):$(sed -n 2p "$WV/stack")" "older:# stack-contract: 2"
 ssv move "$X/main"; rc=$?
 is "stack-survey.sh move in the main checkout: refused (exit 2)" "$rc:$(grep -c 'is the main checkout' "$LAB/ssv.err")" 2:1
+# stack-survey.sh member (JSW-152): a workspace's survey gives each member of MEMBERS its own stack.conf. lib's recorded
+# commit has a valid one: current, untouched. vendor (made a member here, as a survey may decide) has none: put in the
+# survey's worktree on stack/survey at its recorded commit, for the skill to write and commit there, its pointer moved.
+LREC=$(git -C "$WV" ls-tree HEAD -- lib | awk '{print $3}')
+ssv member "$WV"; rc=$?
+is "stack-survey.sh member: a member with a valid stack.conf at its recorded commit is current" "$rc:$(paste -sd' ' "$LAB/ssv.out")" \
+  "0:member=lib action=current"
+is "  …untouched: not checked out in the worktree, no stack/survey branch, its pointer where it was" \
+  "$([ -e "$WV/lib/.git" ] && echo checked-out):$(git -C "$X/main/lib" branch --list stack/survey):$(git -C "$WV" ls-tree HEAD -- lib | awk '{print $3}')" \
+  "::$LREC"
+sed -i 's/^MEMBERS=lib$/MEMBERS=lib vendor/' "$WV/stack.d/stack.conf"
+VREC=$(git -C "$WV" ls-tree HEAD -- vendor | awk '{print $3}')
+ssv member "$WV"; rc=$?
+is "  …a member with none: put on stack/survey at the recorded commit, with what it has (no document, no ./stack)" \
+  "$rc:$(paste -sd' ' "$LAB/ssv.out"):$(git -C "$WV/vendor" branch --show-current)" \
+  "0:member=lib action=current member=vendor action=added sha=$VREC doc=absent stack=none:stack/survey"
+# The skill's part: the member's own stack.conf (its branches its own), committed there, its pointer staged in the root.
+mkdir -p "$WV/vendor/stack.d"
+printf 'MEMBERS=none\nBASE_BRANCH=development\nPRODUCTION_BRANCH=main\nRELEASE_BUMP=minor\nRELEASE_MEMBERS=none\n' > "$WV/vendor/stack.d/stack.conf"
+# a contract-3 ./stack of the member's own: move runs in the member's checkout too
+printf '#!/usr/bin/env bash\n# stack-contract: 3\n' > "$WV/vendor/stack"
+ssv move "$WV/vendor"; rc=$?
+is "  …move in the member's checkout (its own contract-3 ./stack): moved to 4 with its own values" \
+  "$rc:$(paste -sd' ' "$LAB/ssv.out"):$(sed -n 2p "$WV/vendor/stack")" "0:moved=stack stack=3-moved members=:# stack-contract: 4"
+git -C "$WV/vendor" add stack stack.d; git -C "$WV/vendor" commit -qm "stack survey: vendor's stack.d/stack.conf"
+git -C "$WV" add vendor stack.d/stack.conf; git -C "$WV" commit -qm "stack survey: the members' records"
+VNEW=$(git -C "$WV/vendor" rev-parse HEAD)
+is "  …the workspace's survey commit moves its pin to the member's stack/survey commit" \
+  "$(git -C "$WV" ls-tree HEAD -- vendor | awk '{print $3}'):$(git -C "$X/main/vendor" rev-parse stack/survey)" "$VNEW:$VNEW"
+ssv member "$WV"; rc=$?
+is "  …again: both current, nothing moved" "$rc:$(paste -sd' ' "$LAB/ssv.out"):$(git -C "$WV" status --porcelain -- vendor lib)" \
+  "0:member=lib action=current member=vendor action=current:"
+sed -i 's/^MEMBERS=lib vendor$/MEMBERS=lib nope/' "$WV/stack.d/stack.conf"
+ssv member "$WV"; rc=$?
+is "  …a member path the worktree records no submodule at: refused (exit 2)" \
+  "$rc:$(grep -c 'nope: .* records no submodule there' "$LAB/ssv.err")" 2:1
+git -C "$WV" checkout -q -- stack.d/stack.conf
+ssv member "$X/main"; rc=$?
+is "  …in the main checkout: refused (exit 2)" "$rc:$(grep -c 'is the main checkout' "$LAB/ssv.err")" 2:1
+ssv member "$WV" lib; rc=$?
+is "  …with a stray argument: a usage error (exit 2)" "$rc" 2
+git -C "$X/main/vendor" worktree remove --force "$WV/vendor"
 git -C "$X/main" worktree remove --force "$WV"
 
 echo "== 9. stack-resources.sh =="

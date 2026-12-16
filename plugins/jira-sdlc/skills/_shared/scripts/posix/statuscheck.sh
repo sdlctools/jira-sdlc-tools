@@ -582,7 +582,7 @@ elif [ -n "$WT_ROOT" ]; then
           "run 'git submodule update --init $M_PATH' in the project root, then $RERUN."
       elif ! jst_branches "$WT_ROOT/$M_PATH"; then   # a member's branches are its own stack.d/stack.conf's (JSW-148, JSW-151)
         row "$M_ROW" FAIL "$JST_BR_ERR" \
-          "run /stack:survey in $M_PATH (its own stack.d/stack.conf records its base and production branch), merge it into the member's base and move the workspace's pointer, then $RERUN."
+          "run /stack:survey in the workspace (or from the web app's Stack tab): it writes $M_PATH/stack.d/stack.conf, the member's own base and production branch, on stack/survey in the member and moves its pointer; deliver it (members first), then $RERUN."
       elif [ "$M_SLUG" = - ]; then
         row "$M_ROW" WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
       elif [ -z "$GH_OK" ]; then

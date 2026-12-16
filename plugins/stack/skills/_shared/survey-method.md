@@ -88,8 +88,13 @@ Read them as evidence, in this order, and ask only when they disagree or say not
    branch can't be one: ask which second branch it takes, recommending `development` as the
    base.
 
-With member repos, look at each member's own `stack.d/stack.conf` in the main checkout: one that
-has none is named in the report (`/stack:release` writes it there, or the member's own survey does). **Hotfixes** follow one
+With member repos, look at each member's own `stack.d/stack.conf` in the main checkout, at the commit the workspace
+records: one that has none (or an invalid one) gets it from this survey (the skill's step 4c, `stack-survey.sh member`:
+on `stack/survey` in the member, its pointer moved by the workspace's commit), its branches read from the member's own
+evidence in the order above (its release workflows, its committed config, its origin) and asked when it is silent
+(one question for the members that share the answer). One with a valid file is left as it is: re-surveying a member is
+its own survey's. (`/stack:release` still writes one in a member that releases with the workspace and has none.)
+**Hotfixes** follow one
 rule, the same for every repo: cut `hotfix/<name>` from production, its pull request into
 production, the merge a patch release, merged back into the base. Say so under *Branches*; it
 isn't a question.

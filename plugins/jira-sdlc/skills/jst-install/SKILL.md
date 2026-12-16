@@ -356,9 +356,10 @@ submodules. Then tell them two things the gate can't check:
 - **Each member records its own branches** in its own `stack.d/stack.conf`
   (never `.gitmodules`' `branch =`, never this repo's file), and member PRs target
   that base. A member with no record FAILs its `member_repo[…]` row naming
-  `/stack:survey`: run the survey in the member (its short document), or
-  `/stack:release` (2f), which writes it in each member that releases with the
-  workspace.
+  `/stack:survey`: the workspace's survey writes it in each member that has
+  none (on `stack/survey` in the member, its pointer moved; `repos.sh deliver`
+  delivers the members first), and `/stack:release` (2f) in each member that
+  releases with the workspace.
 
 **2f. Release workflows — the stack plugin's `/stack:release`** (JSW-143). One generic pair, the same files in
 every repo: `cut-release.yml` cuts `release/<X.Y.Z>` from the base branch (the latest `vX.Y.Z` tag plus a bump) with a
