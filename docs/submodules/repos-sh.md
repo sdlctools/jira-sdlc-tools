@@ -144,7 +144,8 @@ a crash between the member merges and the pointers is finished by the next `adva
 `land --check --commit <sha>` is its rule: the commit's subject is `<KEY>: land …`; with one parent it changes nothing
 but member pointers, with two (the branch, then its base) nothing that differs from their merge but member pointers;
 each pointer it moves goes forward, to the merge commit of a PR of `<KEY>` merged into that member's base for the set
-(the story's branch for a feature, else the member's own base) and still on it (or, merging the base in, to the base's
+(the story's branch for a feature; with `--base` the workspace's production, a hotfix's landing, JSW-149, the
+member's own production; else the member's own base) and still on it (or, merging the base in, to the base's
 own pointer); a second parent must be on the base, merging the two may conflict on member pointers only, and no
 pointer may stay behind the second parent's (a merge keeping an old pointer would roll another landing back). These
 are checked against the commit's own parents, which is what the lander had when it wrote it. That is why a lander commit needs no review, and why a landing PR whose head is one is
@@ -230,6 +231,9 @@ deletes it). So a Discard (`.jst/teardown.sh`, then the worktree's removal) is f
   commits ahead of its base or a PR on the branch; an empty issue branch doesn't count. `open-prs` opens a root PR
   when the root has commits of its own (it merges last, after the lander), and always when no member takes part (a
   workspace-only issue, whose PR goes into `--base` like a single repo's).
+- **A hotfix** (a `hotfix/` branch, JSW-149), either layout: every repo's base is its production branch, the root's
+  and each member's own (its `stack.d/STACK.md`): `provision --add` cuts from it, `open-prs` targets it (and refuses a
+  root `--base` that isn't the root's production), `prs` and `sync` read it, and `next` reads each row against it.
 
 ## What the web app reads
 

@@ -85,7 +85,7 @@ sequenceDiagram
     opt Step 5C — the base decision needs the user
         Assigner->>User: emergency production fix? name the path and get a yes<br/>(only deliberate wording counts — "urgent" or "asap" is not the signal)
         User-->>Assigner: confirm | decline
-        Note right of Assigner: no yes → create nothing ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production ·<br/>a hotfix is always a single issue — and with member repos in scope, unsupported
+        Note right of Assigner: no yes → create nothing ·<br/>standing on production but the decision is planned work → stop and say to<br/>checkout the base branch, or tomorrow's feature is cut from production ·<br/>a hotfix is always a single issue — with member repos, each member cut from its own production branch
     end
 
     Assigner->>GIT: Step 6 — git fetch origin<br/>+ git pull --ff-only origin BRANCH_FROM (planned work only)

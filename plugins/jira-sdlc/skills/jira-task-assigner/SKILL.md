@@ -289,9 +289,13 @@ whose code this issue — or, for a story, any of its features — changes, from
 step 3. When unsure about one, include it: an issue branch with nothing on it
 costs nothing (it gets no PR), while a missing one costs the executor a
 `provision --add` mid-run. The workspace itself needs no decision — it always
-gets the branch. **With any member in scope, the hotfix path (C) isn't
-supported yet** (each member's production branch isn't modelled): stop and say
-so, offering planned work if the task allows it.
+gets the branch. **On the hotfix path (C)** each in-scope member's branch is cut
+from that member's own production branch (its `stack.d/STACK.md`'s, read by
+`repos.sh`: step 6A.5's `provision --add` on a `hotfix/` branch does it), and
+its PR targets that branch; the lander then pins the members' merge commits on
+the workspace's hotfix branch, whose landing PR goes into `<PROD_BRANCH>`. A
+member whose `member_repo` row warned it has no production branch can't be in a
+hotfix's scope: stop and say so.
 
 ## 6. Create the Jira issue(s), branch(es), and worktrees
 
@@ -384,7 +388,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh" 
    `cd`, whatever this skill allows.)
 
    It checks out every member at its recorded commit; with `--add` it also
-   cuts each listed member's issue branch from that member's base, pushes it,
+   cuts each listed member's issue branch from that member's base (a
+   `hotfix/` branch's: that member's production branch), pushes it,
    and leaves the worktree's copy of the member on it. The main checkout's
    members don't move. `provisioned=` must list every in-scope member (empty
    without `--add`). `error=` → relay it and stop, reporting what was created
@@ -482,7 +487,9 @@ On the hotfix path, add that the fix also has to reach
 (https://sdlctools.github.io/plugins/docs/sdlc §4 step 4) —
 automatically if the project's release workflow back-merges, by hand
 otherwise. Without it the bug returns with the next sprint release, and this
-report is the last point where anyone is thinking about it.
+report is the last point where anyone is thinking about it. With members, the
+same holds for each member: each one's production branch is the base its PR
+targets, and its own release workflow tags the merge commit the workspace pins.
 
 Post this same report to the user in chat **and** as a single Jira comment on
 the top-level issue, written to a temp file and posted with

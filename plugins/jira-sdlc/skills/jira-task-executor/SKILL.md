@@ -521,7 +521,8 @@ context.
 
     - Write the PR body to `/tmp/<KEY>-pr-body.md` with the Write tool — same
       reason as Jira comments — and open the PRs. `--base` is the root's (`<PR_BASE>`); a member's PR targets
-      that member's own base. With member repos, say in the body which repo
+      that member's own base, on a `hotfix/` branch its own production branch (`open-prs` reads each member's
+      `stack.d/STACK.md`, and refuses a hotfix whose `--base` isn't `<PROD_BRANCH>`). With member repos, say in the body which repo
       merges first and why (what depends on what); the script appends the
       PR-set section listing every PR, and keeps it current in all of them:
 
