@@ -15,7 +15,7 @@ sidebar_label: Troubleshooting
 | `member_repo[<path>]` | FAIL `not checked out` | `git submodule update --init <path>` in the workspace |
 | `member_repo[<path>]` | FAIL `the PAT authenticates but 404s on <slug>` | Add the repo to the PAT's repository access (Contents and Pull requests, read/write) |
 | `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or correct `BASE_BRANCH` in `<path>/stack.d/stack.conf` |
-| `member_repo[<path>]` | FAIL `no <path>/stack.d/stack.conf` (or a key missing or malformed) | Run `/stack:survey` in the member: its own `stack.conf` records its base and production branch. Merge it into the member's base and move the workspace's pointer |
+| `member_repo[<path>]` | FAIL `no <path>/stack.d/stack.conf` (or a key missing or malformed) | Run `/stack:survey` in the workspace: it writes the member's own `stack.conf` (its base and production branch) on `stack/survey` in the member and moves the pointer; deliver the branches (members first: jira-sdlc's `repos.sh deliver`, or the Stack tab). Or run it in the member alone, merge it into the member's base and move the workspace's pointer |
 | `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for a hotfix that touches the member: push its production branch (the one its `stack.d/stack.conf` names), or keep the member out of the hotfix |
 | `working_tree` | WARN `N uncommitted change(s)` in an issue worktree | Usually the members: on their issue branches they differ from the workspace's gitlinks, which is normal until landing |
 

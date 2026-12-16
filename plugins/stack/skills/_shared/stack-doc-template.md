@@ -192,6 +192,17 @@ Features merge into `development`, and `main` is released (`stack.d/stack.conf`)
 - <date> /stack:survey: written (the short document).
 ```
 
+**A member's** short document (a workspace's survey writes it in a member that has none, step 4c, with its
+`stack.conf`): the same sections, its header naming the workspace, since what runs is described there:
+
+```markdown
+Written by /stack:survey of <workspace> on <date>, for the member <path> at <short sha>: its own branches and release.
+What runs is the workspace's stack.d/STACK.md.
+```
+
+*Project type* says what the member holds (as the workspace's document describes it), *Branches* where its values came
+from (asked, read or *(assumed)*).
+
 **The diagram**: a Mermaid `flowchart` with one subgraph per place, short labels, quoted
 when they hold punctuation. Databases as `[(…)]`. An arrow means "uses". A resource both
 places share sits outside the subgraphs, with an arrow from each. Never put a `;` in a

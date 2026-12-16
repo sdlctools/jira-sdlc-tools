@@ -525,7 +525,7 @@ if ($WtRoot -and $OS -eq 'windows') {
                 Add-Row $mRow FAIL 'not checked out' "run 'git submodule update --init $mPath' in the project root, then $Rerun."
             } elseif (($mBr = Get-JstBranches (Join-Path $WtRoot $mPath)).Err) {   # a member's branches are its own stack.d/stack.conf's (JSW-148, JSW-151)
                 Add-Row $mRow FAIL $mBr.Err `
-                    "run /stack:survey in $mPath (its own document records its base and production branch: the Branches section), merge it into the member's base and move the workspace's pointer, then $Rerun."
+                    "run /stack:survey in the workspace (or from the web app's Stack tab): it writes $mPath/stack.d/stack.conf, the member's own base and production branch, on stack/survey in the member and moves its pointer; deliver it (members first), then $Rerun."
             } elseif ($mSlug -eq '-') {
                 Add-Row $mRow WARN "origin is not a github.com remote — can't probe it with gh, and 'gh pr create' won't work against it"
             } elseif (-not $GhOk) {

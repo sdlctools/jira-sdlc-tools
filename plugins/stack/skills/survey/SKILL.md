@@ -1,6 +1,6 @@
 ---
 name: survey
-description: Survey a project and write its stack document, `stack.d/STACK.md`, and its machine-read values, `stack.d/stack.conf` (stack contract 4) — what the project is (repo layout, its member repos, run pattern), each repo's base and production branch (the branch model the release workflows read), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). A project with nothing to run (a library, a CLI) gets a short document: its type, its branches and its release. Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document and its values on the local branch `stack/survey` in its own worktree (moving a contract-3 stack to contract 4 in the same commit). Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
+description: Survey a project and write its stack document, `stack.d/STACK.md`, and its machine-read values, `stack.d/stack.conf` (stack contract 4) — what the project is (repo layout, its member repos, run pattern), each repo's base and production branch (the branch model the release workflows read), its components, which resources another checkout shares with the main checkout and which it gets its own copy of, a Mermaid diagram, and the open decisions — so every checkout can later run its own working instance of the app (`/stack:build` builds it from the document). A project with nothing to run (a library, a CLI) gets a short document: its type, its branches and its release. Reads the repo the way a new team member would, decides the members once, asks at most four questions, and commits the document and its values on the local branch `stack/survey` in its own worktree (moving a contract-3 stack to contract 4 in the same commit); in a workspace, each member with no `stack.d/stack.conf` of its own gets one (its own branches), committed on `stack/survey` in the member, its pointer moved by the survey's commit. Never pushes, never writes in the main checkout, never opens a secret file. Bash only (Windows through WSL).
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-worktree.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-survey.sh" *), Bash(printenv *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, Edit, AskUserQuestion
 ---
@@ -108,7 +108,9 @@ git -C "<main>" ls-files --others --ignored --exclude-standard --directory   # p
 Settle the project type: the layout and **the members** (`survey-method.md` → *The project
 type*: from `.gitmodules`, weighing `STACK_MEMBERS`; a submodule nobody changes here is not one),
 the run pattern, and **this repo's branches** (`survey-method.md` → *The branches*: `stack.conf`
-records its own repo's only; each member's are the member's own `stack.conf`'s). Then the components
+records its own repo's only; each member's are the member's own `stack.conf`'s). With members, read each member's
+too, at the commit the workspace records: one with no valid `stack.d/stack.conf` of its own gets one in step 4c, its
+branches read the same way from the member's own evidence. Then the components
 and how each is known to be ready, each resource's value in both places, and the host needs. Don't
 choose how instance N is picked: `./stack` hands it out. Do decide *Instances and ports*
 (`survey-method.md` → *The two places*): the four ranges (the defaults, or the project's), the
@@ -126,7 +128,7 @@ say so in the report: `/stack:build` will have nothing to build.
 Follow `survey-method.md` → *Ask only what the repo can't tell*: at most four questions in **one**
 `AskUserQuestion` call, each with the evidence and your recommendation as the first option.
 Typical: whether a submodule is a member, a repo's base or production branch when the repo
-doesn't show it, an instance's database (empty + migrated is the
+doesn't show it (a member's too: one question covers the members whose evidence is silent), an instance's database (empty + migrated is the
 default; a copy brings the main DB's queued jobs with it), which shared services the main
 checkout keeps running, where an instance's secret comes from, whether a part of the repo is run
 at all. Never what becomes of a host's hook files (such as `.jst/bootstrap.sh`): that is the host's,
@@ -172,9 +174,44 @@ contract 3 gets its marker 4 (`stack=3-moved`), its `stack.d/main.sh` the plugin
 them) the plugin's. `moved=` lists them; `stack=older` is a stack only `/stack:build` can regenerate: say so in the
 report.
 
+## 4c · Each member's own record (with member repos)
+
+Every repo has its own `stack.d/stack.conf` (stack contract 4): `./stack clone`, jira-sdlc and Release all read a
+member's branches there, and nowhere else. So the workspace's survey gives one to each member that has none:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-survey.sh" member "<W>"
+```
+
+One line per member of `MEMBERS`. `action=current`: a valid `stack.conf` of its own at the commit the workspace
+records: leave it (a re-survey of that member is the member's own). Otherwise the member is in `<W>/<member>`, on
+`stack/survey` at that commit (`doc=`: whether it has a `stack.d/STACK.md`; `stack=`: its own `./stack`'s line 2).
+In it, write:
+
+- `stack.d/stack.conf`: `MEMBERS=none`, its own `BASE_BRANCH` and `PRODUCTION_BRANCH` (step 2's reading, or step 3's
+  answer; headless, the recommendation, *(assumed)* in its document and the report), `RELEASE_BUMP=minor`,
+  `RELEASE_MEMBERS=none`. An invalid one of its own: keep the values it has, fix the rest.
+- `stack.d/STACK.md`, only when `doc=absent`: the member's short document (`stack-doc-template.md` → *The short
+  document*, its *A member's* header: what runs is the workspace's document's).
+- `stack=3`: its own `./stack` moves too, once its `stack.conf` is written:
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/stack-survey.sh" move "<W>/<member>"`. `older` or `own`: say in the
+  report that its stack is the member's own survey's.
+
+Then commit there, and stage its pointer in the root (never `git submodule update` in `<W>`):
+
+```bash
+git -C "<W>/<member>" add stack.d <each path of the member's moved=>
+git -C "<W>/<member>" commit -m "stack survey: stack.d/stack.conf (the member's own branches)"
+git -C "<W>" add <member>
+```
+
+`error=` (exit 2) → stop: `SURVEY NOT WRITTEN: <error>` (a `MEMBERS` path with no submodule is step 4's to fix; a
+member's `stack/survey` holding an undelivered earlier survey is the person's).
+
 ## 5 · Commit, never push
 
-Commit **only** `stack.d/STACK.md`, `stack.d/stack.conf` and the files step 4b moved:
+Commit **only** `stack.d/STACK.md`, `stack.d/stack.conf`, the files step 4b moved and the members' pointers step 4c
+staged (a host delivers the members' `stack/survey` branches first, then this one):
 
 ```bash
 git -C "<W>" add stack.d/STACK.md stack.d/stack.conf <each path of moved=>
@@ -186,8 +223,8 @@ A pre-commit hook that fails: show its output and stop, no `--no-verify`. Nothin
 ## 6 · Report
 
 To the user, briefly: the project type and the members (and each submodule left out, and why),
-the branches (and whether they were asked or assumed; with member repos, each member whose own
-`stack.conf` records none yet: `/stack:release` writes it there), what step 4b moved, the components (none on the short path), the decisions you made and why, the answers you used (and which were assumed),
+the branches (and whether they were asked or assumed; with member repos, each member step 4c wrote a
+`stack.conf` for, with its branches and their source, and each one current), what step 4b moved, the components (none on the short path), the decisions you made and why, the answers you used (and which were assumed),
 the changes to an existing stack, what must happen before the build and what's still open, and
 where the document is: `stack.d/STACK.md` and `stack.d/stack.conf` on `stack/survey`, in `<W>`
 (`git -C "<main>" diff <base>...stack/survey` shows it). Then the next step: review it (edit it

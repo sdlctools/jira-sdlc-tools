@@ -45,7 +45,9 @@ none). The release workflows name no branch: `release.sh` reads the file, so the
 whatever its branches are called, and hosts (jira-sdlc) read it too. Its format and its cases:
 [`skills/_shared/contract.md`](skills/_shared/contract.md), `skills/_shared/contracts/stack-conf.txt`. A survey of a
 contract-3 repo moves it whole (`stack-survey.sh move`: `./stack`'s marker, `main.sh` and the release files copied
-again).
+again). A workspace's survey gives each member with none its own `stack.conf` (and, with no document, a member's short
+one), committed on `stack/survey` in the member, the workspace's commit moving its pointer (`stack-survey.sh member`);
+`/stack:release` still writes one in a member that releases with the workspace.
 
 **A project with nothing to run** (a library, a CLI, a repo of scripts: the `toolchain` pattern) still gets a
 document, the short one (what it is, its type, its branches, its release), and its `stack.d/stack.conf`. `/stack:build` has
@@ -102,7 +104,7 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 | `skills/_shared/writing-guide.md`, `readme-spec.md`, `host.md`, `patterns/` | how the build writes a stack, per run pattern |
 | `skills/_shared/examples/vite-spa/` | a complete small stack: copy its `stack.d/lib.sh` and `main.sh` |
 | `skills/_shared/release/` | the release workflows' templates (JSW-141, here since JSW-143): `cut-release.yml`, `release.yml`, `release-all.yml` and `release.sh`, the logic they call; `/stack:release` copies them unchanged |
-| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-build.sh` (the build's routine steps in it: the example's `lib.sh` and `main.sh` copied, a member put on `stack/build`), `stack-release.sh` (the release's: the templates copied, a member given its pair on `stack/release`), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
+| `skills/_shared/scripts/` | `stack-worktree.sh` (the skills' branch and worktree), `stack-build.sh` (the build's routine steps in it: the example's `lib.sh` and `main.sh` copied, a member put on `stack/build`), `stack-survey.sh` (the survey's: a contract-3 repo moved to 4, each member given its own `stack.conf` on `stack/survey`), `stack-release.sh` (the release's: the templates copied, a member given its pair on `stack/release`), `stack-resources.sh` (propose and check the host resources), `stack-trial.sh` (the trial), `_stack.sh` (their helpers) |
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
 numbering, clone and discard, the scripts (propose's layout and block), and the example's whole

@@ -51,8 +51,10 @@ A token that can't see a repo gets a 404 from GitHub, not a 403, so it looks lik
 
 A member's PRs target that member's **base**, which the member records itself: `BASE_BRANCH` (and
 `PRODUCTION_BRANCH`) in its own `stack.d/stack.conf` (JSW-148, JSW-151), never the workspace's, `.gitmodules` or
-`.jst/`. Run `/stack:survey` in each member that has no `stack.conf` yet (a member with nothing to run
-gets the short one), and merge it into the member's base. Each member needs its base on its `origin`, and its
+`.jst/`. The workspace's `/stack:survey` writes one in each member that has none yet (with the member's short
+document when it has none), on `stack/survey` in the member, its pointer moved by the workspace's survey commit;
+deliver the branches members first (`repos.sh deliver`, or the web app's Stack tab), as each member's PR into its own
+base. (A member surveyed alone, or `/stack:release` for a member that releases with the workspace, writes it too.) Each member needs its base on its `origin`, and its
 production branch too: a hotfix's member branch is cut from it, and its PR targets it. Relative URLs in `.gitmodules` (`../app.git`) are recommended: members then resolve against the workspace's own
 `origin`, so SSH and HTTPS clones both work.
 
