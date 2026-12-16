@@ -13,7 +13,7 @@
 #   derived from --branch, or from the current branch when it is absent.
 #
 # The implementation of jira-api-reference.md §13 — see pr_base.sh's header for
-# the four sources in order and why a sub-task never reaches the env default.
+# the four sources in order and why a sub-task never reaches the project's default.
 #
 # jira.ps1 calls `exit` and writes via [Console]::Out, so it runs in its OWN
 # pwsh process with stdout redirected to a file (never `&` in-process, which
@@ -21,7 +21,7 @@
 #
 # stdout — always exactly two lines:
 #   base=<branch>   (empty when unresolved)
-#   source=git-config|jira-comment|branch-search|env-default|unresolved
+#   source=git-config|jira-comment|branch-search|stack-default|unresolved
 #
 # Exit 0 — resolved.  Exit 1 — unresolved sub-task base: STOP and ask.
 # Exit 2 — usage or environment error.
@@ -143,18 +143,17 @@ if ($ParentKey) {
         Sort-Object -Unique)
     if ($candidates.Count -eq 1) { Emit $candidates[0] 'branch-search'; exit 0 }
     Emit '' 'unresolved'
-    Warn "pr_base: $Key is a sub-task of $ParentKey and the parent-branch search matched $($candidates.Count) branches, not 1. STOP and ask the user which branch is the base — a sub-task's base is its parent's branch, never the env default."
+    Warn "pr_base: $Key is a sub-task of $ParentKey and the parent-branch search matched $($candidates.Count) branches, not 1. STOP and ask the user which branch is the base — a sub-task's base is its parent's branch, never the project's default."
     exit 1
 }
 
-# --- 4. the env default — top-level issues only ------------------------------
+# --- 4. the project's base — top-level issues only ----------------------------
 . (Join-Path $PSScriptRoot '_jst_root.ps1')   # Get-JstRoot: the project root, even from inside a member submodule
-. (Join-Path $PSScriptRoot '_jst_config.ps1')   # Get-JstCfg: the one config reader
+. (Join-Path $PSScriptRoot '_jst_config.ps1')   # Get-JstBranches: the one reader of the branches
 Initialize-JstConfig
-function Get-Cfg { param([string]$Name) Get-JstCfg $Name }
-$PrBase = Get-Cfg 'DEFAULT_BASE_BRANCH'
-if ($PrBase) { Emit $PrBase 'env-default'; exit 0 }
+$Branches = Get-JstBranches
+if (-not $Branches.Err) { Emit $Branches.Base 'stack-default'; exit 0 }
 
 Emit '' 'unresolved'
-Warn "pr_base: no base resolved for $Key and DEFAULT_BASE_BRANCH is unset in .jst/jira-sdlc-tools.env. STOP and ask the user which branch is the base."
+Warn "pr_base: no base resolved for $Key, and the project's base can't be read: $($Branches.Err). STOP and ask the user which branch is the base."
 exit 1

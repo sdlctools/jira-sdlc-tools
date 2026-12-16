@@ -33,16 +33,17 @@
 #      fallback, survives a fresh clone.
 #   3. a search for the parent's branch — SUB-TASKS ONLY, and only decisive when
 #      it matches exactly one branch.
-#   4. DEFAULT_BASE_BRANCH from .jst/jira-sdlc-tools.env — TOP-LEVEL ISSUES ONLY.
-#      A sub-task's base is its parent's branch, never the env default; that is
-#      the mistake this resolver exists to prevent.
+#   4. the project's base branch, its stack.d/STACK.md's `Branches: .` line
+#      (JSW-148) — TOP-LEVEL ISSUES ONLY. A sub-task's base is its parent's
+#      branch, never the project's default; that is the mistake this resolver
+#      exists to prevent.
 #
 # stdout — always exactly two lines, so the caller can read both facts:
 #   base=<branch>   (empty when unresolved)
-#   source=git-config|jira-comment|branch-search|env-default|unresolved
+#   source=git-config|jira-comment|branch-search|stack-default|unresolved
 #
 # Exit 0 — resolved. The caller still decides what to do with it: a branch-search
-#          or env-default win is worth naming in the run report, and the
+#          or stack-default win is worth naming in the run report, and the
 #          prefix/base sanity check (§13) is the caller's, not this script's.
 # Exit 1 — unresolved: a sub-task whose parent-branch search matched zero or
 #          several branches. STOP, ask the user, do not open the PR.
@@ -125,17 +126,15 @@ if [ -n "$PARENT_KEY" ]; then
   MATCHES=$(printf '%s' "$CANDIDATES" | grep -c . || true)
   if [ "$MATCHES" -eq 1 ]; then emit "$CANDIDATES" branch-search; exit 0; fi
   emit "" unresolved
-  warn "pr_base: $KEY is a sub-task of $PARENT_KEY and the parent-branch search matched $MATCHES branches, not 1. STOP and ask the user which branch is the base — a sub-task's base is its parent's branch, never the env default."
+  warn "pr_base: $KEY is a sub-task of $PARENT_KEY and the parent-branch search matched $MATCHES branches, not 1. STOP and ask the user which branch is the base — a sub-task's base is its parent's branch, never the project's default."
   exit 1
 fi
 
-# --- 4. the env default — top-level issues only ------------------------------
-. "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh"   # jst_cfg: the one config reader
+# --- 4. the project's base — top-level issues only ----------------------------
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh"   # jst_branches: the one reader of the branches
 jst_config_init
-cfg() { jst_cfg "$@"; }
-PR_BASE=$(cfg DEFAULT_BASE_BRANCH || true)
-if [ -n "$PR_BASE" ]; then emit "$PR_BASE" env-default; exit 0; fi
+if jst_branches; then emit "$JST_BASE" stack-default; exit 0; fi
 
 emit "" unresolved
-warn "pr_base: no base resolved for $KEY and DEFAULT_BASE_BRANCH is unset in .jst/jira-sdlc-tools.env. STOP and ask the user which branch is the base."
+warn "pr_base: no base resolved for $KEY, and the project's base can't be read: $JST_BR_ERR. STOP and ask the user which branch is the base."
 exit 1

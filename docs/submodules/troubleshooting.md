@@ -14,8 +14,8 @@ sidebar_label: Troubleshooting
 | `repo_strategy` | INFO `single (N submodule(s) present, none in JST_MEMBERS: …)` | Nothing, if they're vendored. Otherwise list the members ([Setup](./setup.md)) |
 | `member_repo[<path>]` | FAIL `not checked out` | `git submodule update --init <path>` in the workspace |
 | `member_repo[<path>]` | FAIL `the PAT authenticates but 404s on <slug>` | Add the repo to the PAT's repository access (Contents and Pull requests, read/write) |
-| `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or set the member's base in `.gitmodules` (`git submodule set-branch --branch <b> <path>`) |
-| `member_repo[<path>]` | FAIL `.gitmodules sets 'branch = .'` | Name a real branch: `git submodule set-branch --branch <b> <path>` |
+| `member_repo[<path>]` | FAIL `base branch '<b>' isn't on <slug>` | Push the base to that repo, or correct the base in `<path>/stack.d/STACK.md` (its *Branches* section) |
+| `member_repo[<path>]` | FAIL `no <path>/stack.d/STACK.md` (or `records no branches`, or a malformed line) | Run `/stack:survey` in the member: its own document records its base and production branch. Merge it into the member's base and move the workspace's pointer |
 | `member_repo[<path>]` | WARN `no '<production>' branch there` | Only matters for hotfixes, which aren't supported across members yet |
 | `working_tree` | WARN `N uncommitted change(s)` in an issue worktree | Usually the members: on their issue branches they differ from the workspace's gitlinks, which is normal until landing |
 

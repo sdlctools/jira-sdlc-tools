@@ -78,9 +78,10 @@ Read them as evidence, in this order, and ask only when they disagree or say not
 2. The repo's release workflows (`.github/workflows/*release*.yml`): the branch a cut starts
    from and the one a release PR merges into (an older copy of this plugin's names them in
    `env:`: `RELEASE_BASE_BRANCH`, `RELEASE_PRODUCTION_BRANCH`).
-3. A host's committed config that names them (jira-sdlc's `.jst/jira-sdlc-tools.env`:
-   `DEFAULT_BASE_BRANCH`, `PRODUCTION_BRANCH`). A committed, secret-free file only, never an
-   ignored env file.
+3. A host's committed config that still names them: a jira-sdlc project set up before its
+   JSW-148, whose `.jst/jira-sdlc-tools.env` has `DEFAULT_BASE_BRANCH` and `PRODUCTION_BRANCH`
+   lines (jira-sdlc reads this document's line instead now, so this survey is where they move
+   to). A committed, secret-free file only, never an ignored env file.
 4. The branches on origin (`git ls-remote --heads origin`) and its default branch
    (`git ls-remote --symref origin HEAD`): `development` and `main` together are the usual pair;
    a repo with only `main` (or `master`, `trunk`) has one branch, and a base and a production

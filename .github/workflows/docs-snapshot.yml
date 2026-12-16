@@ -1,7 +1,8 @@
 # Versioned docs snapshot (JSW-142): this repo's own release step, on its own trigger. After a successful Release run
 # (the generic release.yml, which has no hooks), it cuts the Docusaurus snapshot of the new release's docs
 # (`docusaurus docs:version X.Y.Z`), commits it to main right after the tag, brings development in step with the same
-# commit, and publishes the docs site. Rerun it by dispatch, with the tag (empty: the latest release). A no-op when
+# commit, and publishes the docs site. main and development are this repo's production and base branch, which the
+# workflow reads from its stack.d/STACK.md's `Branches: .` line (`release.sh branches`, JSW-148), never names. Rerun it by dispatch, with the tag (empty: the latest release). A no-op when
 # website/versioned_docs/version-X.Y.Z already exists.
 #
 # Why these triggers. Not `push: tags: v*`: release.yml pushes the tag with GITHUB_TOKEN, and a push made with it starts
@@ -37,10 +38,6 @@ concurrency:
   group: docs-snapshot
   cancel-in-progress: false
 
-env:
-  BASE_BRANCH: development
-  PRODUCTION_BRANCH: main
-
 jobs:
   snapshot:
     name: Cut the snapshot, bring development in step, publish
@@ -49,11 +46,24 @@ jobs:
       github.event_name == 'workflow_dispatch'
       || github.event.workflow_run.conclusion == 'success'
     steps:
-      - name: Check out main (full history and tags)
+      - name: Check out the default branch (full history and tags)
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+
+      - name: Read the branches, stand on production
+        run: |
+          set -euo pipefail
+          # This repo's base and production branch: its stack.d/STACK.md's one `Branches: .` line (release.sh fails,
+          # saying what to write, when there is none). Every step below reads them from the environment.
+          branches="$(bash .github/release/release.sh branches)"
+          base="$(printf '%s\n' "${branches}" | sed -n 's/^base=//p')"
+          prod="$(printf '%s\n' "${branches}" | sed -n 's/^production=//p')"
+          echo "BASE_BRANCH=${base}" >> "$GITHUB_ENV"
+          echo "PROD_BRANCH=${prod}" >> "$GITHUB_ENV"
+          echo "base=${base} production=${prod}"
+          git checkout -q -B "${prod}" "origin/${prod}"
 
       - name: Configure git identity
         run: |
@@ -76,7 +86,7 @@ jobs:
           git rev-parse -q --verify "refs/tags/${tag}^{commit}" >/dev/null \
             || { echo "::error::No tag ${tag} on origin."; exit 1; }
           git merge-base --is-ancestor "${tag}" HEAD \
-            || { echo "::error::${tag} is not on ${PRODUCTION_BRANCH}."; exit 1; }
+            || { echo "::error::${tag} is not on ${PROD_BRANCH}."; exit 1; }
           version="${tag#v}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
@@ -106,7 +116,7 @@ jobs:
           src=(docs website/sidebars.js)
           moved=false
           if ! git diff --quiet "${TAG}" HEAD -- "${src[@]}"; then
-            echo "::notice::${PRODUCTION_BRANCH} has moved past ${TAG}: snapshotting the docs as ${TAG} has them."
+            echo "::notice::${PROD_BRANCH} has moved past ${TAG}: snapshotting the docs as ${TAG} has them."
             git restore --source "${TAG}" --worktree -- "${src[@]}"
             moved=true
           fi
@@ -119,7 +129,7 @@ jobs:
           git add website/versioned_docs website/versioned_sidebars website/versions.json
           git commit -q -m "docs: version snapshot ${TAG}"
           # A plain push: it fails if main moved meanwhile (rerun by dispatch), never overwrites it.
-          git push origin "HEAD:${PRODUCTION_BRANCH}"
+          git push origin "HEAD:${PROD_BRANCH}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Publish the docs site
@@ -127,7 +137,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: gh workflow run "Docs site" --ref "${PRODUCTION_BRANCH}" --repo "${REPO}"
+        run: gh workflow run "Docs site" --ref "${PROD_BRANCH}" --repo "${REPO}"
 
       - name: Bring development in step
         id: sync
@@ -150,7 +160,7 @@ jobs:
             files="$(git diff --name-only --diff-filter=U | paste -sd ' ' -)"
             git merge --abort
             echo "synced=conflict" >> "$GITHUB_OUTPUT"
-            echo "::error::Merging the snapshot ${SNAPSHOT} into ${BASE_BRANCH} conflicts on: ${files}. ${BASE_BRANCH} is untouched: merge ${PRODUCTION_BRANCH} into it by hand (a PR)."
+            echo "::error::Merging the snapshot ${SNAPSHOT} into ${BASE_BRANCH} conflicts on: ${files}. ${BASE_BRANCH} is untouched: merge ${PROD_BRANCH} into it by hand (a PR)."
             exit 1
           fi
           git push origin "HEAD:${BASE_BRANCH}"
@@ -172,11 +182,11 @@ jobs:
             if [ "${EXISTS}" = true ]; then
               echo "- website/versioned_docs/version-${VERSION} already existed: nothing cut, nothing published"
             elif [ "${CUT}" = success ]; then
-              echo "- snapshot: \`${SNAPSHOT}\` on ${PRODUCTION_BRANCH}, Docs site dispatched"
+              echo "- snapshot: \`${SNAPSHOT}\` on ${PROD_BRANCH}, Docs site dispatched"
               case "${SYNCED}" in
                 pushed)     echo "- ${BASE_BRANCH}: the snapshot merged in, pushed" ;;
                 up-to-date) echo "- ${BASE_BRANCH}: already had it" ;;
-                conflict)   echo "- ${BASE_BRANCH}: conflicted, untouched (merge ${PRODUCTION_BRANCH} into it by hand)" ;;
+                conflict)   echo "- ${BASE_BRANCH}: conflicted, untouched (merge ${PROD_BRANCH} into it by hand)" ;;
                 *)          echo "- ${BASE_BRANCH}: didn't run" ;;
               esac
             else

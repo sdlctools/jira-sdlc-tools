@@ -307,11 +307,11 @@ mc_repo() {
   local b k t tip r reach lines n moid pb
   dir="$ROOT"; [ "$repo" = . ] || dir="$ROOT/$repo"
   [ "$slug" != - ] || { mc_fail "origin isn't a github.com remote, so its PRs can't be read"; return; }
-  # member_base's `error` (a .gitmodules read that failed, or `branch = .`, which names none: JSW-104) is no branch name
-  [ "$obase" != error ] || { mc_fail "its base can't be read from .gitmodules: read again"; return; }
   if [ "$repo" != . ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ]; then
     mc_fail "not checked out here, so it can't be read"; return
   fi
+  # member_base's `error` (its own stack.d/STACK.md names no base, JSW-148) is no branch name
+  if [ "$obase" = error ]; then jst_branches "$dir"; mc_fail "its base can't be read: $JST_BR_ERR"; return; fi
   # The root's one fetch also brings the ledger of statuses the machine posted (machine/lock.sh): a glob refspec, so
   # no ledger yet is no error.
   if [ "$role" = root ]; then   # fetched already, before the Jira read (mc_collect)
@@ -325,12 +325,13 @@ mc_repo() {
     [ "$(printf '%s' "$sb" | grep -c .)" -le 1 ] || { mc_fail "several branches of $MC_STORY on origin: keep one"; return; }
   fi
   # This repo's base for the issue: a feature's is its story's branch (the root's name, read first, when
-  # this member lacks it: the feature then takes no part here); a single issue's on hotfix/, production.
+  # this member lacks it: the feature then takes no part here); a single issue's on hotfix/, production (the root's
+  # stack.d/STACK.md, JSW-148).
   base=$obase
   case "$MC_KIND" in
     feature) base=${sb:-${MC_STORY_BRANCH:-$obase}} ;;
     single)  printf '%s\n' "$br" | awk -F'\t' '{ print $1 }' | grep -q '^hotfix/' && [ "$role" = root ] \
-               && base=$(cfg PRODUCTION_BRANCH || echo "$obase") ;;
+               && base=$PROD_BRANCH ;;
   esac
   refs=$(printf '%s\n%s\n%s\n' "$base" "$obase" "$(printf '%s\n' "$br" | awk -F'\t' '$3 != "" { print $1 }')" | awk 'NF && !s[$0]++')
   heads=$(printf '%s\n' "$br" | awk -F'\t' 'NF { print $1 }')
@@ -646,6 +647,8 @@ mc_collect() {
   local list repo role init slug base rest wt out
   MC_KEY="$1"; MC_VERB="$2"
   MC_KIND="" MC_STORY="" MC_KEYS="" MC_REFUSE="" MC_JIRA_UNKNOWN="" MC_STORY_BRANCH=""
+  # The root's branches are its stack.d/STACK.md's (JSW-148): none readable, nothing to decide on.
+  [ -z "$BASE_ERR" ] || { MC_REFUSE=$BASE_ERR; return 0; }
   # The root's one fetch, first: it also brings the ledger of the statuses this machine posted (machine/lock.sh) and
   # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob
   # refspecs, so none yet is no error.
@@ -718,7 +721,7 @@ EOF
 $(printf '%s' "$wt" | jq -r '.[]' | sort -u)
 EOF
   jq -nc --arg key "$1" --arg kind "$MC_KIND" --arg story "$MC_STORY" --arg base "$BASE_BRANCH" \
-    --arg prod "$(cfg PRODUCTION_BRANCH || true)" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
+    --arg prod "$PROD_BRANCH" --arg qa "$MC_QA" --argjson rounds "$MC_QA_ROUNDS" --arg qor "$MC_QA_ON_REFRESH" \
     --arg ju "$MC_JIRA_UNKNOWN" --argjson worktrees "$wt" --argjson wheads "$wth" --argjson leases "$leases" --arg here "$(cd "$ROOT" && pwd -P)" \
     --arg at "${MC_AT:--}" --arg lerr "$lerr" --arg lhold "$lhold" --arg lstart "$lstart" --argjson lexp "$lexp" \
     --slurpfile issues "$MC_DIR/jira.json" --slurpfile comments "$MC_DIR/comments.json" \

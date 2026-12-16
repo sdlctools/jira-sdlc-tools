@@ -353,6 +353,8 @@ mkworld() {
     for m in parent "$@"; do printf '[url "%s/%s.git"]\n\tinsteadOf = git@github.com:acme/%s.git\n' "$R" "$m" "$m"; done; } > "$GIT_CONFIG_GLOBAL"
   for m in parent "$@"; do
     git init -q "$W/seed-$m"; echo x > "$W/seed-$m/README.md"; mkdir -p "$W/seed-$m/core"; echo base > "$W/seed-$m/core/models.py"
+    # Each repo's branch record (JSW-148): its own stack.d/STACK.md, the one source of its base and production branch.
+    mkdir -p "$W/seed-$m/stack.d"; printf 'Branches: . base=development production=main\n' > "$W/seed-$m/stack.d/STACK.md"
     git -C "$W/seed-$m" add -A; git -C "$W/seed-$m" commit -qm init
     git clone -q --bare "$W/seed-$m" "$R/$m.git"; rm -rf "$W/seed-$m"
     ctl repo "acme/$m" "$R/$m.git"
@@ -360,7 +362,7 @@ mkworld() {
   git clone -q git@github.com:acme/parent.git "$MAIN"
   mkdir -p "$MAIN/.jst"
   # The scratch path goes into the local env only: the committed files (and so every commit) are the same each run.
-  printf 'PROJECT_KEY=XX\nDEFAULT_BASE_BRANCH=development\nPRODUCTION_BRANCH=main\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
+  printf 'PROJECT_KEY=XX\nJIRA_ACCOUNT_URL=example.atlassian.net\n' > "$MAIN/.jst/jira-sdlc-tools.env"
   [ $# -eq 0 ] || printf 'JST_MEMBERS=%s\n' "$*" >> "$MAIN/.jst/jira-sdlc-tools.env"
   printf 'jira-sdlc-tools.local.env\n' > "$MAIN/.jst/.gitignore"
   printf '%bWORKTREES_DIR=%s\n' "$CREDS" "$WT" > "$MAIN/.jst/jira-sdlc-tools.local.env"
@@ -2875,8 +2877,9 @@ fi   # section 8
 
 # --- 10. JSW-89 revision 3: JSW-104's failed reads meet refresh and land (each failed on the merge with development) --
 if section 10; then
-# JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a .gitmodules read that
-# fails, and s_list an error= line (exit 2) for a member checkout git can't read. Neither may become a branch name, a
+# JSW-104 made the repo list's failed reads answers of their own: member_base prints `error` for a branch record it can't
+# read (JSW-148: the member's own stack.d/STACK.md; before, a .gitmodules read that failed), and s_list an error= line
+# (exit 2) for a member checkout git can't read. Neither may become a branch name, a
 # refresh feature, a move or "a single repo": unknown, and nothing written.
 echo "10. JSW-104's failed reads in refresh and land: unknown, nothing written"
 # no answer, or unknown, with a non-zero exit: never a success or a verdict
@@ -2884,9 +2887,11 @@ noverdict() { case "$(field "$1" result):$(field "$1" exit)" in :0|unknown:0) ec
 # a story whose every feature merged and landed; development records app past it and has root work: refresh (R4)
 mkworld x1 app; one_in
 pointer development app "$(push_change app development other.txt o)"; push_change parent development dev.txt "root work" >/dev/null
-BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+# brfail / brok: app's branch record unreadable (member_base: error), then readable again
+brfail() { chmod 000 "$MAIN/app/stack.d/STACK.md"; }; brok() { chmod 644 "$MAIN/app/stack.d/STACK.md"; }
 before=$(vworld)
-gitfail "$BR"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
+brfail; out=$(rp "$MAIN" refresh XX-40 --role executor); brok
 is "10a. refresh: app's base unreadable (member_base: error): unknown, exit 4" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
 is "  …and nothing written: no branch moves, no refresh feature" "$(vworld)" "$before"
 gitfail "$TOP"; out=$(rp "$MAIN" refresh XX-40 --role executor); gitok
@@ -2896,14 +2901,15 @@ out=$(rp "$MAIN" refresh XX-40 --role executor)
 is "  …while the same refresh, nothing failing, refreshes" "$(field "$out" result)" refreshed
 # land at R5: the story's own PRs open and approved, its member PR merged, development moved
 mkworld x2 app; one_in
-BR='*" --get submodule.app.branch "*'; TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
+TOP='*"-C '"$MAIN"'/app rev-parse --show-toplevel "*'
 for r in parent app; do ctl status "$(tip $r $VSB)" jsw/qa success "v1 passed · round 1 · run app:2"; done
 ctl pr acme/app 20 $VSB development; ctl pr acme/parent 30 $VSB development; for r in parent app; do okd "$(tip $r $VSB)"; done
 ctl merge acme/app 20 >/dev/null; push_change parent development notes.txt "root work" >/dev/null
 before=$(vworld)
-for f in "$BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: error=)" \
+for f in "BR:app's base (member_base: error)" "$TOP:app's checkout (s_list: error=)" \
          '*" --get-regexp ^submodule"*".path$ "*:.gitmodules'"'"'s members (s_list: error=)'; do
-  gitfail "${f%%:*}"; out=$(rp "$MAIN" land XX-40 --role reviewer); gitok
+  if [ "${f%%:*}" = BR ]; then brfail; out=$(rp "$MAIN" land XX-40 --role reviewer); brok
+  else gitfail "${f%%:*}"; out=$(rp "$MAIN" land XX-40 --role reviewer); gitok; fi
   is "10c. land: ${f#*:} unreadable: unknown, exit 4, never nothing" "$(field "$out" result) $(field "$out" exit)" "unknown 4"
   is "  …and nothing written" "$(vworld)" "$before"
 done

@@ -192,7 +192,7 @@ reviewer's PR-base resolver consults, ahead of the assigner's durable
 "PR target branch:" Jira comment. Re-setting it to the PR's real base gets the
 right answer on the first source instead of falling through to a default, and
 it is correct for both shapes: a story's feature PR (base = the story's branch)
-and a single issue's PR (base = `<DEFAULT_BASE_BRANCH>`).
+and a single issue's PR (base = `<PROJECT_BASE>`).
 
 Head and base come from the PR itself (`gh pr view --json headRefName,baseRefName`), not from the ref the run started on — this workflow
 has no upstream assigner job to hand them forward.

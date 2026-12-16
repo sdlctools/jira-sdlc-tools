@@ -94,7 +94,7 @@ v_playground() {
   [ -d "$wtdir" ] || fail "WORKTREES_DIR ($wtdir) doesn't exist: create it, then run playground again"
   PG_WT="$wtdir/worktree-playground-$name"
   [ ! -e "$PG_WT" ] || fail "$PG_WT already exists: pick another name, or remove that worktree"
-  [ -n "$ROOT_BASE" ] || fail "no base: DEFAULT_BASE_BRANCH is unset, pass --base <b>"
+  [ -n "$ROOT_BASE" ] || fail "no base: $BASE_ERR — or pass --base <b>"
 
   # A ./stack that isn't under the stack contract 3 is refused, never the git path (no compatibility: the project
   # regenerates its stack with the stack plugin's /stack:build). The git path is only for a project with no ./stack.

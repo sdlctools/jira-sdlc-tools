@@ -310,7 +310,7 @@ runs start to finish on repository secrets.
   (Free Claude Code + NVIDIA NIM · `/fcc-make-feature`)
 - **[Hotfix flow](https://github.com/sdlctools/plugins/blob/main/docs/github-automations/autopilot/ci-hotfix-flow-demo.md)**
   — the same chain on the emergency path: `hotfix/*` cut off
-  `<PRODUCTION_BRANCH>`, PR aimed back at it, assigner forced single-step.
+  `<PROD_BRANCH>`, PR aimed back at it, assigner forced single-step.
   Comment-triggered.
   [`demo-claude-hotfix-flow.yml`](https://github.com/sdlctools/plugins/blob/main/docs/github-automations/example-workflows/demo-claude-hotfix-flow.yml)
   (Claude Code · `/make-hotfix`)

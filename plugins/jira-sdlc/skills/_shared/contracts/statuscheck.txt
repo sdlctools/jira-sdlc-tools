@@ -25,6 +25,11 @@
 # The `worktrees-*` cases keep the worktrees folder's row instead (JSW-132): `worktrees_dir`, INFO `<dir> (present)`
 # (the web app's worktrees_dir reads the folder from it, for the stack plugin's STACK_WORKTREES_DIR: it never opens the
 # local env file), WARN when WORKTREES_DIR is unset or the folder is missing (no folder read from either).
+# The `branches-*` cases keep the branch rows instead (JSW-148): `base_branch` and `production_branch`, INFO
+# `<branch> (stack.d/STACK.md)` each, read from the project's stack.d/STACK.md (contracts/stack-branches.txt, the one
+# record; the .jst keys DEFAULT_BASE_BRANCH and PRODUCTION_BRANCH are retired, and the `branch_pair` row with them); no
+# document, or no valid line, FAILs `base_branch` with the reader's message and a remedy naming /stack:survey, and
+# `production_branch` reads `unread (see base_branch)`.
 
 === credentials-project
 ## jira-sdlc statuscheck — no issue key
@@ -168,3 +173,29 @@ exit=1
 | worktrees_dir | INFO | <LAB>/own-worktrees (present) |
 exit=1
 
+
+=== branches-read
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| base_branch | INFO | development (stack.d/STACK.md) |
+| production_branch | INFO | main (stack.d/STACK.md) |
+exit=1
+
+=== branches-missing
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| base_branch | FAIL | no stack.d/STACK.md: the stack records the repo's base and production branch there; run /stack:survey |
+| production_branch | INFO | unread (see base_branch) |
+- `base_branch`: run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/STACK.md (a project with nothing to run gets its short document); merge its branch into the base, then rerun /jira-sdlc:jira-task-executor.
+exit=1
+
+=== branches-same
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| base_branch | FAIL | stack.d/STACK.md: the base and production are both 'main': they are two branches |
+| production_branch | INFO | unread (see base_branch) |
+- `base_branch`: run /stack:survey in the project (or from the web app's Stack tab): it records the base and production branch in stack.d/STACK.md (a project with nothing to run gets its short document); merge its branch into the base, then rerun /jira-sdlc:jira-task-executor.
+exit=1

@@ -140,18 +140,18 @@ don't exist yet.
   story or base (§10 *What a parent means*).
 
 - **Resolve `<BASE_BRANCH>`** with §13's resolver, passing `<PARENT_KEY>`
-  (empty for a top-level issue — the only case where the env default is
-  reachable):
+  (empty for a top-level issue — the only case where the project's base,
+  `stack.d/STACK.md`'s, is reachable):
 
   ```bash
   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" --role reviewer --parent-key "<PARENT_KEY>"; echo "rc=$?"   # win/pr_base.ps1 on Windows
   ```
 
   Its `base=` is `<BASE_BRANCH>`. Act on `source=`: `git-config` or `jira-comment` → proceed;
-  `branch-search` or `env-default` → proceed but flag it in the report;
+  `branch-search` or `stack-default` → proceed but flag it in the report;
   `unresolved` (exit 1) → ask the user. Then apply §13's prefix/base sanity
   check to a top-level issue: a `hotfix/` `<BRANCH>` sitting on
-  `<DEFAULT_BASE_BRANCH>` means the env default fired on a production fix, so
+  `<PROJECT_BASE>` means the project's default fired on a production fix, so
   the state check below would read the PR against the wrong base. Stop and ask
   which base is right.
 

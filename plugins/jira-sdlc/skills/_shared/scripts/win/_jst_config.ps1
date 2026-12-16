@@ -93,6 +93,45 @@ function Get-JstCfg {
     return (Get-JstCfgRaw $Pattern)
 }
 
+# Get-JstBranchesIn <lines> <label> — @{ Base; Prod; Err } from the text's
+# `Branches: .` line, as jst_branches_in has it (JSW-148): Err set, Base and Prod
+# empty, when the line is missing, repeated or malformed, or names one branch twice.
+function Get-JstBranchesIn {
+    param([string[]]$Lines, [string]$Label)
+    $r = @{ Base = ''; Prod = ''; Err = '' }
+    $found = @($Lines | Where-Object { $f = -split $_; $f.Count -ge 2 -and $f[0] -ceq 'Branches:' -and $f[1] -ceq '.' })
+    if ($found.Count -eq 0) {
+        $r.Err = "$Label records no branches: its Branches section needs the line ``Branches: . base=<branch> production=<branch>`` (/stack:survey writes it)"; return $r
+    }
+    if ($found.Count -ne 1) { $r.Err = "$Label records its branches $($found.Count) times: keep one ``Branches: . …`` line"; return $r }
+    $line = $found[0]
+    if ($line -cnotmatch '^Branches:\s+\.\s+base=(\S+)\s+production=(\S+)\s*$') {
+        $r.Err = "${Label}: '$($line.TrimEnd("`r"))' isn't ``Branches: . base=<branch> production=<branch>``"; return $r
+    }
+    if ($Matches[1] -ceq $Matches[2]) { $r.Err = "${Label}: the base and production are both '$($Matches[1])': they are two branches"; return $r }
+    $r.Base = $Matches[1]; $r.Prod = $Matches[2]
+    return $r
+}
+
+# Get-JstBranches [<dir>] — @{ Base; Prod; Err }, the base and production branch
+# of the repo at <dir> (default: the project root), from its stack.d/STACK.md, as
+# jst_branches has it: no document, or no valid line, is Err (no fallback).
+function Get-JstBranches {
+    param([string]$Dir)
+    if (-not $script:JstCfgRoot) { Initialize-JstConfig }
+    if (-not $Dir) { $Dir = $script:JstCfgRoot }
+    $root = $script:JstCfgRoot.TrimEnd('/', '\')
+    $d = $Dir.TrimEnd('/', '\')
+    if ($d -eq $root) { $label = 'stack.d/STACK.md' }
+    elseif ($d.StartsWith("$root/") -or $d.StartsWith("$root\")) { $label = ($d.Substring($root.Length + 1) -replace '\\', '/') + '/stack.d/STACK.md' }
+    else { $label = "$Dir/stack.d/STACK.md" }
+    $doc = Join-Path $Dir 'stack.d/STACK.md'
+    if (-not (Test-Path -LiteralPath $doc -PathType Leaf)) {
+        return @{ Base = ''; Prod = ''; Err = "no ${label}: the stack records the repo's base and production branch there; run /stack:survey" }
+    }
+    return (Get-JstBranchesIn @(Get-Content -LiteralPath $doc) $label)
+}
+
 function Get-JstConfigHome {
     if ($env:XDG_CONFIG_HOME) { return "$($env:XDG_CONFIG_HOME)/jira-sdlc" }
     if ((Test-JstOnWindows) -and $env:APPDATA) { return (Join-Path $env:APPDATA 'jira-sdlc') }

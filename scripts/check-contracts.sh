@@ -404,6 +404,22 @@ done
 cmp -s "$TPL" "$ROOT/.jst/jira-sdlc-tools.local.env.example" && ok "env-template: the repo-root copy is identical" \
   || no "env-template: .jst/jira-sdlc-tools.local.env.example differs from the plugin's template (AGENTS.md: they stay identical)"
 
+# A repo's branches (JSW-148): each case's document, as stack.d/STACK.md, read by jst_branches as the case says.
+SB="$LAB/sbranches"; mkdir -p "$SB/stack.d"
+for c in $(cases stack-branches); do
+  contract_body stack-branches "$c" > "$SB/stack.d/STACK.md"
+  got=$( cd "$SB" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init "$SB" \
+    && { jst_branches && printf 'base=%s production=%s' "$JST_BASE" "$JST_PROD" || printf 'reads=invalid'; } )
+  if [ "$(attr stack-branches "$c" reads)" = invalid ]; then want="reads=invalid"
+  else want="base=$(attr stack-branches "$c" base) production=$(attr stack-branches "$c" production)"; fi
+  [ "$got" = "$want" ] && ok "contract stack-branches/$c: $want" || no "contract stack-branches/$c: read as '$got', not '$want'"
+  printf 'stack-branches\t%s\t%s\n' "$c" "$([ "$got" = "$want" ] && echo ok || echo FAIL)" >> "$CONTRACT_LOG"
+done
+rm -f "$SB/stack.d/STACK.md"
+got=$( cd "$SB" && . "$P/_jst_root.sh" && . "$P/_jst_config.sh" && jst_config_init "$SB" && { jst_branches || printf '%s' "$JST_BR_ERR"; } )
+case "$got" in *"/stack:survey"*) ok "stack-branches: no stack.d/STACK.md is refused, naming /stack:survey" ;;
+  *) no "stack-branches: no stack.d/STACK.md read as '$got'" ;; esac
+
 # The story machine's declarations (JSW-103), as a reader outside the plugin would read them: `format` lists the keys each part of a declaration
 # may have (every key the declarations use is one); `layerN-facts` every fact layerN.json's conditions read, no more.
 RULES="$P/machine/rules"

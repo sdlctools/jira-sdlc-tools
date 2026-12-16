@@ -79,7 +79,7 @@ cd <WORKTREES_DIR>/worktree-<KEY> && claude
 
 No key argument — it's derived from that worktree's own branch
 (`feature/<KEY>-<slug>`). The executor implements, tests, commits, pushes, and
-opens a PR into `<DEFAULT_BASE_BRANCH>`.
+opens a PR into `<PROJECT_BASE>`.
 
 **3. Review it** — from the *same* worktree, once that PR is open:
 
@@ -93,12 +93,12 @@ report to GitHub and Jira. It never merges — that stays a human act.
 
 A **story** is the same three skills, fanned out: the assigner creates a Jira
 Story whose features are its sub-tasks, ordered by "depends on" links, and cuts
-the story's branch from `<DEFAULT_BASE_BRANCH>`. Each feature gets its own
+the story's branch from `<PROJECT_BASE>`. Each feature gets its own
 branch and worktree, cut from the story's branch once the features it depends
 on have merged; you run one executor and one reviewer per feature, and its PRs
 land into the story's branch. Once every feature has merged, the story's own
 PRs are reviewed from its worktree, and the story lands into
-`<DEFAULT_BASE_BRANCH>` once. See the
+`<PROJECT_BASE>` once. See the
 [README's usage walkthrough](https://github.com/sdlctools/plugins/blob/main/plugins/jira-sdlc/README.md) for that version worked through
 end to end.
 
@@ -119,8 +119,8 @@ a copy of in its own `.github/workflows/` ([CI.md](../process/CI.md)).
 | [`demo-claude-reviewer.yml`](example-workflows/demo-claude-reviewer.yml) | Comment `/review` on a PR | **Reviewer only**, against an already-open PR — a standalone review gate. Deep dive: [ci-review-pr-demo.md](chatops/review/ci-review-pr-demo.md). |
 | [`demo-claude-issue-to-task.yml`](example-workflows/demo-claude-issue-to-task.yml) | Comment `/make-task` on an issue | **Assigner only** — turns the commented GitHub issue into a Jira Task + branch + worktree on the runner. Stops there (nothing persists past the job on a hosted runner). Deep dive: [ci-issue-to-task-demo.md](chatops/issue-to-task/ci-issue-to-task-demo.md). |
 | [`demo-claude-issue-to-bug.yml`](example-workflows/demo-claude-issue-to-bug.yml) | Comment `/make-bug` on an issue | **Assigner only** — the byte-identical `/make-bug` twin of the row above; same run, producing a Jira Bug instead of a Task. Deep dive: [ci-issue-to-task-demo.md](chatops/issue-to-task/ci-issue-to-task-demo.md). |
-| [`demo-claude-feature-flow.yml`](example-workflows/demo-claude-feature-flow.yml) | Comment `/make-feature` on an issue | **Full feature flow**: assigner → executor → reviewer, chained, one job per skill. Branch `feature/<KEY>-<slug>` off `<DEFAULT_BASE_BRANCH>`; PR targets `<DEFAULT_BASE_BRANCH>`. Deep dive: [ci-feature-flow-demo.md](autopilot/ci-feature-flow-demo.md). |
-| [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) | Comment `/make-hotfix` on an issue | **Full hotfix flow**, same three-job chain and gating. Branch `hotfix/<KEY>-<slug>` off `origin/<PRODUCTION_BRANCH>`; PR targets `<PRODUCTION_BRANCH>`. Deep dive: [ci-hotfix-flow-demo.md](autopilot/ci-hotfix-flow-demo.md). |
+| [`demo-claude-feature-flow.yml`](example-workflows/demo-claude-feature-flow.yml) | Comment `/make-feature` on an issue | **Full feature flow**: assigner → executor → reviewer, chained, one job per skill. Branch `feature/<KEY>-<slug>` off `<PROJECT_BASE>`; PR targets `<PROJECT_BASE>`. Deep dive: [ci-feature-flow-demo.md](autopilot/ci-feature-flow-demo.md). |
+| [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) | Comment `/make-hotfix` on an issue | **Full hotfix flow**, same three-job chain and gating. Branch `hotfix/<KEY>-<slug>` off `origin/<PROD_BRANCH>`; PR targets `<PROD_BRANCH>`. Deep dive: [ci-hotfix-flow-demo.md](autopilot/ci-hotfix-flow-demo.md). |
 | [`demo-fcc-nvidia-nim-feature-flow.yml`](example-workflows/demo-fcc-nvidia-nim-feature-flow.yml) | Comment `/fcc-make-feature` on an issue | Same three-job feature flow, but on **Free Claude Code + NVIDIA NIM** as the model backend instead of the Claude Code CLI — shows how to swap the LLM provider. Deliberately a different trigger word than `/make-feature` so the two workflows don't both fire off one comment. |
 | [`demo-fcc-nvidia-nim-reviewer.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer.yml) | Comment `/fcc-review` on a PR | Reviewer-only, FCC + NVIDIA NIM backend — the provider-swap counterpart to `demo-claude-reviewer.yml`. |
 | [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) | Manual `workflow_dispatch` (model picker) | Reviewer-only, FCC + NVIDIA NIM — the dispatch twin of `demo-fcc-nvidia-nim-reviewer.yml`: same reviewer run with no comment trigger, and the NIM model picked from the dispatch dropdown instead of pinned. |
@@ -169,8 +169,8 @@ want, then the implementation whose backend you have credentials for.
 
 | Scenario | What the flow does | Trigger | Implementations |
 | -- | -- | -- | -- |
-| [**Feature flow**](autopilot/ci-feature-flow-demo.md) | Full three-skill chain: assigner → executor → reviewer. GitHub issue becomes a Jira issue + `feature/<KEY>-<slug>` branch off `<DEFAULT_BASE_BRANCH>`, gets implemented, and ends as an open reviewed PR into `<DEFAULT_BASE_BRANCH>`. Nothing is merged. | **comment** — bare or with prose | • [`demo-claude-feature-flow.yml`](example-workflows/demo-claude-feature-flow.yml) — Claude Code CLI · `/make-feature`<br>• [`demo-fcc-nvidia-nim-feature-flow.yml`](example-workflows/demo-fcc-nvidia-nim-feature-flow.yml) — Free Claude Code + NVIDIA NIM · `/fcc-make-feature` |
-| [**Hotfix flow**](autopilot/ci-hotfix-flow-demo.md) | The same three-skill chain on the emergency path: `hotfix/<KEY>-<slug>` cut off `origin/<PRODUCTION_BRANCH>`, PR targets `<PRODUCTION_BRANCH>`, and the assigner is forced to a single issue (never a story). | **comment** — bare or with prose | • [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) — Claude Code CLI · `/make-hotfix` |
+| [**Feature flow**](autopilot/ci-feature-flow-demo.md) | Full three-skill chain: assigner → executor → reviewer. GitHub issue becomes a Jira issue + `feature/<KEY>-<slug>` branch off `<PROJECT_BASE>`, gets implemented, and ends as an open reviewed PR into `<PROJECT_BASE>`. Nothing is merged. | **comment** — bare or with prose | • [`demo-claude-feature-flow.yml`](example-workflows/demo-claude-feature-flow.yml) — Claude Code CLI · `/make-feature`<br>• [`demo-fcc-nvidia-nim-feature-flow.yml`](example-workflows/demo-fcc-nvidia-nim-feature-flow.yml) — Free Claude Code + NVIDIA NIM · `/fcc-make-feature` |
+| [**Hotfix flow**](autopilot/ci-hotfix-flow-demo.md) | The same three-skill chain on the emergency path: `hotfix/<KEY>-<slug>` cut off `origin/<PROD_BRANCH>`, PR targets `<PROD_BRANCH>`, and the assigner is forced to a single issue (never a story). | **comment** — bare or with prose | • [`demo-claude-hotfix-flow.yml`](example-workflows/demo-claude-hotfix-flow.yml) — Claude Code CLI · `/make-hotfix` |
 | [**Review a PR**](chatops/review/ci-review-pr-demo.md) | Reviewer skill alone, against an already-open PR. Rebuilds a linked worktree for the PR branch, reviews the diff, records the verdict as the `jsw/review` commit status, and posts the report to GitHub (as a comment) and Jira. Merges nothing. | **comment** — bare or with prose, **or** manual `workflow_dispatch` | • [`demo-claude-reviewer.yml`](example-workflows/demo-claude-reviewer.yml) — Claude Code CLI · `/review`<br>• [`demo-fcc-nvidia-nim-reviewer.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer.yml) — Free Claude Code + NVIDIA NIM · `/fcc-review`<br>• [`demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml`](example-workflows/demo-fcc-nvidia-nim-reviewer-workflow-dispatch.yml) — Free Claude Code + NVIDIA NIM · `workflow_dispatch` (model-pickable, no comment) |
 | [**Issue to task / bug**](chatops/issue-to-task/ci-issue-to-task-demo.md) | Assigner alone. A commented GitHub issue becomes a Jira Task (`/make-task`) or Bug (`/make-bug`) with its branch and worktree, and the run stops there — no implementation, no PR. | **comment** — bare or with prose | • [`demo-claude-issue-to-task.yml`](example-workflows/demo-claude-issue-to-task.yml) — Claude Code CLI · `/make-task`<br>• [`demo-claude-issue-to-bug.yml`](example-workflows/demo-claude-issue-to-bug.yml) — Claude Code CLI · `/make-bug` |
 
