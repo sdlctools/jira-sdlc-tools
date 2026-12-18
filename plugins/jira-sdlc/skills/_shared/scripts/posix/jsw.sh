@@ -157,14 +157,17 @@ usage: jsw.sh [--url URL] <command>
   job …                                 a project's jobs (JSW-62); see below
   playground list [--project SLUG]      the live playgrounds (JSW-122): id, name, project, state, URLs
   playground chat ID [--full]           a playground's chat (JSW-124): its turns, oldest first,
-                                        each {id, status, message, reply, …}, and why no message can
+                                        each {id, status, message, reply, …}, the session the next
+                                        message resumes (resume: {session_id, turns, context,
+                                        window}, null when it starts one), and why no message can
                                         be sent now (refusal, "" when one can); --full: each turn as
                                         run show has it. Kept, read only, after Convert to issue
-  playground say ID (--note-file F | --text T)
+  playground say ID (--note-file F | --text T) [--fresh]
                                         send it a message: the next turn of its session, queued in
                                         its worktree (the run scope; refused to a session with a
-                                        lane). Prints the turn: its id is wait's RUN, and the reply
-                                        is the chat's once it has ended
+                                        lane); --fresh starts a new session instead of resuming
+                                        the last one. Prints the turn: its id is wait's RUN, and
+                                        the reply is the chat's once it has ended
 
 job (a skill or a prompt, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which
 a job's manager run has, with its token):
@@ -1533,22 +1536,26 @@ cmd_playground() {
       while [ $# -gt 0 ]; do case "$1" in --full) full=1; shift ;; *) usage ;; esac; done
       _call GET "/api/v1/playgrounds/$id/chat/"
       if [ -n "$full" ]; then _out; return; fi
-      jq "{playground, session_id, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}" "$RESP_FILE" ;;
+      jq "{playground, session_id, resume, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}" "$RESP_FILE" ;;
     say)
       [ $# -ge 1 ] || usage
-      local id="$1" text="" file="" given=""; shift
+      local id="$1" text="" file="" given="" fresh=""; shift
       _int ID "$id"
       while [ $# -gt 0 ]; do
         case "$1" in
           --note-file) [ -z "$given" ] || usage; file="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
           --text)      [ -z "$given" ] || usage; text="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
+          --fresh)     fresh=1; shift ;;
           *) usage ;;
         esac
       done
       [ -n "$given" ] || usage
       if [ -n "$file" ]; then text=$(_read_file "$file") || exit $?; fi
       [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || die "$EX_USAGE" "say something: the message is empty"
-      _call POST "/api/v1/playgrounds/$id/chat/" "$(jq -nc --arg m "$text" '{message: $m}')"
+      local body; body=$(jq -nc --arg m "$text" '{message: $m}')
+      # --fresh (backlog 688): the turn resumes nothing, so claude starts a new session; the next ones resume it.
+      [ -z "$fresh" ] || body=$(printf '%s' "$body" | jq -c '. + {fresh: true}')
+      _call POST "/api/v1/playgrounds/$id/chat/" "$body"
       jq "$_CHAT_TURN_JQ" "$RESP_FILE" ;;
     *) usage ;;
   esac

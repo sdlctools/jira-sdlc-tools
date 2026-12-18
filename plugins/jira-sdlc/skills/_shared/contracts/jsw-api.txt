@@ -20,8 +20,10 @@
 # one header it sends (the entry's secret, never a token), and the answer's keys; the app refuses (409) anything but an
 # unused entry of that command and key, asked by its own job alone, and answers 404 for no such entry.
 # `playground` (JSW-124) is what `playground say` and `playground chat` call and read: a message posted as the next turn of
-# a playground's session (the run scope; 409 while a turn is under way, with why), answered with the turn (a run: its id is
-# `wait`'s RUN), and the chat read back, each turn's message and reply and the refusal ("" when a message can be sent).
+# a playground's session (the run scope; 409 while a turn is under way, with why), `fresh: true` (`--fresh`, backlog 688)
+# to start a new session instead of resuming the last, answered with the turn (a run: its id is `wait`'s RUN), and the
+# chat read back, each turn's message and reply, the refusal ("" when a message can be sent) and `resume` (the session
+# the next message resumes, null when it starts one).
 # `playground list` reads `GET active/`'s `playgrounds` (JSW-122).
 # `backlog` (JSW-127) is the lead's writes on an item: `backlog edit` (a PATCH: `refs` sent only by --no-refs, empty,
 # `add_refs` by --ref, added after it), `merge`, `reject`, `reopen` and `done` (done by an issue: planned with its key),
@@ -53,10 +55,10 @@ exit=0
 
 === playground
 POST /api/v1/playgrounds/<id>/chat/
-sends .message
+sends .message .fresh
 reads .id .status
 GET /api/v1/playgrounds/<id>/chat/
-reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live
+reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live .resume
 GET /api/v1/active/
 reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug
 exit=0
