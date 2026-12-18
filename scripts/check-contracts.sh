@@ -332,11 +332,11 @@ contract_run jsw-api entry-confirm entry_reads
 playground_reads() {
   local f="$P/jsw.sh"
   grep -qF '_call POST "/api/v1/playgrounds/$id/chat/"' "$f" && echo 'POST /api/v1/playgrounds/<id>/chat/'
-  grep -qF "'{message: \$m}'" "$f" && echo 'sends .message'
+  grep -qF "'{message: \$m}'" "$f" && grep -qF "'. + {fresh: true}'" "$f" && echo 'sends .message .fresh'
   grep -qF "_CHAT_TURN_JQ='{id, status," "$f" && echo 'reads .id .status'
   grep -qF '_call GET "/api/v1/playgrounds/$id/chat/"' "$f" && echo 'GET /api/v1/playgrounds/<id>/chat/'
-  grep -qF '{playground, session_id, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}' "$f" \
-    && grep -qF 'message, reply,' "$f" && echo 'reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live'
+  grep -qF '{playground, session_id, resume, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}' "$f" \
+    && grep -qF 'message, reply,' "$f" && echo 'reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live .resume'
   grep -qF '[(.playgrounds // [])[] | select($p == "" or .project.slug == $p)' "$f" && echo 'GET /api/v1/active/'
   grep -qF '| {id, name, branch, project: .project.slug,' "$f" && echo 'reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug'
 }

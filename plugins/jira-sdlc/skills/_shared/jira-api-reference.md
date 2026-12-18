@@ -921,15 +921,20 @@ jsw [--url URL] <command>
                                              user's, or the lead's under its away Wipe box or a wipe grant)
   playground list [--project SLUG]           GET active/'s playgrounds (JSW-122)
   playground chat ID [--full]                GET playgrounds/ID/chat/: its turns (each {id, status, message, reply, …}),
-                                             live, refusal ("" when a message can be sent now)
-  playground say ID (--note-file F | --text T)
-                                             POST playgrounds/ID/chat/ {message} (run; a session with a lane is
-                                             refused): the next turn, queued in its worktree; 409 while one is under way
+                                             resume (the session the next message resumes: {session_id, turns,
+                                             context, window}; null when it starts one), live, refusal ("" when a
+                                             message can be sent now)
+  playground say ID (--note-file F | --text T) [--fresh]
+                                             POST playgrounds/ID/chat/ {message, fresh?} (run; a session with a lane
+                                             is refused): the next turn, queued in its worktree, resuming the session,
+                                             or with --fresh starting a new one; 409 while one is under way
 ```
 
 - **`playground`** (JSW-124): a playground (JSW-122) is a worktree with no issue, and its chat one Claude session in
   it: each message is a turn, an app run of kind `playground` whose prompt is the message, the first starting the
-  session and every later one resuming it. A turn holds the worktree as an executor run does (one at a time; a
+  session and every later one resuming it, unless it is sent `--fresh` (backlog 688): that turn starts a new session,
+  which the turns after it resume (`chat`'s `resume` says which session the next message would resume, how many turns
+  it has had and its last context, to choose by). A turn holds the worktree as an executor run does (one at a time; a
   Discard waits for it), commits every change on `playground/<name>` and never pushes; its asks and permissions are
   cards like any run's (`ask answer`). `say` prints the turn: `wait <its id> --until end`, then `chat` reads its
   reply. After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
